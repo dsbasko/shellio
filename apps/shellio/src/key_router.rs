@@ -136,6 +136,9 @@ pub struct KeyRouter<R, E> {
     input: BTreeMap<R, ()>,
     /// Клавиши, чьё нажатие получателю не ушло: их отпускание он тоже не получает.
     held: BTreeSet<KeyCode>,
+    /// Клавиши, нажатые при открытом наложении или открывшие его: их автоповтор под
+    /// наложение не проходит.
+    latched: BTreeSet<KeyCode>,
     modal: Option<Modal<R>>,
 }
 
@@ -146,6 +149,7 @@ impl<R, E> Default for KeyRouter<R, E> {
             exit: ExitChord::default(),
             input: BTreeMap::new(),
             held: BTreeSet::new(),
+            latched: BTreeSet::new(),
             modal: None,
         }
     }
@@ -168,6 +172,13 @@ pub fn overlay_of(action: &str) -> Option<OverlayKind> {
     OverlayKind::ALL
         .into_iter()
         .find(|kind| kind.keymap_name() == action)
+}
+
+fn enter_chord() -> Chord {
+    Chord {
+        key: ENTER,
+        mods: shellio_keymap::Mods::NONE,
+    }
 }
 
 /// Клавиша управления наложением, а не правка его поля.
@@ -322,11 +333,32 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// Клавиша при открытом наложении: `Cmd-q` и `Cmd-w` действуют, `Esc` и повторный аккорд
     /// открытия при пустом поле закрывают, клавиши управления получает наложение, текст — его
     /// поле. Под наложение не проходит ничего.
-    fn decide_modal(&mut self, keymap: &Keymap, focus: &Focus<R>, chord: Chord) -> Decision<R, E> {
+    fn decide_modal(
+        &mut self,
+        keymap: &Keymap,
+        focus: &Focus<R>,
+        chord: Chord,
+        repeat: bool,
+    ) -> Decision<R, E> {
         let Some(modal) = self.modal.as_ref() else {
             return Decision::Pass;
         };
         let kind = modal.kind;
+        // Автоповтор при наложении: перемещение по выдаче и текст поля повторяются, аккорд
+        // открытия, `Esc`, `Enter` и буквы меток — нет.
+        if repeat {
+            let field_text = focus.responder == Responder::OverlayField
+                && !overlay_key(chord)
+                && matches!(keymap.lookup(&[Context::Global], &[chord]), Lookup::None)
+                && !(chord.key == ESCAPE && chord.mods == shellio_keymap::Mods::NONE);
+            if field_text {
+                return Decision::Pass;
+            }
+            if overlay_key(chord) && chord != enter_chord() {
+                return Decision::Overlay { kind, chord };
+            }
+            return Decision::Swallow;
+        }
         if let Lookup::Exact(binding) = keymap.lookup(&[Context::Global], &[chord]) {
             if THROUGH_OVERLAY.contains(&binding.action.as_str()) {
                 return Decision::Run(Action {
@@ -376,7 +408,12 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         repeat: bool,
         event: E,
     ) -> Decision<R, E> {
+        let modal_before = self.modal.is_some();
         let decision = self.decide(keymap, focus, chord, repeat, event);
+        if !repeat && !matches!(decision, Decision::Pass) && (modal_before || self.modal.is_some())
+        {
+            self.latched.insert(chord.key);
+        }
         match decision {
             // Новое нажатие ушло получателю: его отпускание принадлежит ему же. Автоповтор
             // клавиши, чьё первое нажатие поглощено, отпускание получателю не возвращает.
@@ -408,7 +445,12 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             return Decision::Pass;
         }
         if self.modal.is_some() {
-            return self.decide_modal(keymap, focus, chord);
+            return self.decide_modal(keymap, focus, chord, repeat);
+        }
+        // Автоповтор клавиши, которая закрыла наложение или выполнила его строку, под ним
+        // ничего не делает.
+        if repeat && self.latched.contains(&chord.key) {
+            return Decision::Swallow;
         }
         match self.exit.key_down(chord, repeat) {
             KeyDown::Swallow => return Decision::Swallow,
@@ -534,6 +576,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// доставляет повтор.
     pub fn key_up(&mut self, key: KeyCode) -> Decision<R, E> {
         let held = self.held.remove(&key);
+        self.latched.remove(&key);
         if self.exit.key_up(key) || held {
             Decision::Swallow
         } else {
@@ -560,6 +603,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             Cancel::Resigned => {
                 self.pending.clear();
                 self.held.clear();
+                self.latched.clear();
             }
         }
         self.exit.cancel(cause)
@@ -1571,5 +1615,93 @@ mod tests {
         assert_eq!(router.key_up(chord("a").key), Decision::Swallow);
         press(&mut router, &table, &body(LIST), "Esc");
         assert_eq!(router.key_up(chord("Esc").key), Decision::Swallow);
+    }
+
+    fn repeated(
+        router: &mut Router,
+        table: &Keymap,
+        focus: &Focus<u8>,
+        key: &'static str,
+    ) -> Decision<u8, &'static str> {
+        router.key_down(table, focus, chord(key), true, key)
+    }
+
+    #[test]
+    fn held_open_and_close_keys_do_not_repeat_into_or_under_the_overlay() {
+        let table = overlay_keymap();
+        let field = focus(Responder::OverlayField, LIST);
+        let mut router = Router::default();
+
+        // Удержанный аккорд открытия палитру не закрывает и не открывает снова.
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Cmd-k"),
+            opened(OverlayKind::Palette)
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &field, "Cmd-k"),
+            Decision::Swallow
+        );
+        assert_eq!(
+            router.modal().map(|modal| modal.kind),
+            Some(OverlayKind::Palette)
+        );
+        router.key_up(chord("Cmd-k").key);
+
+        // Перемещение по выдаче и текст поля повторяются.
+        assert_eq!(
+            repeated(&mut router, &table, &field, "Down"),
+            Decision::Overlay {
+                kind: OverlayKind::Palette,
+                chord: chord("Down"),
+            }
+        );
+        assert_eq!(repeated(&mut router, &table, &field, "a"), Decision::Pass);
+
+        // Удержанный `Esc` после закрытия под наложение не уходит.
+        assert!(matches!(
+            press(&mut router, &table, &field, "Esc"),
+            Decision::Close(_)
+        ));
+        assert_eq!(
+            repeated(&mut router, &table, &body(LIST), "Esc"),
+            Decision::Swallow
+        );
+        router.key_up(chord("Esc").key);
+
+        // Удержанная `f` меток не нажимает.
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "f"),
+            opened(OverlayKind::Hints)
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &body(LIST), "f"),
+            Decision::Swallow
+        );
+        router.close();
+        router.key_up(chord("f").key);
+
+        // `Enter`, выполнивший строку `:`, после закрытия ничего не делает в таблице.
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), ":"),
+            opened(OverlayKind::Cmdline)
+        );
+        assert!(matches!(
+            press(&mut router, &table, &field, "Enter"),
+            Decision::Overlay { .. }
+        ));
+        assert_eq!(
+            repeated(&mut router, &table, &field, "Enter"),
+            Decision::Swallow
+        );
+        router.close();
+        assert_eq!(
+            repeated(&mut router, &table, &body(LIST), "Enter"),
+            Decision::Swallow
+        );
+        router.key_up(chord("Enter").key);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Enter"),
+            ran("list.activate")
+        );
     }
 }
