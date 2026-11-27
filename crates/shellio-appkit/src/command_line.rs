@@ -6,12 +6,12 @@
 //! Нажатие на плашку остаётся у неё. Слой на всё окно сам событий не принимает, поэтому прокрутка
 //! проходит виду под ним.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-use objc2::rc::Retained;
+use objc2::rc::{self, Retained};
 use objc2::runtime::NSObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSEvent, NSResponder, NSTextField, NSView};
+use objc2_app_kit::{NSEvent, NSResponder, NSText, NSTextField, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSString};
 use objc2_quartz_core::CALayer;
 use shellio_theme::AppTheme;
@@ -148,6 +148,8 @@ pub struct CommandLine {
     field: TextField,
     theme: Cell<AppTheme>,
     shown: Cell<bool>,
+    /// Первый ответчик окна до показа: тело панели в навигации получает ввод обратно.
+    previous: RefCell<Option<rc::Weak<NSResponder>>>,
 }
 
 impl CommandLine {
@@ -178,6 +180,7 @@ impl CommandLine {
             field,
             theme: Cell::new(*theme),
             shown: Cell::new(false),
+            previous: RefCell::new(None),
         };
         line.apply_theme();
         line
@@ -231,6 +234,11 @@ impl CommandLine {
             return true;
         }
         self.root.setHidden(false);
+        let previous = self
+            .root
+            .window()
+            .and_then(|window| window.firstResponder());
+        *self.previous.borrow_mut() = previous.as_deref().map(rc::Weak::new);
         self.field.focus()
     }
 
@@ -250,9 +258,23 @@ impl CommandLine {
         )
     }
 
-    /// Прячет строку: ввод в поле отдаётся окну, текст забывается.
+    /// Прячет строку: ввод в поле возвращается прежнему ответчику, пока тот виден в окне, иначе
+    /// отдаётся окну. Текст забывается.
     pub fn hide(&self) {
-        self.field.resign_focus();
+        let previous = self.previous.take().and_then(|weak| weak.load());
+        let window = self.root.window();
+        if self.field.resign_focus()
+            && let (Some(window), Some(previous)) = (window, previous)
+            && let Some(view) = previous.downcast_ref::<NSView>()
+            && previous.downcast_ref::<NSText>().is_none()
+            && view
+                .window()
+                .is_some_and(|own| std::ptr::eq(&*own, &*window))
+            && !view.isHiddenOrHasHiddenAncestor()
+            && !view.isDescendantOf(&self.root)
+        {
+            window.makeFirstResponder(Some(&previous));
+        }
         self.set_text("");
         self.root.setHidden(true);
         self.shown.set(false);
