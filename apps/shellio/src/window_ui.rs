@@ -3202,8 +3202,8 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
                 if state.kind == Some(OverlayKind::Palette)
                     && let Some(palette) = state.palette.as_mut()
                 {
-                    if let Some(query) = query {
-                        palette.set_query(&query);
+                    if let Some(query) = &query {
+                        palette.set_query(query);
                     }
                     if let Some(category) = category {
                         palette.set_category(model_category(category));
@@ -3214,6 +3214,9 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
             });
             show_palette();
             with_window(|owner| {
+                if let (Some(view), Some(text)) = (owner.palette.as_ref(), query.as_deref()) {
+                    view.set_query(text);
+                }
                 owner.bump();
                 owner.accepted(command)
             })

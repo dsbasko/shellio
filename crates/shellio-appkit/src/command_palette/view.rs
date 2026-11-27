@@ -702,12 +702,23 @@ impl CommandPalette {
         self.id
     }
 
+    /// Текст поля запроса, в том числе во время ввода.
+    pub fn set_query(&self, query: &str) {
+        let mut field = self.query.state();
+        if field.value != query {
+            field.value = query.to_owned();
+            self.query.set_state(field);
+        }
+    }
+
     /// Состояние, которое показывает вид.
     pub fn state(&self) -> CommandPaletteState {
         self.state.borrow().clone()
     }
 
-    /// Новое состояние: запрос, категория, строки и выбор. Эхо запроса не трогает ввод в поле.
+    /// Новое состояние: запрос, категория, строки и выбор. Пока в поле идёт ввод, источник
+    /// текста — само поле: его `Changed` отложен, и эхо устаревшего запроса стёрло бы быстрый
+    /// набор. Запрос извне ставит [`Self::set_query`].
     pub fn set_state(&self, state: CommandPaletteState) {
         {
             let mut specs = self.specs.borrow_mut();
@@ -716,9 +727,9 @@ impl CommandPalette {
                 specs.insert(row.id.clone(), row.clone());
             }
         }
-        let mut field = self.query.state();
-        field.value.clone_from(&state.query);
-        self.query.set_state(field);
+        if !self.query.is_editing() {
+            self.set_query(&state.query);
+        }
         self.category_label.setStringValue(&NSString::from_str(
             state.category.as_deref().unwrap_or_default(),
         ));
