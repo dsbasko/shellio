@@ -171,6 +171,7 @@ mod tests {
             let focus = Focus {
                 responder: Responder::Body,
                 composing: false,
+                in_filter: false,
                 panel: Some(PanelFocus {
                     receiver: self.sink.generation(),
                     plugin: PLUGIN.to_owned(),

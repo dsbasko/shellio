@@ -102,8 +102,11 @@ pub fn retarget(nodes: &[ComponentView], id: &str) -> Option<HintTarget> {
         .find(|target| target.id == id)
 }
 
+/// Плавающая поверхность: окна поверх сцены, меню части и открытая строка фильтра части, которая
+/// лежит поверх строки вкладок.
 fn is_floating_root(ck: &str) -> bool {
-    FLOATING.contains(&ck) || (ck.split('.').nth(4) == Some("menu") && ck.split('.').count() == 5)
+    FLOATING.contains(&ck)
+        || (matches!(ck.split('.').nth(4), Some("menu" | "filter")) && ck.split('.').count() == 5)
 }
 
 /// Место узла с действием; `None` — узел не цель.
@@ -443,6 +446,23 @@ mod tests {
             Some("zone.center.part.1.menu.item.1"),
             Some("menu"),
             [600.0, 600.0, 200.0, 26.0],
+        ));
+        let keys = keys(&nodes);
+        assert!(!keys.iter().any(|key| key == "zone.center.part.1.tabs.menu"));
+        assert!(
+            keys.iter()
+                .any(|key| key == "zone.center.part.1.tabs.tab.1")
+        );
+    }
+
+    #[test]
+    fn an_open_filter_row_covers_the_tab_strip_buttons_under_it() {
+        let mut nodes = window();
+        nodes.push(node(
+            "center.filter",
+            Some("zone.center.part.1.filter"),
+            Some("center"),
+            [600.0, 640.0, 195.0, 26.0],
         ));
         let keys = keys(&nodes);
         assert!(!keys.iter().any(|key| key == "zone.center.part.1.tabs.menu"));

@@ -2071,6 +2071,7 @@ fn current_focus(app: &App) -> (Focus<ModeReceiver>, bool) {
         },
         composing: facts.composing,
         panel,
+        in_filter,
     };
     (focus, in_filter)
 }
@@ -3352,7 +3353,11 @@ fn restore_source(modal: Modal<ModeReceiver>) {
     if let Some(ModeReceiver::Panel(panel)) = modal.source.receiver {
         with_window(|owner| {
             if let Some(layout) = owner.layout.as_ref() {
-                layout.set_input(panel, modal.source.mode == Mode::Input);
+                if modal.source.mode == Mode::Input {
+                    layout.resume_input(panel, modal.source.in_filter);
+                } else {
+                    layout.set_input(panel, false);
+                }
             }
         });
     }

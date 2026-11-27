@@ -77,6 +77,8 @@ pub struct Focus<R> {
     /// Первый ответчик составляет текст в IME: клавиша принадлежит composition.
     pub composing: bool,
     pub panel: Option<PanelFocus<R>>,
+    /// Ввод держит строка фильтра панели: закрытие наложения возвращает его туда же.
+    pub in_filter: bool,
 }
 
 /// Действие привязки: имя keymap и её `args`.
@@ -112,6 +114,8 @@ pub struct OverlaySource<R> {
     pub mode: Mode,
     /// Ввод держало поле панели.
     pub field: bool,
+    /// Ввод держала строка фильтра панели.
+    pub in_filter: bool,
 }
 
 /// Открытое модальное наложение.
@@ -267,11 +271,13 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// Источник наложения по тому, кто держит ввод в момент открытия.
     pub fn source_of(&self, focus: &Focus<R>) -> OverlaySource<R> {
         let receiver = focus.panel.as_ref().map(|panel| panel.receiver.clone());
+        let field = focus.responder == Responder::Field && receiver.is_some();
         OverlaySource {
             mode: receiver
                 .as_ref()
                 .map_or(Mode::Navigation, |receiver| self.mode(receiver)),
-            field: focus.responder == Responder::Field && receiver.is_some(),
+            field,
+            in_filter: field && focus.in_filter,
             receiver,
         }
     }
@@ -639,6 +645,7 @@ mod tests {
         Focus {
             responder,
             composing: false,
+            in_filter: false,
             panel: Some(PanelFocus {
                 receiver,
                 plugin: plugin.to_owned(),
@@ -774,6 +781,7 @@ mod tests {
         let window = Focus {
             responder: Responder::Body,
             composing: false,
+            in_filter: false,
             panel: None,
         };
         assert_eq!(down(&mut router, &window, "x"), Decision::Pass);
@@ -1106,6 +1114,7 @@ mod tests {
         let nothing = Focus {
             responder: Responder::None,
             composing: false,
+            in_filter: false,
             panel: None,
         };
         assert_eq!(down(&mut router, &nothing, "Cmd-q"), ran("app.quit"));
@@ -1346,6 +1355,7 @@ mod tests {
         let field = Focus {
             responder: Responder::OverlayField,
             composing: false,
+            in_filter: false,
             panel: None,
         };
         // Пробел и буквы — текст запроса: `Space Space` палитру не закрывает и не открывает.
@@ -1409,6 +1419,7 @@ mod tests {
         let field = Focus {
             responder: Responder::OverlayField,
             composing: false,
+            in_filter: false,
             panel: None,
         };
         for key in ["z", "o", "Space", ":", "f", "Backspace"] {
@@ -1456,9 +1467,21 @@ mod tests {
                 receiver: Some(FIELD),
                 mode: Mode::Input,
                 field: true,
+                in_filter: false,
             }
         );
         assert_eq!(router.mode(&FIELD), Mode::Input);
+
+        // Из строки фильтра: признак переживает замену палитры метками и возвращается закрытием.
+        let mut router = Router::default();
+        let filter = Focus {
+            in_filter: true,
+            ..focus(Responder::Field, FIELD)
+        };
+        assert!(router.open(OverlayKind::Palette, &filter));
+        assert!(router.open(OverlayKind::Hints, &body(LIST)));
+        let modal = router.close().expect("метки открыты");
+        assert!(modal.source.field && modal.source.in_filter);
 
         // Из списка в `Navigation` — обратно в `Navigation`.
         let mut router = Router::default();
