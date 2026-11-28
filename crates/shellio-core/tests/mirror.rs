@@ -116,6 +116,11 @@ impl Known {
             | CommandValue::Hidden { .. }
             | CommandValue::Shown { .. }
             | CommandValue::Snapshot { .. }
+            | CommandValue::Composition { .. }
+            | CommandValue::ForgetPreview { .. }
+            | CommandValue::Removed { .. }
+            | CommandValue::Restored { .. }
+            | CommandValue::Forgotten { .. }
             | CommandValue::None => {}
         }
     }

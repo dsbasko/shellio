@@ -929,6 +929,187 @@ async fn project_visibility_order_and_rename_calls() -> TestResult {
     owner.stop().await
 }
 
+/// `project remove|restore|forget` и `workspace delete|restore` отдельным процессом: состав
+/// `--preview`, отказ изменившегося набора, итог в каталоге и дереве, матрица области.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_removal_and_workspace_delete_calls() -> TestResult {
+    let dir = Dir::new()?;
+    let owner = Owner::start(&dir).await?;
+    let home = tree(&dir, &["--all"])
+        .await?
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let created = dir
+        .run(&["workspace", "new", "Работа", "--all", "--json"])
+        .await?
+        .expect(0)?;
+    let CommandValue::Workspace { workspace: work } = created.command_value()? else {
+        return Err(format!("ожидался воркспейс: {created:?}").into());
+    };
+    let (home_id, work_id) = (home.to_string(), work.to_string());
+    let a = add_project(&dir, &home_id, "a").await?;
+    let b = add_project(&dir, &home_id, "b").await?;
+    let x = add_project(&dir, &work_id, "x").await?;
+    let (a_id, b_id, x_id) = (a.to_string(), b.to_string(), x.to_string());
+
+    let preview = dir
+        .run(&[
+            "project",
+            "remove",
+            &a_id,
+            &b_id,
+            "--preview",
+            "--all",
+            "--json",
+        ])
+        .await?
+        .expect(0)?;
+    assert_eq!(
+        preview.command_value()?,
+        CommandValue::Composition {
+            ready: vec![a, b],
+            refused: Vec::new(),
+        }
+    );
+    assert_eq!(
+        listed(&dir, &home_id).await?.len(),
+        2,
+        "preview ничего не меняет"
+    );
+    let removed = dir
+        .run(&["project", "remove", &a_id, "--workspace", &home_id])
+        .await?
+        .expect(0)?;
+    assert!(
+        removed.stdout.contains(&format!("убраны: {a_id}")),
+        "{removed:?}"
+    );
+    assert_eq!(listed(&dir, &home_id).await?, [(b, Some(1))]);
+    let catalog = dir
+        .run(&[
+            "project",
+            "list",
+            "--section",
+            "removed",
+            "--workspace",
+            &home_id,
+            "--json",
+        ])
+        .await?
+        .expect(0)?;
+    match catalog.reply()?.value {
+        ReplyValue::Catalog(view) => {
+            assert_eq!(view.rows.iter().map(|row| row.id).collect::<Vec<_>>(), [a]);
+        }
+        other => return Err(format!("ожидался каталог, получено {other:?}").into()),
+    }
+    let changed = dir
+        .run(&["project", "remove", &a_id, &b_id, "--all", "--json"])
+        .await?;
+    let error = refusal(changed, "set_changed")?;
+    assert_eq!(
+        error.detail("projects"),
+        Some(&json!([{"project": a_id, "state": "unchanged"}]))
+    );
+    let events = dir
+        .run(&["events", "--since", "1", "--all"])
+        .await?
+        .expect(0)?;
+    assert!(
+        events
+            .stdout
+            .contains(&format!("project_removed {a_id} в {home_id}")),
+        "{events:?}"
+    );
+
+    dir.run(&["project", "restore", &a_id, "--all"])
+        .await?
+        .expect(0)?;
+    assert_eq!(listed(&dir, &home_id).await?, [(a, Some(0)), (b, Some(1))]);
+    dir.run(&["project", "remove", &a_id, "--all"])
+        .await?
+        .expect(0)?;
+    let forget = dir
+        .run(&["project", "forget", &a_id, "--preview", "--all"])
+        .await?
+        .expect(0)?;
+    assert!(
+        forget
+            .stdout
+            .contains(&format!("свободны: {a_id}; заняты: нет")),
+        "{forget:?}"
+    );
+    let forgotten = dir
+        .run(&[
+            "project",
+            "forget",
+            &a_id,
+            "--workspace",
+            &home_id,
+            "--json",
+        ])
+        .await?
+        .expect(0)?;
+    assert_eq!(
+        forgotten.command_value()?,
+        CommandValue::Forgotten {
+            forgotten: vec![a],
+            kept: Vec::new(),
+        }
+    );
+
+    // Чужой проект и чужой воркспейс в области воркспейса — `not_found`.
+    for args in [
+        vec!["project", "remove", &x_id],
+        vec!["project", "restore", &x_id],
+        vec!["project", "forget", &x_id],
+    ] {
+        let mut args = args;
+        args.extend(["--workspace", &home_id, "--json"]);
+        let run = dir.run(&args).await?.expect(1)?;
+        match run.frame()? {
+            Response::CoreError { error, .. } => {
+                assert_eq!(error, CoreError::not_found(Entity::Project, x), "{args:?}");
+            }
+            other => return Err(format!("{args:?}: ожидался отказ, получено {other:?}").into()),
+        }
+    }
+
+    let not_empty = dir
+        .run(&["workspace", "delete", &work_id, "--all", "--json"])
+        .await?;
+    refusal(not_empty, "workspace_not_empty")?;
+    dir.run(&["project", "remove", &x_id, "--all"])
+        .await?
+        .expect(0)?;
+    dir.run(&["workspace", "delete", &work_id, "--workspace", &work_id])
+        .await?
+        .expect(0)?;
+    let ids: Vec<WorkspaceId> = tree(&dir, &["--all"])
+        .await?
+        .workspaces
+        .iter()
+        .map(|workspace| workspace.id)
+        .collect();
+    assert_eq!(ids, [home]);
+    let last = dir
+        .run(&["workspace", "delete", &home_id, "--all", "--json"])
+        .await?;
+    refusal(last, "workspace_not_empty")?;
+
+    // Возврат воркспейса — только `--all`: CLI отвергает область до сервера.
+    let usage = dir
+        .run(&["workspace", "restore", &work_id, "--workspace", &home_id])
+        .await?
+        .expect(2)?;
+    assert!(usage.stderr.contains("--workspace"), "{usage:?}");
+    dir.run(&["workspace", "restore", &work_id, "--all"])
+        .await?
+        .expect(0)?;
+    assert_eq!(tree(&dir, &["--all"]).await?.workspaces.len(), 2);
+    owner.stop().await
+}
+
 /// `events --follow --all` отдельным процессом: строки stdout приходят в канал по мере вывода.
 struct Follower {
     child: Child,

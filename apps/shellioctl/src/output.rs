@@ -18,8 +18,8 @@ use shellio_control::{
     OverlayViewKind,
 };
 use shellio_core::{
-    CatalogView, CausesView, Change, CommandValue, Event, EventsSince, ListSlot, OpenOutcome,
-    Reply, ReplyValue, RootKind, Route, StatusView, TreeView,
+    CatalogView, CausesView, Change, CommandValue, Event, EventsSince, ListSlot, MemberState,
+    OpenOutcome, ProjectId, Reply, ReplyValue, RootKind, Route, SetMember, StatusView, TreeView,
 };
 
 use shellio_layout::{SizeClass, Zone};
@@ -232,9 +232,57 @@ fn reply_text(reply: &Reply) -> String {
                     format!("панель {panel} в рабочей области {workbench}: {outcome}")
                 }
                 CommandValue::Workspace { workspace } => format!("воркспейс {workspace}"),
-                CommandValue::Project { project, root } => {
-                    format!("проект {project}, корень {root}")
+                CommandValue::Project {
+                    project,
+                    root,
+                    restored,
+                } => {
+                    let restored = if *restored {
+                        ", возвращён"
+                    } else {
+                        ""
+                    };
+                    format!("проект {project}, корень {root}{restored}")
                 }
+                CommandValue::Composition { ready, refused } => {
+                    format!("пройдут: {}{}", ids_text(ready), refused_text(refused))
+                }
+                CommandValue::ForgetPreview {
+                    free,
+                    blocked,
+                    refused,
+                } => {
+                    let blocked: Vec<String> = blocked
+                        .iter()
+                        .map(|blocked| {
+                            let causes: Vec<&str> = blocked
+                                .causes
+                                .iter()
+                                .map(|cause| cause.id.as_str())
+                                .collect();
+                            format!("{} ({})", blocked.project, causes.join(", "))
+                        })
+                        .collect();
+                    let blocked = if blocked.is_empty() {
+                        "нет".to_owned()
+                    } else {
+                        blocked.join(", ")
+                    };
+                    format!(
+                        "свободны: {}; заняты: {blocked}{}",
+                        ids_text(free),
+                        refused_text(refused)
+                    )
+                }
+                CommandValue::Removed { removed } => format!("убраны: {}", ids_text(removed)),
+                CommandValue::Restored { restored } => {
+                    format!("возвращены: {}", ids_text(restored))
+                }
+                CommandValue::Forgotten { forgotten, kept } => format!(
+                    "забыты: {}; сохранены: {}",
+                    ids_text(forgotten),
+                    ids_text(kept)
+                ),
                 CommandValue::Workbench { workbench } => format!("рабочая область {workbench}"),
                 CommandValue::Panel { panel } => format!("панель {panel}"),
                 CommandValue::Hidden { hidden } => slots_text("скрыты", "прежние позиции", hidden),
@@ -305,6 +353,35 @@ fn causes_text(revision: u64, view: &CausesView) -> String {
         );
     }
     out
+}
+
+/// Проекты через запятую, пустой набор — «нет».
+fn ids_text(projects: &[ProjectId]) -> String {
+    if projects.is_empty() {
+        return "нет".to_owned();
+    }
+    let projects: Vec<String> = projects.iter().map(ToString::to_string).collect();
+    projects.join(", ")
+}
+
+/// Не проходящие участники массовой команды с причиной.
+fn refused_text(refused: &[SetMember]) -> String {
+    if refused.is_empty() {
+        return String::new();
+    }
+    let refused: Vec<String> = refused
+        .iter()
+        .map(|member| {
+            let state = match member.state {
+                MemberState::Missing => "нет",
+                MemberState::Unchanged => "уже в этом состоянии",
+                MemberState::NameTaken => "имя занято",
+                MemberState::NotRemoved => "не убран",
+            };
+            format!("{} ({state})", member.project)
+        })
+        .collect();
+    format!("; не пройдут: {}", refused.join(", "))
 }
 
 /// Места проектов ответа `project.hide` и `project.show`: пустой набор — ничего не изменилось.
@@ -429,6 +506,8 @@ fn change_text(change: &Change) -> String {
             from,
             to,
         } => format!("workspace_position_set {workspace} {from} → {to}"),
+        Change::WorkspaceDeleted { workspace, .. } => format!("workspace_deleted {workspace}"),
+        Change::WorkspaceRestored { workspace } => format!("workspace_restored {workspace}"),
         Change::WorkspaceLastWorkbenchSet {
             workspace,
             workbench,
@@ -438,6 +517,15 @@ fn change_text(change: &Change) -> String {
         },
         Change::ProjectInserted { project, .. } => {
             format!("project_inserted {} «{}»", project.id, project.title)
+        }
+        Change::ProjectRemoved {
+            project, workspace, ..
+        } => format!("project_removed {project} в {workspace}"),
+        Change::ProjectRestored { project, workspace } => {
+            format!("project_restored {project} в {workspace}")
+        }
+        Change::ProjectForgotten { project, workspace } => {
+            format!("project_forgotten {project} в {workspace}")
         }
         Change::ProjectOpened { project, .. } => format!("project_opened {project}"),
         Change::ProjectRenamed { project, title } => {
@@ -1436,7 +1524,11 @@ mod tests {
             format!("ревизия 9: воркспейс {workspace}\n")
         );
         assert_eq!(
-            out(&command(CommandValue::Project { project, root })),
+            out(&command(CommandValue::Project {
+                project,
+                root,
+                restored: false,
+            })),
             format!("ревизия 9: проект {project}, корень {root}\n")
         );
         assert_eq!(

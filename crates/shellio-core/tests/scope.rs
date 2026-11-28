@@ -13,7 +13,7 @@ use shellio_core::test_support::{
     FakeRootResolver, Faults, FaultyPersist, ManualClock, MemoryPersist, SequentialIds, TestPlugin,
     registry, registry_of,
 };
-use shellio_core::{Change, OpenOutcome};
+use shellio_core::{Cause, CauseKind, CauseProvider, Change, OpenOutcome};
 use shellio_core::{
     Command, CommandValue, Core, CoreError, CoreHandle, Entity, ErrorCode, EventsSince, IdGen,
     PanelId, Project, ProjectId, ProjectRoot, ProjectRootId, Query, ReplyValue, ResolvedRoot,
@@ -1184,5 +1184,200 @@ async fn panel_open_under_workspace_scope_never_reveals_a_foreign_instance() -> 
         return Err("ожидалась панель".into());
     };
     assert_eq!((view.panel.id, view.canonical), (own, None));
+    Ok(())
+}
+
+/// Команды каталога над проектом `project`, по одной на действие.
+fn removal_commands(project: ProjectId) -> Vec<Command> {
+    vec![
+        Command::ProjectRemove {
+            projects: vec![project],
+            preview: false,
+        },
+        Command::ProjectRestore {
+            projects: vec![project],
+            preview: true,
+        },
+        Command::ProjectForget {
+            projects: vec![project],
+            preview: true,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn removal_commands_follow_the_scope_matrix() -> TestResult<()> {
+    let w = world().await?;
+    let home = TreeScope::Workspace(w.home);
+    let foreign = CoreError::not_found(Entity::Project, w.work_project);
+    for command in removal_commands(w.work_project) {
+        assert_refused(&w.core, &w.faults, home, command, &foreign).await?;
+    }
+    assert_refused(
+        &w.core,
+        &w.faults,
+        home,
+        Command::WorkspaceDelete { workspace: w.work },
+        &CoreError::not_found(Entity::Workspace, w.work),
+    )
+    .await?;
+    for scope in [w.home, w.work] {
+        assert_refused(
+            &w.core,
+            &w.faults,
+            TreeScope::Workspace(scope),
+            Command::WorkspaceRestore { workspace: w.work },
+            &CoreError::scope_requires_all("workspace.restore"),
+        )
+        .await?;
+    }
+
+    // Своя область: убрать, вернуть, затем убрать и забыть; воркспейс удаляется.
+    let work = TreeScope::Workspace(w.work);
+    let remove = Command::ProjectRemove {
+        projects: vec![w.work_project],
+        preview: false,
+    };
+    assert_passes(&w.core, work, remove.clone()).await?;
+    assert_passes(
+        &w.core,
+        work,
+        Command::ProjectRestore {
+            projects: vec![w.work_project],
+            preview: false,
+        },
+    )
+    .await?;
+    assert_passes(&w.core, work, remove).await?;
+    assert_passes(
+        &w.core,
+        work,
+        Command::ProjectForget {
+            projects: vec![w.work_project],
+            preview: false,
+        },
+    )
+    .await?;
+    assert_passes(
+        &w.core,
+        work,
+        Command::WorkspaceDelete { workspace: w.work },
+    )
+    .await?;
+    assert_passes(
+        &w.core,
+        TreeScope::All,
+        Command::WorkspaceRestore { workspace: w.work },
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn forget_obstacle_comes_from_the_cause_provider() -> TestResult<()> {
+    let w = world().await?;
+    w.core
+        .request(Command::ProjectRemove {
+            projects: vec![w.home_project],
+            preview: false,
+        })
+        .await?;
+    w.core
+        .set_causes(
+            CauseProvider::Fixture,
+            vec![Cause {
+                id: "s1".into(),
+                kind: CauseKind::LiveSession,
+                project: w.home_project,
+                title: "Живая сессия".into(),
+                related: Vec::new(),
+            }],
+        )
+        .await?;
+    let forget = Command::ProjectForget {
+        projects: vec![w.home_project],
+        preview: false,
+    };
+    let error = w
+        .core
+        .request(forget.clone())
+        .await
+        .err()
+        .ok_or("забыт проект с препятствием")?;
+    assert_eq!(error.detail_str("reason"), Some("forget_blocked"));
+    // Воркспейс с убранным проектом под препятствием не удаляется.
+    w.core
+        .request(Command::WindowFocusWorkspace { workspace: w.work })
+        .await?;
+    let error = w
+        .core
+        .request(Command::WorkspaceDelete { workspace: w.home })
+        .await
+        .err()
+        .ok_or("удалён воркспейс с препятствием")?;
+    assert_eq!(error.detail_str("reason"), Some("delete_blocked"));
+
+    w.core
+        .clear_cause(CauseProvider::Fixture, "s1".into())
+        .await?;
+    let reply = w.core.request(forget).await?;
+    assert_eq!(
+        reply.value,
+        ReplyValue::Command(CommandValue::Forgotten {
+            forgotten: vec![w.home_project],
+            kept: Vec::new(),
+        })
+    );
+    w.core
+        .request(Command::WorkspaceDelete { workspace: w.home })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_with_route_into_a_removed_project_goes_home() -> TestResult<()> {
+    let memory = MemoryPersist::new();
+    let started = start_with(&memory, FakeRootResolver::new())?;
+    let core = started.core;
+    let home = snapshot(&core)
+        .await?
+        .state
+        .window
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let project = add_project(&core, home, "/src/home").await?;
+    let workbench = add_workbench(&core, project).await?;
+    core.request(Command::WorkbenchOpen { workbench }).await?;
+    core.request(Command::ProjectRemove {
+        projects: vec![project],
+        preview: false,
+    })
+    .await?;
+    // До ухода вид сохраняется: раскладка открытой области читается.
+    assert_eq!(
+        snapshot(&core).await?.state.window.route,
+        Route::Workbench(workbench)
+    );
+    core.query(Query::Layout {
+        scope: TreeScope::Workspace(home),
+        workbench: None,
+    })
+    .await?;
+    core.shutdown().await;
+
+    let core = start_with(&memory, FakeRootResolver::new())?.core;
+    let state = snapshot(&core).await?.state;
+    assert_eq!(state.window.route, Route::WorkspaceHome);
+    assert_eq!(state.window.active_workspace, Some(home));
+    let error = core
+        .query(Query::Layout {
+            scope: TreeScope::Workspace(home),
+            workbench: Some(workbench),
+        })
+        .await
+        .err()
+        .ok_or("скрытая область читается после перезапуска")?;
+    assert_eq!(error, CoreError::not_found(Entity::Workbench, workbench));
+    core.shutdown().await;
     Ok(())
 }

@@ -15,7 +15,7 @@ use crate::positions::{OrderError, Slot, arrange};
 use crate::tree::TreeScope;
 
 /// Позиции списка после правки: проект → новая позиция, `None` — вне списка.
-type Edits = BTreeMap<ProjectId, Option<u32>>;
+pub(crate) type Edits = BTreeMap<ProjectId, Option<u32>>;
 
 /// Место с единицы — индекс с нуля. Место вне `usize` — места нет.
 fn place_index(to: NonZeroU32) -> usize {
@@ -32,7 +32,7 @@ fn order_error(error: OrderError, not_found: impl FnOnce() -> CoreError) -> Core
 /// Дельты позиций списка воркспейса: правка `edits`, затем уплотнение всех записей с позицией.
 /// Итог сравнивается с состоянием, поэтому дельту получает каждая запись, чья позиция
 /// изменилась, в том числе показанная, скрытая и сдвинутая уплотнением.
-fn list_changes(state: &State, workspace: WorkspaceId, edits: &Edits) -> Vec<Change> {
+pub(crate) fn list_changes(state: &State, workspace: WorkspaceId, edits: &Edits) -> Vec<Change> {
     let edited = |project: &crate::model::Project| {
         edits
             .get(&project.id)
@@ -93,7 +93,7 @@ fn final_position(state: &State, changes: &[Change], project: ProjectId) -> Opti
 }
 
 /// Набор без повторов в порядке запроса.
-fn distinct(projects: Vec<ProjectId>) -> Vec<ProjectId> {
+pub(crate) fn distinct(projects: Vec<ProjectId>) -> Vec<ProjectId> {
     let mut seen = BTreeSet::new();
     projects
         .into_iter()
@@ -102,7 +102,7 @@ fn distinct(projects: Vec<ProjectId>) -> Vec<ProjectId> {
 }
 
 /// Воркспейс области должен быть жив: иначе отказ, как у любой команды этой области.
-fn check_scope(state: &State, scope: TreeScope) -> Result<(), CoreError> {
+pub(crate) fn check_scope(state: &State, scope: TreeScope) -> Result<(), CoreError> {
     match scope {
         TreeScope::Workspace(workspace) if state.live_workspace(workspace).is_none() => {
             Err(CoreError::not_found(Entity::Workspace, workspace))

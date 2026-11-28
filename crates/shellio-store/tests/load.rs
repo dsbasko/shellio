@@ -905,11 +905,104 @@ async fn route_into_removed_project_goes_home_on_start_and_focus_skips_it() {
 }
 
 #[tokio::test]
-async fn removed_project_keeps_its_root_and_stays_out_of_tree() {
+async fn forgetting_the_routed_project_survives_reopening_the_profile() {
+    let db = Db::new().unwrap();
+    let resolver = FakeRootResolver::new().with_git("/src/app", "/src/app/.git");
+    let core = db.start(resolver.clone()).unwrap();
+    let (snapshot, _) = core.subscribe().await.unwrap();
+    let main = snapshot.state.workspaces_in_order()[0].id;
+    let reply = core
+        .request(Command::ProjectAdd {
+            workspace: main,
+            path: PathBuf::from("/src/app"),
+            title: None,
+        })
+        .await
+        .unwrap();
+    let ReplyValue::Command(CommandValue::Project { project, .. }) = reply.value else {
+        panic!("неожиданный ответ {reply:?}");
+    };
+    let reply = core
+        .request(Command::WorkbenchCreate {
+            project,
+            title: "Основная".into(),
+        })
+        .await
+        .unwrap();
+    let ReplyValue::Command(CommandValue::Workbench { workbench }) = reply.value else {
+        panic!("неожиданный ответ {reply:?}");
+    };
+    core.request(Command::WorkbenchOpen { workbench })
+        .await
+        .unwrap();
+    core.request(Command::ProjectRemove {
+        projects: vec![project],
+        preview: false,
+    })
+    .await
+    .unwrap();
+    let (snapshot, _) = core.subscribe().await.unwrap();
+    assert_eq!(snapshot.state.window.route, Route::Workbench(workbench));
+    core.request(Command::ProjectForget {
+        projects: vec![project],
+        preview: false,
+    })
+    .await
+    .unwrap();
+    core.shutdown().await;
+
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.state.diagnostics, Vec::new());
+    assert_eq!(
+        loaded.state.window,
+        WindowState {
+            active_workspace: Some(main),
+            route: Route::WorkspaceHome,
+        }
+    );
+    assert_eq!(loaded.state.workspaces[&main].last_workbench, None);
+    for table in [
+        "projects",
+        "project_roots",
+        "workbenches",
+        "panels",
+        "workbench_layouts",
+        "panel_states",
+    ] {
+        assert_eq!(db.count(table).unwrap(), 0, "{table}");
+    }
+
+    // Новый запуск ничего не чинит, корень свободен для нового проекта.
+    let revision = db.revision_in_db().unwrap();
+    let core = db.start(resolver).unwrap();
+    let (snapshot, _) = core.subscribe().await.unwrap();
+    assert_eq!(
+        snapshot.revision,
+        Revision(u64::try_from(revision).unwrap())
+    );
+    assert_eq!(snapshot.state.check_invariants(), Vec::new());
+    let reply = core
+        .request(Command::ProjectAdd {
+            workspace: main,
+            path: PathBuf::from("/src/app"),
+            title: None,
+        })
+        .await
+        .unwrap();
+    let ReplyValue::Command(CommandValue::Project { project: again, .. }) = reply.value else {
+        panic!("неожиданный ответ {reply:?}");
+    };
+    assert_ne!(again, project);
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn removed_project_keeps_its_root_and_readding_restores_it() {
     let db = Db::new().unwrap();
     let raw = db.raw().unwrap();
     workspace_row(&raw, 1, &id(WS, 1), "Работа", 0).unwrap();
-    project_row(&raw, 1, &id(PR, 1), &id(WS, 1), "old", None).unwrap();
+    workspace_row(&raw, 2, &id(WS, 2), "Дом", 1).unwrap();
+    project_row(&raw, 1, &id(PR, 1), &id(WS, 1), "old", Some(0)).unwrap();
     raw.execute(
         "UPDATE projects SET removed_at = ?1 WHERE rowid = 1",
         [NOW.0 - 1],
@@ -921,42 +1014,61 @@ async fn removed_project_keeps_its_root_and_stays_out_of_tree() {
     drop(raw);
 
     let resolver = FakeRootResolver::new().with_git("/src/app-copy", "/src/app/.git");
-    let core = db.start(resolver).unwrap();
-    let error = core
-        .request(Command::ProjectAdd {
-            workspace: workspace_id(1),
-            path: PathBuf::from("/src/app-copy"),
-            title: None,
-        })
-        .await
-        .unwrap_err();
+    let core = db.start(resolver.clone()).unwrap();
+    let tree = |core: CoreHandle| async move {
+        let reply = core
+            .query(Query::Tree {
+                scope: TreeScope::Workspace(workspace_id(1)),
+            })
+            .await
+            .unwrap();
+        let ReplyValue::Tree(tree) = reply.value else {
+            panic!("неожиданный ответ {reply:?}");
+        };
+        tree.workspaces[0]
+            .projects
+            .iter()
+            .map(|project| project.id)
+            .collect::<Vec<_>>()
+    };
+    assert!(tree(core.clone()).await.is_empty());
+
+    // Корень убранного проекта занят: в другом воркспейсе — отказ с владельцем.
+    let add = |workspace| Command::ProjectAdd {
+        workspace,
+        path: PathBuf::from("/src/app-copy"),
+        title: None,
+    };
+    let error = core.request(add(workspace_id(2))).await.unwrap_err();
     assert_eq!(error.code(), ErrorCode::RootTaken, "{error}");
     assert_eq!(
         error.detail_str("project"),
         Some(project_id(1).to_string().as_str())
     );
-    assert_eq!(
-        error.detail_str("workspace"),
-        Some(workspace_id(1).to_string().as_str())
-    );
 
-    let tree = core
-        .query(Query::Tree {
-            scope: TreeScope::All,
+    // В своём воркспейсе повторное добавление возвращает тот же проект с прежней видимостью.
+    let reply = core.request(add(workspace_id(1))).await.unwrap();
+    assert_eq!(reply.revision, Revision(4));
+    assert_eq!(
+        reply.value,
+        ReplyValue::Command(CommandValue::Project {
+            project: project_id(1),
+            root: root_id(1),
+            restored: true,
         })
-        .await
-        .unwrap();
-    assert_eq!(tree.revision, Revision(3));
-    let ReplyValue::Tree(tree) = tree.value else {
-        panic!("неожиданный ответ {tree:?}");
-    };
-    assert_eq!(tree.workspaces.len(), 1);
-    assert_eq!(tree.workspaces[0].id, workspace_id(1));
-    assert!(tree.workspaces[0].projects.is_empty());
-    let (snapshot, _) = core.subscribe().await.unwrap();
-    assert!(snapshot.state.projects[&project_id(1)].is_removed());
+    );
+    assert_eq!(tree(core.clone()).await, vec![project_id(1)]);
     core.shutdown().await;
-    assert_eq!(db.revision_in_db().unwrap(), 3);
+    assert_eq!(db.revision_in_db().unwrap(), 4);
+
+    let core = db.start(resolver).unwrap();
+    let (snapshot, _) = core.subscribe().await.unwrap();
+    assert!(!snapshot.state.projects[&project_id(1)].is_removed());
+    assert_eq!(
+        snapshot.state.projects[&project_id(1)].list_position,
+        Some(0)
+    );
+    core.shutdown().await;
 }
 
 #[tokio::test]

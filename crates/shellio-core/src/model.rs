@@ -309,6 +309,20 @@ impl State {
             .filter(|workbench| self.live_project(workbench.project).is_some())
     }
 
+    /// Рабочая область, доступная командам и чтениям: живая или открытая в окне область убранного
+    /// проекта живого активного воркспейса (ADR-0025, «Уточнено в P1.7 (планирование)», «Текущий
+    /// вид убранного проекта»). Вторая область того же проекта недоступна.
+    pub fn reachable_workbench(&self, id: WorkbenchId) -> Option<&Workbench> {
+        if let Some(workbench) = self.live_workbench(id) {
+            return Some(workbench);
+        }
+        let active = self.window.active_workspace?;
+        let routed = self.window.route == Route::Workbench(id)
+            && self.live_workspace(active).is_some()
+            && self.workbench_workspace(id) == Some(active);
+        routed.then(|| self.workbenches.get(&id)).flatten()
+    }
+
     /// Статус панели: без записи — `ready`.
     pub fn status_of(&self, panel: PanelId) -> PanelStatus {
         self.panel_status

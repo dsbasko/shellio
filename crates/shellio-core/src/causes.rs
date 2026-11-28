@@ -37,6 +37,14 @@ impl CauseKind {
             Self::Assignment | Self::ExternalWrite | Self::LiveSession => false,
         }
     }
+
+    /// Препятствие «забыть» проекта и удаления воркспейса.
+    pub const fn blocks_forget(self) -> bool {
+        match self {
+            Self::Assignment | Self::ExternalWrite | Self::LiveSession => true,
+            Self::AgentWaiting | Self::RunFailed => false,
+        }
+    }
 }
 
 /// Поставщик причин. Закрытый список: новый источник добавляется сюда.
@@ -162,6 +170,20 @@ impl Causes {
     /// Все причины по порядку поставщиков и их наборов.
     pub fn iter(&self) -> impl Iterator<Item = &Cause> {
         self.by_provider.values().flatten()
+    }
+
+    /// Препятствия «забыть» проекта `project`: его причины-препятствия и поручения, в которых он
+    /// связанный проект. Поручение связывает два проекта, стирание любого из них его обрывает.
+    pub fn forget_obstacles(&self, project: ProjectId) -> Vec<Cause> {
+        self.iter()
+            .filter(|cause| {
+                cause.kind.blocks_forget()
+                    && (cause.project == project
+                        || (cause.kind == CauseKind::Assignment
+                            && cause.related.contains(&project)))
+            })
+            .cloned()
+            .collect()
     }
 }
 

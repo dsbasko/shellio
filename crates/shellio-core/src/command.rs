@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 use shellio_layout::{Axis, Dimension, Direction, Edge, Hideable, Zone};
 
 use crate::catalog::SnapshotId;
+use crate::causes::Cause;
 use crate::error::{CoreError, Entity};
 use crate::ids::{PanelId, ProjectId, ProjectRootId, WorkbenchId, WorkspaceId};
 use crate::model::{Route, State};
@@ -60,6 +61,33 @@ pub enum Command {
         workspace: WorkspaceId,
         to: NonZeroU32,
     },
+    /// Убрать проекты одного воркспейса из каталога. `preview` — только состав.
+    #[serde(rename = "project.remove")]
+    ProjectRemove {
+        projects: Vec<ProjectId>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        preview: bool,
+    },
+    /// Вернуть убранные проекты одного воркспейса. `preview` — состав и конфликты имени.
+    #[serde(rename = "project.restore")]
+    ProjectRestore {
+        projects: Vec<ProjectId>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        preview: bool,
+    },
+    /// Забыть убранные проекты одного воркспейса. `preview` — свободные и занятые.
+    #[serde(rename = "project.forget")]
+    ProjectForget {
+        projects: Vec<ProjectId>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        preview: bool,
+    },
+    /// Удалить пустой воркспейс.
+    #[serde(rename = "workspace.delete")]
+    WorkspaceDelete { workspace: WorkspaceId },
+    /// Вернуть удалённый воркспейс вместе с его убранными проектами.
+    #[serde(rename = "workspace.restore")]
+    WorkspaceRestore { workspace: WorkspaceId },
     /// Новая рабочая область в конец проекта.
     #[serde(rename = "workbench.create")]
     WorkbenchCreate { project: ProjectId, title: String },
@@ -206,6 +234,14 @@ pub enum Command {
     },
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "сигнатура skip_serializing_if у serde"
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Поле `args`, если оно есть в запросе. `null` остаётся значением, а не отсутствием: его
 /// отвергает подготовка команды.
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
@@ -236,6 +272,11 @@ impl Command {
             Self::ProjectOrder { .. } => "project.order",
             Self::ProjectRename { .. } => "project.rename",
             Self::WorkspaceOrder { .. } => "workspace.order",
+            Self::ProjectRemove { .. } => "project.remove",
+            Self::ProjectRestore { .. } => "project.restore",
+            Self::ProjectForget { .. } => "project.forget",
+            Self::WorkspaceDelete { .. } => "workspace.delete",
+            Self::WorkspaceRestore { .. } => "workspace.restore",
             Self::WorkbenchCreate { .. } => "workbench.create",
             Self::WorkbenchRename { .. } => "workbench.rename",
             Self::WorkbenchOpen { .. } => "workbench.open",
@@ -271,6 +312,11 @@ impl Command {
             | Self::ProjectOrder { .. }
             | Self::ProjectRename { .. }
             | Self::WorkspaceOrder { .. }
+            | Self::ProjectRemove { .. }
+            | Self::ProjectRestore { .. }
+            | Self::ProjectForget { .. }
+            | Self::WorkspaceDelete { .. }
+            | Self::WorkspaceRestore { .. }
             | Self::WorkbenchCreate { .. }
             | Self::WorkbenchRename { .. }
             | Self::WorkbenchOpen { .. }
@@ -306,11 +352,12 @@ impl Command {
 
     const fn target(&self) -> Target {
         match self {
-            Self::WorkspaceCreate { .. } | Self::WorkspaceOrder { .. } => {
-                Target::Global(self.name())
-            }
+            Self::WorkspaceCreate { .. }
+            | Self::WorkspaceOrder { .. }
+            | Self::WorkspaceRestore { .. } => Target::Global(self.name()),
             Self::WorkspaceRename { workspace, .. }
             | Self::ProjectAdd { workspace, .. }
+            | Self::WorkspaceDelete { workspace }
             | Self::WindowFocusWorkspace { workspace } => Target::Workspace(*workspace),
             Self::WorkbenchCreate { project, .. }
             | Self::ProjectOrder { project, .. }
@@ -367,9 +414,12 @@ impl Command {
                 None => Target::OpenWorkbench,
             },
             // Набор проектов проверяет обработчик: цель одна, проектов много.
-            Self::PanelOpen { .. } | Self::ProjectShow { .. } | Self::ProjectHide { .. } => {
-                Target::Handler
-            }
+            Self::PanelOpen { .. }
+            | Self::ProjectShow { .. }
+            | Self::ProjectHide { .. }
+            | Self::ProjectRemove { .. }
+            | Self::ProjectRestore { .. }
+            | Self::ProjectForget { .. } => Target::Handler,
         }
     }
 
@@ -401,6 +451,23 @@ impl Command {
             Self::WorkspaceOrder { workspace, to } => {
                 PreparedCommand::WorkspaceOrder { workspace, to }
             }
+            Self::ProjectRemove { projects, preview } => PreparedCommand::ProjectSet {
+                action: SetAction::Remove,
+                projects,
+                preview,
+            },
+            Self::ProjectRestore { projects, preview } => PreparedCommand::ProjectSet {
+                action: SetAction::Restore,
+                projects,
+                preview,
+            },
+            Self::ProjectForget { projects, preview } => PreparedCommand::ProjectSet {
+                action: SetAction::Forget,
+                projects,
+                preview,
+            },
+            Self::WorkspaceDelete { workspace } => PreparedCommand::WorkspaceDelete { workspace },
+            Self::WorkspaceRestore { workspace } => PreparedCommand::WorkspaceRestore { workspace },
             Self::WorkbenchCreate { project, title } => {
                 PreparedCommand::WorkbenchCreate { project, title }
             }
@@ -717,6 +784,25 @@ pub(crate) enum LayoutCommand {
     },
 }
 
+/// Массовое действие над набором проектов каталога.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SetAction {
+    Remove,
+    Restore,
+    Forget,
+}
+
+impl SetAction {
+    /// Имя команды.
+    pub(crate) const fn command(self) -> &'static str {
+        match self {
+            Self::Remove => "project.remove",
+            Self::Restore => "project.restore",
+            Self::Forget => "project.forget",
+        }
+    }
+}
+
 /// Команда, готовая к чистому обработчику: весь ввод-вывод выполнен до актора.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PreparedCommand {
@@ -751,6 +837,18 @@ pub(crate) enum PreparedCommand {
     WorkspaceOrder {
         workspace: WorkspaceId,
         to: NonZeroU32,
+    },
+    /// `project.remove`, `project.restore` и `project.forget`.
+    ProjectSet {
+        action: SetAction,
+        projects: Vec<ProjectId>,
+        preview: bool,
+    },
+    WorkspaceDelete {
+        workspace: WorkspaceId,
+    },
+    WorkspaceRestore {
+        workspace: WorkspaceId,
     },
     WorkbenchCreate {
         project: ProjectId,
@@ -884,23 +982,25 @@ impl CommandScope {
     }
 }
 
-/// Рабочая область, открытая в окне, если она жива.
+/// Рабочая область, открытая в окне, если она доступна: живая или текущий вид убранного проекта.
 pub fn open_workbench(state: &State) -> Option<WorkbenchId> {
     match state.window.route {
-        Route::Workbench(workbench) if state.live_workbench(workbench).is_some() => Some(workbench),
+        Route::Workbench(workbench) if state.reachable_workbench(workbench).is_some() => {
+            Some(workbench)
+        }
         Route::Workbench(_) | Route::WorkspaceHome => None,
     }
 }
 
-/// Рабочая область команды или чтения раскладки без проверки области доступа: явная живая, иначе
-/// открытая в окне, иначе `no_open_workbench`.
+/// Рабочая область команды или чтения раскладки без проверки области доступа: явная доступная,
+/// иначе открытая в окне, иначе `no_open_workbench`.
 pub(crate) fn chosen_workbench(
     state: &State,
     workbench: Option<WorkbenchId>,
 ) -> Result<WorkbenchId, CoreError> {
     match workbench {
         Some(workbench) => state
-            .live_workbench(workbench)
+            .reachable_workbench(workbench)
             .map(|record| record.id)
             .ok_or_else(|| CoreError::not_found(Entity::Workbench, workbench)),
         None => open_workbench(state).ok_or_else(CoreError::no_open_workbench),
@@ -946,13 +1046,13 @@ pub(crate) fn scoped_panel(
     panel_workbench(state, panel)
 }
 
-/// Рабочая область живой панели. Панель удалённой рабочей области не найдена.
+/// Рабочая область панели доступной рабочей области. Панель скрытой рабочей области не найдена.
 pub(crate) fn panel_workbench(state: &State, panel: PanelId) -> Result<WorkbenchId, CoreError> {
     state
         .panels
         .get(&panel)
         .map(|record| record.workbench)
-        .filter(|&workbench| state.live_workbench(workbench).is_some())
+        .filter(|&workbench| state.reachable_workbench(workbench).is_some())
         .ok_or_else(|| CoreError::not_found(Entity::Panel, panel))
 }
 
@@ -980,6 +1080,36 @@ pub struct ListSlot {
     pub position: u32,
 }
 
+/// Почему участник массовой команды не проходит: `set_changed` исполнения и состав `preview`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberState {
+    /// Проекта нет: забыт, не существовал или его воркспейс удалён.
+    Missing,
+    /// Проект уже в целевом состоянии: убран у `project.remove`, не убран у `project.restore`.
+    Unchanged,
+    /// Имя возвращаемого проекта занято живым проектом воркспейса или другим участником набора.
+    NameTaken,
+    /// Забыть можно только убранный проект.
+    NotRemoved,
+}
+
+/// Участник массовой команды, который не проходит, и причина.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetMember {
+    pub project: ProjectId,
+    pub state: MemberState,
+}
+
+/// Проект с препятствиями «забыть».
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Blocked {
+    pub project: ProjectId,
+    pub causes: Vec<Cause>,
+}
+
 /// Значение ответа команды: идентификаторы созданных записей.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -994,10 +1124,33 @@ pub enum CommandValue {
         workbench: WorkbenchId,
         outcome: OpenOutcome,
     },
-    /// `project.add`.
+    /// `project.remove` и `project.restore` с `preview`: участники, которые пройдут, и те, что не
+    /// пройдут, с причиной.
+    Composition {
+        ready: Vec<ProjectId>,
+        refused: Vec<SetMember>,
+    },
+    /// `project.forget` с `preview`: свободные, занятые с препятствиями и не проходящие участники.
+    ForgetPreview {
+        free: Vec<ProjectId>,
+        blocked: Vec<Blocked>,
+        refused: Vec<SetMember>,
+    },
+    /// `project.remove`: убранные проекты.
+    Removed { removed: Vec<ProjectId> },
+    /// `project.restore`: возвращённые проекты.
+    Restored { restored: Vec<ProjectId> },
+    /// `project.forget`: стёртые проекты и сохранённые из-за препятствий.
+    Forgotten {
+        forgotten: Vec<ProjectId>,
+        kept: Vec<ProjectId>,
+    },
+    /// `project.add`. `restored` — повторное добавление вернуло убранный проект.
     Project {
         project: ProjectId,
         root: ProjectRootId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        restored: bool,
     },
     /// `workspace.create`.
     Workspace { workspace: WorkspaceId },
@@ -1221,7 +1374,11 @@ mod tests {
         let ids: &mut dyn IdGen = &mut ids;
         let project = ProjectId::generate(ids);
         let root = ProjectRootId::generate(ids);
-        let value = CommandValue::Project { project, root };
+        let value = CommandValue::Project {
+            project,
+            root,
+            restored: false,
+        };
         let json = serde_json::to_value(&value).unwrap();
         assert_eq!(json["project"], project.to_string());
         assert_eq!(json["root"], root.to_string());

@@ -245,11 +245,15 @@
 **Files:**
 - Modify: `crates/shellio-core/src/handler.rs`, `command.rs`, `scene`-зависимые чтения в `crates/shellio-core/src/command.rs` (`open_workbench`), `apps/shellioctl/src/`
 
-- [ ] `project.remove|restore|forget` по правилам плана, массовые с `preview` и отказом `set_changed`, возврат повторным `project.add`; поля событий для уведомлений
-- [ ] правило текущего вида убранного проекта в `open_workbench` и в доступности команд раскладки и панелей области маршрута
-- [ ] `workspace.delete|restore` с отказами `workspace_not_empty`, `delete_blocked`, `last_workspace`; фокус при удалении активного
-- [ ] тесты: каждый отказ, возврат с прежней видимостью, `forget` с препятствием из фикстуры, массовый `forget` с обменом состояниями между показом и подтверждением, маршрут до и после ухода, перезапуск со старым маршрутом
-- [ ] `make check`
+- [x] `project.remove|restore|forget` по правилам плана, массовые с `preview` и отказом `set_changed`, возврат повторным `project.add`; поля событий для уведомлений
+- [x] правило текущего вида убранного проекта в `open_workbench` и в доступности команд раскладки и панелей области маршрута
+- [x] `workspace.delete|restore` с отказами `workspace_not_empty`, `delete_blocked`, `last_workspace`; фокус при удалении активного
+- [x] тесты: каждый отказ, возврат с прежней видимостью, `forget` с препятствием из фикстуры, массовый `forget` с обменом состояниями между показом и подтверждением, маршрут до и после ухода, перезапуск со старым маршрутом
+- [x] `make check`
+
+⚠️ Решение исполнителя по правилу плана (ближайшее к ADR, самое дешёвое): обработчики — `crates/shellio-core/src/removal.rs`. Не проходящий участник массовой команды — `{project, state}`, где `state` — `missing` (забыт, не существовал или его воркспейс удалён), `unchanged` (уже в целевом состоянии), `name_taken` (имя занято живым проектом воркспейса или другим участником того же возврата) и `not_removed` (забыть можно только убранный). Ответ `preview` у `remove` и `restore` — `{ready, refused}`, у `forget` — `{free, blocked: [{project, causes}], refused}`; исполнение — `{removed}`, `{restored}`, `{forgotten, kept}`. Одиночный вызов идёт тем же путём, что и массовый: уже убранный проект у `remove` — `set_changed`, а не тихий успех. Исполнение `forget`, где все участники заняты, ничего не пишет и отвечает `{forgotten: [], kept}`, кроме одиночного вызова — `forget_blocked`. Повторное `project.add` пути убранного проекта своего воркспейса явное `--title` не применяет: возвращается прежнее имя, занятое живым проектом — `name_taken`. `workspace.restore` неудалённого воркспейса — успех без изменений, `workspace.delete` удалённого — `not_found`. Возврат воркспейса оставляет его проекты убранными: их возвращает `project.restore`.
+
+⚠️ Дельты задачи: `project_removed {project, workspace, at}`, `project_restored {project, workspace}`, `project_forgotten {project, workspace}`, `workspace_deleted {workspace, at}`, `workspace_restored {workspace}`; сдвиг позиций — прежние `project_position_set` и `workspace_position_set` с прежней позицией. Это затронутые id и исходный воркспейс событий ADR-0007; происхождение добавляет задача 6. Доступность текущего вида убранного проекта — `State::reachable_workbench`: её зовут `open_workbench`, `chosen_workbench`, `panel_workbench`, поиск канонической панели и `history.rs` окна; `State::live_workbench` не менялся.
 
 ### Task 6: Перенос и замок sheet
 

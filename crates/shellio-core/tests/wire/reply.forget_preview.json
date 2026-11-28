@@ -1,0 +1,28 @@
+{
+  "revision": 12,
+  "value": {
+    "free": [
+      "00000000-0000-0000-0000-000000000002"
+    ],
+    "blocked": [
+      {
+        "project": "00000000-0000-0000-0000-000000000006",
+        "causes": [
+          {
+            "id": "s1",
+            "kind": "live_session",
+            "project": "00000000-0000-0000-0000-000000000006",
+            "title": "Живая сессия",
+            "related": []
+          }
+        ]
+      }
+    ],
+    "refused": [
+      {
+        "project": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+        "state": "missing"
+      }
+    ]
+  }
+}

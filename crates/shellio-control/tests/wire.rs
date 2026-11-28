@@ -2699,10 +2699,10 @@ fn unknown_variant_is_malformed() {
     );
     assert_malformed(
         &format!(
-            r#"{{"id":2,"command":{{"cmd":"workspace.delete","workspace":"{ID}"}},"scope":"all"}}"#
+            r#"{{"id":2,"command":{{"cmd":"workspace.archive","workspace":"{ID}"}},"scope":"all"}}"#
         ),
         Some(2),
-        "unknown variant `workspace.delete`",
+        "unknown variant `workspace.archive`",
     );
     assert_malformed(
         r#"{"id":3,"query":{"query":"tree.all"}}"#,

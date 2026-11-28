@@ -25,6 +25,7 @@ mod plugin_host;
 mod positions;
 mod project_cmd;
 mod query;
+mod removal;
 mod root;
 mod title;
 mod tree;
@@ -40,7 +41,8 @@ pub use causes::{AttentionCount, Cause, CauseKind, CauseProvider, Causes, Causes
 pub use change::Change;
 pub use clock::{Clock, SystemClock, UnixMillis};
 pub use command::{
-    Command, CommandValue, ListSlot, OpenOutcome, ResizeStep, SplitAxis, open_workbench,
+    Blocked, Command, CommandValue, ListSlot, MemberState, OpenOutcome, ResizeStep, SetMember,
+    SplitAxis, open_workbench,
 };
 pub use error::{CoreError, Entity, ErrorCode};
 pub use events::{EVENT_BUFFER, EventsSince, Snapshot};

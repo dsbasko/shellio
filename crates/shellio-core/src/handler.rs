@@ -5,6 +5,7 @@ use std::path::Path;
 use shellio_layout::Viewport;
 use shellio_plugin_api::Registry;
 
+use crate::causes::Causes;
 use crate::change::Change;
 use crate::clock::Clock;
 use crate::command::{CommandValue, PreparedCommand};
@@ -18,8 +19,9 @@ use crate::panel::{
 use crate::panel_cmd::{panel_command, panel_open};
 use crate::plugin_host::created;
 use crate::project_cmd::{
-    project_hide, project_order, project_rename, project_show, workspace_order,
+    Edits, list_changes, project_hide, project_order, project_rename, project_show, workspace_order,
 };
+use crate::removal::{project_set, workspace_delete, workspace_restore};
 use crate::root::ResolvedRoot;
 use crate::title::Title;
 use crate::tree::TreeScope;
@@ -37,7 +39,12 @@ pub(crate) struct Ctx<'a> {
     pub(crate) viewport: Option<Viewport>,
     /// Область команды: её сверяют `panel.open` и `layout.split {open}`.
     pub(crate) scope: TreeScope,
+    /// Причины поставщиков: препятствия «забыть» и удаления воркспейса.
+    pub(crate) causes: &'a Causes,
 }
+
+/// Причины контекста без поставщиков.
+static NO_CAUSES: Causes = Causes::EMPTY;
 
 impl<'a> Ctx<'a> {
     /// Контекст из часов, генератора идентификаторов и реестра плагинов, без размера окна.
@@ -52,7 +59,14 @@ impl<'a> Ctx<'a> {
             registry,
             viewport: None,
             scope: TreeScope::All,
+            causes: &NO_CAUSES,
         }
+    }
+
+    /// Контекст с причинами поставщиков.
+    pub(crate) const fn with_causes(mut self, causes: &'a Causes) -> Self {
+        self.causes = causes;
+        self
     }
 
     /// Контекст с областью команды.
@@ -110,6 +124,13 @@ pub(crate) fn handle(
         PreparedCommand::ProjectOrder { project, to } => project_order(state, project, to),
         PreparedCommand::ProjectRename { project, title } => project_rename(state, project, &title),
         PreparedCommand::WorkspaceOrder { workspace, to } => workspace_order(state, workspace, to),
+        PreparedCommand::ProjectSet {
+            action,
+            projects,
+            preview,
+        } => project_set(state, action, projects, preview, ctx),
+        PreparedCommand::WorkspaceDelete { workspace } => workspace_delete(state, workspace, ctx),
+        PreparedCommand::WorkspaceRestore { workspace } => workspace_restore(state, workspace),
         PreparedCommand::WorkbenchCreate { project, title } => {
             workbench_create(state, project, &title, ctx)
         }
@@ -219,7 +240,7 @@ pub(crate) fn new_panel(
 }
 
 /// Активный воркспейс, если он есть и не удалён.
-fn live_active(state: &State) -> Option<&Workspace> {
+pub(crate) fn live_active(state: &State) -> Option<&Workspace> {
     state
         .window
         .active_workspace
@@ -343,8 +364,13 @@ fn project_add(
         .roots
         .values()
         .filter(|existing| existing.key == root.key)
-        .find_map(|existing| state.projects.get(&existing.project));
-    if let Some(owner) = owner {
+        .find_map(|existing| Some((existing.id, state.projects.get(&existing.project)?)));
+    if let Some((root_id, owner)) = owner {
+        // Повторное добавление пути убранного проекта своего воркспейса возвращает его с прежней
+        // видимостью; явное имя при этом не применяется.
+        if owner.workspace == workspace && owner.is_removed() {
+            return readd(state, owner, root_id);
+        }
         return Err(CoreError::root_taken(&root.key, owner.id, owner.workspace));
     }
     if let Some(taken) = state.projects.values().find(|project| {
@@ -384,8 +410,39 @@ fn project_add(
         CommandValue::Project {
             project,
             root: root_id,
+            restored: false,
         },
         vec![change],
+    ))
+}
+
+/// Возврат убранного проекта `owner` повторным добавлением его корня `root`: имя проверяется
+/// среди живых проектов воркспейса, список уплотняется.
+fn readd(state: &State, owner: &Project, root: ProjectRootId) -> Result<Outcome, CoreError> {
+    if let Some(taken) = state.projects.values().find(|project| {
+        project.id != owner.id
+            && project.workspace == owner.workspace
+            && !project.is_removed()
+            && project.title.same_name(&owner.title)
+    }) {
+        return Err(CoreError::name_taken(
+            Entity::Project,
+            &owner.title,
+            taken.id,
+        ));
+    }
+    let mut changes = vec![Change::ProjectRestored {
+        project: owner.id,
+        workspace: owner.workspace,
+    }];
+    changes.extend(list_changes(state, owner.workspace, &Edits::new()));
+    Ok(Outcome::new(
+        CommandValue::Project {
+            project: owner.id,
+            root,
+            restored: true,
+        },
+        changes,
     ))
 }
 
@@ -510,7 +567,7 @@ fn focus(state: &State, workspace: &Workspace) -> Outcome {
 }
 
 /// Последняя живая рабочая область воркспейса или его главная.
-fn workspace_route(state: &State, workspace: &Workspace) -> Route {
+pub(crate) fn workspace_route(state: &State, workspace: &Workspace) -> Route {
     workspace
         .last_workbench
         .filter(|&last| {
@@ -660,7 +717,7 @@ mod tests {
                 title: None,
             });
             match outcome.value {
-                CommandValue::Project { project, root } => (project, root),
+                CommandValue::Project { project, root, .. } => (project, root),
                 other => panic!("неожиданное значение {other:?}"),
             }
         }
@@ -1051,7 +1108,7 @@ mod tests {
             path: "/src/shellio".into(),
             title: None,
         });
-        let CommandValue::Project { project, root } = outcome.value else {
+        let CommandValue::Project { project, root, .. } = outcome.value else {
             panic!("неожиданное значение {:?}", outcome.value);
         };
         assert_eq!(
@@ -1082,7 +1139,7 @@ mod tests {
             path: "/notes".into(),
             title: Some(" Заметки ".into()),
         });
-        let CommandValue::Project { project, root } = outcome.value else {
+        let CommandValue::Project { project, root, .. } = outcome.value else {
             panic!("неожиданное значение {:?}", outcome.value);
         };
         let record = &h.state.projects[&project];

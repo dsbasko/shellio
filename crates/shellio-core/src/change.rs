@@ -1,5 +1,7 @@
 //! Дельты состояния: их пишет хранилище, применяет память и несёт событие.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::clock::UnixMillis;
@@ -32,6 +34,13 @@ pub enum Change {
         from: u32,
         to: u32,
     },
+    /// Воркспейс удалён в момент `at`: его убранные проекты уходят вместе с ним.
+    WorkspaceDeleted {
+        workspace: WorkspaceId,
+        at: UnixMillis,
+    },
+    /// Удалённый воркспейс возвращён вместе со своими убранными проектами.
+    WorkspaceRestored { workspace: WorkspaceId },
     /// Последняя открытая рабочая область воркспейса.
     WorkspaceLastWorkbenchSet {
         workspace: WorkspaceId,
@@ -51,6 +60,24 @@ pub enum Change {
         workspace: WorkspaceId,
         from: Option<u32>,
         to: Option<u32>,
+    },
+    /// Проект воркспейса `workspace` убран из каталога в момент `at`: позиция, корни и рабочие
+    /// области сохраняются.
+    ProjectRemoved {
+        project: ProjectId,
+        workspace: WorkspaceId,
+        at: UnixMillis,
+    },
+    /// Убранный проект воркспейса `workspace` возвращён в каталог с прежней видимостью.
+    ProjectRestored {
+        project: ProjectId,
+        workspace: WorkspaceId,
+    },
+    /// Убранный проект воркспейса `workspace` забыт: запись стирается вместе с корнями, рабочими
+    /// областями, их панелями, данными панелей и раскладками.
+    ProjectForgotten {
+        project: ProjectId,
+        workspace: WorkspaceId,
     },
     /// Проект открыт в момент `at`.
     ProjectOpened { project: ProjectId, at: UnixMillis },
@@ -117,6 +144,16 @@ impl State {
                     record.position = *to;
                 }
             }
+            Change::WorkspaceDeleted { workspace, at } => {
+                if let Some(record) = self.workspaces.get_mut(workspace) {
+                    record.deleted_at = Some(*at);
+                }
+            }
+            Change::WorkspaceRestored { workspace } => {
+                if let Some(record) = self.workspaces.get_mut(workspace) {
+                    record.deleted_at = None;
+                }
+            }
             Change::WorkspaceLastWorkbenchSet {
                 workspace,
                 workbench,
@@ -142,6 +179,17 @@ impl State {
                     record.list_position = *to;
                 }
             }
+            Change::ProjectRemoved { project, at, .. } => {
+                if let Some(record) = self.projects.get_mut(project) {
+                    record.removed_at = Some(*at);
+                }
+            }
+            Change::ProjectRestored { project, .. } => {
+                if let Some(record) = self.projects.get_mut(project) {
+                    record.removed_at = None;
+                }
+            }
+            Change::ProjectForgotten { project, .. } => self.forget_project(*project),
             Change::ProjectOpened { project, at } => {
                 if let Some(record) = self.projects.get_mut(project) {
                     record.last_opened_at = Some(*at);
@@ -219,6 +267,32 @@ impl State {
             Change::LayoutSet { workbench, layout } => {
                 self.layouts.insert(*workbench, layout.clone());
             }
+        }
+    }
+
+    /// Стереть проект вместе с корнями, рабочими областями, их панелями и раскладками.
+    fn forget_project(&mut self, project: ProjectId) {
+        self.projects.remove(&project);
+        self.roots.retain(|_, root| root.project != project);
+        let workbenches: BTreeSet<WorkbenchId> = self
+            .workbenches
+            .values()
+            .filter(|workbench| workbench.project == project)
+            .map(|workbench| workbench.id)
+            .collect();
+        self.workbenches.retain(|id, _| !workbenches.contains(id));
+        self.layouts.retain(|id, _| !workbenches.contains(id));
+        let panels: BTreeSet<PanelId> = self
+            .panels
+            .values()
+            .filter(|panel| workbenches.contains(&panel.workbench))
+            .map(|panel| panel.id)
+            .collect();
+        for panel in &panels {
+            self.panels.remove(panel);
+            self.panel_data.remove(panel);
+            self.panel_status.remove(panel);
+            self.opened_from.remove(panel);
         }
     }
 

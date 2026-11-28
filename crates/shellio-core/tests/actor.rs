@@ -758,7 +758,7 @@ async fn every_command_result_is_read_through_query_tree() {
         title: None,
     };
     let (revision, value) = command(&core, add).await.unwrap();
-    let CommandValue::Project { project, root } = value else {
+    let CommandValue::Project { project, root, .. } = value else {
         panic!("ожидался проект: {value:?}");
     };
     let (read, view) = tree_all(&core).await.unwrap();

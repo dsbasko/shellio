@@ -50,14 +50,14 @@ fn location(state: &State) -> Option<(WorkbenchId, PanelId)> {
     Some((workbench, panel))
 }
 
-/// Точка, к которой можно перейти: панель не закрыта, её рабочая область живая и лежит в
+/// Точка, к которой можно перейти: панель не закрыта, её рабочая область доступна и лежит в
 /// воркспейсе истории.
 fn alive(state: &State, workspace: WorkspaceId, point: &JumpPoint) -> bool {
     state
         .panels
         .get(&point.panel)
         .is_some_and(|panel| panel.workbench == point.workbench)
-        && state.live_workbench(point.workbench).is_some()
+        && state.reachable_workbench(point.workbench).is_some()
         && state.workbench_workspace(point.workbench) == Some(workspace)
 }
 

@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shellio_core::test_support::{SequentialIds, registry};
+use shellio_core::{Blocked, MemberState, SetMember};
 use shellio_core::{
     CATALOG_LIMIT, CatalogOrder, CatalogSection, Cause, CauseKind, CauseProvider, Causes,
     SnapshotId, Snapshots, Volatile, read_volatile,
@@ -152,6 +153,11 @@ fn command_golden(command: &Command) -> &'static str {
         Command::ProjectOrder { .. } => "command.project.order",
         Command::ProjectRename { .. } => "command.project.rename",
         Command::WorkspaceOrder { .. } => "command.workspace.order",
+        Command::ProjectRemove { .. } => "command.project.remove",
+        Command::ProjectRestore { .. } => "command.project.restore",
+        Command::ProjectForget { .. } => "command.project.forget",
+        Command::WorkspaceDelete { .. } => "command.workspace.delete",
+        Command::WorkspaceRestore { .. } => "command.workspace.restore",
         Command::WorkbenchCreate { .. } => "command.workbench.create",
         Command::WorkbenchRename { .. } => "command.workbench.rename",
         Command::WorkbenchOpen { .. } => "command.workbench.open",
@@ -301,6 +307,24 @@ fn commands() -> Vec<Command> {
             workspace: ids.second_workspace,
             to: NonZeroU32::MIN,
         },
+        Command::ProjectRemove {
+            projects: vec![ids.project],
+            preview: false,
+        },
+        Command::ProjectRestore {
+            projects: vec![ids.project, ids.second_project],
+            preview: true,
+        },
+        Command::ProjectForget {
+            projects: vec![ids.project],
+            preview: true,
+        },
+        Command::WorkspaceDelete {
+            workspace: ids.second_workspace,
+        },
+        Command::WorkspaceRestore {
+            workspace: ids.second_workspace,
+        },
     ]
 }
 
@@ -372,6 +396,11 @@ fn change_golden(change: &Change) -> &'static str {
         Change::CausesChanged {} => "change.causes_changed",
         Change::WorkspaceRenamed { .. } => "change.workspace_renamed",
         Change::WorkspaceLastWorkbenchSet { .. } => "change.workspace_last_workbench_set",
+        Change::WorkspaceDeleted { .. } => "change.workspace_deleted",
+        Change::WorkspaceRestored { .. } => "change.workspace_restored",
+        Change::ProjectRemoved { .. } => "change.project_removed",
+        Change::ProjectRestored { .. } => "change.project_restored",
+        Change::ProjectForgotten { .. } => "change.project_forgotten",
         Change::ProjectInserted { .. } => "change.project_inserted",
         Change::ProjectOpened { .. } => "change.project_opened",
         Change::ProjectLastWorkbenchSet { .. } => "change.project_last_workbench_set",
@@ -496,6 +525,26 @@ fn change_samples() -> Result<Samples, String> {
             layout: WorkbenchLayout::default_for(ids.navigator, ids.terminal),
         },
         Change::CausesChanged {},
+        Change::WorkspaceDeleted {
+            workspace: ids.second_workspace,
+            at: UnixMillis(1_795_000_000_000),
+        },
+        Change::WorkspaceRestored {
+            workspace: ids.second_workspace,
+        },
+        Change::ProjectRemoved {
+            project: ids.project,
+            workspace: ids.workspace,
+            at: UnixMillis(1_795_000_000_000),
+        },
+        Change::ProjectRestored {
+            project: ids.project,
+            workspace: ids.workspace,
+        },
+        Change::ProjectForgotten {
+            project: ids.project,
+            workspace: ids.workspace,
+        },
     ];
     Ok(changes
         .into_iter()
@@ -654,10 +703,20 @@ fn reply_golden(reply: &Reply) -> &'static str {
         ReplyValue::Command(CommandValue::Opened { .. }) => "reply.opened",
         ReplyValue::Command(CommandValue::Panel { .. }) => "reply.panel",
         ReplyValue::Command(CommandValue::Workspace { .. }) => "reply.workspace",
-        ReplyValue::Command(CommandValue::Project { .. }) => "reply.project",
+        ReplyValue::Command(CommandValue::Project { restored: true, .. }) => {
+            "reply.project.restored"
+        }
+        ReplyValue::Command(CommandValue::Project {
+            restored: false, ..
+        }) => "reply.project",
         ReplyValue::Command(CommandValue::Workbench { .. }) => "reply.workbench",
         ReplyValue::Command(CommandValue::Hidden { .. }) => "reply.hidden",
         ReplyValue::Command(CommandValue::Shown { .. }) => "reply.shown",
+        ReplyValue::Command(CommandValue::Composition { .. }) => "reply.composition",
+        ReplyValue::Command(CommandValue::ForgetPreview { .. }) => "reply.forget_preview",
+        ReplyValue::Command(CommandValue::Removed { .. }) => "reply.removed",
+        ReplyValue::Command(CommandValue::Restored { .. }) => "reply.restored",
+        ReplyValue::Command(CommandValue::Forgotten { .. }) => "reply.forgotten",
         ReplyValue::Command(CommandValue::None) => "reply.none",
     }
 }
@@ -848,6 +907,64 @@ fn reply_samples() -> Result<Samples, String> {
             CommandValue::Project {
                 project: ids.project,
                 root: ids.root,
+                restored: false,
+            },
+        ),
+        command(
+            17,
+            CommandValue::Project {
+                project: ids.project,
+                root: ids.root,
+                restored: true,
+            },
+        ),
+        command(
+            12,
+            CommandValue::Composition {
+                ready: vec![ids.project],
+                refused: vec![SetMember {
+                    project: ids.second_project,
+                    state: MemberState::NameTaken,
+                }],
+            },
+        ),
+        command(
+            12,
+            CommandValue::ForgetPreview {
+                free: vec![ids.project],
+                blocked: vec![Blocked {
+                    project: ids.second_project,
+                    causes: vec![Cause {
+                        id: "s1".into(),
+                        kind: CauseKind::LiveSession,
+                        project: ids.second_project,
+                        title: "Живая сессия".into(),
+                        related: Vec::new(),
+                    }],
+                }],
+                refused: vec![SetMember {
+                    project: ProjectId::from_bytes([0xee; 16]),
+                    state: MemberState::Missing,
+                }],
+            },
+        ),
+        command(
+            18,
+            CommandValue::Removed {
+                removed: vec![ids.project],
+            },
+        ),
+        command(
+            19,
+            CommandValue::Restored {
+                restored: vec![ids.project],
+            },
+        ),
+        command(
+            20,
+            CommandValue::Forgotten {
+                forgotten: vec![ids.project],
+                kept: vec![ids.second_project],
             },
         ),
         command(
@@ -1065,8 +1182,8 @@ const ID: &str = "00000000-0000-0000-0000-000000000001";
 #[test]
 fn unknown_command_is_rejected() {
     assert_rejected::<Command>(
-        &format!(r#"{{"cmd":"workspace.delete","workspace":"{ID}"}}"#),
-        "unknown variant `workspace.delete`",
+        &format!(r#"{{"cmd":"workspace.archive","workspace":"{ID}"}}"#),
+        "unknown variant `workspace.archive`",
     );
     assert_rejected::<Command>(r#"{"title":"Работа"}"#, "missing field `cmd`");
 }

@@ -5,6 +5,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::causes::Cause;
+use crate::command::SetMember;
 use crate::ids::{ProjectId, WorkspaceId};
 use crate::root::{RootError, RootKey};
 use crate::title::{Title, TitleError};
@@ -450,6 +452,66 @@ impl CoreError {
             "projects",
             "workspaces_mixed",
             format!("{command}: проекты набора принадлежат разным воркспейсам"),
+        )
+    }
+
+    /// Набор массовой команды `command` изменился: участники `members` исчезли, уже в целевом
+    /// состоянии или конфликтуют по имени. Ничего не меняется.
+    pub fn set_changed(command: &str, members: &[SetMember]) -> Self {
+        Self::refused(
+            "projects",
+            "set_changed",
+            format!(
+                "{command}: набор изменился, не проходят проекты: {}",
+                members.len()
+            ),
+            [(
+                "projects",
+                serde_json::to_value(members).unwrap_or_default(),
+            )],
+        )
+    }
+
+    /// Одиночный `project.forget` с препятствиями `causes`.
+    pub fn forget_blocked(project: ProjectId, causes: &[Cause]) -> Self {
+        Self::refused(
+            "projects",
+            "forget_blocked",
+            format!("проект {project} нельзя забыть: за ним есть незавершённая работа"),
+            [("causes", serde_json::to_value(causes).unwrap_or_default())],
+        )
+    }
+
+    /// В воркспейсе `workspace` есть зарегистрированные проекты.
+    pub fn workspace_not_empty(workspace: WorkspaceId) -> Self {
+        Self::refused(
+            "workspace",
+            "workspace_not_empty",
+            format!("в воркспейсе {workspace} есть зарегистрированные проекты"),
+            [],
+        )
+    }
+
+    /// У убранных проектов воркспейса `workspace` есть препятствия `causes`.
+    pub fn delete_blocked(workspace: WorkspaceId, causes: &[Cause]) -> Self {
+        Self::refused(
+            "workspace",
+            "delete_blocked",
+            format!(
+                "воркспейс {workspace} нельзя удалить: за его убранными проектами есть \
+                 незавершённая работа"
+            ),
+            [("causes", serde_json::to_value(causes).unwrap_or_default())],
+        )
+    }
+
+    /// Воркспейс `workspace` — последний неудалённый.
+    pub fn last_workspace(workspace: WorkspaceId) -> Self {
+        Self::refused(
+            "workspace",
+            "last_workspace",
+            format!("воркспейс {workspace} последний: его нельзя удалить"),
+            [],
         )
     }
 

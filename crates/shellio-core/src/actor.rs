@@ -290,7 +290,8 @@ impl Actor {
         let viewport = *self.viewport.borrow();
         let mut ctx = Ctx::new(&*self.clock, &mut *self.ids, &self.registry)
             .with_viewport(viewport)
-            .with_scope(scope.scope());
+            .with_scope(scope.scope())
+            .with_causes(&self.causes);
         let Outcome { value, changes } = handle(&self.state, command, &mut ctx)?;
         if !changes.is_empty() {
             self.storage.commit(self.revision, changes.clone()).await?;

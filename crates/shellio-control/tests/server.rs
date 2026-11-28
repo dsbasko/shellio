@@ -622,7 +622,7 @@ async fn every_command_is_visible_in_tree() -> TestResult {
     assert_eq!(tree.workspaces[1].title.as_str(), "Проекты");
 
     let add = json!({"cmd": "project.add", "workspace": work, "path": "/src/work"});
-    let CommandValue::Project { project, root } =
+    let CommandValue::Project { project, root, .. } =
         command_value(peer.command(6, add, all()).await??)?
     else {
         return Err("ожидался проект".into());
@@ -750,6 +750,26 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
             json!({"cmd": "workspace.order", "workspace": w.work, "to": 1}),
             CoreError::scope_requires_all("workspace.order"),
         ),
+        (
+            json!({"cmd": "project.remove", "projects": [w.work_project]}),
+            CoreError::not_found(Entity::Project, w.work_project),
+        ),
+        (
+            json!({"cmd": "project.restore", "projects": [w.work_project], "preview": true}),
+            CoreError::not_found(Entity::Project, w.work_project),
+        ),
+        (
+            json!({"cmd": "project.forget", "projects": [w.work_project], "preview": true}),
+            CoreError::not_found(Entity::Project, w.work_project),
+        ),
+        (
+            json!({"cmd": "workspace.delete", "workspace": w.work}),
+            CoreError::not_found(Entity::Workspace, w.work),
+        ),
+        (
+            json!({"cmd": "workspace.restore", "workspace": w.work}),
+            CoreError::scope_requires_all("workspace.restore"),
+        ),
     ];
     for (index, (command, expected)) in refused.into_iter().enumerate() {
         let id = 200 + u64::try_from(index)?;
@@ -764,6 +784,8 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
         json!({"cmd": "workbench.open", "workbench": w.home_workbench}),
         json!({"cmd": "project.hide", "projects": [w.home_project]}),
         json!({"cmd": "project.show", "projects": [w.home_project]}),
+        json!({"cmd": "project.remove", "projects": [w.home_project]}),
+        json!({"cmd": "project.restore", "projects": [w.home_project]}),
         json!({"cmd": "project.rename", "project": w.home_project, "title": "Домашний"}),
     ];
     for (index, command) in own.into_iter().enumerate() {

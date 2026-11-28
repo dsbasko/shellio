@@ -497,6 +497,98 @@ fn every_change_is_written_and_reloads() {
 }
 
 #[test]
+fn removal_changes_are_written_and_forget_erases_every_row_of_the_project() {
+    let Seed {
+        mut store,
+        mut ids,
+        workspace: main,
+        project,
+        workbench,
+    } = seed().unwrap();
+    let mut expected = store.reload().unwrap().state;
+    let navigator = panel(&mut ids, workbench.id, "navigator").unwrap();
+    let terminal = panel(&mut ids, workbench.id, "terminal").unwrap();
+    let other = workspace(&mut ids, "Архив", 1).unwrap();
+    let steps = [
+        vec![
+            Change::PanelAdd {
+                panel: navigator.clone(),
+            },
+            Change::PanelAdd {
+                panel: terminal.clone(),
+            },
+            Change::LayoutSet {
+                workbench: workbench.id,
+                layout: WorkbenchLayout::default_for(navigator.id, terminal.id),
+            },
+            Change::PanelData {
+                panel: terminal.id,
+                version: 1,
+                data: "null".to_owned(),
+            },
+            Change::WorkspaceInserted {
+                workspace: other.clone(),
+            },
+        ],
+        vec![
+            Change::ProjectRemoved {
+                project: project.id,
+                workspace: main.id,
+                at: NOW,
+            },
+            Change::WorkspaceDeleted {
+                workspace: other.id,
+                at: NOW,
+            },
+        ],
+        vec![
+            Change::ProjectRestored {
+                project: project.id,
+                workspace: main.id,
+            },
+            Change::WorkspaceRestored {
+                workspace: other.id,
+            },
+        ],
+        vec![
+            Change::ProjectRemoved {
+                project: project.id,
+                workspace: main.id,
+                at: NOW,
+            },
+            Change::ProjectForgotten {
+                project: project.id,
+                workspace: main.id,
+            },
+        ],
+    ];
+    for (step, changes) in steps.iter().enumerate() {
+        let base = Revision(u64::try_from(step + 1).unwrap());
+        store.persist.commit(base, changes, None).unwrap();
+        expected.apply_all(changes);
+        let reloaded = store.reload().unwrap();
+        assert_eq!(reloaded.state, expected, "шаг {step}");
+        assert_eq!(reloaded.state.diagnostics, Vec::new(), "шаг {step}");
+        if step == 1 {
+            assert!(reloaded.state.projects[&project.id].is_removed());
+            assert!(reloaded.state.workspaces[&other.id].is_deleted());
+        }
+    }
+    assert_eq!(expected.check_invariants(), Vec::new());
+    for table in [
+        "projects",
+        "project_roots",
+        "workbenches",
+        "panels",
+        "workbench_layouts",
+        "panel_states",
+    ] {
+        assert_eq!(store.count(table).unwrap(), 0, "{table}");
+    }
+    assert_eq!(store.count("workspaces").unwrap(), 2);
+}
+
+#[test]
 fn wrong_base_revision_is_conflict_and_changes_nothing() {
     let Seed {
         mut store, mut ids, ..
@@ -745,6 +837,26 @@ fn change_of_record_missing_in_database_is_conflict() {
         Change::WorkbenchRenamed {
             workbench: ghost_workbench,
             title: title("Нет").unwrap(),
+        },
+        Change::WorkspaceDeleted {
+            workspace: ghost_workspace,
+            at: NOW,
+        },
+        Change::WorkspaceRestored {
+            workspace: ghost_workspace,
+        },
+        Change::ProjectRemoved {
+            project: ghost_project,
+            workspace: workspace.id,
+            at: NOW,
+        },
+        Change::ProjectRestored {
+            project: ghost_project,
+            workspace: workspace.id,
+        },
+        Change::ProjectForgotten {
+            project: ghost_project,
+            workspace: workspace.id,
         },
     ];
     for change in cases {

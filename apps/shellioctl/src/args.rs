@@ -35,11 +35,16 @@ pub const USAGE: &str = "\
   workspace rename [--target <id>] <имя> (--workspace <id> | --all)
   workspace focus [--target <id>] (--workspace <id> | --all)
   workspace order <id> --to <место> --all
+  workspace delete <id> (--workspace <id> | --all)
+  workspace restore <id> --all
   project add <путь> [--title <имя>] [--target <id>] (--workspace <id> | --all)
   project show <id>… (--workspace <id> | --all)
   project hide <id>… (--workspace <id> | --all)
   project order <id> --to <место> (--workspace <id> | --all)
   project rename <id> <имя> (--workspace <id> | --all)
+  project remove <id>… [--preview] (--workspace <id> | --all)
+  project restore <id>… [--preview] (--workspace <id> | --all)
+  project forget <id>… [--preview] (--workspace <id> | --all)
   project list [--section <all|listed|removed>] [--order <name|opened|list|picker>] [--query <текст>] [--offset <n>] [--limit <n>] [--target <id>] (--workspace <id> | --all)
   causes (--workspace <id> | --all)
   causes set <файл>
@@ -113,6 +118,11 @@ project show ставит проекты в конец списка ворксп
 печатает прежние позиции; проекты одного вызова принадлежат одному воркспейсу. Место у
 project order и workspace order считается с единицы среди участников списка без убранных
 и среди неудалённых воркспейсов.
+project remove убирает проекты из каталога, ничего не останавливая, project restore возвращает их с
+прежней видимостью, project forget стирает убранные проекты без незавершённой работы; --preview
+печатает состав без изменений. Набор, изменившийся с показа, получает отказ set_changed.
+workspace delete удаляет воркспейс без зарегистрированных проектов, workspace restore возвращает
+его вместе с его убранными проектами.
 project list — страница каталога воркспейса: раздел all (без убранных), listed или removed, порядок
 name, opened, list (как навигатор) или picker (как выбор проектов), --query ищет подстроку в имени и
 пути корня; по умолчанию раздел all, порядок list у listed и name у остальных, --limit 100 (не
@@ -252,11 +262,12 @@ enum Flag {
     Order,
     Offset,
     Limit,
+    Preview,
     Help,
 }
 
 impl Flag {
-    const ALL: [Self; 34] = [
+    const ALL: [Self; 35] = [
         Self::Json,
         Self::Timeout,
         Self::Socket,
@@ -290,6 +301,7 @@ impl Flag {
         Self::Order,
         Self::Offset,
         Self::Limit,
+        Self::Preview,
         Self::Help,
     ];
 
@@ -328,6 +340,7 @@ impl Flag {
             Self::Order => "--order",
             Self::Offset => "--offset",
             Self::Limit => "--limit",
+            Self::Preview => "--preview",
             Self::Help => "--help",
         }
     }
@@ -367,6 +380,7 @@ impl Flag {
             | Self::Width
             | Self::Height
             | Self::Ticks
+            | Self::Preview
             | Self::Help => false,
         }
     }
@@ -404,7 +418,8 @@ impl Flag {
             | Self::Section
             | Self::Order
             | Self::Offset
-            | Self::Limit => false,
+            | Self::Limit
+            | Self::Preview => false,
         }
     }
 
@@ -781,6 +796,32 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
             let workspace = operand_id(call, "воркспейса", &workspace)?;
             let to = given.place(call)?;
             command(Command::WorkspaceOrder { workspace, to }, scope)
+        }
+        "workspace delete" => {
+            given.only(call, &[Flag::Workspace, Flag::All])?;
+            let [workspace] = operands(call, rest)?;
+            let scope = given.scope(call)?;
+            let workspace = operand_id(call, "воркспейса", &workspace)?;
+            command(Command::WorkspaceDelete { workspace }, scope)
+        }
+        "workspace restore" => {
+            given.only(call, &[Flag::All])?;
+            let [workspace] = operands(call, rest)?;
+            let scope = given.all_only(call)?;
+            let workspace = operand_id(call, "воркспейса", &workspace)?;
+            command(Command::WorkspaceRestore { workspace }, scope)
+        }
+        "project remove" | "project restore" | "project forget" => {
+            given.only(call, &[Flag::Preview, Flag::Workspace, Flag::All])?;
+            let projects = project_ids(call, rest)?;
+            let scope = given.scope(call)?;
+            let preview = given.has(Flag::Preview);
+            let set = match call {
+                "project remove" => Command::ProjectRemove { projects, preview },
+                "project restore" => Command::ProjectRestore { projects, preview },
+                _ => Command::ProjectForget { projects, preview },
+            };
+            command(set, scope)
         }
         "project show" | "project hide" => {
             given.only(call, &[Flag::Workspace, Flag::All])?;
@@ -1939,6 +1980,54 @@ mod tests {
             )
         );
         assert_eq!(
+            action_of(&["project", "remove", PROJECT, "--workspace", WORK]),
+            command(
+                Command::ProjectRemove {
+                    projects: vec![id(PROJECT)],
+                    preview: false,
+                },
+                workspace(WORK)
+            )
+        );
+        assert_eq!(
+            action_of(&["project", "restore", PROJECT, "--preview", "--all"]),
+            command(
+                Command::ProjectRestore {
+                    projects: vec![id(PROJECT)],
+                    preview: true,
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
+            action_of(&["project", "forget", PROJECT, PROJECT, "--all"]),
+            command(
+                Command::ProjectForget {
+                    projects: vec![id(PROJECT), id(PROJECT)],
+                    preview: false,
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
+            action_of(&["workspace", "delete", HOME, "--workspace", HOME]),
+            command(
+                Command::WorkspaceDelete {
+                    workspace: id(HOME),
+                },
+                workspace(HOME)
+            )
+        );
+        assert_eq!(
+            action_of(&["workspace", "restore", HOME, "--all"]),
+            command(
+                Command::WorkspaceRestore {
+                    workspace: id(HOME),
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
             action_of(&["project", "rename", PROJECT, "Приложение", "--all"]),
             command(
                 Command::ProjectRename {
@@ -2407,6 +2496,7 @@ mod tests {
         for args in [
             &["workspace", "new", "Альфа", "--workspace", WORK][..],
             &["workspace", "order", HOME, "--to", "1", "--workspace", WORK],
+            &["workspace", "restore", HOME, "--workspace", WORK],
             &["events", "--since", "1", "--workspace", WORK],
             &["events", "--follow", "--workspace", WORK],
         ] {
@@ -2441,6 +2531,13 @@ mod tests {
                 &["project", "show", PROJECT, "--to", "1", "--all"],
                 "не применим",
             ),
+            (&["project", "remove", "--all"], "хотя бы один проект"),
+            (
+                &["project", "hide", PROJECT, "--preview", "--all"],
+                "не применим",
+            ),
+            (&["workspace", "delete", "--all"], "операндов"),
+            (&["workspace", "restore", "x", "--all"], "воркспейса"),
         ] {
             let message = refused(args);
             assert!(message.contains(part), "{args:?}: {message}");
@@ -2577,7 +2674,7 @@ mod tests {
             (&[], "не указан вызов"),
             (&["launch"], "неизвестный вызов"),
             (&["workspace"], "не указано действие"),
-            (&["workspace", "delete", "--all"], "неизвестный вызов"),
+            (&["workspace", "archive", "--all"], "неизвестный вызов"),
             (&["status", "--verbose"], "неизвестный флаг"),
             (&["status", "-v"], "неизвестный флаг"),
             (&["status", "--json", "--json"], "дважды"),

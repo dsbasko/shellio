@@ -81,9 +81,9 @@ pub(crate) fn holder(
 /// Канонические панели зарегистрированных плагинов: старейшая по `(created_at, PanelId)` среди
 /// панелей одного ключа экземпляра. Панели `Multi` канонические все.
 ///
-/// Экземпляр ищется только среди панелей рабочих областей видимых проектов. Панели скрытых
-/// рабочих областей (убранный проект, удалённый воркспейс) судятся между собой и экземпляр
-/// видимым не занимают.
+/// Экземпляр ищется только среди панелей доступных рабочих областей: видимых проектов и текущего
+/// вида убранного проекта. Панели скрытых рабочих областей (убранный проект, удалённый воркспейс)
+/// судятся между собой и экземпляр видимым не занимают.
 pub(crate) fn canonical_panels(state: &State, registry: &Registry) -> BTreeSet<PanelId> {
     let mut canonical = BTreeSet::new();
     let mut oldest: BTreeMap<(&PluginId, Holder, bool), (UnixMillis, PanelId)> = BTreeMap::new();
@@ -95,7 +95,7 @@ pub(crate) fn canonical_panels(state: &State, registry: &Registry) -> BTreeSet<P
             canonical.insert(panel.id);
             continue;
         };
-        let live = state.live_workbench(panel.workbench).is_some();
+        let live = state.reachable_workbench(panel.workbench).is_some();
         let age = (panel.created_at, panel.id);
         oldest
             .entry((&panel.plugin, holder, live))
@@ -107,7 +107,7 @@ pub(crate) fn canonical_panels(state: &State, registry: &Registry) -> BTreeSet<P
 }
 
 /// Канонический экземпляр singleton плагина для рабочей области `workbench`: старейшая по
-/// `(created_at, PanelId)` панель плагина с тем же ключом экземпляра среди панелей живых рабочих
+/// `(created_at, PanelId)` панель плагина с тем же ключом экземпляра среди панелей доступных рабочих
 /// областей, без панели `except`. `None` — экземпляра нет или плагин `Multi`.
 pub(crate) fn instance(
     state: &State,
@@ -123,7 +123,7 @@ pub(crate) fn instance(
         .filter(|panel| {
             panel.plugin == *plugin.id()
                 && Some(panel.id) != except
-                && state.live_workbench(panel.workbench).is_some()
+                && state.reachable_workbench(panel.workbench).is_some()
                 && holder(state, cardinality, panel.workbench) == Some(key)
         })
         .map(|panel| (panel.created_at, panel.id))

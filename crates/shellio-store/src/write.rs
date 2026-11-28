@@ -6,8 +6,8 @@ use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Params, Transaction, TransactionBehavior,
 };
 use shellio_core::{
-    Change, CommitError, Panel, Project, ProjectRoot, Revision, Route, Workbench, WorkbenchId,
-    WorkbenchLayout, Workspace,
+    Change, CommitError, Panel, Project, ProjectId, ProjectRoot, Revision, Route, Workbench,
+    WorkbenchId, WorkbenchLayout, Workspace,
 };
 
 use crate::layout_json;
@@ -109,6 +109,20 @@ fn write_change(tx: &mut Writer<'_>, change: &Change) -> Result<(), CommitError>
             "UPDATE workspaces SET position = ?2 WHERE id = ?1",
             (workspace.as_bytes().as_slice(), i64::from(*to)),
         ),
+        Change::WorkspaceDeleted { workspace, at } => update_one(
+            tx,
+            "workspaces",
+            workspace,
+            "UPDATE workspaces SET deleted_at = ?2 WHERE id = ?1",
+            (workspace.as_bytes().as_slice(), at.0),
+        ),
+        Change::WorkspaceRestored { workspace } => update_one(
+            tx,
+            "workspaces",
+            workspace,
+            "UPDATE workspaces SET deleted_at = NULL WHERE id = ?1",
+            [workspace.as_bytes().as_slice()],
+        ),
         Change::WorkspaceLastWorkbenchSet {
             workspace,
             workbench,
@@ -140,6 +154,21 @@ fn write_change(tx: &mut Writer<'_>, change: &Change) -> Result<(), CommitError>
             "UPDATE projects SET list_position = ?2 WHERE id = ?1",
             (project.as_bytes().as_slice(), to.map(i64::from)),
         ),
+        Change::ProjectRemoved { project, at, .. } => update_one(
+            tx,
+            "projects",
+            project,
+            "UPDATE projects SET removed_at = ?2 WHERE id = ?1",
+            (project.as_bytes().as_slice(), at.0),
+        ),
+        Change::ProjectRestored { project, .. } => update_one(
+            tx,
+            "projects",
+            project,
+            "UPDATE projects SET removed_at = NULL WHERE id = ?1",
+            [project.as_bytes().as_slice()],
+        ),
+        Change::ProjectForgotten { project, .. } => forget_project(tx, project),
         Change::ProjectOpened { project, at } => update_one(
             tx,
             "projects",
@@ -228,6 +257,31 @@ fn write_change(tx: &mut Writer<'_>, change: &Change) -> Result<(), CommitError>
         Change::PanelStatus { .. } => Ok(()),
         Change::LayoutSet { workbench, layout } => set_layout(tx, *workbench, layout),
     }
+}
+
+/// Строки забытого проекта по порядку внешних ключей: панели (их данные удаляет `ON DELETE
+/// CASCADE`), раскладки, рабочие области, корни, затем сам проект.
+fn forget_project(tx: &mut Writer<'_>, project: &ProjectId) -> Result<(), CommitError> {
+    let id = project.as_bytes().as_slice();
+    tx.exec(
+        "DELETE FROM panels WHERE workbench IN \
+         (SELECT id FROM workbenches WHERE project_id = ?1)",
+        [id],
+    )?;
+    tx.exec(
+        "DELETE FROM workbench_layouts WHERE workbench IN \
+         (SELECT id FROM workbenches WHERE project_id = ?1)",
+        [id],
+    )?;
+    tx.exec("DELETE FROM workbenches WHERE project_id = ?1", [id])?;
+    tx.exec("DELETE FROM project_roots WHERE project_id = ?1", [id])?;
+    update_one(
+        tx,
+        "projects",
+        project,
+        "DELETE FROM projects WHERE id = ?1",
+        [id],
+    )
 }
 
 fn insert_panel(tx: &mut Writer<'_>, panel: &Panel) -> Result<(), CommitError> {
