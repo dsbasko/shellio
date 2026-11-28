@@ -6,6 +6,7 @@
 - Дополнено [ADR-0025](0025-workspaces-and-project-catalog.md).
 - Уточнено [ADR-0031](0031-zone-splits.md): действие `Ctrl-w v` и `Ctrl-w s`.
 - Заменено [ADR-0038](0038-shipped-nvim-config.md): для управляемого nvim правило «Клавиши nvim, включая `Ctrl-o`, не перехватываются».
+- Дополнено [ADR-0040](0040-linux-platform.md): имена действий keymap общие, привязки с `Cmd` относятся к профилю macOS, Linux-профиль клавиш задаёт план PL.2.
 
 ## Контекст
 

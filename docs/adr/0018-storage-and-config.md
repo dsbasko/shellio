@@ -2,6 +2,7 @@
 
 - Статус: Proposed
 - Дата: 2026-11-09
+- Дополнено [ADR-0040](0040-linux-platform.md): на Linux каталоги выбираются по XDG Base Directory.
 
 ## Контекст
 

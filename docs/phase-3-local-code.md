@@ -14,7 +14,7 @@
 
 | Готов | ID | slug | Результат | Зависит от |
 | :---: | --- | --- | --- | --- |
-| ⬜ | [P3.1](#p31-repository-service--служба-репозиториев) | `repository-service` | Общая служба git с кэшем по worktree | Фаза 1 |
+| ⬜ | [P3.1](#p31-repository-service--служба-репозиториев) | `repository-service` | Общая служба git с кэшем по worktree | Фаза 1, фаза L |
 | ⬜ | [P3.2](#p32-diff-view--компонент-diff) | `diff-view` | Продуктовый `DiffView` в бюджетах | P0.6, P3.1 |
 | ⬜ | [P3.3](#p33-changes-panel--панель-изменения) | `changes-panel` | Index, выбор до строки, commit | P3.2 |
 | ⬜ | [P3.4](#p34-ai-commit-message--сообщение-коммита-от-агента) | `ai-commit-message` | Сообщение коммита одноразовой задачей | P3.3, P2.5 |
@@ -75,7 +75,7 @@
 | | |
 | --- | --- |
 | Статус | ⬜ не начат |
-| Зависит от | Фаза 1 |
+| Зависит от | Фаза 1, фаза L |
 | Готово, когда | Две связанные worktree с независимыми HEAD и index работают одновременно |
 | Решения | [ADR-0014](adr/0014-git.md), [ADR-0020](adr/0020-concurrency.md), [ADR-0001](adr/0001-vocabulary.md), [ADR-0011](adr/0011-resource-accounting.md) |
 

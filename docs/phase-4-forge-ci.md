@@ -14,7 +14,7 @@
 
 | Готов | ID | slug | Результат | Зависит от |
 | :---: | --- | --- | --- | --- |
-| ⬜ | [P4.1](#p41-forge-accounts--аккаунты-и-клиент-сервисов) | `forge-accounts` | Аккаунты, HTTP-клиент, возможности, `forge-fake` | P0.7, Фаза 1 |
+| ⬜ | [P4.1](#p41-forge-accounts--аккаунты-и-клиент-сервисов) | `forge-accounts` | Аккаунты, HTTP-клиент, возможности, `forge-fake` | P0.7, Фаза 1, фаза L |
 | ⬜ | [P4.2](#p42-pipelines--пайплайны) | `pipelines` | Пайплайны нескольких репозиториев | P4.1, P2.7 |
 | ⬜ | [P4.3](#p43-review-reader--чтение-mr-и-pr) | `review-reader` | MR читается без checkout | P4.1, P3.2 |
 | ⬜ | [P4.4](#p44-review-drafts--черновики-ревью) | `review-drafts` | Локальный журнал черновиков | P4.3 |
@@ -63,7 +63,7 @@
 | | |
 | --- | --- |
 | Статус | ⬜ не начат |
-| Зависит от | P0.7, Фаза 1 |
+| Зависит от | P0.7, Фаза 1, фаза L |
 | Готово, когда | Подключаются GitHub, GitHub Enterprise, GitLab и self-hosted |
 | Решения | [ADR-0015](adr/0015-forge-review.md), [ADR-0018](adr/0018-storage-and-config.md), [ADR-0025](adr/0025-workspaces-and-project-catalog.md), [ADR-0019](adr/0019-distribution-and-updates.md) |
 
