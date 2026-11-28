@@ -26,6 +26,7 @@ use shellio_core::{
     ProjectId, Reply, ReplyValue, Revision, Route, SNAPSHOT_LIMIT, SUBSCRIBER_CAPACITY, Snapshot,
     SnapshotId, StatusView, TreeView, UnixMillis, WorkbenchId, WorkspaceId,
 };
+use shellio_core::{Finds, TreeScope};
 use tempfile::TempDir;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -102,18 +103,20 @@ impl Fixture {
     }
 
     async fn start_with(memory: MemoryPersist, explicit: bool) -> TestResult<Self> {
+        Self::start_resolving(memory, explicit, base_resolver()).await
+    }
+
+    async fn start_resolving(
+        memory: MemoryPersist,
+        explicit: bool,
+        resolver: FakeRootResolver,
+    ) -> TestResult<Self> {
         let dir = tempfile::Builder::new()
             .prefix("shellio-")
             .tempdir_in("/tmp")?;
         let socket = dir.path().join("s.sock");
         let listener = StdListener::bind(&socket)?;
         let (persist, faults) = FaultyPersist::new(memory.clone());
-        let resolver = FakeRootResolver::new().with(
-            MISSING_PATH,
-            Err(shellio_core::RootError::NotFound {
-                path: MISSING_PATH.into(),
-            }),
-        );
         let core = Core::start(
             &Handle::current(),
             Box::new(persist),
@@ -181,6 +184,16 @@ impl Fixture {
         );
         Ok(peer)
     }
+}
+
+/// Разрешение корней тестов: один отсутствующий путь.
+fn base_resolver() -> FakeRootResolver {
+    FakeRootResolver::new().with(
+        MISSING_PATH,
+        Err(shellio_core::RootError::NotFound {
+            path: MISSING_PATH.into(),
+        }),
+    )
 }
 
 /// Клиент сокета: пишет строки JSON как есть и читает кадры сервера.
@@ -385,7 +398,7 @@ async fn world(peer: &mut Peer) -> TestResult<World> {
         return Err("ожидался воркспейс".into());
     };
     let mut add = async |id, workspace: WorkspaceId, path: &str| -> TestResult<ProjectId> {
-        let add = json!({"cmd": "project.add", "workspace": workspace, "path": path});
+        let add = json!({"cmd": "project.add", "workspace": workspace, "roots": [path]});
         match command_value(peer.command(id, add, all()).await??)? {
             CommandValue::Project { project, .. } => Ok(project),
             other => Err(format!("ожидался проект, получено {other:?}").into()),
@@ -621,7 +634,7 @@ async fn every_command_is_visible_in_tree() -> TestResult {
     let tree = peer.tree(5, all()).await?;
     assert_eq!(tree.workspaces[1].title.as_str(), "Проекты");
 
-    let add = json!({"cmd": "project.add", "workspace": work, "path": "/src/work"});
+    let add = json!({"cmd": "project.add", "workspace": work, "roots": ["/src/work"]});
     let CommandValue::Project { project, root, .. } =
         command_value(peer.command(6, add, all()).await??)?
     else {
@@ -711,8 +724,16 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
             CoreError::not_found(Entity::Workspace, w.work),
         ),
         (
-            json!({"cmd": "project.add", "workspace": w.work, "path": MISSING_PATH}),
+            json!({"cmd": "project.add", "workspace": w.work, "roots": [MISSING_PATH]}),
             CoreError::not_found(Entity::Workspace, w.work),
+        ),
+        (
+            json!({"cmd": "project.scan", "workspace": w.work, "path": MISSING_PATH}),
+            CoreError::not_found(Entity::Workspace, w.work),
+        ),
+        (
+            json!({"cmd": "project.open", "project": w.work_project}),
+            CoreError::not_found(Entity::Project, w.work_project),
         ),
         (
             json!({"cmd": "workbench.create", "project": w.work_project, "title": "Чужая"}),
@@ -787,7 +808,8 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
 
     let own = [
         rename_workspace(w.home, "Дом"),
-        json!({"cmd": "project.add", "workspace": w.home, "path": "/src/home2"}),
+        json!({"cmd": "project.add", "workspace": w.home, "roots": ["/src/home2"]}),
+        json!({"cmd": "project.add", "workspace": w.home, "roots": ["/src/home3", "/src/home4"]}),
         json!({"cmd": "workbench.create", "project": w.home_project, "title": "Вторая"}),
         json!({"cmd": "workbench.rename", "workbench": w.home_workbench, "title": "Первая"}),
         json!({"cmd": "workbench.open", "workbench": w.home_workbench}),
@@ -805,6 +827,28 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
     }
     let tree = peer.tree(400, all()).await?;
     assert_eq!(tree.route, Some(Route::Workbench(w.home_workbench)));
+
+    // Открытие проекта своей области: новая первая рабочая область, окно на ней.
+    let add = json!({"cmd": "project.add", "workspace": w.home, "roots": ["/src/home5"]});
+    let CommandValue::Project { project, .. } =
+        command_value(peer.command(390, add, home.clone()).await??)?
+    else {
+        return Err("ожидался проект".into());
+    };
+    let open = json!({"cmd": "project.open", "project": project});
+    let CommandValue::ProjectOpened {
+        workbench: Some(opened),
+        ..
+    } = command_value(peer.command(391, open, home.clone()).await??)?
+    else {
+        return Err("ожидалось открытие проекта".into());
+    };
+    assert_eq!(
+        peer.tree(392, all()).await?.route,
+        Some(Route::Workbench(opened))
+    );
+    let back = json!({"cmd": "workbench.open", "workbench": w.home_workbench});
+    peer.command(393, back, home.clone()).await??;
 
     let (before, _) = peer.status(401).await?;
     let reply = peer
@@ -1633,5 +1677,95 @@ async fn causes_set_and_clear_on_a_live_owner() -> TestResult {
         .err()
         .ok_or("снята несуществующая причина")?;
     assert_eq!(reason(&error), Some("cause_not_found"));
+    Ok(())
+}
+
+/// Поиск в папке, чей клиент закрыл соединение, до записи ничего не регистрирует: сервер ставит
+/// флаг отмены, подготовка проверяет его перед отправкой в актор (ADR-0025, «Добавление и поиск в
+/// папке»).
+#[tokio::test]
+async fn scan_of_departed_client_registers_nothing() -> TestResult {
+    let finds = Finds {
+        paths: vec!["/src/a".into(), "/src/b".into()],
+        truncated: false,
+    };
+    let resolver = base_resolver()
+        .with_scan("/src", finds)
+        .scan_until_cancelled();
+    let fixture = Fixture::start_resolving(MemoryPersist::new(), false, resolver).await?;
+    let mut peer = fixture.greeted().await?;
+    let home = peer
+        .tree(1, all())
+        .await?
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let before = fixture.memory.revision();
+
+    let mut hold = fixture.server()?.hooks().hold_next_reply();
+    let scan = json!({"cmd": "project.scan", "workspace": home, "path": "/src"});
+    let line = json!({"id": 2, "command": scan, "scope": "all"});
+    peer.send(&line.to_string()).await?;
+    peer.finish().await?;
+    hold.entered().await;
+    assert_eq!(fixture.memory.revision(), before, "находки записаны");
+    let projects = fixture
+        .core
+        .query(shellio_core::Query::Tree {
+            scope: TreeScope::All,
+        })
+        .await?;
+    let ReplyValue::Tree(tree) = projects.value else {
+        return Err("ожидалось дерево".into());
+    };
+    assert!(
+        tree.workspaces
+            .iter()
+            .all(|workspace| workspace.projects.is_empty())
+    );
+    hold.release();
+    Ok(())
+}
+
+/// Поиск живого клиента регистрирует новые находки вне списка и перечисляет занятые.
+#[tokio::test]
+async fn scan_registers_finds_off_the_list_over_socket() -> TestResult {
+    let finds = Finds {
+        paths: vec!["/src/home".into(), "/src/new".into()],
+        truncated: true,
+    };
+    let fixture = Fixture::start_resolving(
+        MemoryPersist::new(),
+        false,
+        base_resolver().with_scan("/src", finds),
+    )
+    .await?;
+    let mut peer = fixture.greeted().await?;
+    let w = world(&mut peer).await?;
+    let scan = json!({"cmd": "project.scan", "workspace": w.home, "path": "/src"});
+    let CommandValue::Scanned {
+        registered,
+        taken,
+        failed,
+        truncated,
+    } = command_value(peer.command(2, scan, in_workspace(w.home)).await??)?
+    else {
+        return Err("ожидался поиск".into());
+    };
+    assert!(truncated);
+    assert!(failed.is_empty());
+    assert_eq!(registered.len(), 1);
+    assert_eq!(registered[0].path, PathBuf::from("/src/new"));
+    assert_eq!(taken.len(), 1);
+    assert_eq!(taken[0].error.code(), ErrorCode::RootTaken);
+    // Под областью воркспейса признаков владельца нет.
+    assert_eq!(taken[0].error.detail("removed"), None);
+    let tree = peer.tree(3, all()).await?;
+    let new = tree
+        .workspaces
+        .iter()
+        .flat_map(|workspace| &workspace.projects)
+        .find(|project| project.id == registered[0].project)
+        .ok_or("новый проект не виден в дереве")?;
+    assert_eq!(new.list_position, None);
     Ok(())
 }

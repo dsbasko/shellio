@@ -76,7 +76,7 @@ async fn world(registry: Arc<Registry>) -> TestResult<World> {
         .ok_or("нет активного воркспейса")?;
     let add = Command::ProjectAdd {
         workspace,
-        path: "/src/home".into(),
+        roots: vec!["/src/home".into()],
         title: None,
     };
     let CommandValue::Project { project, .. } = value(&core, add).await? else {

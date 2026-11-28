@@ -18,9 +18,9 @@ use shellio_control::{
     OverlayViewKind,
 };
 use shellio_core::{
-    CatalogView, CausesView, Change, CommandValue, Event, EventsSince, ListSlot, MemberState,
-    OpenOutcome, Origin, ProjectId, Reply, ReplyValue, RootKind, Route, SetMember, StatusView,
-    TreeView,
+    CatalogView, CausesView, Change, CommandValue, Event, EventsSince, FolderAdded, FolderRefusal,
+    FolderResult, ListSlot, MemberState, OpenOutcome, Origin, ProjectId, ProjectOpenOutcome, Reply,
+    ReplyValue, RootKind, Route, SetMember, StatusView, TreeView,
 };
 
 use shellio_layout::{SizeClass, Zone};
@@ -245,6 +245,52 @@ fn reply_text(reply: &Reply) -> String {
                     };
                     format!("проект {project}, корень {root}{restored}")
                 }
+                CommandValue::Added { added } => {
+                    let lines: Vec<String> = added
+                        .iter()
+                        .map(|result| match result {
+                            FolderResult::Added(added) => folder_added_text(added),
+                            FolderResult::Refused(refusal) => folder_refusal_text(refusal),
+                        })
+                        .collect();
+                    format!("папки:\n{}", lines.join("\n"))
+                }
+                CommandValue::Scanned {
+                    registered,
+                    taken,
+                    failed,
+                    truncated,
+                } => {
+                    let mut lines = vec![format!(
+                        "новые: {}, заняты: {}, отказ: {}{}",
+                        registered.len(),
+                        taken.len(),
+                        failed.len(),
+                        if *truncated {
+                            ", поиск остановлен на пределе находок"
+                        } else {
+                            ""
+                        }
+                    )];
+                    lines.extend(registered.iter().map(folder_added_text));
+                    lines.extend(taken.iter().chain(failed).map(folder_refusal_text));
+                    lines.join("\n")
+                }
+                CommandValue::ProjectOpened {
+                    project,
+                    workbench,
+                    outcome,
+                } => match (outcome, workbench) {
+                    (ProjectOpenOutcome::FolderMissing, _) | (_, None) => {
+                        format!("проект {project}: папка не найдена, ничего не открыто")
+                    }
+                    (ProjectOpenOutcome::Opened, Some(workbench)) => {
+                        format!("проект {project}: открыта рабочая область {workbench}")
+                    }
+                    (ProjectOpenOutcome::NewWorkbench, Some(workbench)) => {
+                        format!("проект {project}: создана и открыта рабочая область {workbench}")
+                    }
+                },
                 CommandValue::Composition { ready, refused } => {
                     format!("пройдут: {}{}", ids_text(ready), refused_text(refused))
                 }
@@ -317,6 +363,31 @@ fn reply_text(reply: &Reply) -> String {
             format!("ревизия {revision}: {value}\n")
         }
     }
+}
+
+/// Папка, ставшая проектом.
+fn folder_added_text(added: &FolderAdded) -> String {
+    let restored = if added.restored {
+        ", возвращён"
+    } else {
+        ""
+    };
+    format!(
+        "  {}: проект {}, корень {}{restored}",
+        added.path.display(),
+        added.project,
+        added.root
+    )
+}
+
+/// Папка, не ставшая проектом.
+fn folder_refusal_text(refusal: &FolderRefusal) -> String {
+    format!(
+        "  {}: {}: {}",
+        refusal.path.display(),
+        refusal.error.code(),
+        refusal.error.message()
+    )
 }
 
 /// Страница каталога: итоги, затем строка на проект.

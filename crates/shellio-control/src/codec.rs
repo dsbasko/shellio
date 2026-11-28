@@ -106,6 +106,18 @@ impl<R: AsyncBufRead + Unpin> LineReader<R> {
     }
 }
 
+impl<R: AsyncBufRead + Unpin> LineReader<R> {
+    /// Дождаться конца потока, ничего не забирая из него. Ошибка чтения — тоже конец. Пока в
+    /// потоке есть непрочитанные байты, ждёт бесконечно: клиент, приславший следующую строку, не
+    /// ушёл. Отмена безопасна.
+    pub async fn hangup(&mut self) {
+        match self.reader.fill_buf().await {
+            Ok(available) if !available.is_empty() => std::future::pending().await,
+            Ok(_) | Err(_) => {}
+        }
+    }
+}
+
 /// Строка кадра: компактный JSON и перевод строки. Компактный JSON перевода строки
 /// не содержит: в строках он экранируется.
 pub fn encode_line<T: Serialize>(frame: &T) -> Result<Vec<u8>, serde_json::Error> {
@@ -203,6 +215,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn hangup_waits_for_end_without_taking_bytes() {
+        let (mut client, server) = tokio::io::duplex(64);
+        let mut reader = LineReader::new(BufReader::new(server), REQUEST_LINE_LIMIT);
+        client.write_all(b"next\n").await.unwrap();
+        drop(client);
+        // Непрочитанная строка держит ожидание: клиент ещё не ушёл.
+        tokio::select! {
+            biased;
+            () = reader.hangup() => panic!("конец при непрочитанной строке"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(reader.next_line().await.unwrap(), Some(&b"next"[..]));
+        reader.hangup().await;
+        assert!(reader.next_line().await.unwrap().is_none());
     }
 
     #[tokio::test]

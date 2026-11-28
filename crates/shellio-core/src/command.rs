@@ -1,6 +1,6 @@
 //! Команды ядра и их подготовка до актора.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -13,7 +13,8 @@ use crate::causes::Cause;
 use crate::error::{CoreError, Entity};
 use crate::ids::{PanelId, ProjectId, ProjectRootId, WorkbenchId, WorkspaceId};
 use crate::model::{Route, State};
-use crate::root::{ResolvedRoot, RootResolver};
+use crate::root::{ResolvedRoot, RootProbe, RootResolver};
+use crate::scan::Cancel;
 use crate::tree::TreeScope;
 
 /// Внешняя команда ядра. Имена в теге `cmd` стабильны.
@@ -31,14 +32,24 @@ pub enum Command {
         workspace: WorkspaceId,
         title: String,
     },
-    /// Проект с одним корнем в конец списка воркспейса.
+    /// Проекты по одной или нескольким папкам в конец списка воркспейса: папка — один проект с
+    /// одним корнем. `title` — только у одной папки.
     #[serde(rename = "project.add")]
     ProjectAdd {
         workspace: WorkspaceId,
-        path: PathBuf,
+        roots: Vec<PathBuf>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+    /// Найти репозитории в папке `path` и зарегистрировать новые вне списка воркспейса.
+    #[serde(rename = "project.scan")]
+    ProjectScan {
+        workspace: WorkspaceId,
+        path: PathBuf,
+    },
+    /// Открыть проект: последняя рабочая область, иначе первая, иначе новая первая.
+    #[serde(rename = "project.open")]
+    ProjectOpen { project: ProjectId },
     /// Показ проектов в списке воркспейса: в конец списка, с `restore` — отмена скрытия.
     #[serde(rename = "project.show")]
     ProjectShow {
@@ -276,6 +287,8 @@ impl Command {
             Self::WorkspaceCreate { .. } => "workspace.create",
             Self::WorkspaceRename { .. } => "workspace.rename",
             Self::ProjectAdd { .. } => "project.add",
+            Self::ProjectScan { .. } => "project.scan",
+            Self::ProjectOpen { .. } => "project.open",
             Self::ProjectShow { .. } => "project.show",
             Self::ProjectHide { .. } => "project.hide",
             Self::ProjectOrder { .. } => "project.order",
@@ -314,7 +327,7 @@ impl Command {
     /// Нужен ли команде блокирующий ввод-вывод до актора.
     pub const fn needs_io(&self) -> bool {
         match self {
-            Self::ProjectAdd { .. } => true,
+            Self::ProjectAdd { .. } | Self::ProjectScan { .. } | Self::ProjectOpen { .. } => true,
             Self::WorkspaceCreate { .. }
             | Self::WorkspaceRename { .. }
             | Self::ProjectShow { .. }
@@ -353,7 +366,7 @@ impl Command {
     }
 
     /// Область `scope` с целью команды. Цель берётся до подготовки: `prepare` меняет только
-    /// корень `project.add`, от которого цель не зависит.
+    /// корни `project.add` и `project.scan` и пробу `project.open`, от которых цель не зависит.
     pub(crate) const fn in_scope(&self, scope: TreeScope) -> CommandScope {
         CommandScope {
             scope,
@@ -371,11 +384,13 @@ impl Command {
             | Self::ProjectMove { .. } => Target::Global(self.name()),
             Self::WorkspaceRename { workspace, .. }
             | Self::ProjectAdd { workspace, .. }
+            | Self::ProjectScan { workspace, .. }
             | Self::WorkspaceDelete { workspace }
             | Self::WindowFocusWorkspace { workspace } => Target::Workspace(*workspace),
             Self::WorkbenchCreate { project, .. }
             | Self::ProjectOrder { project, .. }
-            | Self::ProjectRename { project, .. } => Target::Project(*project),
+            | Self::ProjectRename { project, .. }
+            | Self::ProjectOpen { project } => Target::Project(*project),
             Self::WorkbenchRename { workbench, .. }
             | Self::WorkbenchOpen { workbench }
             | Self::TabPrev { workbench }
@@ -438,8 +453,11 @@ impl Command {
     }
 
     /// Подготовить команду для обработчика. Блокирует только для команд с [`Self::needs_io`]:
-    /// корень `project.add` разрешается здесь, ошибка разрешения — `invalid_argument`.
-    pub(crate) fn prepare(self, resolver: &dyn RootResolver) -> Result<PreparedCommand, CoreError> {
+    /// корни `project.add` и находки `project.scan` разрешаются здесь, корень `project.open`
+    /// проверяется пробой. Ошибка разрешения единственной папки `project.add` и папки
+    /// `project.scan` — `invalid_argument`, папки из нескольких — исход этой папки.
+    pub(crate) fn prepare(self, io: &Io<'_>) -> Result<PreparedCommand, CoreError> {
+        let resolver = io.resolver;
         Ok(match self {
             Self::WorkspaceCreate { title } => PreparedCommand::WorkspaceCreate { title },
             Self::WorkspaceRename { workspace, title } => {
@@ -447,12 +465,35 @@ impl Command {
             }
             Self::ProjectAdd {
                 workspace,
-                path,
+                roots,
                 title,
             } => PreparedCommand::ProjectAdd {
                 workspace,
-                root: resolver.resolve(&path)?,
+                roots: prepare_roots(resolver, roots, title.is_some())?,
                 title,
+            },
+            Self::ProjectScan { workspace, path } => {
+                let dir = resolver.resolve(&path)?.path;
+                let finds = resolver
+                    .find_repos(&dir, io.cancel)
+                    .map_err(|_| CoreError::scan_cancelled())?;
+                let resolved = finds
+                    .paths
+                    .into_iter()
+                    .map(|path| Resolution::of(resolver, path))
+                    .collect();
+                if io.cancel.is_cancelled() {
+                    return Err(CoreError::scan_cancelled());
+                }
+                PreparedCommand::ProjectScan {
+                    workspace,
+                    finds: resolved,
+                    truncated: finds.truncated,
+                }
+            }
+            Self::ProjectOpen { project } => PreparedCommand::ProjectOpen {
+                project,
+                probe: io.open_root.map(|path| resolver.probe(path)),
             },
             Self::ProjectShow { projects, restore } => {
                 PreparedCommand::ProjectShow { projects, restore }
@@ -826,6 +867,70 @@ impl SetAction {
     }
 }
 
+/// Ввод-вывод подготовки команды.
+pub(crate) struct Io<'a> {
+    pub(crate) resolver: &'a dyn RootResolver,
+    /// Флаг отмены `project.scan`.
+    pub(crate) cancel: &'a Cancel,
+    /// Корень `project.open`, найденный актором: первый по `(path, id)`. `None` — у проекта нет
+    /// корня.
+    pub(crate) open_root: Option<&'a Path>,
+}
+
+impl<'a> Io<'a> {
+    /// Подготовка без отмены и без корня `project.open`.
+    pub(crate) const fn new(resolver: &'a dyn RootResolver, cancel: &'a Cancel) -> Self {
+        Self {
+            resolver,
+            cancel,
+            open_root: None,
+        }
+    }
+}
+
+/// Папка `project.add` или находка `project.scan` с итогом её разрешения.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Resolution {
+    pub(crate) path: PathBuf,
+    pub(crate) root: Result<ResolvedRoot, CoreError>,
+}
+
+impl Resolution {
+    fn of(resolver: &dyn RootResolver, path: PathBuf) -> Self {
+        let root = resolver.resolve(&path).map_err(CoreError::from);
+        Self { path, root }
+    }
+}
+
+/// Папки `project.add`. Одна папка разрешается с отказом команды, как до P1.7, каждая из
+/// нескольких — со своим итогом. Пустой набор и имя у нескольких папок — `invalid_argument`.
+fn prepare_roots(
+    resolver: &dyn RootResolver,
+    roots: Vec<PathBuf>,
+    titled: bool,
+) -> Result<Vec<Resolution>, CoreError> {
+    match roots.as_slice() {
+        [] => Err(CoreError::invalid_argument(
+            "roots",
+            "roots_empty",
+            "project.add: нужна хотя бы одна папка".to_owned(),
+        )),
+        [path] => Ok(vec![Resolution {
+            root: Ok(resolver.resolve(path)?),
+            path: path.clone(),
+        }]),
+        _ if titled => Err(CoreError::invalid_argument(
+            "title",
+            "title_needs_one_root",
+            "project.add: имя проекта задаётся только для одной папки".to_owned(),
+        )),
+        _ => Ok(roots
+            .into_iter()
+            .map(|path| Resolution::of(resolver, path))
+            .collect()),
+    }
+}
+
 /// Команда, готовая к чистому обработчику: весь ввод-вывод выполнен до актора.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PreparedCommand {
@@ -836,11 +941,22 @@ pub(crate) enum PreparedCommand {
         workspace: WorkspaceId,
         title: String,
     },
-    /// `project.add` с уже разрешённым корнем.
+    /// `project.add` с уже разрешёнными папками.
     ProjectAdd {
         workspace: WorkspaceId,
-        root: ResolvedRoot,
+        roots: Vec<Resolution>,
         title: Option<String>,
+    },
+    /// `project.scan` с разрешёнными находками.
+    ProjectScan {
+        workspace: WorkspaceId,
+        finds: Vec<Resolution>,
+        truncated: bool,
+    },
+    /// `project.open` с пробой первого корня. `None` — у проекта нет корня.
+    ProjectOpen {
+        project: ProjectId,
+        probe: Option<RootProbe>,
     },
     ProjectShow {
         projects: Vec<ProjectId>,
@@ -1138,6 +1254,45 @@ pub struct Blocked {
     pub causes: Vec<Cause>,
 }
 
+/// Папка, ставшая проектом или вернувшая убранный.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderAdded {
+    pub path: PathBuf,
+    pub project: ProjectId,
+    pub root: ProjectRootId,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub restored: bool,
+}
+
+/// Папка, которая не стала проектом, и отказ.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderRefusal {
+    pub path: PathBuf,
+    pub error: CoreError,
+}
+
+/// Исход одной папки `project.add` с несколькими папками.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FolderResult {
+    Added(FolderAdded),
+    Refused(FolderRefusal),
+}
+
+/// Исход `project.open`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectOpenOutcome {
+    /// Открыта существующая рабочая область: последняя или первая.
+    Opened,
+    /// У проекта не было рабочих областей: создана и открыта первая.
+    NewWorkbench,
+    /// Каталога корня нет: ничего не изменилось.
+    FolderMissing,
+}
+
 /// Значение ответа команды: идентификаторы созданных записей.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -1186,6 +1341,23 @@ pub enum CommandValue {
         forgotten: Vec<ProjectId>,
         kept: Vec<ProjectId>,
     },
+    /// `project.add` с несколькими папками: исход каждой по порядку.
+    Added { added: Vec<FolderResult> },
+    /// `project.scan`: новые находки, зарегистрированные вне списка, занятые корни, отказы
+    /// разрешения и признак предела.
+    Scanned {
+        registered: Vec<FolderAdded>,
+        taken: Vec<FolderRefusal>,
+        failed: Vec<FolderRefusal>,
+        truncated: bool,
+    },
+    /// `project.open`: открытая рабочая область и исход. У `folder_missing` области нет.
+    ProjectOpened {
+        project: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workbench: Option<WorkbenchId>,
+        outcome: ProjectOpenOutcome,
+    },
     /// `project.add`. `restored` — повторное добавление вернуло убранный проект.
     Project {
         project: ProjectId,
@@ -1231,9 +1403,14 @@ mod tests {
             },
             Command::ProjectAdd {
                 workspace,
-                path: "/src/shellio".into(),
+                roots: vec!["/src/shellio".into(), "/src/notes".into()],
                 title: None,
             },
+            Command::ProjectScan {
+                workspace,
+                path: "/src".into(),
+            },
+            Command::ProjectOpen { project },
             Command::WorkbenchCreate {
                 project,
                 title: "Ревью".into(),
@@ -1278,7 +1455,7 @@ mod tests {
     #[test]
     fn name_matches_json_tag() {
         let commands = all_commands();
-        assert_eq!(commands.len(), 13);
+        assert_eq!(commands.len(), 15);
         for command in commands {
             let json = serde_json::to_value(&command).unwrap();
             assert_eq!(json["cmd"], command.name());
@@ -1287,10 +1464,23 @@ mod tests {
     }
 
     #[test]
-    fn only_project_add_needs_io() {
+    fn only_folder_commands_need_io() {
         for command in all_commands() {
-            assert_eq!(command.needs_io(), command.name() == "project.add");
+            assert_eq!(
+                command.needs_io(),
+                matches!(
+                    command.name(),
+                    "project.add" | "project.scan" | "project.open"
+                )
+            );
         }
+    }
+
+    fn prepare(
+        command: Command,
+        resolver: &dyn RootResolver,
+    ) -> Result<PreparedCommand, CoreError> {
+        command.prepare(&Io::new(resolver, &Cancel::new()))
     }
 
     #[test]
@@ -1298,25 +1488,120 @@ mod tests {
         let resolver = FakeRootResolver::new().with_git("/src/wt", "/src/main/.git");
         let mut ids = SequentialIds::new();
         let workspace = WorkspaceId::generate(&mut ids);
-        let prepared = Command::ProjectAdd {
-            workspace,
-            path: "/src/wt".into(),
-            title: Some("Ветка".into()),
-        }
-        .prepare(&resolver)
+        let prepared = prepare(
+            Command::ProjectAdd {
+                workspace,
+                roots: vec!["/src/wt".into()],
+                title: Some("Ветка".into()),
+            },
+            &resolver,
+        )
         .unwrap();
         assert_eq!(
             prepared,
             PreparedCommand::ProjectAdd {
                 workspace,
-                root: ResolvedRoot {
+                roots: vec![Resolution {
                     path: "/src/wt".into(),
-                    kind: RootKind::Git,
-                    key: RootKey::new("/src/main/.git"),
-                },
+                    root: Ok(ResolvedRoot {
+                        path: "/src/wt".into(),
+                        kind: RootKind::Git,
+                        key: RootKey::new("/src/main/.git"),
+                    }),
+                }],
                 title: Some("Ветка".into()),
             }
         );
+    }
+
+    #[test]
+    fn prepare_keeps_each_folder_result_of_several_and_refuses_bad_sets() {
+        let resolver = FakeRootResolver::new().with(
+            "/missing",
+            Err(RootError::NotFound {
+                path: "/missing".into(),
+            }),
+        );
+        let mut ids = SequentialIds::new();
+        let workspace = WorkspaceId::generate(&mut ids);
+        let add = |roots: Vec<PathBuf>, title: Option<&str>| Command::ProjectAdd {
+            workspace,
+            roots,
+            title: title.map(str::to_owned),
+        };
+        let PreparedCommand::ProjectAdd { roots, .. } = prepare(
+            add(vec!["/a".into(), "/missing".into(), "rel".into()], None),
+            &resolver,
+        )
+        .unwrap() else {
+            panic!("ожидался project.add");
+        };
+        let reasons: Vec<_> = roots
+            .iter()
+            .map(|resolution| {
+                resolution
+                    .root
+                    .as_ref()
+                    .err()
+                    .and_then(|error| error.detail_str("reason"))
+            })
+            .collect();
+        assert_eq!(
+            reasons,
+            [None, Some("path_not_found"), Some("path_not_absolute")]
+        );
+
+        for (roots, title, reason) in [
+            (Vec::new(), None, "roots_empty"),
+            (
+                vec!["/a".into(), "/b".into()],
+                Some("x"),
+                "title_needs_one_root",
+            ),
+        ] {
+            let error = prepare(add(roots, title), &resolver).unwrap_err();
+            assert_eq!(error.detail_str("reason"), Some(reason));
+        }
+    }
+
+    #[test]
+    fn prepare_of_scan_resolves_finds_and_honours_cancel() {
+        let finds = crate::scan::Finds {
+            paths: vec!["/src/a".into(), "/src/b".into()],
+            truncated: true,
+        };
+        let resolver = FakeRootResolver::new()
+            .with_git("/src/a", "/src/a/.git")
+            .with_scan("/src", finds);
+        let mut ids = SequentialIds::new();
+        let workspace = WorkspaceId::generate(&mut ids);
+        let scan = || Command::ProjectScan {
+            workspace,
+            path: "/src".into(),
+        };
+        let PreparedCommand::ProjectScan {
+            finds, truncated, ..
+        } = prepare(scan(), &resolver).unwrap()
+        else {
+            panic!("ожидался project.scan");
+        };
+        assert!(truncated);
+        assert_eq!(finds.len(), 2);
+        assert_eq!(finds[0].root.as_ref().unwrap().kind, RootKind::Git);
+
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let error = scan().prepare(&Io::new(&resolver, &cancel)).unwrap_err();
+        assert_eq!(error.detail_str("reason"), Some("cancelled"));
+        let error = prepare(
+            Command::ProjectScan {
+                workspace,
+                path: "rel".into(),
+            },
+            &resolver,
+        )
+        .unwrap_err();
+        assert_eq!(error.detail_str("reason"), Some("path_not_absolute"));
     }
 
     #[test]
@@ -1341,12 +1626,14 @@ mod tests {
             ("/missing", "path_not_found"),
             ("/file", "not_a_directory"),
         ] {
-            let error = Command::ProjectAdd {
-                workspace,
-                path: path.into(),
-                title: None,
-            }
-            .prepare(&resolver)
+            let error = prepare(
+                Command::ProjectAdd {
+                    workspace,
+                    roots: vec![path.into()],
+                    title: None,
+                },
+                &resolver,
+            )
             .unwrap_err();
             assert_eq!(error.code(), ErrorCode::InvalidArgument);
             assert_eq!(error.detail_str("reason"), Some(reason));
@@ -1361,9 +1648,21 @@ mod tests {
             fn resolve(&self, path: &Path) -> Result<ResolvedRoot, RootError> {
                 panic!("разрешение корня {} не ожидалось", path.display())
             }
+
+            fn probe(&self, path: &Path) -> RootProbe {
+                panic!("проба корня {} не ожидалась", path.display())
+            }
+
+            fn find_repos(
+                &self,
+                dir: &Path,
+                _: &Cancel,
+            ) -> Result<crate::scan::Finds, crate::scan::Cancelled> {
+                panic!("поиск в {} не ожидался", dir.display())
+            }
         }
         for command in all_commands().into_iter().filter(|c| !c.needs_io()) {
-            command.prepare(&Panicking).unwrap();
+            prepare(command, &Panicking).unwrap();
         }
     }
 

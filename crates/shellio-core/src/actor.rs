@@ -90,6 +90,13 @@ pub(crate) enum Request {
     SheetClose {
         marker: SheetMarker,
     },
+    /// Корень `project.open` до подготовки: проверка области и живости проекта, затем первый
+    /// корень по `(path, id)`. `None` — у проекта нет корня.
+    OpenRoot {
+        scope: CommandScope,
+        project: crate::ids::ProjectId,
+        reply: oneshot::Sender<Result<Option<std::path::PathBuf>, CoreError>>,
+    },
     /// Принятое до него доводится до ответа, затем очередь закрывается.
     Shutdown,
 }
@@ -244,6 +251,13 @@ impl Actor {
             Request::Subscribe { reply } => {
                 let _ = reply.send((self.snapshot(), self.events.subscribe()));
             }
+            Request::OpenRoot {
+                scope,
+                project,
+                reply,
+            } => {
+                let _ = reply.send(open_root(&self.state, scope, project));
+            }
             Request::EventsSince { cursor, reply } => {
                 let _ = reply.send(self.events_since(cursor));
             }
@@ -396,4 +410,23 @@ impl Actor {
             None => EventsSince::Reset(self.snapshot()),
         })
     }
+}
+
+/// Корень `project.open` на снимке актора: цель вне области или скрытый проект — `not_found` до
+/// любого обращения к файловой системе.
+fn open_root(
+    state: &State,
+    scope: CommandScope,
+    project: crate::ids::ProjectId,
+) -> Result<Option<std::path::PathBuf>, CoreError> {
+    scope.check(state)?;
+    if state.live_project(project).is_none() {
+        return Err(CoreError::not_found(crate::error::Entity::Project, project));
+    }
+    Ok(state
+        .roots
+        .values()
+        .filter(|root| root.project == project)
+        .min_by(|a, b| (&a.path, a.id).cmp(&(&b.path, b.id)))
+        .map(|root| root.path.clone()))
 }

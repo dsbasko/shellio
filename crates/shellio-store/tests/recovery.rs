@@ -150,7 +150,7 @@ async fn add_project(
         core,
         Command::ProjectAdd {
             workspace,
-            path: path.into(),
+            roots: vec![path.into()],
             title: title.map(str::to_owned),
         },
     )
@@ -489,7 +489,7 @@ async fn commit_fault_mid_transaction_changes_nothing_and_next_command_passes() 
     let workspace = active(&before).unwrap();
     let add = Command::ProjectAdd {
         workspace,
-        path: REPO.into(),
+        roots: vec![REPO.into()],
         title: None,
     };
 
@@ -1134,11 +1134,12 @@ impl Generator {
                 } else {
                     self.rng.pick(PATHS)
                 });
-                let (raw, title) = if self.rng.chance(40) {
+                // Занятое имя по умолчанию получает суффикс, отказ `name_taken` — только у явного.
+                let (raw, title, explicit) = if self.rng.chance(40) {
                     let (raw, title) = self.title()?;
-                    (Some(raw), title)
+                    (Some(raw), title, true)
                 } else {
-                    (None, Some(default_title(&path)?))
+                    (None, Some(default_title(&path)?), false)
                 };
                 let expect = if relative {
                     Refused(ErrorCode::InvalidArgument)
@@ -1150,11 +1151,12 @@ impl Generator {
                             Refused(ErrorCode::RootTaken)
                         }
                         Some(title)
-                            if state.projects.values().any(|project| {
-                                project.workspace == workspace
-                                    && !project.is_removed()
-                                    && project.title.same_name(&title)
-                            }) =>
+                            if explicit
+                                && state.projects.values().any(|project| {
+                                    project.workspace == workspace
+                                        && !project.is_removed()
+                                        && project.title.same_name(&title)
+                                }) =>
                         {
                             Refused(ErrorCode::NameTaken)
                         }
@@ -1167,7 +1169,7 @@ impl Generator {
                 (
                     Command::ProjectAdd {
                         workspace,
-                        path,
+                        roots: vec![path],
                         title: raw,
                     },
                     expect,

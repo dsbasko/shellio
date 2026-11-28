@@ -7,6 +7,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::scan::{Cancel, Cancelled, Finds, find_repos};
+
+/// Имя первой рабочей области, когда HEAD не называет ветку и не отсоединён.
+pub const DEFAULT_BRANCH: &str = "main";
+
 /// Вид корня проекта.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -145,10 +150,26 @@ impl fmt::Display for RootError {
 
 impl std::error::Error for RootError {}
 
-/// Порт разрешения корня. Блокирующий: вызывается вне актора и главного потока.
+/// Корень проекта перед его открытием.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RootProbe {
+    /// Каталога корня нет: исход `folder_missing`.
+    Missing,
+    /// Каталог есть. `head` — имя первой рабочей области по HEAD (ADR-0025, «Уточнено в P1.7
+    /// (планирование)», «Имя первой рабочей области»).
+    Present { head: String },
+}
+
+/// Порт корней. Блокирующий: вызывается вне актора и главного потока.
 pub trait RootResolver: Send + Sync {
     /// Разрешить путь, указанный пользователем.
     fn resolve(&self, path: &Path) -> Result<ResolvedRoot, RootError>;
+
+    /// Проверить, что каталог корня `path` есть, и прочитать имя ветки из HEAD без запуска `git`.
+    fn probe(&self, path: &Path) -> RootProbe;
+
+    /// Найти каталоги-кандидаты в корни внутри канонического каталога `dir` (`project.scan`).
+    fn find_repos(&self, dir: &Path, cancel: &Cancel) -> Result<Finds, Cancelled>;
 }
 
 /// Разрешение корня на файловой системе без запуска `git` и без поиска `.git` вверх.
@@ -191,6 +212,55 @@ impl RootResolver for FsRootResolver {
             kind,
         })
     }
+
+    fn probe(&self, path: &Path) -> RootProbe {
+        if !fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+            return RootProbe::Missing;
+        }
+        RootProbe::Present {
+            head: head_name(path),
+        }
+    }
+
+    fn find_repos(&self, dir: &Path, cancel: &Cancel) -> Result<Finds, Cancelled> {
+        find_repos(dir, cancel)
+    }
+}
+
+/// Имя ветки из HEAD каталога `dir`: `ref: refs/heads/<имя>` — `<имя>`, отсоединённый HEAD с
+/// валидным OID — его первые 7 знаков, иначе [`DEFAULT_BRANCH`]. HEAD связанной worktree читается
+/// из её собственного административного каталога, а не из общего. Любой отказ чтения —
+/// [`DEFAULT_BRANCH`].
+pub fn head_name(dir: &Path) -> String {
+    own_git_dir(dir)
+        .and_then(|git_dir| fs::read(git_dir.join("HEAD")).ok())
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| parse_head(&text))
+        .unwrap_or_else(|| DEFAULT_BRANCH.to_owned())
+}
+
+/// Административный каталог git корня `dir`: `.git` каталогом или цель `gitdir:` файла `.git`.
+fn own_git_dir(dir: &Path) -> Option<PathBuf> {
+    let dot_git = dir.join(".git");
+    let metadata = fs::metadata(&dot_git).ok()?;
+    if metadata.is_dir() {
+        return Some(dot_git);
+    }
+    let text = read_link_file(&dot_git).ok()??;
+    let target = text
+        .strip_prefix("gitdir: ")?
+        .trim_end_matches(['\n', '\r']);
+    (!target.is_empty()).then(|| dir.join(target))
+}
+
+/// Имя по тексту HEAD или `None`, если HEAD не называет ветку и не отсоединён.
+fn parse_head(text: &str) -> Option<String> {
+    let line = text.trim_end_matches(['\n', '\r']);
+    if let Some(branch) = line.strip_prefix("ref: refs/heads/") {
+        return (!branch.is_empty()).then(|| branch.to_owned());
+    }
+    let oid = matches!(line.len(), 40 | 64) && line.bytes().all(|byte| byte.is_ascii_hexdigit());
+    oid.then(|| line[..7].to_owned())
 }
 
 /// Общий git-каталог для канонического каталога `dir` или `None`, если это не корень git.
@@ -270,10 +340,17 @@ fn utf8(path: &Path) -> Result<&str, RootError> {
 ///
 /// Относительный путь — [`RootError::NotAbsolute`]. Зарегистрированный путь получает свой
 /// результат. Остальные абсолютные пути — папки с ключом, равным пути.
+///
+/// Проба корня: зарегистрированный путь получает свою, остальные — каталог с веткой
+/// [`DEFAULT_BRANCH`]. Поиск в папке: зарегистрированный каталог отдаёт свои находки, остальные —
+/// ни одной; с [`Self::scan_until_cancelled`] поиск ждёт отмены.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Debug, Default)]
 pub struct FakeRootResolver {
     entries: std::collections::BTreeMap<PathBuf, Result<ResolvedRoot, RootError>>,
+    probes: std::collections::BTreeMap<PathBuf, RootProbe>,
+    scans: std::collections::BTreeMap<PathBuf, Finds>,
+    until_cancelled: bool,
 }
 
 #[cfg(feature = "test-support")]
@@ -305,6 +382,27 @@ impl FakeRootResolver {
         };
         self.with(path, Ok(root))
     }
+
+    /// Зарегистрировать пробу корня `path`.
+    #[must_use]
+    pub fn with_probe(mut self, path: impl Into<PathBuf>, probe: RootProbe) -> Self {
+        self.probes.insert(path.into(), probe);
+        self
+    }
+
+    /// Зарегистрировать находки поиска в каталоге `dir`.
+    #[must_use]
+    pub fn with_scan(mut self, dir: impl Into<PathBuf>, finds: Finds) -> Self {
+        self.scans.insert(dir.into(), finds);
+        self
+    }
+
+    /// Поиск в папке ждёт отмены и только затем отдаёт находки.
+    #[must_use]
+    pub const fn scan_until_cancelled(mut self) -> Self {
+        self.until_cancelled = true;
+        self
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -323,6 +421,22 @@ impl RootResolver for FakeRootResolver {
             kind: RootKind::Folder,
             key: RootKey::new(path.to_string_lossy()),
         })
+    }
+
+    fn probe(&self, path: &Path) -> RootProbe {
+        self.probes
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| RootProbe::Present {
+                head: DEFAULT_BRANCH.to_owned(),
+            })
+    }
+
+    fn find_repos(&self, dir: &Path, cancel: &Cancel) -> Result<Finds, Cancelled> {
+        if self.until_cancelled {
+            cancel.wait();
+        }
+        Ok(self.scans.get(dir).cloned().unwrap_or_default())
     }
 }
 
@@ -408,6 +522,108 @@ mod tests {
         assert_eq!(
             resolver.resolve(Path::new("rel")).unwrap_err().reason(),
             "path_not_absolute"
+        );
+    }
+
+    fn head_of(write: impl FnOnce(&Path)) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path());
+        head_name(dir.path())
+    }
+
+    fn git_head(dir: &Path, head: &[u8]) {
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join(".git/HEAD"), head).unwrap();
+    }
+
+    #[test]
+    fn head_name_by_kind_of_head() {
+        // Ветка, в том числе со слешами и без коммитов.
+        assert_eq!(
+            head_of(|dir| git_head(dir, b"ref: refs/heads/feature/sso\n")),
+            "feature/sso"
+        );
+        // Отсоединённый HEAD: SHA-1 и SHA-256.
+        assert_eq!(
+            head_of(|dir| git_head(dir, b"0123456789abcdef0123456789abcdef01234567\n")),
+            "0123456"
+        );
+        assert_eq!(
+            head_of(|dir| git_head(dir, "a".repeat(64).as_bytes())),
+            "aaaaaaa"
+        );
+        // Обычная папка.
+        assert_eq!(head_of(|_| {}), DEFAULT_BRANCH);
+        // Иной HEAD: не ветка, не OID.
+        assert_eq!(
+            head_of(|dir| git_head(dir, b"ref: refs/remotes/origin/main\n")),
+            DEFAULT_BRANCH
+        );
+        assert_eq!(head_of(|dir| git_head(dir, b"0123abc\n")), DEFAULT_BRANCH);
+        assert_eq!(
+            head_of(|dir| git_head(dir, b"ref: refs/heads/\n")),
+            DEFAULT_BRANCH
+        );
+        // Нечитаемый HEAD: каталог вместо файла и не UTF-8.
+        assert_eq!(
+            head_of(|dir| fs::create_dir_all(dir.join(".git/HEAD")).unwrap()),
+            DEFAULT_BRANCH
+        );
+        assert_eq!(
+            head_of(|dir| git_head(dir, b"ref: refs/heads/\xff\n")),
+            DEFAULT_BRANCH
+        );
+    }
+
+    #[test]
+    fn head_of_linked_worktree_comes_from_its_own_git_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let common = base.join("repo/.git");
+        let admin = common.join("worktrees/wt");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(common.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(admin.join("HEAD"), "ref: refs/heads/review\n").unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        let worktree = base.join("wt");
+        fs::create_dir_all(&worktree).unwrap();
+        fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", admin.display()),
+        )
+        .unwrap();
+
+        assert_eq!(head_name(&worktree), "review");
+        let resolved = FsRootResolver.resolve(&worktree).unwrap();
+        assert_eq!(
+            resolved.key.as_str(),
+            fs::canonicalize(&common).unwrap().to_str().unwrap()
+        );
+        assert_eq!(
+            FsRootResolver.probe(&worktree),
+            RootProbe::Present {
+                head: "review".into()
+            }
+        );
+    }
+
+    #[test]
+    fn probe_of_missing_folder_or_file_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            FsRootResolver.probe(&dir.path().join("gone")),
+            RootProbe::Missing
+        );
+        fs::write(dir.path().join("file"), "").unwrap();
+        assert_eq!(
+            FsRootResolver.probe(&dir.path().join("file")),
+            RootProbe::Missing
+        );
+        assert_eq!(
+            FsRootResolver.probe(dir.path()),
+            RootProbe::Present {
+                head: DEFAULT_BRANCH.into()
+            }
         );
     }
 

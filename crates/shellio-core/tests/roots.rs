@@ -133,7 +133,7 @@ async fn active(core: &CoreHandle) -> TestResult<WorkspaceId> {
 fn add(workspace: WorkspaceId, path: &Path) -> Command {
     Command::ProjectAdd {
         workspace,
-        path: path.to_path_buf(),
+        roots: vec![path.to_path_buf()],
         title: None,
     }
 }

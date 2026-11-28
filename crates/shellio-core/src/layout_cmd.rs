@@ -443,7 +443,7 @@ mod tests {
             let CommandValue::Project { project, .. } = self
                 .ok(Command::ProjectAdd {
                     workspace,
-                    path: path.into(),
+                    roots: vec![path.into()],
                     title: None,
                 })
                 .value
@@ -463,7 +463,10 @@ mod tests {
         }
 
         fn run(&mut self, command: Command) -> Result<Outcome, CoreError> {
-            let prepared = command.prepare(&self.resolver)?;
+            let prepared = command.prepare(&crate::command::Io::new(
+                &self.resolver,
+                &crate::scan::Cancel::new(),
+            ))?;
             let mut ctx =
                 Ctx::new(&self.clock, &mut self.ids, &self.registry).with_viewport(self.viewport);
             let outcome = handle(&self.state, prepared, &mut ctx)?;

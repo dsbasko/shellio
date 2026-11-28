@@ -25,7 +25,9 @@ use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::time::Duration;
 
-use shellio_core::{CauseProvider, CoreError, CoreHandle, SnapshotOwner};
+use shellio_core::{
+    Cancel, CauseProvider, Command, CoreError, CoreHandle, Reply, SnapshotOwner, TreeScope,
+};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -482,7 +484,7 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Connection<C, L
                     .await
             }
             RequestBody::Command { command, scope } => {
-                let result = self.shared.core.request_in(scope, command).await;
+                let result = self.command(scope, command).await;
                 self.reply(id, result.map(OkValue::Reply)).await
             }
             RequestBody::Query(query) => {
@@ -555,6 +557,23 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Connection<C, L
                 self.reply(id, result.map(OkValue::Reply)).await
             }
         }
+    }
+
+    /// Команда ядра. Пока она готовится, конец соединения ставит флаг отмены: `project.scan`
+    /// не регистрирует находки для ушедшего клиента. Ответ всё равно доводится до записи.
+    async fn command(&mut self, scope: TreeScope, command: Command) -> Result<Reply, CoreError> {
+        let cancel = Cancel::new();
+        let request = self
+            .shared
+            .core
+            .request_cancellable(scope, command, cancel.clone());
+        tokio::pin!(request);
+        tokio::select! {
+            biased;
+            result = &mut request => return result,
+            () = self.reader.hangup() => cancel.cancel(),
+        }
+        request.await
     }
 
     async fn keymap_reply(&mut self, id: RequestId, view: KeymapView) -> Result<(), Hangup> {

@@ -28,6 +28,7 @@ use shellio_core::{
     RootKind, Route, Snapshot, State, StorageInfo, Title, TreeScope, TreeView, UnixMillis,
     WindowState, Workbench, WorkbenchId, WorkbenchLayout, Workspace, WorkspaceId, read,
 };
+use shellio_core::{FolderAdded, FolderRefusal, FolderResult, ProjectOpenOutcome};
 use shellio_layout::{Dimension, Direction, Edge, Hideable, Viewport, Zone};
 
 fn wire_dir() -> PathBuf {
@@ -148,6 +149,8 @@ fn command_golden(command: &Command) -> &'static str {
         Command::WorkspaceCreate { .. } => "command.workspace.create",
         Command::WorkspaceRename { .. } => "command.workspace.rename",
         Command::ProjectAdd { .. } => "command.project.add",
+        Command::ProjectScan { .. } => "command.project.scan",
+        Command::ProjectOpen { .. } => "command.project.open",
         Command::ProjectShow { .. } => "command.project.show",
         Command::ProjectHide { .. } => "command.project.hide",
         Command::ProjectOrder { .. } => "command.project.order",
@@ -195,7 +198,7 @@ fn commands() -> Vec<Command> {
         },
         Command::ProjectAdd {
             workspace: ids.workspace,
-            path: "/src/shellio".into(),
+            roots: vec!["/src/shellio".into()],
             title: Some("shellio".into()),
         },
         Command::WorkbenchCreate {
@@ -324,6 +327,13 @@ fn commands() -> Vec<Command> {
             projects: vec![ids.project],
             workspace: ids.second_workspace,
             preview: true,
+        },
+        Command::ProjectScan {
+            workspace: ids.workspace,
+            path: "/src".into(),
+        },
+        Command::ProjectOpen {
+            project: ids.project,
         },
         Command::WorkspaceDelete {
             workspace: ids.second_workspace,
@@ -723,6 +733,9 @@ fn reply_golden(reply: &Reply) -> &'static str {
             restored: false, ..
         }) => "reply.project",
         ReplyValue::Command(CommandValue::Workbench { .. }) => "reply.workbench",
+        ReplyValue::Command(CommandValue::Added { .. }) => "reply.added",
+        ReplyValue::Command(CommandValue::Scanned { .. }) => "reply.scanned",
+        ReplyValue::Command(CommandValue::ProjectOpened { .. }) => "reply.project_opened",
         ReplyValue::Command(CommandValue::Hidden { .. }) => "reply.hidden",
         ReplyValue::Command(CommandValue::Shown { .. }) => "reply.shown",
         ReplyValue::Command(CommandValue::Composition { .. }) => "reply.composition",
@@ -931,6 +944,63 @@ fn reply_samples() -> Result<Samples, String> {
                 project: ids.project,
                 root: ids.root,
                 restored: true,
+            },
+        ),
+        command(
+            18,
+            CommandValue::Added {
+                added: vec![
+                    FolderResult::Added(FolderAdded {
+                        path: "/src/shellio".into(),
+                        project: ids.project,
+                        root: ids.root,
+                        restored: false,
+                    }),
+                    FolderResult::Refused(FolderRefusal {
+                        path: "/src/orbit".into(),
+                        error: CoreError::root_taken(
+                            &RootKey::new("/src/orbit/.git"),
+                            ids.second_project,
+                            ids.second_workspace,
+                        ),
+                    }),
+                ],
+            },
+        ),
+        command(
+            19,
+            CommandValue::Scanned {
+                registered: vec![FolderAdded {
+                    path: "/src/shellio".into(),
+                    project: ids.project,
+                    root: ids.root,
+                    restored: false,
+                }],
+                taken: vec![FolderRefusal {
+                    path: "/src/orbit".into(),
+                    error: CoreError::root_taken_flagged(
+                        &RootKey::new("/src/orbit/.git"),
+                        ids.second_project,
+                        ids.second_workspace,
+                        true,
+                        false,
+                    ),
+                }],
+                failed: vec![FolderRefusal {
+                    path: "/src/broken".into(),
+                    error: CoreError::from(RootError::GitLinkInvalid {
+                        path: "/src/broken/.git".into(),
+                    }),
+                }],
+                truncated: false,
+            },
+        ),
+        command(
+            20,
+            CommandValue::ProjectOpened {
+                project: ids.project,
+                workbench: Some(ids.workbench),
+                outcome: ProjectOpenOutcome::NewWorkbench,
             },
         ),
         command(
@@ -1237,7 +1307,7 @@ fn extra_command_field_is_rejected() {
         "unknown field `workspace`",
     );
     assert_rejected::<Command>(
-        &format!(r#"{{"cmd":"project.add","workspace":"{ID}","path":"/src","root":"/src"}}"#),
+        &format!(r#"{{"cmd":"project.add","workspace":"{ID}","roots":["/src"],"root":"/src"}}"#),
         "unknown field `root`",
     );
 }

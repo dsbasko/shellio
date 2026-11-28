@@ -86,7 +86,7 @@ impl Known {
             },
             2 => Command::ProjectAdd {
                 workspace: rng.pick(&self.workspaces)?,
-                path: format!("/src/p{}", rng.below(12)).into(),
+                roots: vec![format!("/src/p{}", rng.below(12)).into()],
                 title: Some(name),
             },
             3 => Command::WorkbenchCreate {
@@ -112,6 +112,9 @@ impl Known {
             CommandValue::Project { project, .. } => self.projects.push(project),
             CommandValue::Workbench { workbench } => self.workbenches.push(workbench),
             CommandValue::Opened { .. }
+            | CommandValue::Added { .. }
+            | CommandValue::Scanned { .. }
+            | CommandValue::ProjectOpened { .. }
             | CommandValue::Panel { .. }
             | CommandValue::Hidden { .. }
             | CommandValue::Shown { .. }
@@ -381,7 +384,7 @@ async fn projections_follow_window_place() {
             &core,
             Command::ProjectAdd {
                 workspace: work,
-                path: "/src/orbit".into(),
+                roots: vec!["/src/orbit".into()],
                 title: Some("orbit".into()),
             },
         )
@@ -546,7 +549,7 @@ async fn projections_skip_missing_or_foreign_place() {
             &core,
             Command::ProjectAdd {
                 workspace: work,
-                path: "/src/orbit".into(),
+                roots: vec!["/src/orbit".into()],
                 title: Some("orbit".into()),
             },
         )

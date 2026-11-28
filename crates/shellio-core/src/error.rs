@@ -590,6 +590,32 @@ impl CoreError {
         )
     }
 
+    /// [`Self::root_taken`] под областью всех воркспейсов: с признаками владельца `removed` и
+    /// `workspace_deleted` (ADR-0025, «Уточнено в P1.7 (планирование)», «Занятый корень»).
+    pub fn root_taken_flagged(
+        key: &RootKey,
+        project: ProjectId,
+        workspace: WorkspaceId,
+        removed: bool,
+        workspace_deleted: bool,
+    ) -> Self {
+        let mut error = Self::root_taken(key, project, workspace);
+        error.details.insert("removed".to_owned(), removed.into());
+        error
+            .details
+            .insert("workspace_deleted".to_owned(), workspace_deleted.into());
+        error
+    }
+
+    /// Поиск в папке отменён: клиент закрыл соединение до записи.
+    pub fn scan_cancelled() -> Self {
+        Self::invalid_argument(
+            "path",
+            "cancelled",
+            "project.scan: поиск отменён, клиент закрыл соединение",
+        )
+    }
+
     /// Запись в хранилище не удалась.
     pub fn storage_unavailable(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::StorageUnavailable, message.into(), Map::new())

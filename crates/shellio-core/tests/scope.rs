@@ -39,6 +39,20 @@ impl RootResolver for CountingResolver {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.inner.resolve(path)
     }
+
+    fn probe(&self, path: &Path) -> shellio_core::RootProbe {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.inner.probe(path)
+    }
+
+    fn find_repos(
+        &self,
+        dir: &Path,
+        cancel: &shellio_core::Cancel,
+    ) -> Result<shellio_core::Finds, shellio_core::Cancelled> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.inner.find_repos(dir, cancel)
+    }
 }
 
 fn start_with(memory: &MemoryPersist, resolver: FakeRootResolver) -> TestResult<Started> {
@@ -157,7 +171,7 @@ async fn add_project(
 ) -> TestResult<ProjectId> {
     let add = Command::ProjectAdd {
         workspace,
-        path: path.into(),
+        roots: vec![path.into()],
         title: None,
     };
     match value(core, add).await? {
@@ -252,7 +266,7 @@ fn work_commands(w: &World) -> Vec<(Command, CoreError)> {
         (
             Command::ProjectAdd {
                 workspace: w.work,
-                path: "/src/other".into(),
+                roots: vec!["/src/other".into()],
                 title: None,
             },
             CoreError::not_found(Entity::Workspace, w.work),
@@ -542,7 +556,7 @@ async fn project_add_with_foreign_workspace_is_refused_before_root_resolution() 
     let w = world().await.unwrap();
     let add = |workspace| Command::ProjectAdd {
         workspace,
-        path: MISSING_PATH.into(),
+        roots: vec![MISSING_PATH.into()],
         title: None,
     };
     let resolutions = w.resolutions.load(Ordering::SeqCst);
@@ -581,7 +595,7 @@ async fn root_of_other_workspace_project_is_root_taken() {
             TreeScope::Workspace(w.home),
             Command::ProjectAdd {
                 workspace: w.home,
-                path: "/src/work".into(),
+                roots: vec!["/src/work".into()],
                 title: Some("Чужой".into()),
             },
         )
@@ -733,7 +747,7 @@ async fn deleted_or_missing_scope_workspace_is_not_found_by_workspace() {
         },
         Command::ProjectAdd {
             workspace: d.deleted,
-            path: "/src/new".into(),
+            roots: vec!["/src/new".into()],
             title: None,
         },
         Command::WorkbenchCreate {

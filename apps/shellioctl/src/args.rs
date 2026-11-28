@@ -37,7 +37,9 @@ pub const USAGE: &str = "\
   workspace order <id> --to <место> --all
   workspace delete <id> (--workspace <id> | --all)
   workspace restore <id> --all
-  project add <путь> [--title <имя>] [--target <id>] (--workspace <id> | --all)
+  project add <путь>… [--title <имя>] [--target <id>] (--workspace <id> | --all)
+  project scan <путь> [--target <id>] (--workspace <id> | --all)
+  project open <id> (--workspace <id> | --all)
   project show <id>… (--workspace <id> | --all)
   project hide <id>… (--workspace <id> | --all)
   project order <id> --to <место> (--workspace <id> | --all)
@@ -116,6 +118,10 @@ pub const USAGE: &str = "\
   gallery input <journal|reset>
 
 У команд с целью-воркспейсом --target по умолчанию равен --workspace, с --all он обязателен.
+project add с несколькими папками добавляет каждую отдельно и печатает исход каждой; --title — только
+для одной папки, занятое имя по умолчанию получает суффикс -2, -3… project scan ищет репозитории в
+папке на глубину 3 и регистрирует новые вне списка, ничего не открывая. project open открывает
+последнюю рабочую область проекта, иначе первую, иначе создаёт первую с именем ветки.
 project show ставит проекты в конец списка воркспейса, project hide убирает их из списка и
 печатает прежние позиции; проекты одного вызова принадлежат одному воркспейсу. Место у
 project order и workspace order считается с единицы среди участников списка без убранных
@@ -676,6 +682,19 @@ fn parse_id<T: FromStr>(flag: Flag, value: &str) -> Result<T, Usage> {
         .map_err(|_| usage(format!("{}: неверный идентификатор «{value}»", flag.name())))
 }
 
+/// Путь-операнд вызова `call`, сделанный абсолютным без канонизации: канонизирует ядро.
+fn absolute_path(
+    call: &str,
+    path: &str,
+    absolute: &dyn Fn(&Path) -> io::Result<PathBuf>,
+) -> Result<PathBuf, Usage> {
+    absolute(Path::new(path)).map_err(|error| {
+        usage(format!(
+            "{call}: путь «{path}» не сделан абсолютным: {error}"
+        ))
+    })
+}
+
 /// Ровно `N` операндов вызова `call`.
 fn operands<const N: usize>(call: &str, operands: &[String]) -> Result<[String; N], Usage> {
     <[String; N]>::try_from(operands.to_vec()).map_err(|_| {
@@ -979,23 +998,39 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 call,
                 &[Flag::Title, Flag::Target, Flag::Workspace, Flag::All],
             )?;
-            let [path] = operands(call, rest)?;
+            if rest.is_empty() {
+                return Err(usage(format!("{call}: нужна хотя бы одна папка")));
+            }
             let scope = given.scope(call)?;
             let workspace = given.workspace_target(call, scope)?;
-            let path = absolute(Path::new(&path)).map_err(|error| {
-                usage(format!(
-                    "{call}: путь «{path}» не сделан абсолютным: {error}"
-                ))
-            })?;
+            let roots = rest
+                .iter()
+                .map(|path| absolute_path(call, path, absolute))
+                .collect::<Result<_, _>>()?;
             let title = given.value(Flag::Title).map(str::to_owned);
             command(
                 Command::ProjectAdd {
                     workspace,
-                    path,
+                    roots,
                     title,
                 },
                 scope,
             )
+        }
+        "project scan" => {
+            given.only(call, &[Flag::Target, Flag::Workspace, Flag::All])?;
+            let [path] = operands(call, rest)?;
+            let scope = given.scope(call)?;
+            let workspace = given.workspace_target(call, scope)?;
+            let path = absolute_path(call, &path, absolute)?;
+            command(Command::ProjectScan { workspace, path }, scope)
+        }
+        "project open" => {
+            given.only(call, &[Flag::Workspace, Flag::All])?;
+            let [project] = operands(call, rest)?;
+            let scope = given.scope(call)?;
+            let project = operand_id(call, "проекта", &project)?;
+            command(Command::ProjectOpen { project }, scope)
         }
         "workbench new" => {
             given.only(call, &[Flag::Target, Flag::Workspace, Flag::All])?;
@@ -1941,7 +1976,7 @@ mod tests {
             command(
                 Command::ProjectAdd {
                     workspace: id(WORK),
-                    path: PathBuf::from("/src/app"),
+                    roots: vec![PathBuf::from("/src/app")],
                     title: Some("Приложение".into()),
                 },
                 TreeScope::All
@@ -2673,7 +2708,7 @@ mod tests {
             command(
                 Command::ProjectAdd {
                     workspace: id(WORK),
-                    path: PathBuf::from("/src"),
+                    roots: vec![PathBuf::from("/src")],
                     title: None,
                 },
                 workspace(WORK)
@@ -2725,9 +2760,9 @@ mod tests {
         let add = |path: &str| match action_of(&["project", "add", path, "--target", WORK, "--all"])
         {
             Action::Command {
-                command: Command::ProjectAdd { path, .. },
+                command: Command::ProjectAdd { mut roots, .. },
                 ..
-            } => path,
+            } if roots.len() == 1 => roots.remove(0),
             other => panic!("ожидался project.add, получено {other:?}"),
         };
         assert_eq!(add("src/app"), PathBuf::from("/cwd/src/app"));
@@ -2739,6 +2774,49 @@ mod tests {
         assert_eq!(add("/abs"), PathBuf::from("/abs"));
         let message = refused(&["project", "add", "", "--target", WORK, "--all"]);
         assert!(message.contains("абсолютным"), "{message}");
+    }
+
+    #[test]
+    fn project_add_scan_and_open_parse_their_operands() {
+        assert_eq!(
+            action_of(&["project", "add", "a", "/b", "--workspace", WORK]),
+            command(
+                Command::ProjectAdd {
+                    workspace: id(WORK),
+                    roots: vec![PathBuf::from("/cwd/a"), PathBuf::from("/b")],
+                    title: None,
+                },
+                workspace(WORK)
+            )
+        );
+        assert_eq!(
+            action_of(&["project", "scan", "code", "--workspace", WORK]),
+            command(
+                Command::ProjectScan {
+                    workspace: id(WORK),
+                    path: PathBuf::from("/cwd/code"),
+                },
+                workspace(WORK)
+            )
+        );
+        assert_eq!(
+            action_of(&["project", "open", PROJECT, "--all"]),
+            command(
+                Command::ProjectOpen {
+                    project: id(PROJECT)
+                },
+                TreeScope::All
+            )
+        );
+        for args in [
+            &["project", "add", "--workspace", WORK][..],
+            &["project", "scan", "--workspace", WORK],
+            &["project", "scan", "a", "b", "--workspace", WORK],
+            &["project", "open", "--all"],
+            &["project", "open", PROJECT],
+        ] {
+            refused(args);
+        }
     }
 
     #[test]

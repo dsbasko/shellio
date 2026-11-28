@@ -1,7 +1,5 @@
 //! Чистые обработчики команд: по снимку состояния — ответ и список дельт.
 
-use std::path::Path;
-
 use shellio_layout::Viewport;
 use shellio_plugin_api::Registry;
 
@@ -10,20 +8,20 @@ use crate::change::Change;
 use crate::clock::Clock;
 use crate::command::{CommandValue, PreparedCommand};
 use crate::error::{CoreError, Entity};
-use crate::ids::{IdGen, PanelId, ProjectId, ProjectRootId, WorkbenchId, WorkspaceId};
+use crate::ids::{IdGen, PanelId, ProjectId, WorkbenchId, WorkspaceId};
 use crate::layout_cmd::layout_command;
-use crate::model::{Project, ProjectRoot, Route, State, WindowState, Workbench, Workspace};
+use crate::model::{Project, Route, State, WindowState, Workbench, Workspace};
 use crate::panel::{
     NAVIGATOR_PLUGIN, Panel, PluginId, TERMINAL_PLUGIN, WorkbenchLayout, recovered_layout,
 };
 use crate::panel_cmd::{panel_command, panel_open};
 use crate::plugin_host::created;
+use crate::project_add::{project_add, project_open, project_scan};
 use crate::project_cmd::{
-    Edits, list_changes, project_hide, project_order, project_rename, project_show, workspace_order,
+    project_hide, project_order, project_rename, project_show, workspace_order,
 };
 use crate::project_move::project_move;
 use crate::removal::{project_set, workspace_delete, workspace_restore};
-use crate::root::ResolvedRoot;
 use crate::sheet::{Entry, Sheet};
 use crate::title::Title;
 use crate::tree::TreeScope;
@@ -148,6 +146,7 @@ fn switch_target(command: &PreparedCommand) -> (&'static str, &'static str) {
     match command {
         PreparedCommand::WindowFocusWorkspace { .. } => ("window.focus_workspace", "workspace"),
         PreparedCommand::WorkbenchOpen { .. } => ("workbench.open", "workbench"),
+        PreparedCommand::ProjectOpen { .. } => ("project.open", "project"),
         PreparedCommand::WorkspaceDelete { .. } => ("workspace.delete", "workspace"),
         PreparedCommand::ProjectMove { .. } => ("project.move", "projects"),
         PreparedCommand::PanelOpen { .. } => ("panel.open", "plugin"),
@@ -177,9 +176,15 @@ fn dispatch(
         }
         PreparedCommand::ProjectAdd {
             workspace,
-            root,
+            roots,
             title,
-        } => project_add(state, workspace, root, title.as_deref(), ctx),
+        } => project_add(state, workspace, roots, title.as_deref(), ctx),
+        PreparedCommand::ProjectScan {
+            workspace,
+            finds,
+            truncated,
+        } => project_scan(state, workspace, finds, truncated, ctx),
+        PreparedCommand::ProjectOpen { project, probe } => project_open(state, project, probe, ctx),
         PreparedCommand::ProjectShow { projects, restore } => {
             project_show(state, ctx.scope, projects, restore.as_deref())
         }
@@ -272,7 +277,10 @@ fn missing_layouts(state: &State, ctx: &mut Ctx<'_>) -> Result<Vec<Change>, Core
 
 /// Раскладка по умолчанию (ADR-0009): новые панели `navigator` и `terminal` с начальными данными,
 /// затем раскладка. Экземпляр не ищется: в рабочей области ещё ничего нет.
-fn default_layout(workbench: WorkbenchId, ctx: &mut Ctx<'_>) -> Result<Vec<Change>, CoreError> {
+pub(crate) fn default_layout(
+    workbench: WorkbenchId,
+    ctx: &mut Ctx<'_>,
+) -> Result<Vec<Change>, CoreError> {
     let plugin = |raw: &str| {
         PluginId::new(raw).map_err(|error| {
             CoreError::invalid_argument("plugin", "plugin_invalid", error.to_string())
@@ -394,126 +402,6 @@ fn workspace_rename(
     ))
 }
 
-/// Имя проекта по умолчанию — последний компонент канонического пути корня.
-fn default_project_title(path: &Path) -> Result<Title, CoreError> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            CoreError::invalid_argument(
-                "title",
-                "title_required",
-                format!(
-                    "у пути {} нет имени в UTF-8: имя проекта нужно указать явно",
-                    path.display()
-                ),
-            )
-        })?;
-    parse_title(name)
-}
-
-fn project_add(
-    state: &State,
-    workspace: WorkspaceId,
-    root: ResolvedRoot,
-    title: Option<&str>,
-    ctx: &mut Ctx<'_>,
-) -> Result<Outcome, CoreError> {
-    if state.live_workspace(workspace).is_none() {
-        return Err(CoreError::not_found(Entity::Workspace, workspace));
-    }
-    let title = match title {
-        Some(raw) => parse_title(raw)?,
-        None => default_project_title(&root.path)?,
-    };
-    // Занятый корень проверяется до имени: повторное добавление того же пути даёт и то же
-    // имя по умолчанию, а причина отказа — корень.
-    let owner = state
-        .roots
-        .values()
-        .filter(|existing| existing.key == root.key)
-        .find_map(|existing| Some((existing.id, state.projects.get(&existing.project)?)));
-    if let Some((root_id, owner)) = owner {
-        // Повторное добавление пути убранного проекта своего воркспейса возвращает его с прежней
-        // видимостью; явное имя при этом не применяется.
-        if owner.workspace == workspace && owner.is_removed() {
-            return readd(state, owner, root_id);
-        }
-        return Err(CoreError::root_taken(&root.key, owner.id, owner.workspace));
-    }
-    if let Some(taken) = state.projects.values().find(|project| {
-        project.workspace == workspace && !project.is_removed() && project.title.same_name(&title)
-    }) {
-        return Err(CoreError::name_taken(Entity::Project, &title, taken.id));
-    }
-    let list_position = next_position(
-        state
-            .projects
-            .values()
-            .filter(|project| project.workspace == workspace)
-            .filter_map(|project| project.list_position),
-        "project_list",
-    )?;
-    let project = ProjectId::generate(ctx.ids);
-    let root_id = ProjectRootId::generate(ctx.ids);
-    let change = Change::ProjectInserted {
-        project: Project {
-            id: project,
-            workspace,
-            title,
-            list_position: Some(list_position),
-            removed_at: None,
-            last_opened_at: None,
-            last_workbench: None,
-        },
-        roots: vec![ProjectRoot {
-            id: root_id,
-            project,
-            path: root.path,
-            kind: root.kind,
-            key: root.key,
-        }],
-    };
-    Ok(Outcome::new(
-        CommandValue::Project {
-            project,
-            root: root_id,
-            restored: false,
-        },
-        vec![change],
-    ))
-}
-
-/// Возврат убранного проекта `owner` повторным добавлением его корня `root`: имя проверяется
-/// среди живых проектов воркспейса, список уплотняется.
-fn readd(state: &State, owner: &Project, root: ProjectRootId) -> Result<Outcome, CoreError> {
-    if let Some(taken) = state.projects.values().find(|project| {
-        project.id != owner.id
-            && project.workspace == owner.workspace
-            && !project.is_removed()
-            && project.title.same_name(&owner.title)
-    }) {
-        return Err(CoreError::name_taken(
-            Entity::Project,
-            &owner.title,
-            taken.id,
-        ));
-    }
-    let mut changes = vec![Change::ProjectRestored {
-        project: owner.id,
-        workspace: owner.workspace,
-    }];
-    changes.extend(list_changes(state, owner.workspace, &Edits::new()));
-    Ok(Outcome::new(
-        CommandValue::Project {
-            project: owner.id,
-            root,
-            restored: true,
-        },
-        changes,
-    ))
-}
-
 fn workbench_create(
     state: &State,
     project: ProjectId,
@@ -588,7 +476,23 @@ pub(crate) fn workbench_open(
         .workspaces
         .get(&project.workspace)
         .ok_or_else(not_found)?;
+    Ok(Outcome::new(
+        CommandValue::None,
+        open_changes(state, workspace, project, workbench, ctx),
+    ))
+}
 
+/// Дельты открытия рабочей области `workbench` проекта `project` воркспейса `workspace`: маршрут,
+/// последние области воркспейса и проекта, время открытия. Самой области в `state` может ещё не
+/// быть: её создаёт та же команда. Уже открытая область — пустой список: время открытия без смены
+/// окна ревизию не даёт.
+pub(crate) fn open_changes(
+    state: &State,
+    workspace: &Workspace,
+    project: &Project,
+    workbench: WorkbenchId,
+    ctx: &Ctx<'_>,
+) -> Vec<Change> {
     let window = WindowState {
         active_workspace: Some(workspace.id),
         route: Route::Workbench(workbench),
@@ -612,9 +516,8 @@ pub(crate) fn workbench_open(
             workbench: Some(workbench),
         });
     }
-    // Уже открытая область — пустое изменение: время открытия без смены окна ревизию не даёт.
     if changes.is_empty() {
-        return Ok(Outcome::unchanged());
+        return changes;
     }
     let now = ctx.clock.now();
     if project.last_opened_at != Some(now) {
@@ -623,7 +526,7 @@ pub(crate) fn workbench_open(
             at: now,
         });
     }
-    Ok(Outcome::new(CommandValue::None, changes))
+    changes
 }
 
 /// Фокус на воркспейс: маршрут — его последняя живая рабочая область или главная.
@@ -661,6 +564,8 @@ mod tests {
     use crate::clock::UnixMillis;
     use crate::command::Command;
     use crate::error::ErrorCode;
+    use crate::ids::ProjectRootId;
+    use crate::model::ProjectRoot;
     use crate::model::Violation;
     use crate::panel::{NAVIGATOR_TITLE, TERMINAL_TITLE};
     use crate::root::{RootError, RootKey, RootKind};
@@ -743,7 +648,10 @@ mod tests {
         }
 
         fn run(&mut self, command: Command) -> Result<Outcome, CoreError> {
-            let prepared = command.prepare(&self.resolver)?;
+            let prepared = command.prepare(&crate::command::Io::new(
+                &self.resolver,
+                &crate::scan::Cancel::new(),
+            ))?;
             let mut ctx = Ctx::new(&self.clock, &mut self.ids, &self.registry);
             let result = handle(&self.state, prepared, &mut ctx);
             if let Ok(outcome) = &result {
@@ -781,7 +689,7 @@ mod tests {
         ) -> (ProjectId, ProjectRootId) {
             let outcome = self.ok(Command::ProjectAdd {
                 workspace,
-                path: path.into(),
+                roots: vec![path.into()],
                 title: None,
             });
             match outcome.value {
@@ -1173,7 +1081,7 @@ mod tests {
         let main = h.bootstrap_workspace();
         let outcome = h.ok(Command::ProjectAdd {
             workspace: main,
-            path: "/src/shellio".into(),
+            roots: vec!["/src/shellio".into()],
             title: None,
         });
         let CommandValue::Project { project, root, .. } = outcome.value else {
@@ -1204,7 +1112,7 @@ mod tests {
 
         let outcome = h.ok(Command::ProjectAdd {
             workspace: main,
-            path: "/notes".into(),
+            roots: vec!["/notes".into()],
             title: Some(" Заметки ".into()),
         });
         let CommandValue::Project { project, root, .. } = outcome.value else {
@@ -1622,7 +1530,7 @@ mod tests {
         for workspace in [ghost, gone] {
             let error = h.err(Command::ProjectAdd {
                 workspace,
-                path: "/notes".into(),
+                roots: vec!["/notes".into()],
                 title: None,
             });
             let id = workspace.to_string();
@@ -1635,7 +1543,7 @@ mod tests {
 
         let error = h.err(Command::ProjectAdd {
             workspace: main,
-            path: "/notes".into(),
+            roots: vec!["/notes".into()],
             title: Some("\t".into()),
         });
         assert_error(
@@ -1645,7 +1553,7 @@ mod tests {
         );
         let error = h.err(Command::ProjectAdd {
             workspace: main,
-            path: "/".into(),
+            roots: vec!["/".into()],
             title: None,
         });
         assert_error(
@@ -1656,7 +1564,7 @@ mod tests {
         let long = format!("/{}", "x".repeat(201));
         let error = h.err(Command::ProjectAdd {
             workspace: main,
-            path: long.clone().into(),
+            roots: vec![long.clone().into()],
             title: None,
         });
         assert_error(
@@ -1667,7 +1575,7 @@ mod tests {
         // Явное имя снимает ограничение имени по умолчанию.
         h.ok(Command::ProjectAdd {
             workspace: main,
-            path: long.into(),
+            roots: vec![long.into()],
             title: Some("Длинный".into()),
         });
 
@@ -1678,7 +1586,7 @@ mod tests {
         ] {
             let error = h.err(Command::ProjectAdd {
                 workspace: main,
-                path: path.into(),
+                roots: vec![path.into()],
                 title: None,
             });
             assert_error(
@@ -1699,8 +1607,8 @@ mod tests {
 
         let error = h.err(Command::ProjectAdd {
             workspace: main,
-            path: "/other/Shellio".into(),
-            title: None,
+            roots: vec!["/other/app".into()],
+            title: Some("Shellio".into()),
         });
         assert_error(
             &error,
@@ -1717,7 +1625,7 @@ mod tests {
         h.state.projects.get_mut(&app).unwrap().removed_at = Some(UnixMillis(3));
         h.ok(Command::ProjectAdd {
             workspace: main,
-            path: "/third".into(),
+            roots: vec!["/third".into()],
             title: Some("SHELLIO".into()),
         });
     }
@@ -1743,7 +1651,7 @@ mod tests {
         ] {
             let error = h.err(Command::ProjectAdd {
                 workspace,
-                path: path.into(),
+                roots: vec![path.into()],
                 title: title.map(str::to_owned),
             });
             assert_error(&error, ErrorCode::RootTaken, &expected);
@@ -1753,7 +1661,7 @@ mod tests {
         h.state.projects.get_mut(&app).unwrap().removed_at = Some(UnixMillis(3));
         let error = h.err(Command::ProjectAdd {
             workspace: main,
-            path: "/src/shellio".into(),
+            roots: vec!["/src/shellio".into()],
             title: None,
         });
         assert_error(&error, ErrorCode::RootTaken, &expected);
@@ -1978,7 +1886,7 @@ mod tests {
         h.state.projects.get_mut(&app).unwrap().list_position = Some(u32::MAX);
         let error = h.err(Command::ProjectAdd {
             workspace: main,
-            path: "/src/docs".into(),
+            roots: vec!["/src/docs".into()],
             title: None,
         });
         assert_error(

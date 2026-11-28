@@ -16,7 +16,7 @@ use crate::actor::{Actor, QUEUE_CAPACITY, Request};
 use crate::catalog::{SnapshotId, SnapshotOwner};
 use crate::causes::{Cause, CauseProvider};
 use crate::clock::Clock;
-use crate::command::{Command, PreparedCommand};
+use crate::command::{Command, CommandScope, Io, PreparedCommand};
 use crate::error::CoreError;
 use crate::events::{EventsSince, Snapshot};
 use crate::ids::{IdGen, ProjectId, WorkspaceId};
@@ -24,6 +24,7 @@ use crate::model::Revision;
 use crate::persist::{LoadError, Persist};
 use crate::query::Query;
 use crate::root::RootResolver;
+use crate::scan::Cancel;
 use crate::sheet::{Entry, SheetMarker};
 use crate::tree::TreeScope;
 use crate::wire::{Event, Reply};
@@ -141,21 +142,51 @@ impl Shared {
         }
     }
 
-    /// Подготовить команду. Ввод-вывод `project.add` идёт в `spawn_blocking`.
-    async fn prepare(&self, command: Command) -> Result<PreparedCommand, CoreError> {
+    /// Подготовить команду. Ввод-вывод `project.add`, `project.scan` и `project.open` идёт в
+    /// `spawn_blocking`. Корень `project.open` актор отдаёт до ввода-вывода на своём снимке.
+    /// Отмена `cancel` проверяется последней, перед отправкой в актор: после неё результат целый.
+    async fn prepare(
+        &self,
+        scope: CommandScope,
+        command: Command,
+        cancel: Cancel,
+    ) -> Result<PreparedCommand, CoreError> {
         if !command.needs_io() {
-            return command.prepare(&*self.resolver);
+            return command.prepare(&Io::new(&*self.resolver, &cancel));
         }
+        let open_root = match command {
+            Command::ProjectOpen { project } => {
+                self.call(|reply| Request::OpenRoot {
+                    scope,
+                    project,
+                    reply,
+                })
+                .await??
+            }
+            _ => None,
+        };
         let resolver = Arc::clone(&self.resolver);
-        match self
+        let gate = cancel.clone();
+        let prepared = match self
             .runtime
-            .spawn_blocking(move || command.prepare(&*resolver))
+            .spawn_blocking(move || {
+                let io = Io {
+                    resolver: &*resolver,
+                    cancel: &gate,
+                    open_root: open_root.as_deref(),
+                };
+                command.prepare(&io)
+            })
             .await
         {
-            Ok(prepared) => prepared,
+            Ok(prepared) => prepared?,
             Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-            Err(_) => Err(CoreError::shutting_down()),
+            Err(_) => return Err(CoreError::shutting_down()),
+        };
+        if matches!(prepared, PreparedCommand::ProjectScan { .. }) && cancel.is_cancelled() {
+            return Err(CoreError::scan_cancelled());
         }
+        Ok(prepared)
     }
 
     /// Занять место в очереди без ожидания.
@@ -196,10 +227,23 @@ impl CoreHandle {
     /// области — `not_found`, как у несуществующей записи. Прямой воркспейс вне области
     /// отвергается ещё до подготовки, без ввода-вывода.
     pub async fn request_in(&self, scope: TreeScope, command: Command) -> Result<Reply, CoreError> {
+        self.request_cancellable(scope, command, Cancel::new())
+            .await
+    }
+
+    /// [`Self::request_in`] с флагом отмены подготовки: сервер ставит его, когда клиент закрыл
+    /// соединение. `project.scan` проверяет его в обходе и перед отправкой в актор: точка допуска к
+    /// записи — эта отправка, после неё результат целый (ADR-0025, «Добавление и поиск в папке»).
+    pub async fn request_cancellable(
+        &self,
+        scope: TreeScope,
+        command: Command,
+        cancel: Cancel,
+    ) -> Result<Reply, CoreError> {
         self.shared.refuse_if_closing()?;
         let scope = command.in_scope(scope);
         scope.precheck()?;
-        let command = self.shared.prepare(command).await?;
+        let command = self.shared.prepare(scope, command, cancel).await?;
         self.shared
             .call(|reply| Request::Command {
                 scope,
@@ -213,9 +257,9 @@ impl CoreHandle {
     /// Подать команду без ожидания в области всех воркспейсов. При полной очереди сразу
     /// `busy`, ответ — квитанцией.
     ///
-    /// Команда с вводом-выводом (`project.add`) готовится задачей на runtime: она сразу
-    /// получает квитанцию, а любой отказ, включая `busy` и `shutting_down`, приходит через
-    /// неё. Брошенная квитанция принятую команду не отменяет.
+    /// Команда с вводом-выводом (`project.add`, `project.scan`, `project.open`) готовится задачей
+    /// на runtime: она сразу получает квитанцию, а любой отказ, включая `busy` и `shutting_down`,
+    /// приходит через неё. Брошенная квитанция принятую команду не отменяет.
     ///
     /// Вход команды — интерфейс окна: перенос текущего проекта уводит окно за ним.
     pub fn try_request(&self, command: Command) -> Result<ReplyReceipt, CoreError> {
@@ -239,7 +283,7 @@ impl CoreHandle {
             let shared = Arc::clone(&self.shared);
             self.shared.runtime.spawn(async move {
                 let prepared = match shared.refuse_if_closing() {
-                    Ok(()) => shared.prepare(command).await,
+                    Ok(()) => shared.prepare(scope, command, Cancel::new()).await,
                     Err(error) => Err(error),
                 };
                 let permit = prepared.and_then(|command| Ok((command, shared.try_reserve()?)));
@@ -258,7 +302,7 @@ impl CoreHandle {
             return Ok(receipt);
         }
         self.shared.refuse_if_closing()?;
-        let command = command.prepare(&*self.shared.resolver)?;
+        let command = command.prepare(&Io::new(&*self.shared.resolver, &Cancel::new()))?;
         self.shared.try_reserve()?.send(Request::Command {
             scope,
             command,

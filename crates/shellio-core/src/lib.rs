@@ -23,11 +23,13 @@ mod panel_cmd;
 mod persist;
 mod plugin_host;
 mod positions;
+mod project_add;
 mod project_cmd;
 mod project_move;
 mod query;
 mod removal;
 mod root;
+mod scan;
 mod sheet;
 mod title;
 mod tree;
@@ -43,8 +45,8 @@ pub use causes::{AttentionCount, Cause, CauseKind, CauseProvider, Causes, Causes
 pub use change::Change;
 pub use clock::{Clock, SystemClock, UnixMillis};
 pub use command::{
-    Blocked, Command, CommandValue, ListSlot, MemberState, OpenOutcome, ResizeStep, SetMember,
-    SplitAxis, open_workbench,
+    Blocked, Command, CommandValue, FolderAdded, FolderRefusal, FolderResult, ListSlot,
+    MemberState, OpenOutcome, ProjectOpenOutcome, ResizeStep, SetMember, SplitAxis, open_workbench,
 };
 pub use error::{CoreError, Entity, ErrorCode};
 pub use events::{EVENT_BUFFER, EventsSince, Snapshot};
@@ -70,7 +72,11 @@ pub use query::{
     LayoutPanel, LayoutView, PanelView, PluginsView, Query, StatusView, StorageInfo, Volatile,
     read, read_volatile,
 };
-pub use root::{FsRootResolver, ResolvedRoot, RootError, RootKey, RootKind, RootResolver};
+pub use root::{
+    DEFAULT_BRANCH, FsRootResolver, ResolvedRoot, RootError, RootKey, RootKind, RootProbe,
+    RootResolver, head_name,
+};
+pub use scan::{Cancel, Cancelled, Finds, SCAN_DEPTH, SCAN_LIMIT, find_repos};
 pub use sheet::SheetMarker;
 pub use title::{Title, TitleError};
 pub use tree::{TreeProject, TreeRoot, TreeScope, TreeView, TreeWorkbench, TreeWorkspace};

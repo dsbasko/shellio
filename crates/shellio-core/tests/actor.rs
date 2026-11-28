@@ -653,7 +653,7 @@ async fn shutdown_refuses_new_requests_and_finishes_accepted() {
     let late_add = core
         .try_request(Command::ProjectAdd {
             workspace: WorkspaceId::generate(&mut SequentialIds::new()),
-            path: "/src/late".into(),
+            roots: vec!["/src/late".into()],
             title: None,
         })
         .unwrap();
@@ -690,7 +690,7 @@ async fn project_add_is_prepared_before_actor() {
     let reply = core
         .request(Command::ProjectAdd {
             workspace,
-            path: "/src/shellio".into(),
+            roots: vec!["/src/shellio".into()],
             title: None,
         })
         .await
@@ -701,7 +701,7 @@ async fn project_add_is_prepared_before_actor() {
     let receipt = core
         .try_request(Command::ProjectAdd {
             workspace,
-            path: "/src/notes".into(),
+            roots: vec!["/src/notes".into()],
             title: Some("Заметки".into()),
         })
         .unwrap();
@@ -714,7 +714,7 @@ async fn project_add_is_prepared_before_actor() {
 
     let relative = || Command::ProjectAdd {
         workspace,
-        path: "src/relative".into(),
+        roots: vec!["src/relative".into()],
         title: None,
     };
     let direct = core.request(relative()).await.unwrap_err();
@@ -817,7 +817,7 @@ async fn every_command_result_is_read_through_query_tree() {
 
     let add = Command::ProjectAdd {
         workspace: work,
-        path: "/src/shellio".into(),
+        roots: vec!["/src/shellio".into()],
         title: None,
     };
     let (revision, value) = command(&core, add).await.unwrap();
@@ -921,7 +921,7 @@ async fn every_command_result_is_read_through_query_tree() {
         (
             Command::ProjectAdd {
                 workspace: home,
-                path: "/src/shellio".into(),
+                roots: vec!["/src/shellio".into()],
                 title: Some("Другое имя".into()),
             },
             ErrorCode::RootTaken,
@@ -1008,7 +1008,7 @@ impl Race {
         let reply = core
             .request(Command::ProjectAdd {
                 workspace,
-                path: "/src/app".into(),
+                roots: vec!["/src/app".into()],
                 title: None,
             })
             .await?;

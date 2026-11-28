@@ -35,10 +35,10 @@ use shellio_core::test_support::{
     registry_of,
 };
 use shellio_core::{
-    CatalogView, CommandValue, Core, CoreError, Entity, ErrorCode, EventsSince, FsRootResolver,
-    HistoryStep, IdGen, LayoutView, ListSlot, ModeAction, OpenOutcome, OverlayKind, PanelId,
-    PanelStatus, PanelView, PluginsView, ProjectId, Reply, ReplyValue, Revision, Route, TreeView,
-    UiCommand, UnixMillis, WorkbenchId, WorkspaceId,
+    CatalogView, CommandValue, Core, CoreError, Entity, ErrorCode, EventsSince, FolderResult,
+    FsRootResolver, HistoryStep, IdGen, LayoutView, ListSlot, ModeAction, OpenOutcome, OverlayKind,
+    PanelId, PanelStatus, PanelView, PluginsView, ProjectId, ProjectOpenOutcome, Reply, ReplyValue,
+    Revision, Route, TreeView, UiCommand, UnixMillis, WorkbenchId, WorkspaceId,
 };
 use shellio_layout::{Viewport, Zone};
 use shellio_plugin_api::{Cardinality, Registry};
@@ -643,6 +643,175 @@ async fn listed(dir: &Dir, workspace: &str) -> TestResult<Vec<(ProjectId, Option
         .iter()
         .map(|project| (project.id, project.list_position))
         .collect())
+}
+
+/// `project add` нескольких папок, `project scan` и `project open` отдельным процессом: исход
+/// каждой папки, суффикс имени, находки вне списка, повтор поиска и первая рабочая область по HEAD.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_add_scan_and_open_calls() -> TestResult {
+    let dir = Dir::new()?;
+    let owner = Owner::start(&dir).await?;
+    let home = tree(&dir, &["--all"])
+        .await?
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let home_id = home.to_string();
+    let base = dir.dir.path().join("src");
+    let one = base.join("one");
+    let other = base.join("other").join("one");
+    let feature = base.join("feature");
+    for path in [&one, &other] {
+        fs::create_dir_all(path)?;
+    }
+    fs::create_dir_all(feature.join(".git"))?;
+    fs::write(feature.join(".git/HEAD"), "ref: refs/heads/topic/x\n")?;
+    let text = |path: &Path| path.to_str().map(str::to_owned).ok_or("путь не в UTF-8");
+    let (one_arg, other_arg, feature_arg) = (text(&one)?, text(&other)?, text(&feature)?);
+    let missing = text(&base.join("missing"))?;
+
+    let added = dir
+        .run(&[
+            "project",
+            "add",
+            &one_arg,
+            &other_arg,
+            &missing,
+            &feature_arg,
+            "--workspace",
+            &home_id,
+            "--json",
+        ])
+        .await?
+        .expect(0)?;
+    let CommandValue::Added { added } = added.command_value()? else {
+        return Err(format!("ожидались исходы папок, получено {added:?}").into());
+    };
+    let projects: Vec<ProjectId> = added
+        .iter()
+        .filter_map(|result| match result {
+            FolderResult::Added(folder) => Some(folder.project),
+            FolderResult::Refused(_) => None,
+        })
+        .collect();
+    let [first, second, feature_project] = projects[..] else {
+        return Err(format!("ожидались три проекта, получено {added:?}").into());
+    };
+    assert!(
+        matches!(&added[2], FolderResult::Refused(refusal) if refusal.path == base.join("missing")),
+        "{added:?}"
+    );
+    let view = tree(&dir, &["--workspace", &home_id]).await?;
+    let names: Vec<(ProjectId, String)> = view.workspaces[0]
+        .projects
+        .iter()
+        .map(|project| (project.id, project.title.to_string()))
+        .collect();
+    assert!(names.contains(&(first, "one".to_owned())), "{names:?}");
+    assert!(names.contains(&(second, "one-2".to_owned())), "{names:?}");
+
+    let taken = dir
+        .run(&[
+            "project",
+            "add",
+            &one_arg,
+            "--workspace",
+            &home_id,
+            "--json",
+        ])
+        .await?
+        .expect(1)?;
+    assert!(
+        matches!(taken.frame()?, Response::CoreError { error, .. } if error.code() == ErrorCode::RootTaken),
+        "{taken:?}"
+    );
+
+    let scan_dir = dir.dir.path().join("scan");
+    for name in ["a", "b"] {
+        fs::create_dir_all(scan_dir.join(name).join(".git"))?;
+    }
+    let scan_arg = text(&scan_dir)?;
+    let scanned = dir
+        .run(&[
+            "project",
+            "scan",
+            &scan_arg,
+            "--workspace",
+            &home_id,
+            "--json",
+        ])
+        .await?
+        .expect(0)?;
+    let CommandValue::Scanned {
+        registered,
+        taken,
+        truncated,
+        ..
+    } = scanned.command_value()?
+    else {
+        return Err(format!("ожидался итог поиска, получено {scanned:?}").into());
+    };
+    assert_eq!((registered.len(), taken.len(), truncated), (2, 0, false));
+    let off_list = listed(&dir, &home_id).await?;
+    for folder in &registered {
+        assert!(off_list.contains(&(folder.project, None)), "{off_list:?}");
+    }
+    let again = dir
+        .run(&["project", "scan", &scan_arg, "--workspace", &home_id])
+        .await?
+        .expect(0)?;
+    assert!(again.stdout.contains("новые: 0, заняты: 2"), "{again:?}");
+
+    let opened = dir
+        .run(&[
+            "project",
+            "open",
+            &feature_project.to_string(),
+            "--workspace",
+            &home_id,
+            "--json",
+        ])
+        .await?
+        .expect(0)?;
+    let CommandValue::ProjectOpened {
+        workbench: Some(workbench),
+        outcome: ProjectOpenOutcome::NewWorkbench,
+        ..
+    } = opened.command_value()?
+    else {
+        return Err(format!("ожидалась новая рабочая область, получено {opened:?}").into());
+    };
+    let view = tree(&dir, &["--all"]).await?;
+    assert_eq!(view.route, Some(Route::Workbench(workbench)));
+    let title = view
+        .workspaces
+        .iter()
+        .flat_map(|workspace| &workspace.projects)
+        .flat_map(|project| &project.workbenches)
+        .find(|bench| bench.id == workbench)
+        .map(|bench| bench.title.to_string());
+    assert_eq!(title.as_deref(), Some("topic/x"));
+    let repeat = dir
+        .run(&["project", "open", &feature_project.to_string(), "--all"])
+        .await?
+        .expect(0)?;
+    assert!(
+        repeat
+            .stdout
+            .contains(&format!("открыта рабочая область {workbench}")),
+        "{repeat:?}"
+    );
+
+    fs::remove_dir_all(&one)?;
+    let gone = dir
+        .run(&["project", "open", &first.to_string(), "--all"])
+        .await?
+        .expect(0)?;
+    assert!(gone.stdout.contains("папка не найдена"), "{gone:?}");
+    assert_eq!(
+        tree(&dir, &["--all"]).await?.route,
+        Some(Route::Workbench(workbench))
+    );
+    owner.stop().await
 }
 
 /// `project list` и `causes` отдельным процессом: страница каталога, поиск, предел страницы и

@@ -914,7 +914,7 @@ async fn forgetting_the_routed_project_survives_reopening_the_profile() {
     let reply = core
         .request(Command::ProjectAdd {
             workspace: main,
-            path: PathBuf::from("/src/app"),
+            roots: vec![PathBuf::from("/src/app")],
             title: None,
         })
         .await
@@ -984,7 +984,7 @@ async fn forgetting_the_routed_project_survives_reopening_the_profile() {
     let reply = core
         .request(Command::ProjectAdd {
             workspace: main,
-            path: PathBuf::from("/src/app"),
+            roots: vec![PathBuf::from("/src/app")],
             title: None,
         })
         .await
@@ -1036,7 +1036,7 @@ async fn removed_project_keeps_its_root_and_readding_restores_it() {
     // Корень убранного проекта занят: в другом воркспейсе — отказ с владельцем.
     let add = |workspace| Command::ProjectAdd {
         workspace,
-        path: PathBuf::from("/src/app-copy"),
+        roots: vec![PathBuf::from("/src/app-copy")],
         title: None,
     };
     let error = core.request(add(workspace_id(2))).await.unwrap_err();

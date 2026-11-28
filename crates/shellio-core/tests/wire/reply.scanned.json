@@ -1,0 +1,44 @@
+{
+  "revision": 19,
+  "value": {
+    "registered": [
+      {
+        "path": "/src/shellio",
+        "project": "00000000-0000-0000-0000-000000000002",
+        "root": "00000000-0000-0000-0000-000000000003"
+      }
+    ],
+    "taken": [
+      {
+        "path": "/src/orbit",
+        "error": {
+          "code": "root_taken",
+          "message": "корень /src/orbit/.git уже принадлежит проекту 00000000-0000-0000-0000-000000000006 воркспейса 00000000-0000-0000-0000-000000000005",
+          "retryable": false,
+          "details": {
+            "project": "00000000-0000-0000-0000-000000000006",
+            "removed": true,
+            "workspace": "00000000-0000-0000-0000-000000000005",
+            "workspace_deleted": false
+          }
+        }
+      }
+    ],
+    "failed": [
+      {
+        "path": "/src/broken",
+        "error": {
+          "code": "invalid_argument",
+          "message": "файл /src/broken/.git не ведёт на существующий каталог git",
+          "retryable": false,
+          "details": {
+            "field": "path",
+            "path": "/src/broken/.git",
+            "reason": "git_link_invalid"
+          }
+        }
+      }
+    ],
+    "truncated": false
+  }
+}

@@ -308,7 +308,10 @@ mod tests {
         fn run(&mut self, command: Command) -> Result<Outcome, CoreError> {
             let scope = command.in_scope(self.scope);
             scope.precheck()?;
-            let prepared = command.prepare(&self.resolver)?;
+            let prepared = command.prepare(&crate::command::Io::new(
+                &self.resolver,
+                &crate::scan::Cancel::new(),
+            ))?;
             scope.check(&self.state)?;
             let mut ctx = Ctx::new(&self.clock, &mut self.ids, &self.registry)
                 .with_scope(self.scope)
@@ -337,7 +340,7 @@ mod tests {
             match self
                 .ok(Command::ProjectAdd {
                     workspace,
-                    path: format!("/src/{name}").into(),
+                    roots: vec![format!("/src/{name}").into()],
                     title: None,
                 })
                 .value

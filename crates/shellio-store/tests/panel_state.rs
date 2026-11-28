@@ -196,7 +196,7 @@ async fn build(
         .ok_or("нет активного воркспейса")?;
     let command = Command::ProjectAdd {
         workspace,
-        path: REPO.into(),
+        roots: vec![REPO.into()],
         title: None,
     };
     let CommandValue::Project { project, .. } = created(core, command).await? else {

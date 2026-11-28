@@ -688,7 +688,7 @@ fn causes_fixture_is_read_at_start_of_explicit_owner() {
     let project = match fixture.call(RequestBody::Command {
         command: CoreCommand::ProjectAdd {
             workspace,
-            path: fixture.work(),
+            roots: vec![fixture.work()],
             title: None,
         },
         scope: TreeScope::All,

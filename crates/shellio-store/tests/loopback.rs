@@ -220,7 +220,7 @@ async fn loopback_scenario_matches_direct_calls() {
     let repo = project(
         pair.ok(Command::ProjectAdd {
             workspace: work,
-            path: "/src/repo".into(),
+            roots: vec!["/src/repo".into()],
             title: None,
         })
         .await
@@ -231,7 +231,7 @@ async fn loopback_scenario_matches_direct_calls() {
         .refused(
             Command::ProjectAdd {
                 workspace: home,
-                path: "/src/repo".into(),
+                roots: vec!["/src/repo".into()],
                 title: Some("Другое имя".into()),
             },
             ErrorCode::RootTaken,
@@ -243,7 +243,7 @@ async fn loopback_scenario_matches_direct_calls() {
         .refused(
             Command::ProjectAdd {
                 workspace: work,
-                path: "src/notes".into(),
+                roots: vec!["src/notes".into()],
                 title: None,
             },
             ErrorCode::InvalidArgument,
@@ -253,7 +253,7 @@ async fn loopback_scenario_matches_direct_calls() {
     assert_eq!(relative.detail_str("reason"), Some("path_not_absolute"));
     pair.ok(Command::ProjectAdd {
         workspace: work,
-        path: "/src/notes".into(),
+        roots: vec!["/src/notes".into()],
         title: Some("Заметки".into()),
     })
     .await

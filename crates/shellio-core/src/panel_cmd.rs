@@ -477,7 +477,7 @@ mod tests {
             match self
                 .ok(Command::ProjectAdd {
                     workspace,
-                    path: path.into(),
+                    roots: vec![path.into()],
                     title: None,
                 })
                 .value
@@ -503,7 +503,10 @@ mod tests {
         /// Команда над состоянием. После неё инварианты целы, а статусы совпадают с теми, что
         /// посчитал бы холодный запуск, и запуску нечего дописывать.
         fn run(&mut self, command: Command) -> Result<Outcome, CoreError> {
-            let prepared = command.prepare(&self.resolver)?;
+            let prepared = command.prepare(&crate::command::Io::new(
+                &self.resolver,
+                &crate::scan::Cancel::new(),
+            ))?;
             let mut ctx = Ctx::new(&self.clock, &mut self.ids, &self.registry)
                 .with_viewport(Some(VIEWPORT))
                 .with_scope(self.scope);
