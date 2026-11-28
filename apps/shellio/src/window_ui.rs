@@ -29,7 +29,7 @@ use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::key_actions::{self, KeyAction};
 use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
-use shellio::launch::WindowMode;
+use shellio::launch::{self, WindowMode};
 use shellio::owner;
 use shellio::palette_latency::{self, Change, PaletteLatency, Sample, Shown};
 use shellio::palette_source::{self, Facts};
@@ -2475,14 +2475,62 @@ fn reload_keymap(done: impl FnOnce() + Send + 'static) -> bool {
 
 /// Новое окно владельца: смена ячейки и намерения заголовка уходят в очередь главного потока.
 fn new_window(app: &App) -> MainWindow {
-    MainWindow::new(
+    let window = MainWindow::new(
         app,
         |_: ThemeSelection| defer(|_| on_theme()),
         |intent| defer(move |app| on_intent(app, intent)),
         || defer(on_resize),
         || defer(refresh_layout),
-    )
+    );
+    window.accept_file_drops(|paths| {
+        defer(move |_| {
+            on_drop(paths);
+        });
+    });
+    window
 }
+
+/// Перетаскивание путей в главное окно и служебный `ui.drop`: один обработчик (ADR-0025,
+/// «Уточнено в P1.7 (планирование)», «Открытие папки»). Пути идут в `folder.open` по одной вне
+/// главного потока с воркспейсом, активным на приёме; путь не к папке получает сообщение
+/// «Перетащите папку». Каждая папка оставляет квитанцию с источником `drop`. `false` — ядра нет.
+fn on_drop(paths: Vec<std::path::PathBuf>) -> bool {
+    let link = CORE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|link| (link.core.clone(), link.runtime.clone()))
+    });
+    let Some((core, runtime)) = link else {
+        return false;
+    };
+    let paths = paths
+        .into_iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    runtime.spawn(async move {
+        let replies = launch::open_folder_replies(&core, paths).await;
+        defer(move |_| {
+            let mut file = false;
+            for (_, reply) in &replies {
+                let sent = Sent::action("folder.open", ReceiptSource::Drop);
+                match reply {
+                    Ok(reply) => record_receipt(sent, Ending::Reply(reply)),
+                    Err(error) => {
+                        file |= error.detail_str("reason") == Some("not_a_directory");
+                        record_receipt(sent, Ending::Refused(error));
+                    }
+                }
+            }
+            if file {
+                with_window(|owner| owner.show_status(Some(DROP_FOLDER)));
+            }
+        });
+    });
+    true
+}
+
+/// Сообщение строки статуса о перетащенном файле.
+const DROP_FOLDER: &str = "Перетащите папку";
 
 /// Показывает окно владельца (`makeKeyAndOrderFront`). `false` — окна нет: процесс не владелец.
 /// Тела панелей показанного окна снова активны.
@@ -3305,6 +3353,13 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
             with_window(|_| ()).ok_or(UiRefusal::NoUi)?;
             move_lock(projects, on)?;
             with_window(|owner| owner.accepted_named(name))
+        }
+        UiRequest::Drop { path } => {
+            let delivered = with_window(|owner| owner.window.drop_path(&path));
+            match delivered {
+                Some(true) => with_window(|owner| owner.accepted_named(name)),
+                _ => None,
+            }
         }
         UiRequest::Gallery(_) => None,
     };

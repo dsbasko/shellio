@@ -16,7 +16,7 @@ use crate::panel::{
 };
 use crate::panel_cmd::{panel_command, panel_open};
 use crate::plugin_host::created;
-use crate::project_add::{project_add, project_open, project_scan};
+use crate::project_add::{folder_open, project_add, project_open, project_scan};
 use crate::project_cmd::{
     project_hide, project_order, project_rename, project_show, workspace_order,
 };
@@ -147,6 +147,7 @@ fn switch_target(command: &PreparedCommand) -> (&'static str, &'static str) {
         PreparedCommand::WindowFocusWorkspace { .. } => ("window.focus_workspace", "workspace"),
         PreparedCommand::WorkbenchOpen { .. } => ("workbench.open", "workbench"),
         PreparedCommand::ProjectOpen { .. } => ("project.open", "project"),
+        PreparedCommand::FolderOpen { .. } => ("folder.open", "path"),
         PreparedCommand::WorkspaceDelete { .. } => ("workspace.delete", "workspace"),
         PreparedCommand::ProjectMove { .. } => ("project.move", "projects"),
         PreparedCommand::PanelOpen { .. } => ("panel.open", "plugin"),
@@ -185,6 +186,11 @@ fn dispatch(
             truncated,
         } => project_scan(state, workspace, finds, truncated, ctx),
         PreparedCommand::ProjectOpen { project, probe } => project_open(state, project, probe, ctx),
+        PreparedCommand::FolderOpen {
+            workspace,
+            root,
+            probe,
+        } => folder_open(state, workspace, root, probe, ctx),
         PreparedCommand::ProjectShow { projects, restore } => {
             project_show(state, ctx.scope, projects, restore.as_deref())
         }

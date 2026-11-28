@@ -298,12 +298,16 @@
 **Files:**
 - Modify: `apps/shellio/src/launch.rs`, `apps/shellio/src/owner.rs`, `crates/shellio-control/src/wire.rs`, `crates/shellio-appkit/src/window.rs` (приём перетаскивания), `apps/shellio/src/window_ui.rs`, `apps/shellio/tests/owner.rs`, `scripts/e2e/single-instance.sh`
 
-- [ ] `folder.open` и единый путь для первого и второго запуска; отказ `FolderOpenUnsupported` удаляется из провода с переносом в историю ADR
-- [ ] приём перетаскивания файловых URL главным окном, сообщение для файлов, служебная `ui drop --path` тем же обработчиком
-- [ ] тесты: квитанция второго запуска с папкой, смешанные аргументы, повтор корня, первый запуск с папкой
-- [ ] ➕ тест: `folder.open` в другой воркспейс при открытом sheet — `sheet_open` (задача 6)
-- [ ] пункты `forward-folder`, `forward-folder-repeat`, `forward-folder-mixed`, `start-folder` в `single-instance.sh`
-- [ ] `make check`, `make bundle` и дымовой прогон с временным профилем
+- [x] `folder.open` и единый путь для первого и второго запуска; отказ `FolderOpenUnsupported` удаляется из провода с переносом в историю ADR
+- [x] приём перетаскивания файловых URL главным окном, сообщение для файлов, служебная `ui drop --path` тем же обработчиком
+- [x] тесты: квитанция второго запуска с папкой, смешанные аргументы, повтор корня, первый запуск с папкой
+- [x] ➕ тест: `folder.open` в другой воркспейс при открытом sheet — `sheet_open` (задача 6)
+- [x] пункты `forward-folder`, `forward-folder-repeat`, `forward-folder-mixed`, `start-folder` в `single-instance.sh`
+- [x] `make check`, `make bundle` и дымовой прогон с временным профилем
+
+⚠️ Решения исполнителя по правилу плана (ближайшее к ADR, самое дешёвое): `folder.open` на проводе — `{path, workspace?}`; без `workspace` целевой воркспейс — воркспейс области, в области `all` — активный, а запуск и перетаскивание читают активный воркспейс один раз на приёме группы (`query.tree`) и передают его каждой папке. Ответ `folder.open` и `project.open` — одна форма `{project, workbench?, outcome}`, поэтому исходы обоих — одно перечисление `ProjectOpenOutcome` (у `CommandValue` без тега два варианта с одинаковыми ключами были бы неоднозначны). Проба HEAD идёт по разрешённому пути самой папки; исчезнувшая до пробы новая папка — `path_not_found`, у существующего проекта — `folder_missing`. Несколько папок одного запуска открываются по одной подряд: окно остаётся на последней открытой. `LaunchReceipt` получил `opened: [{arg, project, workbench?, outcome}]` (без ключа при пустом списке); новые поаргументные причины — `path_not_utf8`, `path_unreadable`, `git_link_invalid`, `sheet_open`, `name_taken` и `open_failed` (прочие отказы ядра). `ui.drop {path}` кладёт путь файловым URL в собственный `NSPasteboard` и проходит тот же разбор pasteboard и тот же обработчик, что настоящее перетаскивание; каждая папка оставляет квитанцию `folder.open` с источником `drop`, путь не к папке (`not_a_directory`) — сообщение «Перетащите папку». Пункт P1.2 `folder-refused` в `single-instance.sh` заменён пунктами P1.7.
+
+⚠️ Рубеж задачи: первый прогон `make check` уронил `apps/shellio/tests/mode_race.rs` (`plain_second_launch_keeps_gallery_owner`, срок ожидания 30 с под нагрузкой полного прогона), отдельно тест проходит. Запуск без папок больше не ходит в ядро за деревом (`launch::open_folder_replies` с пустым набором отвечает сразу), повторный `make check` зелёный. Дымовой прогон бандла (`target/task8-folder/smoke.sh`, временный профиль `/tmp/shellio-e2e.*`): первый запуск `open -n … --args <репозиторий>` — воркспейс «Основной», проект и область с именем ветки; второй запуск с папкой, несуществующим путём и файлом — `created` и два поаргументных отказа; повтор с относительным путём — `found` с теми же id; `ui drop` папки — квитанция `folder.open` с источником `drop` и маршрут на её область, `ui drop` файла — квитанция с отказом и сообщение «Перетащите папку». Пункты `single-instance.sh` судит итоговый `make e2e` задачи 11.
 
 ### Task 9: Имена keymap, `Cmd-1`…`Cmd-9` и возврат в воркспейс
 

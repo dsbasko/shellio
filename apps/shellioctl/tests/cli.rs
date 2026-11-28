@@ -59,6 +59,7 @@ struct Launcher;
 impl LaunchHandler for Launcher {
     fn launch(&self, _launch: Launch) -> impl Future<Output = LaunchReceipt> + Send {
         ready(LaunchReceipt {
+            opened: Vec::new(),
             activation: Activation::NoUi,
             refused: Vec::new(),
         })
@@ -811,6 +812,66 @@ async fn project_add_scan_and_open_calls() -> TestResult {
         tree(&dir, &["--all"]).await?.route,
         Some(Route::Workbench(workbench))
     );
+    owner.stop().await
+}
+
+/// `folder open` отдельным процессом: новая папка становится проектом активного воркспейса,
+/// повтор даёт те же id, корень чужого воркспейса в области воркспейса — `root_taken`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn folder_open_call() -> TestResult {
+    let dir = Dir::new()?;
+    let owner = Owner::start(&dir).await?;
+    let home = tree(&dir, &["--all"])
+        .await?
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let created = dir
+        .run(&["workspace", "new", "Работа", "--all", "--json"])
+        .await?
+        .expect(0)?;
+    let CommandValue::Workspace { workspace: work } = created.command_value()? else {
+        return Err(format!("ожидался воркспейс: {created:?}").into());
+    };
+    let folder = dir.dir.path().join("src").join("app");
+    fs::create_dir_all(&folder)?;
+    let folder = folder.to_str().ok_or("путь не в UTF-8")?.to_owned();
+
+    let opened = dir
+        .run(&["folder", "open", &folder, "--all", "--json"])
+        .await?
+        .expect(0)?;
+    let CommandValue::ProjectOpened {
+        project,
+        workbench: Some(workbench),
+        outcome: ProjectOpenOutcome::Created,
+    } = opened.command_value()?
+    else {
+        return Err(format!("ожидался новый проект, получено {opened:?}").into());
+    };
+    let view = tree(&dir, &["--all"]).await?;
+    assert_eq!(view.active_workspace, Some(home));
+    assert_eq!(view.route, Some(Route::Workbench(workbench)));
+
+    let again = dir
+        .run(&["folder", "open", &folder, "--workspace", &home.to_string()])
+        .await?
+        .expect(0)?;
+    assert!(
+        again.stdout.contains(&format!(
+            "проект {project}: открыта рабочая область {workbench}"
+        )),
+        "{again:?}"
+    );
+    let taken = dir
+        .run(&["folder", "open", &folder, "--workspace", &work.to_string()])
+        .await?
+        .expect(1)?;
+    assert!(taken.stderr.contains("root_taken"), "{taken:?}");
+    let missing = dir
+        .run(&["folder", "open", "/nonexistent/shellio-folder", "--all"])
+        .await?
+        .expect(1)?;
+    assert!(missing.stderr.contains("invalid_argument"), "{missing:?}");
     owner.stop().await
 }
 

@@ -20,7 +20,7 @@ use shellio_control::{
 use shellio_core::{
     CatalogView, CausesView, Change, CommandValue, Event, EventsSince, FolderAdded, FolderRefusal,
     FolderResult, ListSlot, MemberState, OpenOutcome, Origin, ProjectId, ProjectOpenOutcome, Reply,
-    ReplyValue, RootKind, Route, SetMember, StatusView, TreeView,
+    ReplyValue, RootKind, Route, SetMember, StatusView, TreeView, WorkbenchId,
 };
 
 use shellio_layout::{SizeClass, Zone};
@@ -280,17 +280,7 @@ fn reply_text(reply: &Reply) -> String {
                     project,
                     workbench,
                     outcome,
-                } => match (outcome, workbench) {
-                    (ProjectOpenOutcome::FolderMissing, _) | (_, None) => {
-                        format!("проект {project}: папка не найдена, ничего не открыто")
-                    }
-                    (ProjectOpenOutcome::Opened, Some(workbench)) => {
-                        format!("проект {project}: открыта рабочая область {workbench}")
-                    }
-                    (ProjectOpenOutcome::NewWorkbench, Some(workbench)) => {
-                        format!("проект {project}: создана и открыта рабочая область {workbench}")
-                    }
-                },
+                } => project_opened_text(*project, *workbench, *outcome),
                 CommandValue::Composition { ready, refused } => {
                     format!("пройдут: {}{}", ids_text(ready), refused_text(refused))
                 }
@@ -685,12 +675,52 @@ fn position_text(position: Option<u32>) -> String {
     position.map_or_else(|| "вне списка".to_owned(), |position| position.to_string())
 }
 
+/// Ответ `project.open` и `folder.open`.
+fn project_opened_text(
+    project: ProjectId,
+    workbench: Option<WorkbenchId>,
+    outcome: ProjectOpenOutcome,
+) -> String {
+    let Some(workbench) = workbench else {
+        return match outcome {
+            ProjectOpenOutcome::ChoiceRequired => format!(
+                "проект {project} убран в другом воркспейсе: ничего не открыто, выберите project \
+                 restore или project move"
+            ),
+            ProjectOpenOutcome::WorkspaceDeleted => {
+                format!("проект {project} в удалённом воркспейсе: ничего не открыто")
+            }
+            _ => format!("проект {project}: папка не найдена, ничего не открыто"),
+        };
+    };
+    let what = match outcome {
+        ProjectOpenOutcome::NewWorkbench => "создана и открыта рабочая область",
+        ProjectOpenOutcome::Created => "добавлен, открыта рабочая область",
+        ProjectOpenOutcome::Restored => "возвращён в каталог, открыта рабочая область",
+        ProjectOpenOutcome::OtherWorkspace => "открыт в своём воркспейсе, рабочая область",
+        ProjectOpenOutcome::Opened
+        | ProjectOpenOutcome::Found
+        | ProjectOpenOutcome::FolderMissing
+        | ProjectOpenOutcome::ChoiceRequired
+        | ProjectOpenOutcome::WorkspaceDeleted => "открыта рабочая область",
+    };
+    format!("проект {project}: {what} {workbench}")
+}
+
 fn receipt_text(receipt: &LaunchReceipt) -> String {
     let activation = match receipt.activation {
         Activation::Requested => "запрошена",
         Activation::NoUi => "без UI",
     };
     let mut out = format!("активация: {activation}\n");
+    for opened in &receipt.opened {
+        let _ = writeln!(
+            out,
+            "{}: {}",
+            opened.arg,
+            project_opened_text(opened.project, opened.workbench, opened.outcome)
+        );
+    }
     for refused in &receipt.refused {
         let _ = writeln!(out, "{}: {}", refused.arg, refused.reason.message());
     }
@@ -2111,15 +2141,36 @@ mod tests {
     }
 
     #[test]
-    fn receipt_text_names_refused_folder() {
+    fn receipt_text_names_opened_and_refused_folders() {
+        let project = ProjectId::from_bytes([2; 16]);
+        let workbench = WorkbenchId::from_bytes([4; 16]);
         let receipt = LaunchReceipt {
+            opened: vec![shellio_control::OpenedArg {
+                arg: "/src/a".into(),
+                project,
+                workbench: Some(workbench),
+                outcome: ProjectOpenOutcome::Created,
+            }],
             activation: Activation::NoUi,
             refused: vec![RefusedArg {
-                arg: "/tmp".into(),
-                reason: RefuseReason::FolderOpenUnsupported,
+                arg: "/tmp/f".into(),
+                reason: RefuseReason::NotADirectory,
             }],
         };
         let shown = receipt_text(&receipt);
-        assert!(shown.contains("/tmp: папка не открыта"), "{shown}");
+        assert!(
+            shown.contains(&format!(
+                "/src/a: проект {project}: добавлен, открыта рабочая область {workbench}"
+            )),
+            "{shown}"
+        );
+        assert!(shown.contains("/tmp/f: не открыт: это не папка"), "{shown}");
+        assert_eq!(
+            project_opened_text(project, None, ProjectOpenOutcome::ChoiceRequired),
+            format!(
+                "проект {project} убран в другом воркспейсе: ничего не открыто, выберите project \
+                 restore или project move"
+            )
+        );
     }
 }

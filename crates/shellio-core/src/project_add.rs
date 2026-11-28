@@ -1,6 +1,7 @@
 //! Добавление проектов, поиск в папке и открытие проекта (ADR-0025, «Уточнено в P1.7
 //! (планирование)», «Добавление и поиск в папке», «Последняя рабочая область проекта и
-//! `project.open`», «Имя первой рабочей области», «Имя проекта при совпадении», «Занятый корень»).
+//! `project.open`», «Имя первой рабочей области», «Имя проекта при совпадении», «Занятый корень»,
+//! «Открытие папки»).
 
 use std::path::Path;
 
@@ -13,7 +14,7 @@ use crate::handler::{Ctx, Outcome, default_layout, next_position, open_changes, 
 use crate::ids::{ProjectId, ProjectRootId, WorkbenchId, WorkspaceId};
 use crate::model::{Project, ProjectRoot, State, Workbench};
 use crate::project_cmd::{Edits, list_changes};
-use crate::root::{DEFAULT_BRANCH, ResolvedRoot, RootProbe};
+use crate::root::{DEFAULT_BRANCH, ResolvedRoot, RootError, RootProbe};
 use crate::title::Title;
 use crate::tree::TreeScope;
 
@@ -381,6 +382,136 @@ pub(crate) fn project_open(
             project,
             workbench: Some(workbench),
             outcome: ProjectOpenOutcome::NewWorkbench,
+        },
+        changes,
+    ))
+}
+
+/// `folder.open`: проект корня `root` в целевом воркспейсе открывается, новый корень становится
+/// проектом списка, убранный проект целевого воркспейса возвращается (ADR-0025, «Уточнено в P1.7
+/// (планирование)», «Открытие папки»). Корень проекта другого воркспейса в области воркспейса —
+/// `root_taken` без изменений при любом состоянии чужого проекта: код его не раскрывает.
+pub(crate) fn folder_open(
+    state: &State,
+    workspace: Option<WorkspaceId>,
+    root: ResolvedRoot,
+    probe: RootProbe,
+    ctx: &mut Ctx<'_>,
+) -> Result<Outcome, CoreError> {
+    let target = match (workspace, ctx.scope) {
+        (Some(workspace), _) | (None, TreeScope::Workspace(workspace)) => workspace,
+        (None, TreeScope::All) => state.window.active_workspace.ok_or_else(|| {
+            CoreError::invalid_argument(
+                "workspace",
+                "workspace_required",
+                "folder.open: активного воркспейса нет, укажите воркспейс".to_owned(),
+            )
+        })?,
+    };
+    if state.live_workspace(target).is_none() {
+        return Err(CoreError::not_found(Entity::Workspace, target));
+    }
+    let present = matches!(probe, RootProbe::Present { .. });
+    let owner = state
+        .roots
+        .values()
+        .filter(|existing| existing.key == root.key)
+        .find_map(|existing| Some((existing.id, state.projects.get(&existing.project)?)));
+    let Some((root_id, owner)) = owner else {
+        if !present {
+            return Err(RootError::NotFound { path: root.path }.into());
+        }
+        let (added, changes) = add_root(state, target, root, None, Mode::Add, ctx)?;
+        return open_after(
+            state,
+            changes,
+            added.project,
+            probe,
+            ProjectOpenOutcome::Created,
+            ctx,
+        );
+    };
+    let unchanged = |outcome| {
+        Ok(Outcome::new(
+            CommandValue::ProjectOpened {
+                project: owner.id,
+                workbench: None,
+                outcome,
+            },
+            Vec::new(),
+        ))
+    };
+    if owner.workspace != target {
+        if let TreeScope::Workspace(_) = ctx.scope {
+            return Err(CoreError::root_taken(&root.key, owner.id, owner.workspace));
+        }
+        if state.live_workspace(owner.workspace).is_none() {
+            return unchanged(ProjectOpenOutcome::WorkspaceDeleted);
+        }
+        if owner.is_removed() {
+            return unchanged(ProjectOpenOutcome::ChoiceRequired);
+        }
+    }
+    if !present {
+        return unchanged(ProjectOpenOutcome::FolderMissing);
+    }
+    if owner.workspace != target {
+        return open_after(
+            state,
+            Vec::new(),
+            owner.id,
+            probe,
+            ProjectOpenOutcome::OtherWorkspace,
+            ctx,
+        );
+    }
+    if owner.is_removed() {
+        let (_, changes) = readd(state, owner, root_id)?;
+        return open_after(
+            state,
+            changes,
+            owner.id,
+            probe,
+            ProjectOpenOutcome::Restored,
+            ctx,
+        );
+    }
+    open_after(
+        state,
+        Vec::new(),
+        owner.id,
+        probe,
+        ProjectOpenOutcome::Found,
+        ctx,
+    )
+}
+
+/// `project.open` проекта `project` над состоянием после дельт `changes` той же команды.
+fn open_after(
+    state: &State,
+    mut changes: Vec<Change>,
+    project: ProjectId,
+    probe: RootProbe,
+    outcome: ProjectOpenOutcome,
+    ctx: &mut Ctx<'_>,
+) -> Result<Outcome, CoreError> {
+    let opened = if changes.is_empty() {
+        project_open(state, project, Some(probe), ctx)?
+    } else {
+        let mut next = state.clone();
+        next.apply_all(&changes);
+        project_open(&next, project, Some(probe), ctx)?
+    };
+    let workbench = match opened.value {
+        CommandValue::ProjectOpened { workbench, .. } => workbench,
+        _ => None,
+    };
+    changes.extend(opened.changes);
+    Ok(Outcome::new(
+        CommandValue::ProjectOpened {
+            project,
+            workbench,
+            outcome,
         },
         changes,
     ))
@@ -896,6 +1027,196 @@ mod tests {
         assert_eq!(error.detail_str("field"), Some("project"));
         // Открытие в своём воркспейсе воркспейс не меняет и проходит.
         h.open(here, None);
+        assert_eq!(h.state.window.active_workspace, Some(main));
+    }
+
+    fn folder(h: &mut Harness, path: &str) -> Result<Outcome, CoreError> {
+        h.command(Command::FolderOpen {
+            path: path.into(),
+            workspace: None,
+        })
+    }
+
+    fn opened(outcome: &Outcome) -> (ProjectId, Option<WorkbenchId>, ProjectOpenOutcome) {
+        match outcome.value {
+            CommandValue::ProjectOpened {
+                project,
+                workbench,
+                outcome,
+            } => (project, workbench, outcome),
+            ref other => panic!("неожиданное значение {other:?}"),
+        }
+    }
+
+    #[test]
+    fn folder_open_creates_then_finds_then_restores_in_active_workspace() {
+        let mut h = Harness::new();
+        h.resolver = h.resolver.clone().with_probe(
+            "/src/repo",
+            RootProbe::Present {
+                head: "topic/x".into(),
+            },
+        );
+        let main = h.main();
+        let created = folder(&mut h, "/src/repo").unwrap();
+        let (project, workbench, outcome) = opened(&created);
+        assert_eq!(outcome, ProjectOpenOutcome::Created);
+        let workbench = workbench.unwrap();
+        assert_eq!(h.state.projects[&project].workspace, main);
+        assert!(h.state.projects[&project].list_position.is_some());
+        assert_eq!(h.state.workbenches[&workbench].title.as_str(), "topic/x");
+        assert_eq!(h.state.window.route, Route::Workbench(workbench));
+
+        // Повтор с тем же корнем, в том числе через worktree того же репозитория: те же id, новой
+        // записи нет.
+        for path in ["/src/repo", "/src/repo-wt"] {
+            let again = folder(&mut h, path).unwrap();
+            assert_eq!(
+                opened(&again),
+                (project, Some(workbench), ProjectOpenOutcome::Found)
+            );
+            assert!(again.changes.is_empty(), "{:?}", again.changes);
+        }
+        assert_eq!(h.state.projects.len(), 1);
+
+        let hidden = h.state.projects[&project].list_position;
+        h.state.projects.get_mut(&project).unwrap().removed_at = Some(UnixMillis(5));
+        let restored = folder(&mut h, "/src/repo").unwrap();
+        assert_eq!(
+            opened(&restored),
+            (project, Some(workbench), ProjectOpenOutcome::Restored)
+        );
+        assert!(!h.state.projects[&project].is_removed());
+        assert_eq!(h.state.projects[&project].list_position, hidden);
+    }
+
+    #[test]
+    fn folder_open_of_foreign_root_hides_its_state_under_workspace_scope() {
+        #[derive(Clone, Copy, Debug)]
+        enum Foreign {
+            Live,
+            Removed,
+            Deleted,
+        }
+        for state in [Foreign::Live, Foreign::Removed, Foreign::Deleted] {
+            for scope_all in [true, false] {
+                let mut h = Harness::new();
+                let main = h.main();
+                let work = h.workspace("Работа");
+                let foreign = h.add_one(work, "/src/repo");
+                match state {
+                    Foreign::Live => {}
+                    Foreign::Removed => {
+                        h.state.projects.get_mut(&foreign).unwrap().removed_at =
+                            Some(UnixMillis(5));
+                    }
+                    Foreign::Deleted => {
+                        h.state.projects.get_mut(&foreign).unwrap().removed_at =
+                            Some(UnixMillis(5));
+                        h.state.workspaces.get_mut(&work).unwrap().deleted_at = Some(UnixMillis(6));
+                    }
+                }
+                assert_eq!(h.state.window.active_workspace, Some(main));
+                let before = h.state.clone();
+                h.scope = if scope_all {
+                    TreeScope::All
+                } else {
+                    TreeScope::Workspace(main)
+                };
+                let result = folder(&mut h, "/src/repo");
+                let label = format!("{state:?}, all: {scope_all}");
+                if !scope_all {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.code(), ErrorCode::RootTaken, "{label}");
+                    assert_eq!(error.detail_str("reason"), None, "{label}");
+                    assert_eq!(
+                        error.detail_str("project"),
+                        Some(foreign.to_string().as_str()),
+                        "{label}"
+                    );
+                    assert_eq!(
+                        error.detail_str("workspace"),
+                        Some(work.to_string().as_str()),
+                        "{label}"
+                    );
+                    assert_eq!(error.detail("removed"), None, "{label}");
+                    assert_eq!(error.detail("workspace_deleted"), None, "{label}");
+                    continue;
+                }
+                let outcome = result.unwrap();
+                let (project, workbench, code) = opened(&outcome);
+                assert_eq!(project, foreign, "{label}");
+                match state {
+                    Foreign::Live => {
+                        assert_eq!(code, ProjectOpenOutcome::OtherWorkspace);
+                        assert_eq!(h.state.window.active_workspace, Some(work));
+                        assert_eq!(h.state.window.route, Route::Workbench(workbench.unwrap()));
+                    }
+                    Foreign::Removed | Foreign::Deleted => {
+                        let expected = match state {
+                            Foreign::Removed => ProjectOpenOutcome::ChoiceRequired,
+                            _ => ProjectOpenOutcome::WorkspaceDeleted,
+                        };
+                        assert_eq!(code, expected, "{label}");
+                        assert_eq!(workbench, None, "{label}");
+                        assert!(outcome.changes.is_empty(), "{label}");
+                        assert_eq!(h.state, before, "{label}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn folder_open_of_missing_folder_changes_nothing() {
+        let mut h = Harness::new();
+        let main = h.main();
+        let known = h.add_one(main, "/src/known");
+        h.resolver = h
+            .resolver
+            .clone()
+            .with_probe("/src/known", RootProbe::Missing)
+            .with_probe("/src/gone", RootProbe::Missing);
+        let outcome = folder(&mut h, "/src/known").unwrap();
+        assert_eq!(
+            opened(&outcome),
+            (known, None, ProjectOpenOutcome::FolderMissing)
+        );
+        assert!(outcome.changes.is_empty());
+        let error = folder(&mut h, "/src/gone").unwrap_err();
+        assert_eq!(reason(&error), Some("path_not_found"));
+        let error = folder(&mut h, "/src/missing").unwrap_err();
+        assert_eq!(reason(&error), Some("path_not_found"));
+    }
+
+    #[test]
+    fn folder_open_goes_to_given_workspace_and_refuses_switch_with_open_sheet() {
+        let mut h = Harness::new();
+        let main = h.main();
+        let work = h.workspace("Работа");
+        let outcome = h
+            .command(Command::FolderOpen {
+                path: "/src/there".into(),
+                workspace: Some(work),
+            })
+            .unwrap();
+        let (there, _, code) = opened(&outcome);
+        assert_eq!(code, ProjectOpenOutcome::Created);
+        assert_eq!(h.state.projects[&there].workspace, work);
+        h.command(Command::WindowFocusWorkspace { workspace: main })
+            .unwrap();
+        h.sheet = Some(Sheet {
+            marker: SheetMarker(1),
+            projects: Default::default(),
+        });
+        let before = h.state.clone();
+        let error = folder(&mut h, "/src/there").unwrap_err();
+        assert_eq!(reason(&error), Some("sheet_open"));
+        assert_eq!(error.detail_str("field"), Some("path"));
+        assert_eq!(h.state, before);
+        // Папка своего воркспейса воркспейс не меняет и проходит при открытом sheet.
+        let (_, _, code) = opened(&folder(&mut h, "/src/here").unwrap());
+        assert_eq!(code, ProjectOpenOutcome::Created);
         assert_eq!(h.state.window.active_workspace, Some(main));
     }
 

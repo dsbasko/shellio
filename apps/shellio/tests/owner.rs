@@ -36,7 +36,7 @@ use shellio_control::{
 };
 use shellio_core::{
     CausesView, Command as CoreCommand, CommandValue, Query, ReplyValue, Revision, TreeScope,
-    TreeView,
+    TreeView, TreeWorkspace,
 };
 use shellio_store::Profile;
 use tempfile::TempDir;
@@ -286,8 +286,41 @@ fn assert_clean_exit(status: ExitStatus, rest: &str, stderr: &str, cause: &str) 
     assert!(stderr.is_empty(), "stderr: {stderr}");
 }
 
+/// Проект дерева с корнем `path`: воркспейс, проект, его рабочие области.
+fn project_of<'a>(
+    tree: &'a TreeView,
+    path: &str,
+) -> (&'a TreeWorkspace, &'a shellio_core::TreeProject) {
+    tree.workspaces
+        .iter()
+        .find_map(|workspace| {
+            workspace
+                .projects
+                .iter()
+                .find(|project| {
+                    project
+                        .roots
+                        .iter()
+                        .any(|root| root.path == std::path::Path::new(path))
+                })
+                .map(|project| (workspace, project))
+        })
+        .unwrap_or_else(|| panic!("нет проекта с корнем {path}: {tree:?}"))
+}
+
+/// Исход `folder.open` аргумента `index` в квитанции строки обработки.
+fn opened_at(handled: &Value, index: usize) -> (String, String, String) {
+    let opened = &handled["receipt"]["opened"][index];
+    let field = |key: &str| opened[key].as_str().unwrap_or_default().to_owned();
+    (field("project"), field("workbench"), field("outcome"))
+}
+
+/// Второй запуск с папкой, файлом, несуществующим путём, флагом и аргументом не в UTF-8: папка
+/// открывается проектом активного воркспейса, остальные получают поаргументные отказы; повтор с
+/// тем же корнем, в том числе абсолютным путём, даёт те же id (ADR-0006, «Уточнено в P1.7
+/// (планирование)»).
 #[test]
-fn second_launch_forwards_arguments_to_owner() {
+fn second_launch_opens_folder_and_refuses_other_arguments() {
     let fixture = Fixture::new();
     let mut owner = fixture.owner();
     let pid = owner.pid();
@@ -296,6 +329,7 @@ fn second_launch_forwards_arguments_to_owner() {
     let own = owner.handled();
     assert_eq!(own["launch"]["args"], serde_json::json!([]));
     assert_eq!(own["receipt"]["activation"], "no_ui");
+    assert_eq!(own["receipt"].get("opened"), None);
 
     let work = fixture.work();
     fs::create_dir(work.join("folder")).unwrap();
@@ -314,17 +348,6 @@ fn second_launch_forwards_arguments_to_owner() {
         fixture_handoff_line(pid),
         "исход передачи одной строкой"
     );
-    assert_eq!(
-        text(&output.stdout),
-        format!(
-            "shellio: запуск передан владельцу (pid {pid}), активации нет: владелец без UI\n\
-             shellio: {folder}: folder_open_unsupported — папка не открыта: открытие папок пока не поддерживается\n\
-             shellio: {file}: not_a_directory — не открыт: это не папка\n\
-             shellio: {missing}: path_not_found — не открыт: путь не найден\n\
-             shellio: -x: unknown_argument — неизвестный аргумент\n\
-             shellio: bad\u{fffd}: arg_not_utf8 — не передан: аргумент не в UTF-8\n"
-        )
-    );
     let handled = owner.handled();
     assert_eq!(
         handled["launch"],
@@ -333,9 +356,50 @@ fn second_launch_forwards_arguments_to_owner() {
             "cwd": work.display().to_string(),
         })
     );
+    let (project, workbench, outcome) = opened_at(&handled, 0);
+    assert_eq!(outcome, "created");
+    assert_eq!(handled["receipt"]["opened"][0]["arg"], folder.as_str());
     assert_eq!(
-        handled["receipt"]["refused"][0],
-        serde_json::json!({"arg": folder, "reason": "folder_open_unsupported"})
+        text(&output.stdout),
+        format!(
+            "shellio: запуск передан владельцу (pid {pid}), активации нет: владелец без UI\n\
+             shellio: {folder}: created — открыта новым проектом, проект {project}, рабочая \
+             область {workbench}\n\
+             shellio: {file}: not_a_directory — не открыт: это не папка\n\
+             shellio: {missing}: path_not_found — не открыт: путь не найден\n\
+             shellio: -x: unknown_argument — неизвестный аргумент\n\
+             shellio: bad\u{fffd}: arg_not_utf8 — не передан: аргумент не в UTF-8\n"
+        )
+    );
+    assert!(!text(&output.stdout).contains("folder_open_unsupported"));
+    let tree = fixture.tree();
+    let (workspace, found) = project_of(&tree, &folder);
+    assert_eq!(Some(workspace.id), tree.active_workspace);
+    assert_eq!(found.id.to_string(), project);
+    assert!(found.list_position.is_some(), "проект в списке");
+    assert_eq!(found.workbenches.len(), 1);
+    assert_eq!(found.workbenches[0].id.to_string(), workbench);
+    assert_eq!(found.workbenches[0].title.as_str(), "main");
+    assert_eq!(
+        tree.route,
+        Some(shellio_core::Route::Workbench(workbench.parse().unwrap()))
+    );
+
+    // Повтор тем же корнем по абсолютному пути: те же id, новой записи нет.
+    let output = fixture.second(&[OsString::from(&folder)]);
+    assert_eq!(output.status.code(), Some(0));
+    let again = owner.handled();
+    assert_eq!(
+        opened_at(&again, 0),
+        (project.clone(), workbench.clone(), "found".to_owned())
+    );
+    let tree = fixture.tree();
+    assert_eq!(
+        tree.workspaces
+            .iter()
+            .map(|workspace| workspace.projects.len())
+            .sum::<usize>(),
+        1
     );
 
     let output = fixture.second(&[]);
@@ -348,6 +412,36 @@ fn second_launch_forwards_arguments_to_owner() {
     assert_eq!(owner.handled()["launch"]["args"], serde_json::json!([]));
 
     assert_eq!(fixture.hello_pid(), pid, "владелец прежний");
+    let (status, rest, stderr) = owner.stop(Signal::TERM);
+    assert_clean_exit(status, &rest, &stderr, "SIGTERM");
+}
+
+/// Первый запуск с папкой-репозиторием на пустом профиле: воркспейс «Основной», проект папки и
+/// маршрут на его рабочую область с именем ветки из HEAD.
+#[test]
+fn first_launch_with_folder_opens_it_in_bootstrap_workspace() {
+    let fixture = Fixture::new();
+    let repo = fixture.work().join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join(".git/HEAD"), "ref: refs/heads/topic/x\n").unwrap();
+    let mut owner = fixture.owner_with(&os(&["repo"]), "normal");
+    let own = owner.handled();
+    let repo = repo.display().to_string();
+    assert_eq!(own["launch"]["args"], serde_json::json!([repo]));
+    let (project, workbench, outcome) = opened_at(&own, 0);
+    assert_eq!(outcome, "created");
+    let tree = fixture.tree();
+    assert_eq!(tree.workspaces.len(), 1);
+    let (workspace, found) = project_of(&tree, &repo);
+    assert_eq!(workspace.title.as_str(), shellio_core::BOOTSTRAP_WORKSPACE);
+    assert_eq!(Some(workspace.id), tree.active_workspace);
+    assert_eq!(found.id.to_string(), project);
+    assert_eq!(found.workbenches[0].id.to_string(), workbench);
+    assert_eq!(found.workbenches[0].title.as_str(), "topic/x");
+    assert_eq!(
+        tree.route,
+        Some(shellio_core::Route::Workbench(workbench.parse().unwrap()))
+    );
     let (status, rest, stderr) = owner.stop(Signal::TERM);
     assert_clean_exit(status, &rest, &stderr, "SIGTERM");
 }
@@ -1139,6 +1233,7 @@ fn receipt_frame() -> Response {
     Response::Ok {
         id: RequestId(2),
         value: OkValue::Launch(LaunchReceipt {
+            opened: Vec::new(),
             activation: Activation::NoUi,
             refused: Vec::new(),
         }),
@@ -1330,6 +1425,7 @@ async fn leaving_owner_is_retried_until_launch_is_delivered() {
         .reply(&Response::Ok {
             id: RequestId(2),
             value: OkValue::Launch(LaunchReceipt {
+                opened: Vec::new(),
                 activation: Activation::NoUi,
                 refused: Vec::new(),
             }),

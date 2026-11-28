@@ -7,7 +7,8 @@
 //! (ограничение 15 P0.2). Системный заголовок окна на экране не рисуется, его читают Mission
 //! Control, меню «Окно» и VoiceOver.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
@@ -16,11 +17,12 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::NSRunningApplication;
 use objc2_app_kit::{
     NSAppearanceCustomization, NSAutoresizingMaskOptions, NSBackingStoreType, NSColorSpace,
+    NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSPasteboard, NSPasteboardTypeFileURL,
     NSResponder, NSScreen, NSTitlebarSeparatorStyle, NSView, NSViewLayerContentsRedrawPolicy,
     NSWindow, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
     NSWindowTitleVisibility,
 };
-use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL};
 use shellio_theme::{AppTheme, Overrides};
 
 use crate::app::App;
@@ -43,6 +45,9 @@ pub const WINDOW_HEIGHT: f64 = 720.0;
 /// Системный заголовок до первого снимка зеркала и без активного воркспейса.
 pub const DEFAULT_TITLE: &str = "shellio";
 
+/// Получатель путей, перетащенных в окно.
+type DropReceiver = Box<dyn Fn(Vec<PathBuf>)>;
+
 /// Части окна. Обратные вызовы видов и делегата достают их через слабую ссылку.
 struct Parts {
     _live: Live,
@@ -59,6 +64,8 @@ struct Parts {
     on_resize: Box<dyn Fn()>,
     /// Окно спрятано его кнопкой закрытия.
     on_close: Box<dyn Fn()>,
+    /// Файловые URL перетащены в окно: пути по порядку.
+    on_drop: RefCell<Option<DropReceiver>>,
     /// Время с загрузки, когда окно впервые стало key.
     first_key: Cell<Option<f64>>,
 }
@@ -121,6 +128,7 @@ impl MainWindow {
                 on_theme: Box::new(on_theme),
                 on_resize: Box::new(on_resize),
                 on_close: Box::new(on_close),
+                on_drop: RefCell::new(None),
                 first_key: Cell::new(None),
             }
         });
@@ -156,6 +164,36 @@ impl MainWindow {
     /// слева. Заголовок занимает верхние `metrics.titlebar` точек.
     pub fn place<'a>(&self, piece: impl Into<Piece<'a>>, frame: Frame) {
         piece::place(&self.parts.root, piece.into().ns_view(), frame, None);
+    }
+
+    /// Принимать перетаскивание файловых URL в окно: `on_drop` получает их пути по порядку на
+    /// главном потоке изнутри AppKit, поэтому не должен синхронно трогать владельца окна.
+    /// Перетаскивание на вид, который сам принимает его (поле, лист), обрабатывает тот вид.
+    pub fn accept_file_drops(&self, on_drop: impl Fn(Vec<PathBuf>) + 'static) {
+        *self.parts.on_drop.borrow_mut() = Some(Box::new(on_drop));
+        // SAFETY: статическая строка AppKit, живёт весь процесс.
+        let file_url = unsafe { NSPasteboardTypeFileURL };
+        self.parts
+            .root
+            .registerForDraggedTypes(&NSArray::from_slice(&[file_url]));
+    }
+
+    /// Служебное перетаскивание пути `path`: путь кладётся файловым URL в собственный pasteboard и
+    /// проходит тот же разбор и тот же получатель, что настоящее перетаскивание. `false` —
+    /// получателя нет или pasteboard не принял URL.
+    pub fn drop_path(&self, path: &Path) -> bool {
+        let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+        pasteboard.clearContents();
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        let Some(text) = url.absoluteString() else {
+            return false;
+        };
+        // SAFETY: статическая строка AppKit, живёт весь процесс.
+        let file_url = unsafe { NSPasteboardTypeFileURL };
+        if !pasteboard.setString_forType(&text, file_url) {
+            return false;
+        }
+        deliver_drop(&self.parts, &pasteboard)
     }
 
     /// Вид содержимого окна: верхний слой для подсказок, которые не берут фокус.
@@ -428,6 +466,32 @@ define_class!(
             self.call(|parts| parts.observer.refresh());
         }
     }
+
+    // SAFETY: протокол NSObject реализует суперкласс NSObject.
+    unsafe impl NSObjectProtocol for RootView {}
+
+    // SAFETY: протокол требует только необязательные методы, ниже они совпадают с его объявлениями.
+    unsafe impl NSDraggingDestination for RootView {
+        // SAFETY: селектор, аргумент и результат — как у `draggingEntered:` протокола.
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.drag_operation(sender)
+        }
+
+        // SAFETY: селектор, аргумент и результат — как у `draggingUpdated:` протокола.
+        #[unsafe(method(draggingUpdated:))]
+        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.drag_operation(sender)
+        }
+
+        // SAFETY: селектор, аргумент и результат — как у `performDragOperation:` протокола.
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            let pasteboard = sender.draggingPasteboard();
+            self.call(|parts| deliver_drop(parts, &pasteboard))
+                .unwrap_or(false)
+        }
+    }
 );
 
 impl RootView {
@@ -451,6 +515,50 @@ impl RootView {
     /// Вызов владельца окна. До привязки владельца (вид ещё строится) вызов пропускается.
     fn call<R>(&self, f: impl FnOnce(&Parts) -> R) -> Option<R> {
         self.ivars().owner.get().and_then(|owner| owner.call(f))
+    }
+
+    /// Копирование, если в перетаскивании есть файловые URL и у окна есть получатель.
+    fn drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+        let pasteboard = sender.draggingPasteboard();
+        let accepted = self.call(|parts| parts.on_drop.borrow().is_some()) == Some(true)
+            && !file_paths(&pasteboard).is_empty();
+        if accepted {
+            NSDragOperation::Copy
+        } else {
+            NSDragOperation::None
+        }
+    }
+}
+
+/// Пути файловых URL элементов pasteboard по порядку.
+fn file_paths(pasteboard: &NSPasteboard) -> Vec<PathBuf> {
+    // SAFETY: статическая строка AppKit, живёт весь процесс.
+    let file_url = unsafe { NSPasteboardTypeFileURL };
+    let Some(items) = pasteboard.pasteboardItems() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| item.stringForType(file_url))
+        .filter_map(|text| NSURL::URLWithString(&text))
+        .filter(|url| url.isFileURL())
+        .filter_map(|url| url.path())
+        .map(|path| PathBuf::from(path.to_string()))
+        .collect()
+}
+
+/// Отдать пути pasteboard получателю окна. `false` — путей или получателя нет.
+fn deliver_drop(parts: &Parts, pasteboard: &NSPasteboard) -> bool {
+    let paths = file_paths(pasteboard);
+    if paths.is_empty() {
+        return false;
+    }
+    match parts.on_drop.borrow().as_ref() {
+        Some(on_drop) => {
+            on_drop(paths);
+            true
+        }
+        None => false,
     }
 }
 

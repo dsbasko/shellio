@@ -151,6 +151,7 @@ fn command_golden(command: &Command) -> &'static str {
         Command::ProjectAdd { .. } => "command.project.add",
         Command::ProjectScan { .. } => "command.project.scan",
         Command::ProjectOpen { .. } => "command.project.open",
+        Command::FolderOpen { .. } => "command.folder.open",
         Command::ProjectShow { .. } => "command.project.show",
         Command::ProjectHide { .. } => "command.project.hide",
         Command::ProjectOrder { .. } => "command.project.order",
@@ -334,6 +335,10 @@ fn commands() -> Vec<Command> {
         },
         Command::ProjectOpen {
             project: ids.project,
+        },
+        Command::FolderOpen {
+            path: "/src/shellio".into(),
+            workspace: Some(ids.workspace),
         },
         Command::WorkspaceDelete {
             workspace: ids.second_workspace,

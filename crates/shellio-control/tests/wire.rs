@@ -28,7 +28,7 @@ use shellio_control::{
     TabStatusView, TabStripView, TabZone, TextFieldView, TreeListView, TreeMutation, TreeRowView,
     UI_TIMEOUT, UiReply, UiRequest, VirtualListView, WindowMode, WindowView,
 };
-use shellio_control::{CatalogRequest, CausesRequest, SheetView};
+use shellio_control::{CatalogRequest, CausesRequest, OpenedArg, SheetView};
 use shellio_control::{
     CellContrast, CellMotion, CellView, FontView, IconView, InsetsView, LineSide, Rgba, ShadowView,
     StyleView,
@@ -55,7 +55,8 @@ use shellio_core::{
     TreeView, UiCommand, UnixMillis, WindowState, WorkbenchId, Workspace, WorkspaceId,
 };
 use shellio_core::{
-    CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, ProjectId, SnapshotId,
+    CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, ProjectId,
+    ProjectOpenOutcome, SnapshotId,
 };
 use shellio_layout::{Direction, Edge, Hideable, SizeClass, Zone};
 use tokio::runtime::Handle;
@@ -283,6 +284,7 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Ui(UiRequest::WindowSize { .. }) => "request.ui.window_size",
         RequestBody::Ui(UiRequest::Latency { .. }) => "request.ui.latency",
         RequestBody::Ui(UiRequest::MoveLock { .. }) => "request.ui.move_lock",
+        RequestBody::Ui(UiRequest::Drop { .. }) => "request.ui.drop",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
             GalleryCommand::Motion(_) => "request.ui.gallery_motion",
@@ -462,6 +464,13 @@ fn requests() -> Vec<Request> {
             RequestBody::Ui(UiRequest::MoveLock {
                 projects: vec![ProjectId::from_bytes([0x02; 16])],
                 on: true,
+            }),
+        ),
+        // `project-catalog`, задача 8: служебное перетаскивание папки.
+        request(
+            67,
+            RequestBody::Ui(UiRequest::Drop {
+                path: PathBuf::from("/src/shellio"),
             }),
         ),
         // `prototype-conformance`, задача 7: ячейка обычного окна.
@@ -915,9 +924,14 @@ fn responses() -> Result<Vec<Response>, String> {
         ok(
             6,
             OkValue::Launch(LaunchReceipt {
+                opened: vec![OpenedArg {
+                    arg: "/abs/path".to_owned(),
+                    project: ProjectId::from_bytes([0x02; 16]),
+                    workbench: Some(WorkbenchId::from_bytes([0x04; 16])),
+                    outcome: ProjectOpenOutcome::Created,
+                }],
                 activation: Activation::Requested,
                 refused: vec![
-                    refused("/abs/path", RefuseReason::FolderOpenUnsupported),
                     refused("/abs/notes.txt", RefuseReason::NotADirectory),
                     refused("/abs/missing", RefuseReason::PathNotFound),
                     refused("--unknown", RefuseReason::UnknownArgument),
@@ -928,6 +942,7 @@ fn responses() -> Result<Vec<Response>, String> {
         ok(
             7,
             OkValue::Launch(LaunchReceipt {
+                opened: Vec::new(),
                 activation: Activation::Requested,
                 refused: vec![refused("--gallery", RefuseReason::GalleryNotAtStart)],
             }),
@@ -3309,6 +3324,7 @@ fn error_frame_checks_retry_flag() {
 #[test]
 fn launch_receipt_reasons_round_trip() {
     let receipt = LaunchReceipt {
+        opened: Vec::new(),
         activation: Activation::NoUi,
         refused: RefuseReason::ALL
             .into_iter()

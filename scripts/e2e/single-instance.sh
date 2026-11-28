@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Сценарий make e2e «единственный экземпляр» (P1.2): пункты матрицы приёмки планов single-instance-control и
-# single-instance-activation на подписанном бандле и временных профилях.
+# single-instance-activation на подписанном бандле и временных профилях. С P1.7 — пункты открытия папки плана
+# project-catalog: forward-folder, forward-folder-repeat, forward-folder-mixed и start-folder судят квитанцию второго
+# запуска, строку обработки владельца и дерево shellioctl tree --all.
 #
 #   single-instance.sh [<бандл>]
 #
@@ -58,9 +60,9 @@ HOLD_MS=1000
 POLL=0.1
 CTL_TIMEOUT_MS=2000
 
-ITEMS=(owner forward-open-n forward-direct folder-refused persist kill-recover two-profiles two-owners-front
-  plain-open gui-quit)
-REQUIRED=(1 1 1 1 1 1 1 1 0 0)
+ITEMS=(owner forward-open-n forward-direct forward-folder forward-folder-repeat forward-folder-mixed persist
+  kill-recover two-profiles two-owners-front start-folder plain-open gui-quit)
+REQUIRED=(1 1 1 1 1 1 1 1 1 1 1 0 0)
 STATUS=()
 REASON=()
 for i in "${!ITEMS[@]}"; do
@@ -97,6 +99,23 @@ open_jobs=()
 direct_jobs=()
 failures=()
 two_outcomes=()
+# Проект и рабочая область папки пункта forward-folder для пункта повтора.
+folder_path=""
+folder_cwd=""
+folder_project=""
+folder_workbench=""
+LAST_HANDLED=""
+OPENED_PROJECT=""
+OPENED_WORKBENCH=""
+OPENED_OUTCOME=""
+TREE_IN_ACTIVE=""
+TREE_LISTED=""
+TREE_PROJECT=""
+TREE_ROUTE=""
+TREE_TITLE=""
+TREE_COUNT=""
+TREE_WORKSPACES=""
+TREE_ACTIVE=""
 
 # Значения, которые функции отдают через глобальные переменные: $(…) потерял бы known_pids и задания.
 HELLO_PID=""
@@ -353,15 +372,20 @@ wait_owner() {
   done
 }
 
-# Владелец профиля через open -n; вывод — <dir>/owner.{stdout,stderr}. PID из hello — в OWNER_PID, иначе WHY.
+# Владелец профиля через open -n с аргументами владельца после dir; вывод — <dir>/owner.{stdout,stderr}. PID из
+# hello — в OWNER_PID, иначе WHY.
 launch_owner() {
-  local state="$1" dir="$2" status=0
+  local state="$1" dir="$2" status=0 args=()
+  shift 2
+  if [[ $# -gt 0 ]]; then
+    args=(--args "$@")
+  fi
   OWNER_PID=""
   WHY=""
   : >"$dir/owner.stdout"
   : >"$dir/owner.stderr"
   open -n --env "SHELLIO_STATE_DIR=$state" --stdout "$dir/owner.stdout" --stderr "$dir/owner.stderr" "$app" \
-    >"$dir/open.log" 2>&1 || status=$?
+    ${args[@]+"${args[@]}"} >"$dir/open.log" 2>&1 || status=$?
   if [[ $status -ne 0 ]]; then
     WHY="open -n завершился с кодом $status: $(oneline "$dir/open.log")"
     return 1
@@ -881,21 +905,63 @@ item_forward() {
   conclude "$item" "квитанция, строка обработки, PID владельца $pid прежний, передний план — PID владельца через $front_ms мс после квитанции и держался $HOLD_MS мс, других процессов бинаря прогона с типом Foreground нет; исход передачи — $outcome"
 }
 
-item_folder() {
-  local item=folder-refused dir="$run/folder-refused" pid before after cwd folder last
-  failures=()
-  log "== $item"
-  if ! verified_hello "$profile_a" "$dir/hello-before"; then
-    record "$item" fail "$WHY"
-    return 0
+# Факты дерева shellioctl tree --all из файла json о проекте с корнем root: строка «активный воркспейс содержит
+# проект (0|1), проект в списке (0|1), id проекта, id рабочей области маршрута, её имя, число проектов, число
+# воркспейсов, имя активного воркспейса» через «|»: пустое поле не сдвигает следующие.
+TREE_FACTS_JS='function run(argv) {
+  const [file, root] = argv;
+  const text = $.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, null).js;
+  const tree = JSON.parse(text).ok.value;
+  const route = tree.route && tree.route.workbench ? tree.route.workbench : "";
+  let inActive = 0, listed = 0, project = "", title = "", count = 0, active = "";
+  for (const ws of tree.workspaces) {
+    if (ws.id === tree.active_workspace) active = ws.title;
+    for (const p of ws.projects) {
+      count++;
+      for (const w of p.workbenches) if (w.id === route) title = w.title;
+      if (p.roots.some((r) => r.path === root)) {
+        project = p.id;
+        listed = p.list_position === null ? 0 : 1;
+        inActive = ws.id === tree.active_workspace ? 1 : 0;
+      }
+    }
+  }
+  return [inActive, listed, project, route, title, count, tree.workspaces.length, active].join("|");
+}'
+
+# Факты дерева профиля state о корне root в TREE_* ; иначе WHY.
+tree_facts() {
+  local state="$1" prefix="$2" root="$3" code=0 facts
+  WHY=""
+  ctl "$state" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" tree --all || code=$?
+  if [[ $code -ne 0 ]]; then
+    WHY="shellioctl tree --all: код $code: $(oneline "$prefix.stdout") $(oneline "$prefix.stderr")"
+    return 1
   fi
-  pid="$HELLO_PID"
-  mkdir -p "$dir/folder"
-  cwd="$(cd "$dir" && pwd -P)"
-  folder="$cwd/folder"
+  if ! facts="$(osascript -l JavaScript -e "$TREE_FACTS_JS" "$prefix.stdout" "$root" 2>"$prefix.facts.stderr")"; then
+    WHY="дерево не разобрано: $(oneline "$prefix.facts.stderr")"
+    return 1
+  fi
+  IFS='|' read -r TREE_IN_ACTIVE TREE_LISTED TREE_PROJECT TREE_ROUTE TREE_TITLE TREE_COUNT TREE_WORKSPACES \
+    TREE_ACTIVE <<<"$facts"
+}
+
+# Исход folder.open аргумента arg из последней строки обработки владельца: «проект рабочая_область исход».
+OPENED_JS='function run(argv) {
+  const [line, arg] = argv;
+  const body = JSON.parse(line.slice(line.indexOf("{")));
+  const opened = (body.receipt.opened || []).find((o) => o.arg === arg);
+  return opened ? [opened.project, opened.workbench || "", opened.outcome].join("|") : "";
+}'
+
+# Второй запуск прямым бинарём профиля A из каталога cwd с аргументами; квитанция с PID pid и одна новая строка
+# обработки владельца, последняя — в LAST_HANDLED. Нарушения — в failures.
+second_with_args() {
+  local dir="$1" cwd="$2" pid="$3" before after
+  shift 3
+  LAST_HANDLED=""
   before="$(handled_count "$owner_out_a")"
-  # Путь относительный: второй запуск делает его абсолютным от своего рабочего каталога.
-  start_second_direct "$profile_a" "$dir" "$cwd" folder
+  start_second_direct "$profile_a" "$dir" "$cwd" "$@"
   if finish_second; then
     [[ $second_status -eq 0 ]] || failures+=("второй запуск вышел с кодом $second_status")
   else
@@ -903,22 +969,139 @@ item_folder() {
   fi
   grep -qF "$RECEIPT$pid)" "$dir/second.stdout" ||
     failures+=("в stdout второго запуска нет квитанции с pid $pid: $(oneline "$dir/second.stdout")")
-  grep -qF "shellio: $folder: folder_open_unsupported — папка не открыта" "$dir/second.stdout" ||
-    failures+=("в квитанции нет отказа folder_open_unsupported с текстом «папка не открыта» для $folder")
+  ! grep -qF folder_open_unsupported "$dir/second.stdout" ||
+    failures+=("квитанция содержит folder_open_unsupported: $(oneline "$dir/second.stdout")")
   after="$(handled_count "$owner_out_a")"
   if [[ $after -eq $((before + 1)) ]]; then
-    last="$(grep "^$HANDLED" "$owner_out_a" | tail -n 1)"
-    [[ "$last" == *"\"arg\":\"$folder\""* && "$last" == *folder_open_unsupported* ]] ||
-      failures+=("строка обработки владельца не называет $folder с folder_open_unsupported: $last")
+    LAST_HANDLED="$(grep "^$HANDLED" "$owner_out_a" | tail -n 1)"
   else
     failures+=("строк обработки в журнале владельца было $before, стало $after, ожидалась одна новая")
   fi
-  if hello "$profile_a" "$dir/hello-after"; then
-    [[ "$HELLO_PID" == "$pid" ]] || failures+=("PID владельца сменился: $pid → $HELLO_PID")
-  else
-    failures+=("владелец не ответил на hello после второго запуска")
+}
+
+# Исход аргумента arg в LAST_HANDLED: OPENED_PROJECT, OPENED_WORKBENCH, OPENED_OUTCOME (пусто — исхода нет).
+opened_of() {
+  local facts=""
+  OPENED_PROJECT=""
+  OPENED_WORKBENCH=""
+  OPENED_OUTCOME=""
+  [[ -n "$LAST_HANDLED" ]] || return 0
+  facts="$(osascript -l JavaScript -e "$OPENED_JS" "$LAST_HANDLED" "$1" 2>/dev/null || true)"
+  IFS='|' read -r OPENED_PROJECT OPENED_WORKBENCH OPENED_OUTCOME <<<"$facts"
+}
+
+# Второй запуск `shellio repo` с папкой-репозиторием по относительному пути: проект корня в списке активного
+# воркспейса, маршрут — его рабочая область с именем ветки из HEAD.
+item_forward_folder() {
+  local item=forward-folder dir="$run/forward-folder" pid cwd
+  failures=()
+  log "== $item"
+  if ! verified_hello "$profile_a" "$dir/hello-before"; then
+    record "$item" fail "$WHY"
+    return 0
   fi
-  conclude "$item" "квитанция с folder_open_unsupported для $folder, код 0, текст «папка не открыта», владелец обработал путь"
+  pid="$HELLO_PID"
+  mkdir -p "$dir/repo/.git"
+  printf 'ref: refs/heads/e2e/folder\n' >"$dir/repo/.git/HEAD"
+  cwd="$(cd "$dir" && pwd -P)"
+  folder_cwd="$cwd"
+  folder_path="$cwd/repo"
+  # Путь относительный: второй запуск делает его абсолютным от своего рабочего каталога.
+  second_with_args "$dir" "$cwd" "$pid" repo
+  opened_of "$folder_path"
+  [[ "$OPENED_OUTCOME" == created ]] ||
+    failures+=("строка обработки не называет $folder_path с исходом created: $LAST_HANDLED")
+  grep -qF "shellio: $folder_path: created — " "$dir/second.stdout" ||
+    failures+=("в квитанции нет строки created для $folder_path: $(oneline "$dir/second.stdout")")
+  if tree_facts "$profile_a" "$dir/tree" "$folder_path"; then
+    [[ "$TREE_PROJECT" == "$OPENED_PROJECT" && -n "$TREE_PROJECT" ]] ||
+      failures+=("в дереве проект корня — «$TREE_PROJECT», в квитанции — «$OPENED_PROJECT»")
+    [[ "$TREE_IN_ACTIVE" == 1 ]] || failures+=("проект корня не в активном воркспейсе")
+    [[ "$TREE_LISTED" == 1 ]] || failures+=("проект корня вне списка")
+    [[ "$TREE_ROUTE" == "$OPENED_WORKBENCH" && -n "$TREE_ROUTE" ]] ||
+      failures+=("маршрут — «$TREE_ROUTE», рабочая область квитанции — «$OPENED_WORKBENCH»")
+    [[ "$TREE_TITLE" == e2e/folder ]] || failures+=("рабочая область маршрута названа «$TREE_TITLE», а не e2e/folder")
+  else
+    failures+=("$WHY")
+  fi
+  folder_project="$OPENED_PROJECT"
+  folder_workbench="$OPENED_WORKBENCH"
+  conclude "$item" "квитанция без отказа, created для $folder_path, проект $OPENED_PROJECT в списке активного воркспейса, маршрут — рабочая область $OPENED_WORKBENCH «e2e/folder»"
+}
+
+# Повтор того же корня абсолютным путём и относительным с «./» и «/» в конце: те же ProjectId и WorkbenchId, новой
+# записи нет.
+item_forward_folder_repeat() {
+  local item=forward-folder-repeat dir="$run/forward-folder-repeat" pid count arg n=0 sub
+  failures=()
+  log "== $item"
+  if [[ -z "$folder_project" ]]; then
+    record "$item" fail "пункт forward-folder не дал проекта папки"
+    return 0
+  fi
+  if ! verified_hello "$profile_a" "$dir/hello-before"; then
+    record "$item" fail "$WHY"
+    return 0
+  fi
+  pid="$HELLO_PID"
+  if ! tree_facts "$profile_a" "$dir/tree-before" "$folder_path"; then
+    record "$item" fail "$WHY"
+    return 0
+  fi
+  count="$TREE_COUNT"
+  for arg in "$folder_path" ./repo/; do
+    n=$((n + 1))
+    sub="$dir/$n"
+    mkdir -p "$sub"
+    second_with_args "$sub" "$folder_cwd" "$pid" "$arg"
+    # Квитанция называет аргумент так, как его отправил второй запуск: абсолютным от рабочего каталога.
+    case "$arg" in
+      /*) opened_of "$arg" ;;
+      *) opened_of "$folder_cwd/${arg#./}" ;;
+    esac
+    [[ "$OPENED_PROJECT" == "$folder_project" && "$OPENED_WORKBENCH" == "$folder_workbench" &&
+      "$OPENED_OUTCOME" == found ]] ||
+      failures+=("$arg: исход «$OPENED_PROJECT $OPENED_WORKBENCH $OPENED_OUTCOME», ожидался «$folder_project $folder_workbench found»")
+  done
+  if tree_facts "$profile_a" "$dir/tree-after" "$folder_path"; then
+    [[ "$TREE_COUNT" == "$count" ]] || failures+=("проектов было $count, стало $TREE_COUNT")
+    [[ "$TREE_ROUTE" == "$folder_workbench" ]] || failures+=("маршрут — «$TREE_ROUTE», а не $folder_workbench")
+  else
+    failures+=("$WHY")
+  fi
+  conclude "$item" "абсолютный и относительный путь дали found с проектом $folder_project и рабочей областью $folder_workbench, проектов по-прежнему $count"
+}
+
+# Папка, несуществующий путь и файл одним запуском: папка открыта, два поаргументных отказа в квитанции.
+item_forward_folder_mixed() {
+  local item=forward-folder-mixed dir="$run/forward-folder-mixed" pid cwd mixed missing file
+  failures=()
+  log "== $item"
+  if ! verified_hello "$profile_a" "$dir/hello-before"; then
+    record "$item" fail "$WHY"
+    return 0
+  fi
+  pid="$HELLO_PID"
+  mkdir -p "$dir/mixed"
+  : >"$dir/note.txt"
+  cwd="$(cd "$dir" && pwd -P)"
+  mixed="$cwd/mixed"
+  missing="$cwd/missing"
+  file="$cwd/note.txt"
+  second_with_args "$dir" "$cwd" "$pid" mixed missing note.txt
+  opened_of "$mixed"
+  [[ "$OPENED_OUTCOME" == created ]] || failures+=("папка $mixed без исхода created: $LAST_HANDLED")
+  grep -qF "shellio: $missing: path_not_found — " "$dir/second.stdout" ||
+    failures+=("в квитанции нет отказа path_not_found для $missing")
+  grep -qF "shellio: $file: not_a_directory — " "$dir/second.stdout" ||
+    failures+=("в квитанции нет отказа not_a_directory для $file")
+  if tree_facts "$profile_a" "$dir/tree" "$mixed"; then
+    [[ -n "$TREE_PROJECT" && "$TREE_ROUTE" == "$OPENED_WORKBENCH" ]] ||
+      failures+=("маршрут — «$TREE_ROUTE», рабочая область папки — «$OPENED_WORKBENCH»")
+  else
+    failures+=("$WHY")
+  fi
+  conclude "$item" "папка $mixed открыта (created, маршрут на её рабочую область), path_not_found и not_a_directory в квитанции, код 0"
 }
 
 item_persist() {
@@ -1110,6 +1293,39 @@ item_two_front() {
   conclude "$item" "второй запуск каждого профиля вывел на передний план своего владельца (A pid $pid_a, B pid $pid_b) и держал $HOLD_MS мс, другой владелец не получил запуска и ни в одном замере не был на переднем плане; ${two_outcomes[0]}; ${two_outcomes[1]}"
 }
 
+# Первый запуск open -n … --args <папка> на пустом профиле: воркспейс «Основной», проект папки, маршрут на его
+# рабочую область. Владелец пункта останавливается в конце пункта.
+item_start_folder() {
+  local item=start-folder dir="$run/start-folder" profile cwd folder
+  failures=()
+  log "== $item"
+  new_profile
+  profile="$NEW_PROFILE"
+  mkdir -p "$dir/start"
+  cwd="$(cd "$dir" && pwd -P)"
+  folder="$cwd/start"
+  if ! launch_owner "$profile" "$dir" "$folder"; then
+    record "$item" fail "$WHY"
+    stop_profile "$profile"
+    return 0
+  fi
+  LAST_HANDLED="$(grep "^$HANDLED" "$dir/owner.stdout" | tail -n 1 || true)"
+  opened_of "$folder"
+  [[ "$OPENED_OUTCOME" == created ]] ||
+    failures+=("строка обработки собственного запуска не называет $folder с исходом created: $LAST_HANDLED")
+  if tree_facts "$profile" "$dir/tree" "$folder"; then
+    [[ "$TREE_WORKSPACES" == 1 && "$TREE_ACTIVE" == "Основной" ]] ||
+      failures+=("воркспейсов $TREE_WORKSPACES, активный «$TREE_ACTIVE», ожидался один «Основной»")
+    [[ "$TREE_IN_ACTIVE" == 1 && "$TREE_LISTED" == 1 ]] || failures+=("проект папки не в списке активного воркспейса")
+    [[ -n "$TREE_ROUTE" && "$TREE_ROUTE" == "$OPENED_WORKBENCH" ]] ||
+      failures+=("маршрут — «$TREE_ROUTE», рабочая область собственного запуска — «$OPENED_WORKBENCH»")
+  else
+    failures+=("$WHY")
+  fi
+  stop_profile "$profile"
+  conclude "$item" "собственный запуск с $folder: воркспейс «Основной», проект $TREE_PROJECT в списке, маршрут на рабочую область $OPENED_WORKBENCH"
+}
+
 item_plain_open() {
   local item=plain-open dir="$run/plain-open" pid_a pid_b="" before_a after_a before_b=0 after_b=0 status=0 t0
   failures=()
@@ -1161,11 +1377,14 @@ prepare "$@"
 item_owner
 item_forward forward-open-n open
 item_forward forward-direct direct
-item_folder
+item_forward_folder
+item_forward_folder_repeat
+item_forward_folder_mixed
 item_persist
 item_kill
 item_two
 item_two_front
+item_start_folder
 item_plain_open
 item_gui_quit
 completed=1

@@ -40,6 +40,7 @@ pub const USAGE: &str = "\
   project add <путь>… [--title <имя>] [--target <id>] (--workspace <id> | --all)
   project scan <путь> [--target <id>] (--workspace <id> | --all)
   project open <id> (--workspace <id> | --all)
+  folder open <путь> (--workspace <id> | --all)
   project show <id>… (--workspace <id> | --all)
   project hide <id>… (--workspace <id> | --all)
   project order <id> --to <место> (--workspace <id> | --all)
@@ -84,6 +85,7 @@ pub const USAGE: &str = "\
   ui window size <ширина> <высота>
   ui latency reset [--ticks]
   ui move-lock <set|clear> <id>…
+  ui drop --path <путь>
   ui inspect
   ui stats
   ui receipts [--after <номер>]
@@ -166,6 +168,9 @@ ui move-lock — служебный вход тестов у владельца 
 окна с замком на проекты вместо прежнего, clear снимает проекты с замка, sheet без проектов
 закрывается. Под замком project move получает move_sheet_open, при открытом sheet смена
 воркспейса — sheet_open; sheet читает ui window.
+ui drop — служебный вход тестов у владельца с явным SHELLIO_STATE_DIR: путь проходит тот же
+обработчик, что папка, перетащенная в окно; исход читает ui receipts (источник drop).
+folder open открывает папку проектом: с --workspace — в этом воркспейсе, с --all — в активном.
 --json печатает кадры ответа построчно, --timeout задаёт срок вызова (по умолчанию 5000 мс).
 Вызовы gallery — служебные входы тестов, только у владельца в режиме --gallery; auto у gallery cell
 оставляет ось без переопределения галереи.
@@ -278,11 +283,12 @@ enum Flag {
     Offset,
     Limit,
     Preview,
+    Path,
     Help,
 }
 
 impl Flag {
-    const ALL: [Self; 35] = [
+    const ALL: [Self; 36] = [
         Self::Json,
         Self::Timeout,
         Self::Socket,
@@ -317,6 +323,7 @@ impl Flag {
         Self::Offset,
         Self::Limit,
         Self::Preview,
+        Self::Path,
         Self::Help,
     ];
 
@@ -356,6 +363,7 @@ impl Flag {
             Self::Offset => "--offset",
             Self::Limit => "--limit",
             Self::Preview => "--preview",
+            Self::Path => "--path",
             Self::Help => "--help",
         }
     }
@@ -387,7 +395,8 @@ impl Flag {
             | Self::Section
             | Self::Order
             | Self::Offset
-            | Self::Limit => true,
+            | Self::Limit
+            | Self::Path => true,
             Self::Json
             | Self::All
             | Self::Follow
@@ -434,7 +443,8 @@ impl Flag {
             | Self::Order
             | Self::Offset
             | Self::Limit
-            | Self::Preview => false,
+            | Self::Preview
+            | Self::Path => false,
         }
     }
 
@@ -755,6 +765,7 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 group.as_str(),
                 "workspace"
                     | "project"
+                    | "folder"
                     | "workbench"
                     | "layout"
                     | "panel"
@@ -1031,6 +1042,17 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
             let scope = given.scope(call)?;
             let project = operand_id(call, "проекта", &project)?;
             command(Command::ProjectOpen { project }, scope)
+        }
+        "folder open" => {
+            given.only(call, &[Flag::Workspace, Flag::All])?;
+            let [path] = operands(call, rest)?;
+            let scope = given.scope(call)?;
+            let workspace = match scope {
+                TreeScope::Workspace(workspace) => Some(workspace),
+                TreeScope::All => None,
+            };
+            let path = absolute_path(call, &path, absolute)?;
+            command(Command::FolderOpen { path, workspace }, scope)
         }
         "workbench new" => {
             given.only(call, &[Flag::Target, Flag::Workspace, Flag::All])?;
@@ -1594,6 +1616,15 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
             };
             let projects = project_ids(call, ids)?;
             Ok(Action::Ui(UiRequest::MoveLock { projects, on }))
+        }
+        "ui drop" => {
+            given.only(call, &[Flag::Path])?;
+            operands::<0>(call, rest)?;
+            let path = given
+                .value(Flag::Path)
+                .ok_or_else(|| usage(format!("{call}: нужен --path <путь>")))?;
+            let path = absolute_path(call, path, absolute)?;
+            Ok(Action::Ui(UiRequest::Drop { path }))
         }
         "ui overlay" => {
             given.only(call, &[])?;
@@ -2816,6 +2847,51 @@ mod tests {
             &["project", "open", PROJECT],
         ] {
             refused(args);
+        }
+    }
+
+    #[test]
+    fn folder_open_targets_scope_workspace_or_active_one_and_ui_drop_takes_path() {
+        assert_eq!(
+            action_of(&["folder", "open", "code", "--workspace", WORK]),
+            command(
+                Command::FolderOpen {
+                    path: PathBuf::from("/cwd/code"),
+                    workspace: Some(id(WORK)),
+                },
+                workspace(WORK)
+            )
+        );
+        assert_eq!(
+            action_of(&["folder", "open", "/src/a", "--all"]),
+            command(
+                Command::FolderOpen {
+                    path: PathBuf::from("/src/a"),
+                    workspace: None,
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
+            action_of(&["ui", "drop", "--path", "repo"]),
+            Action::Ui(UiRequest::Drop {
+                path: PathBuf::from("/cwd/repo"),
+            })
+        );
+        for (args, part) in [
+            (&["folder", "open", "/src/a"][..], "--workspace"),
+            (&["folder", "open", "--all"], "операндов"),
+            (&["folder", "open", "/a", "/b", "--all"], ""),
+            (
+                &["folder", "open", "/a", "--all", "--target", WORK],
+                "не применим",
+            ),
+            (&["ui", "drop"], "--path"),
+            (&["ui", "drop", "/a"], ""),
+            (&["ui", "drop", "--path", "/a", "--all"], "не применим"),
+        ] {
+            let message = refused(args);
+            assert!(message.contains(part), "{args:?}: {message}");
         }
     }
 

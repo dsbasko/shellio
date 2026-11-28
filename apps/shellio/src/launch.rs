@@ -1,16 +1,20 @@
 //! Аргументы запуска: режим процесса, исходящий `launch` второго запуска, разбор аргументов
-//! владельцем и тексты квитанции (ADR-0006).
+//! владельцем, открытие папок и тексты квитанции (ADR-0006).
 //!
-//! В P1.2 владелец отказывает каждому аргументу: открытие папки появится в P1.7. С P1.3
-//! `--gallery` выбирает режим окна процесса, который станет владельцем.
+//! С P1.3 `--gallery` выбирает режим окна процесса, который станет владельцем. С P1.7 путь
+//! открывается действием `folder.open`, как папка, перетащенная в окно (ADR-0006, «Уточнено в P1.7
+//! (планирование)»).
 
 use std::ffi::OsString;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use shellio_control::{Activation, Launch, LaunchReceipt, RefuseReason, RefusedArg};
+use shellio_control::{Activation, Launch, LaunchReceipt, OpenedArg, RefuseReason, RefusedArg};
+use shellio_core::{
+    Command, CommandValue, CoreError, CoreHandle, ProjectOpenOutcome, Query, Reply, ReplyValue,
+    TreeScope,
+};
 use shellio_store::{Profile, ProfileError};
 
 /// Флаг самопроверки бандла P0.1.
@@ -190,33 +194,130 @@ fn absolute(cwd: &Path, arg: &str) -> PathBuf {
     std::path::absolute(&joined).unwrap_or(joined)
 }
 
-/// Отказ владельца каждому аргументу `launch`. Читает атрибуты файлов, поэтому идёт вне
-/// главного потока и рабочих потоков runtime.
-pub fn judge(launch: &Launch) -> Vec<RefusedArg> {
+/// Аргумент `launch` в разборе владельца.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arg {
+    /// Отказ без обращения к ядру: флаг или `--gallery`.
+    Refused(RefusedArg),
+    /// Путь для `folder.open`: абсолютный от `cwd` второго запуска.
+    Folder(String),
+}
+
+/// Разбор каждого аргумента `launch` без ввода-вывода: флаги получают отказ, пути идут в
+/// `folder.open`, который сам разрешает корень вне главного потока.
+pub fn classify(launch: &Launch) -> Vec<Arg> {
     launch
         .args
         .iter()
-        .map(|arg| RefusedArg {
-            arg: arg.clone(),
-            reason: reason(&launch.cwd, arg),
+        .map(|arg| {
+            // Режим окна выбирают только аргументы процесса, взявшего блокировку.
+            let reason = if arg == GALLERY {
+                RefuseReason::GalleryNotAtStart
+            } else if is_flag(arg) {
+                RefuseReason::UnknownArgument
+            } else {
+                return Arg::Folder(absolute(&launch.cwd, arg).display().to_string());
+            };
+            Arg::Refused(RefusedArg {
+                arg: arg.clone(),
+                reason,
+            })
         })
         .collect()
 }
 
-fn reason(cwd: &Path, arg: &str) -> RefuseReason {
-    // Режим окна выбирают только аргументы процесса, взявшего блокировку.
-    if arg == GALLERY {
-        return RefuseReason::GalleryNotAtStart;
+/// Открыть папки `paths` по одной действием `folder.open` в области всех воркспейсов. Целевой
+/// воркспейс — активный на приёме всей группы: папка, открытая в другом воркспейсе, цель следующих
+/// не меняет. Окно остаётся на последней открытой папке. Ответ ядра каждой папки — по порядку
+/// `paths`.
+pub async fn open_folder_replies(
+    core: &CoreHandle,
+    paths: Vec<String>,
+) -> Vec<(String, Result<Reply, CoreError>)> {
+    if paths.is_empty() {
+        return Vec::new();
     }
-    if is_flag(arg) {
-        return RefuseReason::UnknownArgument;
+    let workspace = match core
+        .query(Query::Tree {
+            scope: TreeScope::All,
+        })
+        .await
+    {
+        Ok(reply) => match reply.value {
+            ReplyValue::Tree(tree) => tree.active_workspace,
+            _ => None,
+        },
+        Err(_) => None,
+    };
+    let mut replies = Vec::with_capacity(paths.len());
+    for arg in paths {
+        let command = Command::FolderOpen {
+            path: PathBuf::from(&arg),
+            workspace,
+        };
+        let reply = core.request(command).await;
+        replies.push((arg, reply));
     }
-    // Ссылка разрешается: ссылка на папку — папка.
-    match fs::metadata(cwd.join(arg)) {
-        Ok(metadata) if metadata.is_dir() => RefuseReason::FolderOpenUnsupported,
-        Ok(_) => RefuseReason::NotADirectory,
-        // Недоступный путь, как и отсутствующий, не открыть.
-        Err(_) => RefuseReason::PathNotFound,
+    replies
+}
+
+/// [`open_folder_replies`] с исходом каждой папки для квитанции запуска.
+pub async fn open_folders(
+    core: &CoreHandle,
+    paths: Vec<String>,
+) -> Vec<Result<OpenedArg, RefusedArg>> {
+    open_folder_replies(core, paths)
+        .await
+        .into_iter()
+        .map(|(arg, reply)| match reply {
+            Ok(reply) => Ok(opened(arg, reply.value)),
+            Err(error) => Err(RefusedArg {
+                arg,
+                reason: RefuseReason::of_core(&error),
+            }),
+        })
+        .collect()
+}
+
+fn opened(arg: String, value: ReplyValue) -> OpenedArg {
+    match value {
+        ReplyValue::Command(CommandValue::ProjectOpened {
+            project,
+            workbench,
+            outcome,
+        }) => OpenedArg {
+            arg,
+            project,
+            workbench,
+            outcome,
+        },
+        // Ответ `folder.open` другой формы ядро не даёт.
+        other => unreachable!("ответ folder.open другой формы: {other:?}"),
+    }
+}
+
+/// Квитанция владельца: отказы разбора и исходы папок в порядке аргументов.
+pub fn receipt(
+    activation: Activation,
+    args: Vec<Arg>,
+    folders: Vec<Result<OpenedArg, RefusedArg>>,
+) -> LaunchReceipt {
+    let mut folders = folders.into_iter();
+    let (mut refused, mut opened) = (Vec::new(), Vec::new());
+    for arg in args {
+        match arg {
+            Arg::Refused(arg) => refused.push(arg),
+            Arg::Folder(_) => match folders.next() {
+                Some(Ok(arg)) => opened.push(arg),
+                Some(Err(arg)) => refused.push(arg),
+                None => {}
+            },
+        }
+    }
+    LaunchReceipt {
+        activation,
+        refused,
+        opened,
     }
 }
 
@@ -230,14 +331,46 @@ pub fn refusal_line(refused: &RefusedArg) -> String {
     )
 }
 
-/// Квитанция второго запуска: владелец, исход активации и каждый отказанный аргумент, сначала
-/// отказы владельца, затем локальные.
+/// Строка открытой папки: исход `folder.open`, проект и рабочая область.
+pub fn opened_line(opened: &OpenedArg) -> String {
+    let what = match opened.outcome {
+        ProjectOpenOutcome::Created => "открыта новым проектом",
+        ProjectOpenOutcome::Found | ProjectOpenOutcome::Opened => "проект открыт",
+        ProjectOpenOutcome::NewWorkbench => "проект открыт в новой рабочей области",
+        ProjectOpenOutcome::Restored => "проект возвращён в каталог и открыт",
+        ProjectOpenOutcome::OtherWorkspace => "проект открыт в своём воркспейсе",
+        ProjectOpenOutcome::ChoiceRequired => {
+            "не открыта: проект убран в другом воркспейсе, выберите «вернуть там» или «перенести сюда»"
+        }
+        ProjectOpenOutcome::WorkspaceDeleted => "не открыта: проект в удалённом воркспейсе",
+        ProjectOpenOutcome::FolderMissing => "не открыта: папки больше нет",
+    };
+    let outcome = serde_json::to_value(opened.outcome)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let mut line = format!(
+        "shellio: {}: {outcome} — {what}, проект {}",
+        opened.arg, opened.project
+    );
+    if let Some(workbench) = opened.workbench {
+        line.push_str(&format!(", рабочая область {workbench}"));
+    }
+    line
+}
+
+/// Квитанция второго запуска: владелец, исход активации, каждая открытая папка и каждый
+/// отказанный аргумент, сначала отказы владельца, затем локальные.
 pub fn receipt_text(pid: u32, receipt: &LaunchReceipt, local: &[RefusedArg]) -> String {
     let activation = match receipt.activation {
         Activation::Requested => "активация запрошена",
         Activation::NoUi => "активации нет: владелец без UI",
     };
     let mut text = format!("shellio: запуск передан владельцу (pid {pid}), {activation}");
+    for opened in &receipt.opened {
+        text.push('\n');
+        text.push_str(&opened_line(opened));
+    }
     for refused in receipt.refused.iter().chain(local) {
         text.push('\n');
         text.push_str(&refusal_line(refused));
@@ -430,34 +563,31 @@ mod tests {
     }
 
     #[test]
-    fn owner_refuses_every_argument_by_kind() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("folder");
-        let file = dir.path().join("file");
-        fs::create_dir(&folder).unwrap();
-        fs::write(&file, b"").unwrap();
-        std::os::unix::fs::symlink(&folder, dir.path().join("link")).unwrap();
+    fn owner_refuses_flags_and_sends_paths_to_folder_open() {
         let launch = Launch {
             args: vec![
-                folder.display().to_string(),
-                file.display().to_string(),
-                dir.path().join("missing").display().to_string(),
+                "/w/folder".to_owned(),
                 "-x".to_owned(),
                 String::new(),
                 "link".to_owned(),
+                "./a//b/".to_owned(),
             ],
-            cwd: dir.path().to_path_buf(),
+            cwd: PathBuf::from("/w"),
         };
-        let reasons: Vec<_> = judge(&launch).into_iter().map(|r| r.reason).collect();
         assert_eq!(
-            reasons,
+            classify(&launch),
             [
-                RefuseReason::FolderOpenUnsupported,
-                RefuseReason::NotADirectory,
-                RefuseReason::PathNotFound,
-                RefuseReason::UnknownArgument,
-                RefuseReason::UnknownArgument,
-                RefuseReason::FolderOpenUnsupported,
+                Arg::Folder("/w/folder".to_owned()),
+                Arg::Refused(RefusedArg {
+                    arg: "-x".to_owned(),
+                    reason: RefuseReason::UnknownArgument,
+                }),
+                Arg::Refused(RefusedArg {
+                    arg: String::new(),
+                    reason: RefuseReason::UnknownArgument,
+                }),
+                Arg::Folder("/w/link".to_owned()),
+                Arg::Folder("/w/a/b/".to_owned()),
             ]
         );
     }
@@ -468,7 +598,13 @@ mod tests {
             args: vec!["--gallery".to_owned(), "--gallery=1".to_owned()],
             cwd: PathBuf::from("/"),
         };
-        let refused = judge(&launch);
+        let refused: Vec<_> = classify(&launch)
+            .into_iter()
+            .map(|arg| match arg {
+                Arg::Refused(refused) => refused,
+                Arg::Folder(path) => panic!("флаг стал путём {path}"),
+            })
+            .collect();
         assert_eq!(refused[0].reason, RefuseReason::GalleryNotAtStart);
         assert_eq!(refused[1].reason, RefuseReason::UnknownArgument);
         assert_eq!(
@@ -478,13 +614,59 @@ mod tests {
         );
     }
 
+    fn opened_arg(arg: &str, outcome: ProjectOpenOutcome, workbench: bool) -> OpenedArg {
+        OpenedArg {
+            arg: arg.to_owned(),
+            project: shellio_core::ProjectId::from_bytes([2; 16]),
+            workbench: workbench.then(|| shellio_core::WorkbenchId::from_bytes([4; 16])),
+            outcome,
+        }
+    }
+
     #[test]
-    fn receipt_names_owner_and_every_refusal() {
+    fn receipt_keeps_argument_order_of_refusals_and_opened_folders() {
+        let refused = |arg: &str, reason| RefusedArg {
+            arg: arg.to_owned(),
+            reason,
+        };
+        let args = vec![
+            Arg::Folder("/a".to_owned()),
+            Arg::Refused(refused("-x", RefuseReason::UnknownArgument)),
+            Arg::Folder("/missing".to_owned()),
+            Arg::Folder("/b".to_owned()),
+        ];
+        let folders = vec![
+            Ok(opened_arg("/a", ProjectOpenOutcome::Created, true)),
+            Err(refused("/missing", RefuseReason::PathNotFound)),
+            Ok(opened_arg("/b", ProjectOpenOutcome::Found, true)),
+        ];
+        assert_eq!(
+            receipt(Activation::NoUi, args, folders),
+            LaunchReceipt {
+                activation: Activation::NoUi,
+                refused: vec![
+                    refused("-x", RefuseReason::UnknownArgument),
+                    refused("/missing", RefuseReason::PathNotFound),
+                ],
+                opened: vec![
+                    opened_arg("/a", ProjectOpenOutcome::Created, true),
+                    opened_arg("/b", ProjectOpenOutcome::Found, true),
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn receipt_names_owner_every_opened_folder_and_every_refusal() {
         let receipt = LaunchReceipt {
+            opened: vec![
+                opened_arg("/p", ProjectOpenOutcome::Created, true),
+                opened_arg("/q", ProjectOpenOutcome::ChoiceRequired, false),
+            ],
             activation: Activation::Requested,
             refused: vec![RefusedArg {
-                arg: "/p".to_owned(),
-                reason: RefuseReason::FolderOpenUnsupported,
+                arg: "/f".to_owned(),
+                reason: RefuseReason::NotADirectory,
             }],
         };
         let local = [RefusedArg {
@@ -494,10 +676,16 @@ mod tests {
         assert_eq!(
             receipt_text(7, &receipt, &local),
             "shellio: запуск передан владельцу (pid 7), активация запрошена\n\
-             shellio: /p: folder_open_unsupported — папка не открыта: открытие папок пока не поддерживается\n\
+             shellio: /p: created — открыта новым проектом, проект \
+             02020202-0202-0202-0202-020202020202, рабочая область \
+             04040404-0404-0404-0404-040404040404\n\
+             shellio: /q: choice_required — не открыта: проект убран в другом воркспейсе, выберите \
+             «вернуть там» или «перенести сюда», проект 02020202-0202-0202-0202-020202020202\n\
+             shellio: /f: not_a_directory — не открыт: это не папка\n\
              shellio: x\u{fffd}: arg_not_utf8 — не передан: аргумент не в UTF-8"
         );
         let bare = LaunchReceipt {
+            opened: Vec::new(),
             activation: Activation::NoUi,
             refused: Vec::new(),
         };
@@ -514,6 +702,7 @@ mod tests {
             cwd: PathBuf::from("/w"),
         };
         let receipt = LaunchReceipt {
+            opened: Vec::new(),
             activation: Activation::NoUi,
             refused: Vec::new(),
         };

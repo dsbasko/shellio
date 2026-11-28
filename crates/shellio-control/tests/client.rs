@@ -46,6 +46,7 @@ struct Launcher;
 impl LaunchHandler for Launcher {
     fn launch(&self, _launch: Launch) -> impl Future<Output = LaunchReceipt> + Send {
         ready(LaunchReceipt {
+            opened: Vec::new(),
             activation: Activation::NoUi,
             refused: Vec::new(),
         })
@@ -587,6 +588,7 @@ async fn bad_response_after_sent_request_depends_on_mutation() -> TestResult {
         peer.write_frame(&Response::Ok {
             id: RequestId(7),
             value: OkValue::Launch(LaunchReceipt {
+                opened: Vec::new(),
                 activation: Activation::NoUi,
                 refused: Vec::new(),
             }),

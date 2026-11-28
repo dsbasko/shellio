@@ -50,6 +50,14 @@ pub enum Command {
     /// Открыть проект: последняя рабочая область, иначе первая, иначе новая первая.
     #[serde(rename = "project.open")]
     ProjectOpen { project: ProjectId },
+    /// Открыть папку `path` проектом воркспейса `workspace`: найти, добавить или вернуть проект и
+    /// открыть его. Без `workspace` — воркспейс области, в области всех воркспейсов — активный.
+    #[serde(rename = "folder.open")]
+    FolderOpen {
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<WorkspaceId>,
+    },
     /// Показ проектов в списке воркспейса: в конец списка, с `restore` — отмена скрытия.
     #[serde(rename = "project.show")]
     ProjectShow {
@@ -289,6 +297,7 @@ impl Command {
             Self::ProjectAdd { .. } => "project.add",
             Self::ProjectScan { .. } => "project.scan",
             Self::ProjectOpen { .. } => "project.open",
+            Self::FolderOpen { .. } => "folder.open",
             Self::ProjectShow { .. } => "project.show",
             Self::ProjectHide { .. } => "project.hide",
             Self::ProjectOrder { .. } => "project.order",
@@ -327,7 +336,10 @@ impl Command {
     /// Нужен ли команде блокирующий ввод-вывод до актора.
     pub const fn needs_io(&self) -> bool {
         match self {
-            Self::ProjectAdd { .. } | Self::ProjectScan { .. } | Self::ProjectOpen { .. } => true,
+            Self::ProjectAdd { .. }
+            | Self::ProjectScan { .. }
+            | Self::ProjectOpen { .. }
+            | Self::FolderOpen { .. } => true,
             Self::WorkspaceCreate { .. }
             | Self::WorkspaceRename { .. }
             | Self::ProjectShow { .. }
@@ -386,7 +398,11 @@ impl Command {
             | Self::ProjectAdd { workspace, .. }
             | Self::ProjectScan { workspace, .. }
             | Self::WorkspaceDelete { workspace }
-            | Self::WindowFocusWorkspace { workspace } => Target::Workspace(*workspace),
+            | Self::WindowFocusWorkspace { workspace }
+            | Self::FolderOpen {
+                workspace: Some(workspace),
+                ..
+            } => Target::Workspace(*workspace),
             Self::WorkbenchCreate { project, .. }
             | Self::ProjectOrder { project, .. }
             | Self::ProjectRename { project, .. }
@@ -442,8 +458,12 @@ impl Command {
                 Some(workbench) => Target::Workbench(*workbench),
                 None => Target::OpenWorkbench,
             },
-            // Набор проектов проверяет обработчик: цель одна, проектов много.
+            // Набор проектов проверяет обработчик: цель одна, проектов много. Папка без воркспейса
+            // целится в воркспейс области или в активный: его выбирает обработчик.
             Self::PanelOpen { .. }
+            | Self::FolderOpen {
+                workspace: None, ..
+            }
             | Self::ProjectShow { .. }
             | Self::ProjectHide { .. }
             | Self::ProjectRemove { .. }
@@ -495,6 +515,15 @@ impl Command {
                 project,
                 probe: io.open_root.map(|path| resolver.probe(path)),
             },
+            Self::FolderOpen { path, workspace } => {
+                let root = resolver.resolve(&path)?;
+                let probe = resolver.probe(&root.path);
+                PreparedCommand::FolderOpen {
+                    workspace,
+                    root,
+                    probe,
+                }
+            }
             Self::ProjectShow { projects, restore } => {
                 PreparedCommand::ProjectShow { projects, restore }
             }
@@ -958,6 +987,12 @@ pub(crate) enum PreparedCommand {
         project: ProjectId,
         probe: Option<RootProbe>,
     },
+    /// `folder.open` с разрешённым корнем и пробой его каталога.
+    FolderOpen {
+        workspace: Option<WorkspaceId>,
+        root: ResolvedRoot,
+        probe: RootProbe,
+    },
     ProjectShow {
         projects: Vec<ProjectId>,
         restore: Option<Vec<ListSlot>>,
@@ -1281,16 +1316,31 @@ pub enum FolderResult {
     Refused(FolderRefusal),
 }
 
-/// Исход `project.open`.
+/// Исход `project.open` и `folder.open`: у ответов одна форма `{project, workbench, outcome}`,
+/// поэтому исходы — одно перечисление, каждая команда даёт своё подмножество.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectOpenOutcome {
-    /// Открыта существующая рабочая область: последняя или первая.
+    /// `project.open`: открыта существующая рабочая область, последняя или первая.
     Opened,
-    /// У проекта не было рабочих областей: создана и открыта первая.
+    /// `project.open`: у проекта не было рабочих областей, создана и открыта первая.
     NewWorkbench,
     /// Каталога корня нет: ничего не изменилось.
     FolderMissing,
+    /// `folder.open`: новый корень стал проектом целевого воркспейса и открыт.
+    Created,
+    /// `folder.open`: проект целевого воркспейса открыт, видимость прежняя.
+    Found,
+    /// `folder.open`: убранный проект целевого воркспейса возвращён и открыт.
+    Restored,
+    /// `folder.open`: проект другого воркспейса открыт там. Только в области всех воркспейсов.
+    OtherWorkspace,
+    /// `folder.open`: корень у убранного проекта другого воркспейса, выбор за вызывающим; ничего не
+    /// изменилось. Только в области всех воркспейсов.
+    ChoiceRequired,
+    /// `folder.open`: корень у проекта удалённого воркспейса; ничего не изменилось. Только в области
+    /// всех воркспейсов.
+    WorkspaceDeleted,
 }
 
 /// Значение ответа команды: идентификаторы созданных записей.
@@ -1351,7 +1401,8 @@ pub enum CommandValue {
         failed: Vec<FolderRefusal>,
         truncated: bool,
     },
-    /// `project.open`: открытая рабочая область и исход. У `folder_missing` области нет.
+    /// `project.open` и `folder.open`: проект, открытая рабочая область и исход. У исходов без
+    /// изменений области нет.
     ProjectOpened {
         project: ProjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1411,6 +1462,10 @@ mod tests {
                 path: "/src".into(),
             },
             Command::ProjectOpen { project },
+            Command::FolderOpen {
+                path: "/src/shellio".into(),
+                workspace: Some(workspace),
+            },
             Command::WorkbenchCreate {
                 project,
                 title: "Ревью".into(),
@@ -1455,7 +1510,7 @@ mod tests {
     #[test]
     fn name_matches_json_tag() {
         let commands = all_commands();
-        assert_eq!(commands.len(), 15);
+        assert_eq!(commands.len(), 16);
         for command in commands {
             let json = serde_json::to_value(&command).unwrap();
             assert_eq!(json["cmd"], command.name());
@@ -1470,7 +1525,7 @@ mod tests {
                 command.needs_io(),
                 matches!(
                     command.name(),
-                    "project.add" | "project.scan" | "project.open"
+                    "project.add" | "project.scan" | "project.open" | "folder.open"
                 )
             );
         }

@@ -11,6 +11,7 @@
 //! иначе отказ `gallery_only`. Ответ — та же квитанция `accepted` с поколением состояния, которое
 //! сценарий ждёт по `ui.window` и маркеру поколения в окне.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -85,6 +86,10 @@ pub enum UiRequest {
     /// с этим набором вместо прежнего, иначе проекты снимаются с замка, и sheet без проектов
     /// закрывается. Итог читает `ui.window`.
     MoveLock { projects: Vec<ProjectId>, on: bool },
+    /// `ui.drop`: перетаскивание файлового URL `path` в главное окно тем же обработчиком, что
+    /// настоящее перетаскивание, у владельца с явным `SHELLIO_STATE_DIR` (ADR-0007, «Уточнено в P1.7
+    /// (планирование)»). Исход читает `ui.receipts` с источником `drop`.
+    Drop { path: PathBuf },
 }
 
 /// Категория выдачи палитры на проводе и в CLI.
@@ -343,6 +348,7 @@ impl UiRequest {
             Self::OverlayClose(OverlayKind::Cmdline) => "cmdline.close",
             Self::CmdlineRun { .. } => "cmdline.run",
             Self::MoveLock { .. } => "ui.move_lock",
+            Self::Drop { .. } => "ui.drop",
         }
     }
 
@@ -366,7 +372,8 @@ impl UiRequest {
             | Self::PaletteOpen { .. }
             | Self::OverlayClose(_)
             | Self::CmdlineRun { .. }
-            | Self::MoveLock { .. } => true,
+            | Self::MoveLock { .. }
+            | Self::Drop { .. } => true,
         }
     }
 
@@ -391,7 +398,8 @@ impl UiRequest {
                         | Self::Latency { .. }
                         | Self::PaletteOpen { .. }
                         | Self::OverlayClose(_)
-                        | Self::MoveLock { .. },
+                        | Self::MoveLock { .. }
+                        | Self::Drop { .. },
                     UiReply::Accepted(_)
                 )
                 | (Self::Cell { .. }, UiReply::Cell(_))
@@ -475,6 +483,12 @@ struct CmdlineRunArgs {
 struct MoveLockArgs {
     projects: Vec<ProjectId>,
     on: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DropArgs {
+    path: PathBuf,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -596,6 +610,8 @@ enum WireUiRequest {
     Latency(LatencyArgs),
     #[serde(rename = "ui.move_lock")]
     MoveLock(MoveLockArgs),
+    #[serde(rename = "ui.drop")]
+    Drop(DropArgs),
     #[serde(rename = "ui.overlay")]
     Overlay(NoArgs),
     #[serde(rename = "palette.open")]
@@ -724,6 +740,7 @@ impl From<WireUiRequest> for UiRequest {
             WireUiRequest::MoveLock(MoveLockArgs { projects, on }) => {
                 Self::MoveLock { projects, on }
             }
+            WireUiRequest::Drop(DropArgs { path }) => Self::Drop { path },
             WireUiRequest::Overlay(NoArgs {}) => Self::Overlay,
             WireUiRequest::PaletteOpen(PaletteOpenArgs {
                 query: None,
@@ -843,6 +860,7 @@ impl From<UiRequest> for WireUiRequest {
             }
             UiRequest::Latency { ticks } => Self::Latency(LatencyArgs { ticks }),
             UiRequest::MoveLock { projects, on } => Self::MoveLock(MoveLockArgs { projects, on }),
+            UiRequest::Drop { path } => Self::Drop(DropArgs { path }),
             UiRequest::Overlay => Self::Overlay(NoArgs {}),
             UiRequest::Command(UiCommand::OverlayOpen(kind)) => match kind {
                 OverlayKind::Palette => Self::PaletteOpen(PaletteOpenArgs {
@@ -1260,6 +1278,8 @@ pub enum ReceiptSource {
     Menu,
     /// Кнопка заголовка, строки вкладок, заглушки или тела панели.
     Button,
+    /// Перетаскивание файлового URL в главное окно или служебный `ui.drop`.
+    Drop,
 }
 
 impl ReceiptSource {
@@ -1268,6 +1288,7 @@ impl ReceiptSource {
             Self::Key => "key",
             Self::Menu => "menu",
             Self::Button => "button",
+            Self::Drop => "drop",
         }
     }
 }

@@ -62,7 +62,7 @@ impl LaunchHandler for FakeLauncher {
             .iter()
             .map(|arg| RefusedArg {
                 arg: arg.clone(),
-                reason: RefuseReason::FolderOpenUnsupported,
+                reason: RefuseReason::PathNotFound,
             })
             .collect();
         self.launches
@@ -70,6 +70,7 @@ impl LaunchHandler for FakeLauncher {
             .unwrap_or_else(PoisonError::into_inner)
             .push(launch);
         ready(LaunchReceipt {
+            opened: Vec::new(),
             activation: Activation::NoUi,
             refused,
         })
@@ -1259,7 +1260,7 @@ async fn launch_goes_to_handler_and_returns_receipt() -> TestResult {
         reply,
         json!({"id": 6, "ok": {"launch": {
             "activation": "no_ui",
-            "refused": [{"arg": "/abs/path", "reason": "folder_open_unsupported"}]
+            "refused": [{"arg": "/abs/path", "reason": "path_not_found"}]
         }}})
     );
     assert_eq!(

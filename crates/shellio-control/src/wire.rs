@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shellio_core::{
-    Cause, Command, CoreError, Event, EventsSince, Query, Reply, Revision, Snapshot, SnapshotId,
-    TreeScope, WorkspaceId,
+    Cause, Command, CoreError, ErrorCode, Event, EventsSince, ProjectId, ProjectOpenOutcome, Query,
+    Reply, Revision, Snapshot, SnapshotId, TreeScope, WorkbenchId, WorkspaceId,
 };
 
 use crate::error::ControlError;
@@ -625,13 +625,27 @@ pub enum OwnerState {
     Leaving,
 }
 
-/// Квитанция `launch`: исход активации и отказанные аргументы. Квитанция с отказами —
-/// успех передачи.
+/// Квитанция `launch`: исход активации, отказанные аргументы и исход `folder.open` каждого
+/// аргумента-папки по порядку. Квитанция с отказами — успех передачи.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchReceipt {
     pub activation: Activation,
     pub refused: Vec<RefusedArg>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<OpenedArg>,
+}
+
+/// Аргумент-папка, которую принял `folder.open`: проект, рабочая область и исход. У исходов без
+/// изменений рабочей области нет.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenedArg {
+    pub arg: String,
+    pub project: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbench: Option<WorkbenchId>,
+    pub outcome: ProjectOpenOutcome,
 }
 
 /// Исход активации владельца.
@@ -656,8 +670,6 @@ pub struct RefusedArg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefuseReason {
-    /// Существующий каталог: открытие папок появится в P1.7.
-    FolderOpenUnsupported,
     /// Существующий путь, но не каталог.
     NotADirectory,
     /// Пути нет.
@@ -669,42 +681,82 @@ pub enum RefuseReason {
     /// `--gallery`, пересланный вторым запуском живому владельцу: режим галереи выбирается
     /// только при запуске владельца.
     GalleryNotAtStart,
+    /// Путь папки не в UTF-8 после разрешения ссылок.
+    PathNotUtf8,
+    /// Путь или файл, нужный для разрешения корня, не прочитан.
+    PathUnreadable,
+    /// Файл `.git` или `commondir` не ведёт на существующий каталог git.
+    GitLinkInvalid,
+    /// Папка открыла бы другой воркспейс при открытом диалоге окна.
+    SheetOpen,
+    /// Возврат убранного проекта упёрся в занятое имя.
+    NameTaken,
+    /// Ядро отказало `folder.open` по другой причине.
+    OpenFailed,
 }
 
 impl RefuseReason {
     /// Все причины.
-    pub const ALL: [Self; 6] = [
-        Self::FolderOpenUnsupported,
+    pub const ALL: [Self; 11] = [
         Self::NotADirectory,
         Self::PathNotFound,
         Self::UnknownArgument,
         Self::ArgNotUtf8,
         Self::GalleryNotAtStart,
+        Self::PathNotUtf8,
+        Self::PathUnreadable,
+        Self::GitLinkInvalid,
+        Self::SheetOpen,
+        Self::NameTaken,
+        Self::OpenFailed,
     ];
 
     /// Имя причины в JSON.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::FolderOpenUnsupported => "folder_open_unsupported",
             Self::NotADirectory => "not_a_directory",
             Self::PathNotFound => "path_not_found",
             Self::UnknownArgument => "unknown_argument",
             Self::ArgNotUtf8 => "arg_not_utf8",
             Self::GalleryNotAtStart => "gallery_not_at_start",
+            Self::PathNotUtf8 => "path_not_utf8",
+            Self::PathUnreadable => "path_unreadable",
+            Self::GitLinkInvalid => "git_link_invalid",
+            Self::SheetOpen => "sheet_open",
+            Self::NameTaken => "name_taken",
+            Self::OpenFailed => "open_failed",
         }
     }
 
     /// Текст квитанции для человека.
     pub const fn message(self) -> &'static str {
         match self {
-            Self::FolderOpenUnsupported => {
-                "папка не открыта: открытие папок пока не поддерживается"
-            }
             Self::NotADirectory => "не открыт: это не папка",
             Self::PathNotFound => "не открыт: путь не найден",
             Self::UnknownArgument => "неизвестный аргумент",
             Self::ArgNotUtf8 => "не передан: аргумент не в UTF-8",
             Self::GalleryNotAtStart => "галерея открывается только при запуске владельца",
+            Self::PathNotUtf8 => "не открыт: путь не в UTF-8",
+            Self::PathUnreadable => "не открыт: путь не прочитан",
+            Self::GitLinkInvalid => "не открыт: файл .git не ведёт на каталог git",
+            Self::SheetOpen => "не открыт: открыт диалог, воркспейс не переключается",
+            Self::NameTaken => "не открыт: имя проекта занято",
+            Self::OpenFailed => "не открыт: ядро отказало",
+        }
+    }
+
+    /// Причина отказа `folder.open`: причина разрешения корня P1.1, `sheet_open`, `name_taken`,
+    /// иначе [`Self::OpenFailed`].
+    pub fn of_core(error: &CoreError) -> Self {
+        match error.detail_str("reason") {
+            Some("path_not_found") => Self::PathNotFound,
+            Some("not_a_directory") => Self::NotADirectory,
+            Some("path_not_utf8") => Self::PathNotUtf8,
+            Some("path_unreadable") => Self::PathUnreadable,
+            Some("git_link_invalid") => Self::GitLinkInvalid,
+            Some("sheet_open") => Self::SheetOpen,
+            _ if error.code() == ErrorCode::NameTaken => Self::NameTaken,
+            _ => Self::OpenFailed,
         }
     }
 }
@@ -724,12 +776,17 @@ mod tests {
     #[test]
     fn refuse_reasons_have_stable_names() {
         let expected = [
-            "folder_open_unsupported",
             "not_a_directory",
             "path_not_found",
             "unknown_argument",
             "arg_not_utf8",
             "gallery_not_at_start",
+            "path_not_utf8",
+            "path_unreadable",
+            "git_link_invalid",
+            "sheet_open",
+            "name_taken",
+            "open_failed",
         ];
         assert_eq!(RefuseReason::ALL.len(), expected.len());
         for (reason, name) in RefuseReason::ALL.into_iter().zip(expected) {
@@ -741,11 +798,40 @@ mod tests {
     }
 
     #[test]
-    fn folder_refusal_says_folder_is_not_opened() {
-        assert!(
-            RefuseReason::FolderOpenUnsupported
-                .message()
-                .starts_with("папка не открыта")
+    fn core_refusal_of_folder_open_maps_to_argument_reason() {
+        use shellio_core::RootError;
+        let root = |error: RootError| RefuseReason::of_core(&CoreError::from(error));
+        let path = || PathBuf::from("/p");
+        assert_eq!(
+            root(RootError::NotFound { path: path() }),
+            RefuseReason::PathNotFound
+        );
+        assert_eq!(
+            root(RootError::NotADirectory { path: path() }),
+            RefuseReason::NotADirectory
+        );
+        assert_eq!(
+            root(RootError::NotUtf8 { path: path() }),
+            RefuseReason::PathNotUtf8
+        );
+        assert_eq!(
+            root(RootError::Unreadable {
+                path: path(),
+                message: "нет прав".into(),
+            }),
+            RefuseReason::PathUnreadable
+        );
+        assert_eq!(
+            root(RootError::GitLinkInvalid { path: path() }),
+            RefuseReason::GitLinkInvalid
+        );
+        assert_eq!(
+            RefuseReason::of_core(&CoreError::sheet_open("folder.open", "path")),
+            RefuseReason::SheetOpen
+        );
+        assert_eq!(
+            RefuseReason::of_core(&CoreError::busy()),
+            RefuseReason::OpenFailed
         );
     }
 

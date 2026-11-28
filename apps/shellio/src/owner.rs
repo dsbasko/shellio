@@ -506,15 +506,18 @@ where
     }
 }
 
-/// Обработчик запуска владельца: и пересланные аргументы, и собственные.
+/// Обработчик запуска владельца: и пересланные аргументы, и собственные. Папки открываются
+/// действием `folder.open` до активации: окно выходит вперёд уже на последней открытой папке.
 struct Launcher<U> {
     ui: Arc<U>,
+    core: CoreHandle,
 }
 
 impl<U> Clone for Launcher<U> {
     fn clone(&self) -> Self {
         Self {
             ui: Arc::clone(&self.ui),
+            core: self.core.clone(),
         }
     }
 }
@@ -522,14 +525,19 @@ impl<U> Clone for Launcher<U> {
 impl<U: Ui> LaunchHandler for Launcher<U> {
     fn launch(&self, launch: Launch) -> impl Future<Output = LaunchReceipt> + Send {
         let ui = Arc::clone(&self.ui);
+        let core = self.core.clone();
         async move {
-            let judged = launch.clone();
-            let refused = blocking(move || launch::judge(&judged)).await;
+            let args = launch::classify(&launch);
+            let paths = args
+                .iter()
+                .filter_map(|arg| match arg {
+                    launch::Arg::Folder(path) => Some(path.clone()),
+                    launch::Arg::Refused(_) => None,
+                })
+                .collect();
+            let folders = launch::open_folders(&core, paths).await;
             let activation = ui.activate().await;
-            let receipt = LaunchReceipt {
-                activation,
-                refused,
-            };
+            let receipt = launch::receipt(activation, args, folders);
             // Строка пишется до квитанции: второй запуск выходит позже неё.
             say(launch::handled_line(&launch, &receipt));
             receipt
@@ -562,8 +570,8 @@ impl<U: Ui> UiHandler for UiPort<U> {
     }
 }
 
-/// Допуск запроса `ui` до главного потока: `ui.cell`, `ui.window.size`, `ui.latency` и
-/// `ui.move_lock` принимает только владелец с явным каталогом состояния (ADR-0007, «Уточнено в
+/// Допуск запроса `ui` до главного потока: `ui.cell`, `ui.window.size`, `ui.latency`,
+/// `ui.move_lock` и `ui.drop` принимает только владелец с явным каталогом состояния (ADR-0007, «Уточнено в
 /// `prototype-conformance`» и «Уточнено в P1.7 (планирование)»).
 /// Отказ приходит до изменения.
 pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefusal> {
@@ -572,6 +580,7 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         | UiRequest::WindowSize { .. }
         | UiRequest::Latency { .. }
         | UiRequest::MoveLock { .. }
+        | UiRequest::Drop { .. }
             if !explicit =>
         {
             Err(UiRefusal::IsolatedProfileOnly)
@@ -580,6 +589,7 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         | UiRequest::WindowSize { .. }
         | UiRequest::Latency { .. }
         | UiRequest::MoveLock { .. }
+        | UiRequest::Drop { .. }
         | UiRequest::Window
         | UiRequest::Inspect
         | UiRequest::Stats
@@ -737,6 +747,7 @@ async fn serve<U: Ui>(
     };
     let launcher = Launcher {
         ui: Arc::clone(&ui),
+        core: core.clone(),
     };
     let server = match Server::start_with_keymap(
         &Handle::current(),
@@ -945,6 +956,9 @@ mod tests {
             UiRequest::MoveLock {
                 projects: Vec::new(),
                 on: true,
+            },
+            UiRequest::Drop {
+                path: "/tmp/repo".into(),
             },
         ];
         for cell in cells {

@@ -36,6 +36,7 @@ struct Launcher;
 impl LaunchHandler for Launcher {
     fn launch(&self, _launch: Launch) -> impl Future<Output = LaunchReceipt> + Send {
         ready(LaunchReceipt {
+            opened: Vec::new(),
             activation: Activation::NoUi,
             refused: Vec::new(),
         })

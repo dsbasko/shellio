@@ -50,8 +50,8 @@ pub use ui::{
 };
 pub use wire::{
     Activation, CatalogRequest, CausesRequest, Hello, HelloReply, Launch, LaunchReceipt, OkValue,
-    OwnerState, PROTOCOL, RefuseReason, RefusedArg, Rejected, Request, RequestBody, RequestId,
-    Response,
+    OpenedArg, OwnerState, PROTOCOL, RefuseReason, RefusedArg, Rejected, Request, RequestBody,
+    RequestId, Response,
 };
 
 /// Тестовая поддержка управления, доступная только с функцией `test-support`.

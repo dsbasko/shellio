@@ -5,10 +5,6 @@
       "activation": "requested",
       "refused": [
         {
-          "arg": "/abs/path",
-          "reason": "folder_open_unsupported"
-        },
-        {
           "arg": "/abs/notes.txt",
           "reason": "not_a_directory"
         },
@@ -19,6 +15,14 @@
         {
           "arg": "--unknown",
           "reason": "unknown_argument"
+        }
+      ],
+      "opened": [
+        {
+          "arg": "/abs/path",
+          "project": "02020202-0202-0202-0202-020202020202",
+          "workbench": "04040404-0404-0404-0404-040404040404",
+          "outcome": "created"
         }
       ]
     }
