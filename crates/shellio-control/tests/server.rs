@@ -392,7 +392,7 @@ async fn hello_must_come_first() -> TestResult {
     assert_eq!(
         reply,
         json!({"id": 4, "ok": {"hello": {
-            "protocol": 6, "server": SERVER, "pid": PID, "owner": "ready"
+            "protocol": 7, "server": SERVER, "pid": PID, "owner": "ready"
         }}})
     );
     let again = peer.call_value(&hello(5)).await?;
@@ -406,17 +406,17 @@ async fn hello_must_come_first() -> TestResult {
     Ok(())
 }
 
-/// Клиент протокола v4 у владельца v5 получает отказ `hello` и ни одной команды не выполняет.
+/// Клиент протокола v6 у владельца v7 получает отказ `hello` и ни одной команды не выполняет.
 #[tokio::test]
 async fn protocol_mismatch_keeps_connection_without_greeting() -> TestResult {
     let fixture = Fixture::start().await?;
     let mut peer = fixture.connect().await?;
 
-    assert_eq!(PROTOCOL, 6);
-    let wrong = json!({"id": 1, "hello": {"protocol": 5, "client": "test"}}).to_string();
+    assert_eq!(PROTOCOL, 7);
+    let wrong = json!({"id": 1, "hello": {"protocol": 6, "client": "test"}}).to_string();
     let error = control_error(Some(1), peer.call(&wrong).await?)?;
     assert_eq!(error.code(), ControlErrorCode::ProtocolMismatch);
-    assert_eq!(error.detail("supported"), Some(&json!([6])));
+    assert_eq!(error.detail("supported"), Some(&json!([7])));
 
     let created = json!({"id": 5, "command": {"cmd": "workspace.create", "title": "Работа"},
         "scope": "all"});
@@ -448,7 +448,7 @@ async fn protocol_mismatch_keeps_connection_without_greeting() -> TestResult {
 async fn request_of_exactly_limit_is_served() -> TestResult {
     let fixture = Fixture::start().await?;
     let mut peer = fixture.connect().await?;
-    let head = r#"{"id":1,"hello":{"protocol":6,"client":""#;
+    let head = r#"{"id":1,"hello":{"protocol":7,"client":""#;
     let tail = r#""}}"#;
     let padding = "a".repeat(REQUEST_LINE_LIMIT - head.len() - tail.len());
     let line = format!("{head}{padding}{tail}");
@@ -684,6 +684,26 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
             json!({"cmd": "workspace.create", "title": "Новый"}),
             CoreError::scope_requires_all("workspace.create"),
         ),
+        (
+            json!({"cmd": "project.hide", "projects": [w.work_project]}),
+            CoreError::not_found(Entity::Project, w.work_project),
+        ),
+        (
+            json!({"cmd": "project.show", "projects": [w.work_project]}),
+            CoreError::not_found(Entity::Project, w.work_project),
+        ),
+        (
+            json!({"cmd": "project.order", "project": w.work_project, "to": 1}),
+            CoreError::not_found(Entity::Project, w.work_project),
+        ),
+        (
+            json!({"cmd": "project.rename", "project": w.work_project, "title": "Чужой"}),
+            CoreError::not_found(Entity::Project, w.work_project),
+        ),
+        (
+            json!({"cmd": "workspace.order", "workspace": w.work, "to": 1}),
+            CoreError::scope_requires_all("workspace.order"),
+        ),
     ];
     for (index, (command, expected)) in refused.into_iter().enumerate() {
         let id = 200 + u64::try_from(index)?;
@@ -696,6 +716,9 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
         json!({"cmd": "workbench.create", "project": w.home_project, "title": "Вторая"}),
         json!({"cmd": "workbench.rename", "workbench": w.home_workbench, "title": "Первая"}),
         json!({"cmd": "workbench.open", "workbench": w.home_workbench}),
+        json!({"cmd": "project.hide", "projects": [w.home_project]}),
+        json!({"cmd": "project.show", "projects": [w.home_project]}),
+        json!({"cmd": "project.rename", "project": w.home_project, "title": "Домашний"}),
     ];
     for (index, command) in own.into_iter().enumerate() {
         let id = 300 + u64::try_from(index)?;

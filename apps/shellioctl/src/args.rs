@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
@@ -32,7 +33,12 @@ pub const USAGE: &str = "\
   workspace new <имя> --all
   workspace rename [--target <id>] <имя> (--workspace <id> | --all)
   workspace focus [--target <id>] (--workspace <id> | --all)
+  workspace order <id> --to <место> --all
   project add <путь> [--title <имя>] [--target <id>] (--workspace <id> | --all)
+  project show <id>… (--workspace <id> | --all)
+  project hide <id>… (--workspace <id> | --all)
+  project order <id> --to <место> (--workspace <id> | --all)
+  project rename <id> <имя> (--workspace <id> | --all)
   workbench new --target <проект> <имя> (--workspace <id> | --all)
   workbench rename --target <id> <имя> (--workspace <id> | --all)
   workbench open --target <id> (--workspace <id> | --all)
@@ -98,6 +104,10 @@ pub const USAGE: &str = "\
   gallery input <journal|reset>
 
 У команд с целью-воркспейсом --target по умолчанию равен --workspace, с --all он обязателен.
+project show ставит проекты в конец списка воркспейса, project hide убирает их из списка и
+печатает прежние позиции; проекты одного вызова принадлежат одному воркспейсу. Место у
+project order и workspace order считается с единицы среди участников списка без убранных
+и среди неудалённых воркспейсов.
 Зона — left, right, center или bottom. Размер у layout resize — точки зоны, с --part-of — доля
 части в тысячных. Команда с панелью берёт её рабочую область, без панели — --workbench, иначе
 открытую в окне.
@@ -487,6 +497,18 @@ impl Given {
         parse_id(Flag::Target, id)
     }
 
+    /// Обязательное место `--to` с единицы.
+    fn place(&self, call: &str) -> Result<NonZeroU32, Usage> {
+        let value = self
+            .value(Flag::To)
+            .ok_or_else(|| usage(format!("{call}: нужен --to <место>")))?;
+        value.parse().map_err(|_| {
+            usage(format!(
+                "--to: ожидается номер места с единицы, получено «{value}»"
+            ))
+        })
+    }
+
     /// Необязательная рабочая область `--workbench`.
     fn workbench(&self) -> Result<Option<WorkbenchId>, Usage> {
         self.value(Flag::Workbench)
@@ -567,6 +589,24 @@ fn optional_operand<'a>(call: &str, operands: &'a [String]) -> Result<Option<&'a
             operands.len()
         ))),
     }
+}
+
+/// Идентификатор-операнд `what` вызова `call`.
+fn operand_id<T: FromStr>(call: &str, what: &str, value: &str) -> Result<T, Usage> {
+    value
+        .parse()
+        .map_err(|_| usage(format!("{call}: неверный идентификатор {what} «{value}»")))
+}
+
+/// Один или несколько проектов-операндов вызова `call`.
+fn project_ids(call: &str, operands: &[String]) -> Result<Vec<ProjectId>, Usage> {
+    if operands.is_empty() {
+        return Err(usage(format!("{call}: нужен хотя бы один проект")));
+    }
+    operands
+        .iter()
+        .map(|value| operand_id(call, "проекта", value))
+        .collect()
 }
 
 fn parse_id<T: FromStr>(flag: Flag, value: &str) -> Result<T, Usage> {
@@ -690,6 +730,43 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
             let scope = given.scope(call)?;
             let workspace = given.workspace_target(call, scope)?;
             command(Command::WindowFocusWorkspace { workspace }, scope)
+        }
+        "workspace order" => {
+            given.only(call, &[Flag::To, Flag::All])?;
+            let [workspace] = operands(call, rest)?;
+            let scope = given.all_only(call)?;
+            let workspace = operand_id(call, "воркспейса", &workspace)?;
+            let to = given.place(call)?;
+            command(Command::WorkspaceOrder { workspace, to }, scope)
+        }
+        "project show" | "project hide" => {
+            given.only(call, &[Flag::Workspace, Flag::All])?;
+            let projects = project_ids(call, rest)?;
+            let scope = given.scope(call)?;
+            let command_of = if call == "project show" {
+                |projects| Command::ProjectShow {
+                    projects,
+                    restore: None,
+                }
+            } else {
+                |projects| Command::ProjectHide { projects }
+            };
+            command(command_of(projects), scope)
+        }
+        "project order" => {
+            given.only(call, &[Flag::To, Flag::Workspace, Flag::All])?;
+            let [project] = operands(call, rest)?;
+            let scope = given.scope(call)?;
+            let project = operand_id(call, "проекта", &project)?;
+            let to = given.place(call)?;
+            command(Command::ProjectOrder { project, to }, scope)
+        }
+        "project rename" => {
+            given.only(call, &[Flag::Workspace, Flag::All])?;
+            let [project, title] = operands(call, rest)?;
+            let scope = given.scope(call)?;
+            let project = operand_id(call, "проекта", &project)?;
+            command(Command::ProjectRename { project, title }, scope)
         }
         "project add" => {
             given.only(
@@ -1685,6 +1762,55 @@ mod tests {
             )
         );
         assert_eq!(
+            action_of(&["workspace", "order", HOME, "--to", "2", "--all"]),
+            command(
+                Command::WorkspaceOrder {
+                    workspace: id(HOME),
+                    to: NonZeroU32::new(2).unwrap(),
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
+            action_of(&["project", "show", PROJECT, PROJECT, "--workspace", WORK]),
+            command(
+                Command::ProjectShow {
+                    projects: vec![id(PROJECT), id(PROJECT)],
+                    restore: None,
+                },
+                workspace(WORK)
+            )
+        );
+        assert_eq!(
+            action_of(&["project", "hide", PROJECT, "--all"]),
+            command(
+                Command::ProjectHide {
+                    projects: vec![id(PROJECT)],
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
+            action_of(&["project", "order", PROJECT, "--to", "1", "--all"]),
+            command(
+                Command::ProjectOrder {
+                    project: id(PROJECT),
+                    to: NonZeroU32::MIN,
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
+            action_of(&["project", "rename", PROJECT, "Приложение", "--all"]),
+            command(
+                Command::ProjectRename {
+                    project: id(PROJECT),
+                    title: "Приложение".into(),
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
             action_of(&["events", "--since", "12", "--all"]),
             Action::EventsSince(Revision(12))
         );
@@ -2110,6 +2236,11 @@ mod tests {
             &["workbench", "new", "--target", PROJECT, "Основная"],
             &["workbench", "rename", "--target", BENCH, "Вторая"],
             &["workbench", "open", "--target", BENCH],
+            &["project", "show", PROJECT],
+            &["project", "hide", PROJECT],
+            &["project", "order", PROJECT, "--to", "1"],
+            &["project", "rename", PROJECT, "Приложение"],
+            &["workspace", "order", HOME, "--to", "1"],
             &["events", "--since", "1"],
             &["events", "--follow"],
         ] {
@@ -2137,11 +2268,44 @@ mod tests {
     fn all_only_calls_refuse_workspace_scope() {
         for args in [
             &["workspace", "new", "Альфа", "--workspace", WORK][..],
+            &["workspace", "order", HOME, "--to", "1", "--workspace", WORK],
             &["events", "--since", "1", "--workspace", WORK],
             &["events", "--follow", "--workspace", WORK],
         ] {
             let message = refused(args);
             assert!(message.contains("--workspace"), "{args:?}: {message}");
+        }
+    }
+
+    #[test]
+    fn project_calls_check_operands_and_place() {
+        for (args, part) in [
+            (&["project", "show", "--all"][..], "хотя бы один проект"),
+            (
+                &["project", "hide", "x", "--all"],
+                "неверный идентификатор проекта",
+            ),
+            (&["project", "order", PROJECT, "--all"], "--to"),
+            (
+                &["project", "order", PROJECT, "--to", "0", "--all"],
+                "с единицы",
+            ),
+            (
+                &["project", "order", PROJECT, "--to", "-1", "--all"],
+                "--to",
+            ),
+            (&["project", "rename", PROJECT, "--all"], "операндов"),
+            (
+                &["workspace", "order", "x", "--to", "1", "--all"],
+                "воркспейса",
+            ),
+            (
+                &["project", "show", PROJECT, "--to", "1", "--all"],
+                "не применим",
+            ),
+        ] {
+            let message = refused(args);
+            assert!(message.contains(part), "{args:?}: {message}");
         }
     }
 

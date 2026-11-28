@@ -121,7 +121,7 @@ async fn request(core: &CoreHandle, command: Command) -> TestResult<Reply> {
 
 fn created(reply: &Reply) -> TestResult<CommandValue> {
     match &reply.value {
-        ReplyValue::Command(value) => Ok(*value),
+        ReplyValue::Command(value) => Ok(value.clone()),
         other => Err(format!("ожидался ответ команды, получено {other:?}").into()),
     }
 }
@@ -1309,6 +1309,9 @@ const fn change_name(change: &Change) -> &'static str {
         Change::ProjectInserted { .. } => "project_inserted",
         Change::ProjectOpened { .. } => "project_opened",
         Change::ProjectLastWorkbenchSet { .. } => "project_last_workbench_set",
+        Change::ProjectRenamed { .. } => "project_renamed",
+        Change::ProjectPositionSet { .. } => "project_position_set",
+        Change::WorkspacePositionSet { .. } => "workspace_position_set",
         Change::WorkbenchInserted { .. } => "workbench_inserted",
         Change::WorkbenchRenamed { .. } => "workbench_renamed",
         Change::WindowSet { .. } => "window_set",

@@ -35,9 +35,10 @@ use shellio_core::test_support::{
     registry_of,
 };
 use shellio_core::{
-    CommandValue, Core, CoreError, ErrorCode, EventsSince, FsRootResolver, HistoryStep, IdGen,
-    LayoutView, ModeAction, OpenOutcome, OverlayKind, PanelId, PanelStatus, PanelView, PluginsView,
-    Reply, ReplyValue, Revision, Route, TreeView, UiCommand, UnixMillis, WorkbenchId, WorkspaceId,
+    CommandValue, Core, CoreError, Entity, ErrorCode, EventsSince, FsRootResolver, HistoryStep,
+    IdGen, LayoutView, ListSlot, ModeAction, OpenOutcome, OverlayKind, PanelId, PanelStatus,
+    PanelView, PluginsView, ProjectId, Reply, ReplyValue, Revision, Route, TreeView, UiCommand,
+    UnixMillis, WorkbenchId, WorkspaceId,
 };
 use shellio_layout::{Viewport, Zone};
 use shellio_plugin_api::{Cardinality, Registry};
@@ -614,6 +615,182 @@ async fn scope_is_checked_by_server() -> TestResult {
         .map(|workspace| workspace.id)
         .collect();
     assert_eq!(ids, [work]);
+    owner.stop().await
+}
+
+/// Проект папки `name` под временным каталогом в воркспейсе `workspace`.
+async fn add_project(dir: &Dir, workspace: &str, name: &str) -> TestResult<ProjectId> {
+    let path = dir.dir.path().join("src").join(name);
+    fs::create_dir_all(&path)?;
+    let path = path.to_str().ok_or("путь не в UTF-8")?;
+    let added = dir
+        .run(&["project", "add", path, "--workspace", workspace, "--json"])
+        .await?
+        .expect(0)?;
+    match added.command_value()? {
+        CommandValue::Project { project, .. } => Ok(project),
+        other => Err(format!("ожидался проект, получено {other:?}").into()),
+    }
+}
+
+/// Проекты воркспейса в порядке дерева: участники списка, затем вне списка.
+async fn listed(dir: &Dir, workspace: &str) -> TestResult<Vec<(ProjectId, Option<u32>)>> {
+    let view = tree(dir, &["--workspace", workspace]).await?;
+    Ok(view.workspaces[0]
+        .projects
+        .iter()
+        .map(|project| (project.id, project.list_position))
+        .collect())
+}
+
+/// `project show|hide|order|rename` и `workspace order` отдельным процессом: ответы обоих режимов
+/// вывода, чтение итога деревом и матрица области сервера.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_visibility_order_and_rename_calls() -> TestResult {
+    let dir = Dir::new()?;
+    let owner = Owner::start(&dir).await?;
+    let home = tree(&dir, &["--all"])
+        .await?
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let created = dir
+        .run(&["workspace", "new", "Работа", "--all", "--json"])
+        .await?
+        .expect(0)?;
+    let CommandValue::Workspace { workspace: work } = created.command_value()? else {
+        return Err(format!("ожидался воркспейс: {created:?}").into());
+    };
+    let (home_id, work_id) = (home.to_string(), work.to_string());
+    let a = add_project(&dir, &home_id, "a").await?;
+    let b = add_project(&dir, &home_id, "b").await?;
+    let c = add_project(&dir, &home_id, "c").await?;
+    let x = add_project(&dir, &work_id, "x").await?;
+    let (a_id, b_id, c_id, x_id) = (a.to_string(), b.to_string(), c.to_string(), x.to_string());
+
+    let hidden = dir
+        .run(&["project", "hide", &b_id, "--workspace", &home_id, "--json"])
+        .await?
+        .expect(0)?;
+    assert_eq!(
+        hidden.command_value()?,
+        CommandValue::Hidden {
+            hidden: vec![ListSlot {
+                project: b,
+                workspace: home,
+                position: 1,
+            }],
+        }
+    );
+    assert_eq!(
+        listed(&dir, &home_id).await?,
+        [(a, Some(0)), (c, Some(1)), (b, None)]
+    );
+    let events = dir
+        .run(&["events", "--since", "1", "--all"])
+        .await?
+        .expect(0)?;
+    assert!(
+        events.stdout.contains(&format!(
+            "project_position_set {b_id} в {home_id} 1 → вне списка"
+        )),
+        "{events:?}"
+    );
+
+    let shown = dir
+        .run(&["project", "show", &b_id, "--all"])
+        .await?
+        .expect(0)?;
+    assert!(
+        shown
+            .stdout
+            .contains(&format!("показаны, позиции: проект {b_id} в {home_id}: 2")),
+        "{shown:?}"
+    );
+    let again = dir
+        .run(&["project", "show", &b_id, "--all"])
+        .await?
+        .expect(0)?;
+    assert!(again.stdout.contains("без изменений"), "{again:?}");
+
+    dir.run(&[
+        "project",
+        "order",
+        &b_id,
+        "--to",
+        "1",
+        "--workspace",
+        &home_id,
+    ])
+    .await?
+    .expect(0)?;
+    assert_eq!(
+        listed(&dir, &home_id).await?,
+        [(b, Some(0)), (a, Some(1)), (c, Some(2))]
+    );
+    let range = dir
+        .run(&["project", "order", &a_id, "--to", "4", "--all", "--json"])
+        .await?;
+    let error = refusal(range, "place_out_of_range")?;
+    assert_eq!(error.detail("places"), Some(&json!(3)));
+
+    dir.run(&["project", "rename", &a_id, "Приложение", "--all"])
+        .await?
+        .expect(0)?;
+    let view = tree(&dir, &["--workspace", &home_id]).await?;
+    assert_eq!(view.workspaces[0].projects[1].title.as_str(), "Приложение");
+    let taken = dir
+        .run(&["project", "rename", &c_id, "приложение", "--all"])
+        .await?;
+    assert_text_refusal(taken, "name_taken")?;
+
+    // Чужой проект в области воркспейса — `not_found`, без изменений.
+    let before = tree(&dir, &["--all"]).await?;
+    for args in [
+        vec!["project", "hide", &x_id],
+        vec!["project", "show", &x_id],
+        vec!["project", "order", &x_id, "--to", "1"],
+        vec!["project", "rename", &x_id, "Чужое"],
+    ] {
+        let mut args = args;
+        args.extend(["--workspace", &home_id, "--json"]);
+        let run = dir.run(&args).await?.expect(1)?;
+        match run.frame()? {
+            Response::CoreError { error, .. } => {
+                assert_eq!(error, CoreError::not_found(Entity::Project, x), "{args:?}");
+            }
+            other => return Err(format!("{args:?}: ожидался отказ, получено {other:?}").into()),
+        }
+    }
+    assert_eq!(
+        tree(&dir, &["--all"]).await?,
+        before,
+        "ничего не изменилось"
+    );
+
+    // Порядок воркспейсов — только `--all`: CLI отвергает область до сервера.
+    let usage = dir
+        .run(&[
+            "workspace",
+            "order",
+            &work_id,
+            "--to",
+            "1",
+            "--workspace",
+            &home_id,
+        ])
+        .await?
+        .expect(2)?;
+    assert!(usage.stderr.contains("--workspace"), "{usage:?}");
+    dir.run(&["workspace", "order", &work_id, "--to", "1", "--all"])
+        .await?
+        .expect(0)?;
+    let ids: Vec<WorkspaceId> = tree(&dir, &["--all"])
+        .await?
+        .workspaces
+        .iter()
+        .map(|workspace| workspace.id)
+        .collect();
+    assert_eq!(ids, [work, home]);
     owner.stop().await
 }
 

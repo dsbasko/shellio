@@ -18,8 +18,8 @@ use shellio_control::{
     OverlayViewKind,
 };
 use shellio_core::{
-    Change, CommandValue, Event, EventsSince, OpenOutcome, Reply, ReplyValue, RootKind, Route,
-    StatusView, TreeView,
+    Change, CommandValue, Event, EventsSince, ListSlot, OpenOutcome, Reply, ReplyValue, RootKind,
+    Route, StatusView, TreeView,
 };
 
 use shellio_layout::{SizeClass, Zone};
@@ -235,11 +235,30 @@ fn reply_text(reply: &Reply) -> String {
                 }
                 CommandValue::Workbench { workbench } => format!("рабочая область {workbench}"),
                 CommandValue::Panel { panel } => format!("панель {panel}"),
+                CommandValue::Hidden { hidden } => slots_text("скрыты", "прежние позиции", hidden),
+                CommandValue::Shown { shown } => slots_text("показаны", "позиции", shown),
                 CommandValue::None => "готово".to_owned(),
             };
             format!("ревизия {revision}: {value}\n")
         }
     }
+}
+
+/// Места проектов ответа `project.hide` и `project.show`: пустой набор — ничего не изменилось.
+fn slots_text(verb: &str, positions: &str, slots: &[ListSlot]) -> String {
+    if slots.is_empty() {
+        return "без изменений".to_owned();
+    }
+    let slots: Vec<String> = slots
+        .iter()
+        .map(|slot| {
+            format!(
+                "проект {} в {}: {}",
+                slot.project, slot.workspace, slot.position
+            )
+        })
+        .collect();
+    format!("{verb}, {positions}: {}", slots.join(", "))
 }
 
 const fn outcome_text(outcome: OpenOutcome) -> &'static str {
@@ -341,6 +360,11 @@ fn change_text(change: &Change) -> String {
         Change::WorkspaceRenamed { workspace, title } => {
             format!("workspace_renamed {workspace} «{title}»")
         }
+        Change::WorkspacePositionSet {
+            workspace,
+            from,
+            to,
+        } => format!("workspace_position_set {workspace} {from} → {to}"),
         Change::WorkspaceLastWorkbenchSet {
             workspace,
             workbench,
@@ -352,6 +376,19 @@ fn change_text(change: &Change) -> String {
             format!("project_inserted {} «{}»", project.id, project.title)
         }
         Change::ProjectOpened { project, .. } => format!("project_opened {project}"),
+        Change::ProjectRenamed { project, title } => {
+            format!("project_renamed {project} «{title}»")
+        }
+        Change::ProjectPositionSet {
+            project,
+            workspace,
+            from,
+            to,
+        } => format!(
+            "project_position_set {project} в {workspace} {} → {}",
+            position_text(*from),
+            position_text(*to)
+        ),
         Change::ProjectLastWorkbenchSet { project, workbench } => match workbench {
             Some(workbench) => format!("project_last_workbench_set {project} {workbench}"),
             None => format!("project_last_workbench_set {project} нет"),
@@ -383,6 +420,10 @@ fn change_text(change: &Change) -> String {
         }
         Change::LayoutSet { workbench, .. } => format!("layout_set {workbench}"),
     }
+}
+
+fn position_text(position: Option<u32>) -> String {
+    position.map_or_else(|| "вне списка".to_owned(), |position| position.to_string())
 }
 
 fn receipt_text(receipt: &LaunchReceipt) -> String {
@@ -1252,6 +1293,38 @@ mod tests {
         );
 
         // Данные панели в текст не идут: их читает `--json`.
+        let catalog_event = Event {
+            revision: Revision(11),
+            changes: vec![
+                Change::ProjectRenamed {
+                    project,
+                    title: Title::new("Приложение").unwrap(),
+                },
+                Change::ProjectPositionSet {
+                    project,
+                    workspace,
+                    from: Some(1),
+                    to: None,
+                },
+                Change::WorkspacePositionSet {
+                    workspace,
+                    from: 0,
+                    to: 2,
+                },
+            ],
+        };
+        assert_eq!(
+            out(&Response::Event {
+                id,
+                event: catalog_event
+            }),
+            format!(
+                "ревизия 11: project_renamed {project} «Приложение»; \
+                 project_position_set {project} в {workspace} 1 → вне списка; \
+                 workspace_position_set {workspace} 0 → 2\n"
+            )
+        );
+
         let panel_event = Event {
             revision: Revision(10),
             changes: vec![
@@ -1307,6 +1380,23 @@ mod tests {
             format!("ревизия 9: рабочая область {workbench}\n")
         );
         assert_eq!(out(&command(CommandValue::None)), "ревизия 9: готово\n");
+        let slot = ListSlot {
+            project,
+            workspace,
+            position: 2,
+        };
+        assert_eq!(
+            out(&command(CommandValue::Hidden { hidden: vec![slot] })),
+            format!("ревизия 9: скрыты, прежние позиции: проект {project} в {workspace}: 2\n")
+        );
+        assert_eq!(
+            out(&command(CommandValue::Shown { shown: vec![slot] })),
+            format!("ревизия 9: показаны, позиции: проект {project} в {workspace}: 2\n")
+        );
+        assert_eq!(
+            out(&command(CommandValue::Shown { shown: Vec::new() })),
+            "ревизия 9: без изменений\n"
+        );
         assert_eq!(
             out(&command(CommandValue::Panel { panel })),
             format!("ревизия 9: панель {panel}\n")

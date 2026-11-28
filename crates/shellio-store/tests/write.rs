@@ -216,6 +216,7 @@ fn every_change_is_written_and_reloads() {
     let mut ids = SequentialIds::new();
     let work = workspace(&mut ids, "Работа", 0).unwrap();
     let home = workspace(&mut ids, "Дом", 1).unwrap();
+    let home_id = home.id;
     let archive = Workspace {
         deleted_at: Some(UnixMillis(NOW.0 - 1)),
         ..workspace(&mut ids, "Архив", 2).unwrap()
@@ -300,7 +301,9 @@ fn every_change_is_written_and_reloads() {
             },
         ],
         vec![
-            Change::WorkspaceInserted { workspace: home },
+            Change::WorkspaceInserted {
+                workspace: home.clone(),
+            },
             Change::WorkspaceInserted { workspace: archive },
             Change::ProjectInserted {
                 project: old,
@@ -326,6 +329,37 @@ fn every_change_is_written_and_reloads() {
             project: app.id,
             workbench: Some(review.id),
         }],
+        // Имя и позиции: проект выходит из списка и возвращается, воркспейсы меняются местами.
+        vec![
+            Change::ProjectRenamed {
+                project: app.id,
+                title: title("Приложение").unwrap(),
+            },
+            Change::ProjectPositionSet {
+                project: app.id,
+                workspace: work.id,
+                from: Some(0),
+                to: None,
+            },
+        ],
+        vec![
+            Change::ProjectPositionSet {
+                project: app.id,
+                workspace: work.id,
+                from: None,
+                to: Some(1),
+            },
+            Change::WorkspacePositionSet {
+                workspace: work.id,
+                from: 0,
+                to: 1,
+            },
+            Change::WorkspacePositionSet {
+                workspace: home_id,
+                from: 1,
+                to: 0,
+            },
+        ],
         vec![
             Change::PanelAdd {
                 panel: navigator.clone(),
@@ -692,6 +726,21 @@ fn change_of_record_missing_in_database_is_conflict() {
         Change::ProjectLastWorkbenchSet {
             project: ghost_project,
             workbench: None,
+        },
+        Change::ProjectRenamed {
+            project: ghost_project,
+            title: title("Нет").unwrap(),
+        },
+        Change::ProjectPositionSet {
+            project: ghost_project,
+            workspace: workspace.id,
+            from: None,
+            to: Some(3),
+        },
+        Change::WorkspacePositionSet {
+            workspace: ghost_workspace,
+            from: 0,
+            to: 3,
         },
         Change::WorkbenchRenamed {
             workbench: ghost_workbench,

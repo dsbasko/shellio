@@ -101,6 +101,13 @@ fn write_change(tx: &mut Writer<'_>, change: &Change) -> Result<(), CommitError>
             "UPDATE workspaces SET title = ?2 WHERE id = ?1",
             (workspace.as_bytes().as_slice(), title.as_str()),
         ),
+        Change::WorkspacePositionSet { workspace, to, .. } => update_one(
+            tx,
+            "workspaces",
+            workspace,
+            "UPDATE workspaces SET position = ?2 WHERE id = ?1",
+            (workspace.as_bytes().as_slice(), i64::from(*to)),
+        ),
         Change::WorkspaceLastWorkbenchSet {
             workspace,
             workbench,
@@ -118,6 +125,20 @@ fn write_change(tx: &mut Writer<'_>, change: &Change) -> Result<(), CommitError>
             insert_project(tx, project)?;
             roots.iter().try_for_each(|root| insert_root(tx, root))
         }
+        Change::ProjectRenamed { project, title } => update_one(
+            tx,
+            "projects",
+            project,
+            "UPDATE projects SET title = ?2 WHERE id = ?1",
+            (project.as_bytes().as_slice(), title.as_str()),
+        ),
+        Change::ProjectPositionSet { project, to, .. } => update_one(
+            tx,
+            "projects",
+            project,
+            "UPDATE projects SET list_position = ?2 WHERE id = ?1",
+            (project.as_bytes().as_slice(), to.map(i64::from)),
+        ),
         Change::ProjectOpened { project, at } => update_one(
             tx,
             "projects",

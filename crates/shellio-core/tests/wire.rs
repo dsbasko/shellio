@@ -18,10 +18,10 @@ use serde_json::Value;
 use shellio_core::test_support::{SequentialIds, registry};
 use shellio_core::{
     Change, Command, CommandValue, CoreError, Diagnostic, Entity, ErrorCode, Event, EventsSince,
-    IdGen, OpenOutcome, Panel, PanelData, PanelId, PanelStatus, PluginId, Project, ProjectId,
-    ProjectRoot, ProjectRootId, Query, Reply, ReplyValue, Revision, RootError, RootKey, RootKind,
-    Route, Snapshot, State, StorageInfo, Title, TreeScope, TreeView, UnixMillis, WindowState,
-    Workbench, WorkbenchId, WorkbenchLayout, Workspace, WorkspaceId, read,
+    IdGen, ListSlot, OpenOutcome, Panel, PanelData, PanelId, PanelStatus, PluginId, Project,
+    ProjectId, ProjectRoot, ProjectRootId, Query, Reply, ReplyValue, Revision, RootError, RootKey,
+    RootKind, Route, Snapshot, State, StorageInfo, Title, TreeScope, TreeView, UnixMillis,
+    WindowState, Workbench, WorkbenchId, WorkbenchLayout, Workspace, WorkspaceId, read,
 };
 use shellio_layout::{Dimension, Direction, Edge, Hideable, Viewport, Zone};
 
@@ -143,6 +143,11 @@ fn command_golden(command: &Command) -> &'static str {
         Command::WorkspaceCreate { .. } => "command.workspace.create",
         Command::WorkspaceRename { .. } => "command.workspace.rename",
         Command::ProjectAdd { .. } => "command.project.add",
+        Command::ProjectShow { .. } => "command.project.show",
+        Command::ProjectHide { .. } => "command.project.hide",
+        Command::ProjectOrder { .. } => "command.project.order",
+        Command::ProjectRename { .. } => "command.project.rename",
+        Command::WorkspaceOrder { .. } => "command.workspace.order",
         Command::WorkbenchCreate { .. } => "command.workbench.create",
         Command::WorkbenchRename { .. } => "command.workbench.rename",
         Command::WorkbenchOpen { .. } => "command.workbench.open",
@@ -269,6 +274,29 @@ fn commands() -> Vec<Command> {
             name: "demo-list.select".into(),
             args: Some(serde_json::json!({"key": "d"})),
         },
+        Command::ProjectShow {
+            projects: vec![ids.project, ids.second_project],
+            restore: Some(vec![ListSlot {
+                project: ids.project,
+                workspace: ids.workspace,
+                position: 1,
+            }]),
+        },
+        Command::ProjectHide {
+            projects: vec![ids.project],
+        },
+        Command::ProjectOrder {
+            project: ids.project,
+            to: NonZeroU32::MIN,
+        },
+        Command::ProjectRename {
+            project: ids.project,
+            title: "Приложение".into(),
+        },
+        Command::WorkspaceOrder {
+            workspace: ids.second_workspace,
+            to: NonZeroU32::MIN,
+        },
     ]
 }
 
@@ -327,6 +355,9 @@ fn change_golden(change: &Change) -> &'static str {
         Change::ProjectInserted { .. } => "change.project_inserted",
         Change::ProjectOpened { .. } => "change.project_opened",
         Change::ProjectLastWorkbenchSet { .. } => "change.project_last_workbench_set",
+        Change::ProjectRenamed { .. } => "change.project_renamed",
+        Change::ProjectPositionSet { .. } => "change.project_position_set",
+        Change::WorkspacePositionSet { .. } => "change.workspace_position_set",
         Change::WorkbenchInserted { .. } => "change.workbench_inserted",
         Change::WorkbenchRenamed { .. } => "change.workbench_renamed",
         Change::WindowSet { .. } => "change.window_set",
@@ -385,6 +416,21 @@ fn change_samples() -> Result<Samples, String> {
         Change::ProjectLastWorkbenchSet {
             project: ids.project,
             workbench: Some(ids.workbench),
+        },
+        Change::ProjectRenamed {
+            project: ids.project,
+            title: title("Приложение")?,
+        },
+        Change::ProjectPositionSet {
+            project: ids.project,
+            workspace: ids.workspace,
+            from: Some(2),
+            to: None,
+        },
+        Change::WorkspacePositionSet {
+            workspace: ids.second_workspace,
+            from: 1,
+            to: 0,
         },
         Change::WorkbenchInserted {
             workbench: Workbench {
@@ -586,6 +632,8 @@ fn reply_golden(reply: &Reply) -> &'static str {
         ReplyValue::Command(CommandValue::Workspace { .. }) => "reply.workspace",
         ReplyValue::Command(CommandValue::Project { .. }) => "reply.project",
         ReplyValue::Command(CommandValue::Workbench { .. }) => "reply.workbench",
+        ReplyValue::Command(CommandValue::Hidden { .. }) => "reply.hidden",
+        ReplyValue::Command(CommandValue::Shown { .. }) => "reply.shown",
         ReplyValue::Command(CommandValue::None) => "reply.none",
     }
 }
@@ -720,6 +768,26 @@ fn reply_samples() -> Result<Samples, String> {
             3,
             CommandValue::Workbench {
                 workbench: ids.workbench,
+            },
+        ),
+        command(
+            15,
+            CommandValue::Hidden {
+                hidden: vec![ListSlot {
+                    project: ids.project,
+                    workspace: ids.workspace,
+                    position: 1,
+                }],
+            },
+        ),
+        command(
+            16,
+            CommandValue::Shown {
+                shown: vec![ListSlot {
+                    project: ids.project,
+                    workspace: ids.workspace,
+                    position: 2,
+                }],
             },
         ),
         command(12, CommandValue::None),

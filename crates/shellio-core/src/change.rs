@@ -23,6 +23,12 @@ pub enum Change {
         workspace: WorkspaceId,
         title: Title,
     },
+    /// Позиция воркспейса в порядке воркспейсов: `from` — прежняя, `to` — новая.
+    WorkspacePositionSet {
+        workspace: WorkspaceId,
+        from: u32,
+        to: u32,
+    },
     /// Последняя открытая рабочая область воркспейса.
     WorkspaceLastWorkbenchSet {
         workspace: WorkspaceId,
@@ -32,6 +38,16 @@ pub enum Change {
     ProjectInserted {
         project: Project,
         roots: Vec<ProjectRoot>,
+    },
+    /// Новое показанное имя проекта.
+    ProjectRenamed { project: ProjectId, title: Title },
+    /// Позиция проекта в списке воркспейса `workspace`: `from` — прежняя, `to` — новая, `None` —
+    /// вне списка. Прежняя позиция и воркспейс нужны подписчикам для уведомления и отмены.
+    ProjectPositionSet {
+        project: ProjectId,
+        workspace: WorkspaceId,
+        from: Option<u32>,
+        to: Option<u32>,
     },
     /// Проект открыт в момент `at`.
     ProjectOpened { project: ProjectId, at: UnixMillis },
@@ -93,6 +109,11 @@ impl State {
                     record.title = title.clone();
                 }
             }
+            Change::WorkspacePositionSet { workspace, to, .. } => {
+                if let Some(record) = self.workspaces.get_mut(workspace) {
+                    record.position = *to;
+                }
+            }
             Change::WorkspaceLastWorkbenchSet {
                 workspace,
                 workbench,
@@ -105,6 +126,16 @@ impl State {
                 self.projects.insert(project.id, project.clone());
                 for root in roots {
                     self.roots.insert(root.id, root.clone());
+                }
+            }
+            Change::ProjectRenamed { project, title } => {
+                if let Some(record) = self.projects.get_mut(project) {
+                    record.title = title.clone();
+                }
+            }
+            Change::ProjectPositionSet { project, to, .. } => {
+                if let Some(record) = self.projects.get_mut(project) {
+                    record.list_position = *to;
                 }
             }
             Change::ProjectOpened { project, at } => {
@@ -296,7 +327,25 @@ mod tests {
                 active: workspace,
                 route: Route::Workbench(workbench),
             },
+            Change::ProjectRenamed {
+                project,
+                title: title("app"),
+            },
+            Change::ProjectPositionSet {
+                project,
+                workspace,
+                from: Some(0),
+                to: None,
+            },
+            Change::WorkspacePositionSet {
+                workspace,
+                from: 0,
+                to: 3,
+            },
         ]);
+        assert_eq!(state.projects[&project].title, title("app"));
+        assert_eq!(state.projects[&project].list_position, None);
+        assert_eq!(state.workspaces[&workspace].position, 3);
         assert_eq!(state.workspaces[&workspace].title, title("Дом"));
         assert_eq!(state.workbenches[&workbench].title, title("Ревью"));
         assert_eq!(
@@ -385,6 +434,21 @@ mod tests {
             Change::WorkbenchRenamed {
                 workbench: WorkbenchId::generate(ids),
                 title: title("Нет"),
+            },
+            Change::ProjectRenamed {
+                project: ProjectId::generate(ids),
+                title: title("Нет"),
+            },
+            Change::ProjectPositionSet {
+                project: ProjectId::generate(ids),
+                workspace: WorkspaceId::generate(ids),
+                from: None,
+                to: Some(0),
+            },
+            Change::WorkspacePositionSet {
+                workspace: WorkspaceId::generate(ids),
+                from: 0,
+                to: 1,
             },
             Change::PanelRemove {
                 panel: PanelId::generate(ids),

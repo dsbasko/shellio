@@ -1,7 +1,7 @@
 {
   "id": 1,
   "hello": {
-    "protocol": 6,
+    "protocol": 7,
     "client": "shellioctl 0.1.0"
   }
 }

@@ -37,6 +37,28 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+    /// Показ проектов в списке воркспейса: в конец списка, с `restore` — отмена скрытия.
+    #[serde(rename = "project.show")]
+    ProjectShow {
+        projects: Vec<ProjectId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restore: Option<Vec<ListSlot>>,
+    },
+    /// Скрытие проектов из списка воркспейса.
+    #[serde(rename = "project.hide")]
+    ProjectHide { projects: Vec<ProjectId> },
+    /// Место `to` (с единицы) проекта среди живых участников списка.
+    #[serde(rename = "project.order")]
+    ProjectOrder { project: ProjectId, to: NonZeroU32 },
+    /// Новое показанное имя проекта.
+    #[serde(rename = "project.rename")]
+    ProjectRename { project: ProjectId, title: String },
+    /// Место `to` (с единицы) воркспейса среди неудалённых.
+    #[serde(rename = "workspace.order")]
+    WorkspaceOrder {
+        workspace: WorkspaceId,
+        to: NonZeroU32,
+    },
     /// Новая рабочая область в конец проекта.
     #[serde(rename = "workbench.create")]
     WorkbenchCreate { project: ProjectId, title: String },
@@ -208,6 +230,11 @@ impl Command {
             Self::WorkspaceCreate { .. } => "workspace.create",
             Self::WorkspaceRename { .. } => "workspace.rename",
             Self::ProjectAdd { .. } => "project.add",
+            Self::ProjectShow { .. } => "project.show",
+            Self::ProjectHide { .. } => "project.hide",
+            Self::ProjectOrder { .. } => "project.order",
+            Self::ProjectRename { .. } => "project.rename",
+            Self::WorkspaceOrder { .. } => "workspace.order",
             Self::WorkbenchCreate { .. } => "workbench.create",
             Self::WorkbenchRename { .. } => "workbench.rename",
             Self::WorkbenchOpen { .. } => "workbench.open",
@@ -238,6 +265,11 @@ impl Command {
             Self::ProjectAdd { .. } => true,
             Self::WorkspaceCreate { .. }
             | Self::WorkspaceRename { .. }
+            | Self::ProjectShow { .. }
+            | Self::ProjectHide { .. }
+            | Self::ProjectOrder { .. }
+            | Self::ProjectRename { .. }
+            | Self::WorkspaceOrder { .. }
             | Self::WorkbenchCreate { .. }
             | Self::WorkbenchRename { .. }
             | Self::WorkbenchOpen { .. }
@@ -273,11 +305,15 @@ impl Command {
 
     const fn target(&self) -> Target {
         match self {
-            Self::WorkspaceCreate { .. } => Target::Global(self.name()),
+            Self::WorkspaceCreate { .. } | Self::WorkspaceOrder { .. } => {
+                Target::Global(self.name())
+            }
             Self::WorkspaceRename { workspace, .. }
             | Self::ProjectAdd { workspace, .. }
             | Self::WindowFocusWorkspace { workspace } => Target::Workspace(*workspace),
-            Self::WorkbenchCreate { project, .. } => Target::Project(*project),
+            Self::WorkbenchCreate { project, .. }
+            | Self::ProjectOrder { project, .. }
+            | Self::ProjectRename { project, .. } => Target::Project(*project),
             Self::WorkbenchRename { workbench, .. }
             | Self::WorkbenchOpen { workbench }
             | Self::TabPrev { workbench }
@@ -329,7 +365,10 @@ impl Command {
                 Some(workbench) => Target::Workbench(*workbench),
                 None => Target::OpenWorkbench,
             },
-            Self::PanelOpen { .. } => Target::Handler,
+            // Набор проектов проверяет обработчик: цель одна, проектов много.
+            Self::PanelOpen { .. } | Self::ProjectShow { .. } | Self::ProjectHide { .. } => {
+                Target::Handler
+            }
         }
     }
 
@@ -350,6 +389,17 @@ impl Command {
                 root: resolver.resolve(&path)?,
                 title,
             },
+            Self::ProjectShow { projects, restore } => {
+                PreparedCommand::ProjectShow { projects, restore }
+            }
+            Self::ProjectHide { projects } => PreparedCommand::ProjectHide { projects },
+            Self::ProjectOrder { project, to } => PreparedCommand::ProjectOrder { project, to },
+            Self::ProjectRename { project, title } => {
+                PreparedCommand::ProjectRename { project, title }
+            }
+            Self::WorkspaceOrder { workspace, to } => {
+                PreparedCommand::WorkspaceOrder { workspace, to }
+            }
             Self::WorkbenchCreate { project, title } => {
                 PreparedCommand::WorkbenchCreate { project, title }
             }
@@ -682,6 +732,25 @@ pub(crate) enum PreparedCommand {
         root: ResolvedRoot,
         title: Option<String>,
     },
+    ProjectShow {
+        projects: Vec<ProjectId>,
+        restore: Option<Vec<ListSlot>>,
+    },
+    ProjectHide {
+        projects: Vec<ProjectId>,
+    },
+    ProjectOrder {
+        project: ProjectId,
+        to: NonZeroU32,
+    },
+    ProjectRename {
+        project: ProjectId,
+        title: String,
+    },
+    WorkspaceOrder {
+        workspace: WorkspaceId,
+        to: NonZeroU32,
+    },
     WorkbenchCreate {
         project: ProjectId,
         title: String,
@@ -849,7 +918,20 @@ pub(crate) fn scoped_workbench(
     chosen_workbench(state, workbench)
 }
 
-/// Проверка области чтения по явной панели: как у команды с панелью.
+/// Проверка области по явному проекту: как у команды с проектом.
+pub(crate) fn scoped_project(
+    state: &State,
+    scope: TreeScope,
+    project: ProjectId,
+) -> Result<(), CoreError> {
+    CommandScope {
+        scope,
+        target: Target::Project(project),
+    }
+    .check(state)
+}
+
+/// Проверка области по явной панели: как у команды с панелью.
 pub(crate) fn scoped_panel(
     state: &State,
     scope: TreeScope,
@@ -887,10 +969,24 @@ pub enum OpenOutcome {
     Routed,
 }
 
-/// Значение ответа команды: идентификаторы созданных записей.
+/// Место проекта в списке воркспейса: ответ `project.hide` и `project.show` и вход отмены
+/// скрытия (`project.show {restore}`). `position` — позиция в списке `workspace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListSlot {
+    pub project: ProjectId,
+    pub workspace: WorkspaceId,
+    pub position: u32,
+}
+
+/// Значение ответа команды: идентификаторы созданных записей.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum CommandValue {
+    /// `project.hide`: скрытые проекты с исходным воркспейсом и прежней позицией.
+    Hidden { hidden: Vec<ListSlot> },
+    /// `project.show`: показанные проекты с новой позицией.
+    Shown { shown: Vec<ListSlot> },
     /// `panel.open`: панель, рабочая область, где она стоит, и исход.
     Opened {
         panel: PanelId,
@@ -951,13 +1047,36 @@ mod tests {
             },
             Command::WorkbenchOpen { workbench },
             Command::WindowFocusWorkspace { workspace },
+            Command::ProjectShow {
+                projects: vec![project],
+                restore: Some(vec![ListSlot {
+                    project,
+                    workspace,
+                    position: 2,
+                }]),
+            },
+            Command::ProjectHide {
+                projects: vec![project],
+            },
+            Command::ProjectOrder {
+                project,
+                to: NonZeroU32::MIN,
+            },
+            Command::ProjectRename {
+                project,
+                title: "app".into(),
+            },
+            Command::WorkspaceOrder {
+                workspace,
+                to: NonZeroU32::MIN,
+            },
         ]
     }
 
     #[test]
     fn name_matches_json_tag() {
         let commands = all_commands();
-        assert_eq!(commands.len(), 7);
+        assert_eq!(commands.len(), 12);
         for command in commands {
             let json = serde_json::to_value(&command).unwrap();
             assert_eq!(json["cmd"], command.name());
@@ -1100,7 +1219,7 @@ mod tests {
         let project = ProjectId::generate(ids);
         let root = ProjectRootId::generate(ids);
         let value = CommandValue::Project { project, root };
-        let json = serde_json::to_value(value).unwrap();
+        let json = serde_json::to_value(&value).unwrap();
         assert_eq!(json["project"], project.to_string());
         assert_eq!(json["root"], root.to_string());
         assert_eq!(serde_json::from_value::<CommandValue>(json).unwrap(), value);

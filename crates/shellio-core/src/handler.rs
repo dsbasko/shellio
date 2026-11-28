@@ -17,6 +17,9 @@ use crate::panel::{
 };
 use crate::panel_cmd::{panel_command, panel_open};
 use crate::plugin_host::created;
+use crate::project_cmd::{
+    project_hide, project_order, project_rename, project_show, workspace_order,
+};
 use crate::root::ResolvedRoot;
 use crate::title::Title;
 use crate::tree::TreeScope;
@@ -100,6 +103,13 @@ pub(crate) fn handle(
             root,
             title,
         } => project_add(state, workspace, root, title.as_deref(), ctx),
+        PreparedCommand::ProjectShow { projects, restore } => {
+            project_show(state, ctx.scope, projects, restore.as_deref())
+        }
+        PreparedCommand::ProjectHide { projects } => project_hide(state, ctx.scope, projects),
+        PreparedCommand::ProjectOrder { project, to } => project_order(state, project, to),
+        PreparedCommand::ProjectRename { project, title } => project_rename(state, project, &title),
+        PreparedCommand::WorkspaceOrder { workspace, to } => workspace_order(state, workspace, to),
         PreparedCommand::WorkbenchCreate { project, title } => {
             workbench_create(state, project, &title, ctx)
         }
@@ -216,12 +226,15 @@ fn live_active(state: &State) -> Option<&Workspace> {
         .and_then(|active| state.live_workspace(active))
 }
 
-fn parse_title(raw: &str) -> Result<Title, CoreError> {
+pub(crate) fn parse_title(raw: &str) -> Result<Title, CoreError> {
     Title::new(raw).map_err(|error| CoreError::invalid_title("title", &error))
 }
 
 /// Позиция после наибольшей. Пустой родитель — 0.
-fn next_position(positions: impl Iterator<Item = u32>, scope: &str) -> Result<u32, CoreError> {
+pub(crate) fn next_position(
+    positions: impl Iterator<Item = u32>,
+    scope: &str,
+) -> Result<u32, CoreError> {
     match positions.max() {
         None => Ok(0),
         Some(max) => max

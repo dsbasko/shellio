@@ -21,6 +21,7 @@ mod panel_cmd;
 mod persist;
 mod plugin_host;
 mod positions;
+mod project_cmd;
 mod query;
 mod root;
 mod title;
@@ -31,7 +32,9 @@ mod wire;
 pub use actor::{QUEUE_CAPACITY, SUBSCRIBER_CAPACITY};
 pub use change::Change;
 pub use clock::{Clock, SystemClock, UnixMillis};
-pub use command::{Command, CommandValue, OpenOutcome, ResizeStep, SplitAxis, open_workbench};
+pub use command::{
+    Command, CommandValue, ListSlot, OpenOutcome, ResizeStep, SplitAxis, open_workbench,
+};
 pub use error::{CoreError, Entity, ErrorCode};
 pub use events::{EVENT_BUFFER, EventsSince, Snapshot};
 pub use handle::{Core, CoreHandle, ReplyReceipt, StartError};

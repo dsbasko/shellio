@@ -212,11 +212,17 @@
 **Files:**
 - Modify: `crates/shellio-core/src/command.rs`, `handler.rs`, `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/args.rs`, `apps/shellioctl/src/output.rs`
 
-- [ ] `project.show`, `project.hide` с отменой, `project.order`, `workspace.order`, `project.rename`; протокол 7
-- [ ] CLI `project show|hide|order|rename`, `workspace order`
-- [ ] unit-тесты: идемпотентность, прежняя позиция свободна и занята, убранный — `not_found`, конец списка, уникальность имени
-- [ ] integration-тесты через сокет с матрицей области, `shellioctl` отдельным процессом
-- [ ] `make check`
+- [x] `project.show`, `project.hide` с отменой, `project.order`, `workspace.order`, `project.rename`; протокол 7
+- [x] CLI `project show|hide|order|rename`, `workspace order`
+- [x] unit-тесты: идемпотентность, прежняя позиция свободна и занята, убранный — `not_found`, конец списка, уникальность имени
+- [x] integration-тесты через сокет с матрицей области, `shellioctl` отдельным процессом
+- [x] `make check`
+
+⚠️ Решение исполнителя по правилу плана (ближайшее к ADR, самое дешёвое): `to` у `project.order` и `workspace.order` на проводе и в CLI — место с единицы (`NonZeroU32`), как `tab.select` и номера `Cmd-<n>`, которые следуют порядку воркспейсов; место вне списка — `invalid_argument` с причиной `place_out_of_range` и деталью `places`, порядок проекта вне списка — `not_listed`, пустой набор — `projects_empty`, набор из разных воркспейсов — `workspaces_mixed`. Элемент `restore` у `project.show` совпадает с элементом ответа `hide` — `ListSlot {project, workspace, position}`, где `position` — позиция в списке до скрытия; ответ `show` — `{shown: [ListSlot]}` с новыми позициями, `hide` — `{hidden: [ListSlot]}`. Без `restore` набор строгий: один воркспейс, убранный, исчезнувший и чужой проект — `not_found` до любых изменений. С `restore` исчезнувший, убранный и проект вне области пропускаются одинаково, без отказа; отмена сначала ставит проекты на свободные прежние места, затем остальных в конец: свободу места судит состояние до отмены. `project.rename` убранного проекта — `not_found`, как другие команды над скрытыми записями P1.1. Идемпотентный вызов не даёт ни дельт, ни ревизии и не уплотняет список.
+
+⚠️ Дельты задачи: `project_position_set {project, workspace, from, to}`, `workspace_position_set {workspace, from, to}` и `project_renamed {project, title}`. Каждая запись, чья позиция изменилась (показ, скрытие, перестановка, сдвиг уплотнением), получает свою дельту с прежней позицией: это затронутые id, исходный воркспейс и прежние позиции событий ADR-0007. Происхождение (интерфейс или сокет) в дельты не входит: ядро пока не получает признак входа интерфейса, его вводит задача 6 вместе с переносом и добавляет туда же. `PROTOCOL` поднят до 7.
+
+⚠️ Следствие правил «Уплотнение» и «Видимость и отмена»: скрытие уплотняет список, поэтому прежнее место скрытого проекта свободно только у хвоста списка; отмена скрытия проекта из середины ставит его в конец. Правило ADR реализовано как записано, тест `undo_with_taken_previous_slot_goes_to_the_end` это фиксирует.
 
 ### Task 4: Чтение каталога и модель причин
 

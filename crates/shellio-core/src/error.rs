@@ -416,6 +416,43 @@ impl CoreError {
         Self::invalid_argument(field, "arguments_conflict", message)
     }
 
+    /// Места `to` среди `places` живых записей родителя нет. Места считаются с единицы.
+    pub fn place_out_of_range(places: usize) -> Self {
+        Self::refused(
+            "to",
+            "place_out_of_range",
+            format!("места нет: мест в списке {places}, считая с единицы"),
+            [("places", places.into())],
+        )
+    }
+
+    /// Проект `project` вне списка воркспейса: места в порядке у него нет.
+    pub fn not_listed(project: impl fmt::Display) -> Self {
+        Self::invalid_argument(
+            "project",
+            "not_listed",
+            format!("проект {project} вне списка: порядок есть только у участников списка"),
+        )
+    }
+
+    /// Набор проектов массовой команды пуст.
+    pub fn projects_empty(command: &str) -> Self {
+        Self::invalid_argument(
+            "projects",
+            "projects_empty",
+            format!("{command}: набор проектов пуст"),
+        )
+    }
+
+    /// Проекты набора массовой команды принадлежат разным воркспейсам.
+    pub fn workspaces_mixed(command: &str) -> Self {
+        Self::invalid_argument(
+            "projects",
+            "workspaces_mixed",
+            format!("{command}: проекты набора принадлежат разным воркспейсам"),
+        )
+    }
+
     /// Команде нужно место, а размера окна у ядра нет.
     pub fn no_ui(command: &str) -> Self {
         Self::new(
@@ -703,7 +740,23 @@ mod tests {
                 "panel",
                 "arguments_conflict",
             ),
+            (CoreError::place_out_of_range(3), "to", "place_out_of_range"),
+            (CoreError::not_listed("p"), "project", "not_listed"),
+            (
+                CoreError::projects_empty("project.hide"),
+                "projects",
+                "projects_empty",
+            ),
+            (
+                CoreError::workspaces_mixed("project.show"),
+                "projects",
+                "workspaces_mixed",
+            ),
         ];
+        assert_eq!(
+            CoreError::place_out_of_range(3).detail("places"),
+            Some(&Value::from(3))
+        );
         for (error, field, reason) in cases {
             assert_eq!(error.code(), ErrorCode::InvalidArgument, "{error}");
             assert_eq!(error.detail_str("field"), Some(field), "{error}");

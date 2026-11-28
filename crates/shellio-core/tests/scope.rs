@@ -4,6 +4,7 @@
 //! ревизии и без события.
 
 use std::error::Error;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -404,6 +405,116 @@ async fn workbench_open_under_foreign_scope_keeps_window() {
     );
 }
 
+/// Команды видимости, порядка и имени над проектом `project`: каждая меняет состояние.
+fn visibility_commands(project: ProjectId) -> Vec<Command> {
+    vec![
+        Command::ProjectHide {
+            projects: vec![project],
+        },
+        Command::ProjectShow {
+            projects: vec![project],
+            restore: None,
+        },
+        Command::ProjectRename {
+            project,
+            title: "Переименован".into(),
+        },
+    ]
+}
+
+#[tokio::test]
+async fn project_visibility_order_and_rename_follow_the_scope_matrix() {
+    let w = world().await.unwrap();
+    let home = TreeScope::Workspace(w.home);
+    let foreign = CoreError::not_found(Entity::Project, w.work_project);
+    for command in visibility_commands(w.work_project) {
+        assert_refused(&w.core, &w.faults, home, command, &foreign)
+            .await
+            .unwrap();
+    }
+    let order = Command::ProjectOrder {
+        project: w.work_project,
+        to: NonZeroU32::MIN,
+    };
+    assert_refused(&w.core, &w.faults, home, order.clone(), &foreign)
+        .await
+        .unwrap();
+    // Отмена скрытия пропускает чужой проект без отказа и без записи.
+    let before = snapshot(&w.core).await.unwrap().revision;
+    let undo = w
+        .core
+        .request_in(
+            home,
+            Command::ProjectShow {
+                projects: vec![w.work_project],
+                restore: Some(Vec::new()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(undo.revision, before);
+    assert_eq!(
+        undo.value,
+        ReplyValue::Command(CommandValue::Shown { shown: Vec::new() })
+    );
+
+    for scope in [TreeScope::Workspace(w.work), TreeScope::All] {
+        for command in visibility_commands(w.work_project) {
+            if let Command::ProjectRename { project, .. } = command {
+                // Новое имя на каждом проходе: повтор того же имени ревизии не даёт.
+                let title = format!("Переименован {scope:?}");
+                assert_passes(&w.core, scope, Command::ProjectRename { project, title })
+                    .await
+                    .unwrap();
+            } else {
+                assert_passes(&w.core, scope, command).await.unwrap();
+            }
+        }
+    }
+    // Место единственного участника списка уже первое: команда проходит без ревизии.
+    let before = snapshot(&w.core).await.unwrap().revision;
+    let reply = w
+        .core
+        .request_in(TreeScope::Workspace(w.work), order)
+        .await
+        .unwrap();
+    assert_eq!(reply.revision, before);
+    let view = tree(&w.core, TreeScope::Workspace(w.work)).await.unwrap();
+    assert_eq!(
+        view.workspaces[0].projects[0].title.as_str(),
+        "Переименован All"
+    );
+}
+
+#[tokio::test]
+async fn workspace_order_requires_all_scope() {
+    let w = world().await.unwrap();
+    let order = Command::WorkspaceOrder {
+        workspace: w.work,
+        to: NonZeroU32::MIN,
+    };
+    let expected = CoreError::scope_requires_all("workspace.order");
+    for scope in [w.home, w.work, WorkspaceId::from_bytes([0xee; 16])] {
+        assert_refused(
+            &w.core,
+            &w.faults,
+            TreeScope::Workspace(scope),
+            order.clone(),
+            &expected,
+        )
+        .await
+        .unwrap();
+    }
+    assert_passes(&w.core, TreeScope::All, order).await.unwrap();
+    let view = tree(&w.core, TreeScope::All).await.unwrap();
+    let ids: Vec<WorkspaceId> = view
+        .workspaces
+        .iter()
+        .map(|workspace| workspace.id)
+        .collect();
+    assert_eq!(ids, [w.work, w.home]);
+}
+
 #[tokio::test]
 async fn workspace_create_requires_all_scope() {
     let w = world().await.unwrap();
@@ -635,6 +746,25 @@ async fn deleted_or_missing_scope_workspace_is_not_found_by_workspace() {
         },
         Command::WorkbenchOpen {
             workbench: d.deleted_workbench,
+        },
+        Command::ProjectShow {
+            projects: vec![d.deleted_project],
+            restore: None,
+        },
+        Command::ProjectHide {
+            projects: vec![d.deleted_project],
+        },
+        Command::ProjectShow {
+            projects: vec![d.deleted_project],
+            restore: Some(Vec::new()),
+        },
+        Command::ProjectOrder {
+            project: d.deleted_project,
+            to: NonZeroU32::MIN,
+        },
+        Command::ProjectRename {
+            project: d.deleted_project,
+            title: "Новое".into(),
         },
     ];
     for command in commands {
