@@ -1296,7 +1296,7 @@ item_two_front() {
 # Первый запуск open -n … --args <папка> на пустом профиле: воркспейс «Основной», проект папки, маршрут на его
 # рабочую область. Владелец пункта останавливается в конце пункта.
 item_start_folder() {
-  local item=start-folder dir="$run/start-folder" profile cwd folder
+  local item=start-folder dir="$run/start-folder" profile cwd folder deadline
   failures=()
   log "== $item"
   new_profile
@@ -1309,6 +1309,11 @@ item_start_folder() {
     stop_profile "$profile"
     return 0
   fi
+  # Строка обработки собственного запуска пишется после строки готовности, hello её не дожидается.
+  deadline=$(($(now_ms) + OWNER_START_S * 1000))
+  while [[ $(handled_count "$dir/owner.stdout") -eq 0 ]] && (($(now_ms) < deadline)); do
+    sleep "$POLL"
+  done
   LAST_HANDLED="$(grep "^$HANDLED" "$dir/owner.stdout" | tail -n 1 || true)"
   opened_of "$folder"
   [[ "$OPENED_OUTCOME" == created ]] ||
