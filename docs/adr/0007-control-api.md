@@ -887,7 +887,7 @@ AX `AXSize` не делает окно шире экрана: на встрое�
 
 ## Уточнено в P1.6 (планирование): наложения
 
-Решение плана [`command-overlays`](../plans/20261126-command-overlays.md) шага P1.6 [дорожной карты](../roadmap.md), принятое при планировании 2026-11-26.
+Решение плана [`command-overlays`](../plans/completed/20261126-command-overlays.md) шага P1.6 [дорожной карты](../roadmap.md), принятое при планировании 2026-11-26.
 Слой команд и транспорт не меняются, статус остаётся `Proposed` до P2.3.
 Поведение наложений записано в [ADR-0010](0010-input-and-navigation.md), место наложений в [ADR-0023](0023-opaque-window-and-shell.md), бюджет палитры в [ADR-0002](0002-ui-stack-appkit.md), снимок палитры в [ADR-0037](0037-prototype-conformance.md), разделы «Уточнено в P1.6 (планирование): наложения».
 
@@ -926,7 +926,7 @@ AX `AXSize` не делает окно шире экрана: на встрое�
 
 ## Уточнено в P1.6: наложения
 
-Вывод плана [`command-overlays`](../plans/20261126-command-overlays.md) по `make check`, `make e2e` и приёмочному проходу исполнителя 2026-11-27.
+Вывод плана [`command-overlays`](../plans/completed/20261126-command-overlays.md) по `make check`, `make e2e` и приёмочному проходу исполнителя 2026-11-27.
 Слой команд и транспорт не меняются, статус остаётся `Proposed` до P2.3.
 
 Подтверждено:
@@ -962,6 +962,133 @@ AX `AXSize` не делает окно шире экрана: на встрое�
 - Бюджет палитры не выполнен ([ADR-0002](0002-ui-stack-appkit.md), «Уточнено в P1.6: наложения»).
 
 Передачи: названия выбора в AX вместе с клавиатурным путём к нему — владельцу к следующему планированию; провайдеры палитры и `:go` — P1.7.
+
+## Уточнено в P1.7 (планирование)
+
+Решение плана [`project-catalog`](../plans/20261128-project-catalog.md), первого из двух планов шага P1.7 [дорожной карты](../roadmap.md), принятое при планировании 2026-11-28.
+Слой команд и транспорт не меняются, статус остаётся `Proposed` до P2.3.
+Правила домена записаны в [ADR-0025](0025-workspaces-and-project-catalog.md), открытие папки при запуске в [ADR-0006](0006-single-instance.md), `Cmd-1`…`Cmd-9` в [ADR-0010](0010-input-and-navigation.md), разделы «Уточнено в P1.7 (планирование)».
+Раздел закрывает передачи «Имя в keymap и UI этих действий: P1.7» раздела «Уточнено в P1.1» и «имена keymap действий над воркспейсами, проектами и рабочими областями: P1.7» разделов «Уточнено в P1.6 (планирование)» и «Уточнено в P1.6».
+Передача раздела «Уточнено в P1.6: наложения» «провайдеры палитры и `:go`» переходит второму плану шага, [`navigator-panel`](../plans/20261128-navigator-panel.md): палитра в этом плане не меняется.
+
+### Команды и чтения
+
+| Действие | Команда | CLI `shellioctl` | Имя в keymap | Чтение результата |
+| --- | --- | --- | --- | --- |
+| создать воркспейс | `workspace.create` (P1.1) | `workspace new` (P1.1) | `workspace.create` | `query.tree` |
+| переименовать воркспейс | `workspace.rename` (P1.1) | `workspace rename` (P1.1) | `workspace.rename` | `query.tree` |
+| порядок воркспейса | `workspace.order {workspace, to}` | `workspace order <id> --to <n>` | `workspace.order` | `query.tree` |
+| удалить и вернуть воркспейс | `workspace.delete`, `workspace.restore` | `workspace delete\|restore <id>` | `workspace.delete`, `workspace.restore` | `query.tree`, `query.catalog` |
+| перейти в воркспейс | `window.focus_workspace` (P1.1), по номеру `workspace.focus.index {index}` | `workspace focus [--target <id>]` (P1.1) | `window.focus_workspace`, `workspace.focus.index` | `query.tree` (`active_workspace`, `route`) |
+| добавить проект | `project.add {workspace, roots[], title?}` | `project add <путь>… [--title <t>]` | `project.add` | ответ с исходом каждой папки, `query.catalog` |
+| найти в папке | `project.scan {workspace, path}` | `project scan <путь>` | `project.scan` | ответ: новые, занятые, `truncated` |
+| переименовать проект | `project.rename` | `project rename <id> <имя>` | `project.rename` | `query.catalog` |
+| показать, скрыть | `project.show {projects, restore?}`, `project.hide {projects}` | `project show\|hide <id>…` | `project.show`, `project.hide` | ответ с изменёнными и прежними позициями |
+| порядок проекта | `project.order {project, to}` | `project order <id> --to <n>` | `project.order` | `query.tree` |
+| перенести | `project.move {projects, workspace, preview}` | `project move <id>… --to <ws> [--preview]` | `project.move` | ответ: состав и препятствия |
+| убрать, вернуть, забыть | `project.remove {projects, preview}`, `project.restore {projects, preview}`, `project.forget {projects, preview}` | `project remove\|restore\|forget <id>…` | `project.remove`, `project.restore`, `project.forget` | `query.catalog`, раздел «Убранные» |
+| открыть проект | `project.open {project}` | `project open <id>` | `project.open` | `query.tree` (`route`) |
+| рабочие области | `workbench.create\|rename\|open` (P1.1) | P1.1 | `workbench.create`, `workbench.rename`, `workbench.open` | `query.tree` |
+| открыть папку | `folder.open {path}` | `folder open <путь> (--workspace <id> \| --all)` | `folder.open`, без клавиши по умолчанию | ответ: проект, рабочая область, исход |
+| каталог | нет | `project list [--section all\|listed\|removed] [--order name\|opened\|list\|picker] [--query <q>] [--offset <n>] [--limit <n>]` | нет | `query.catalog` |
+| причины | служебные `causes.set`, `causes.clear` | `causes (--workspace <id> \| --all)`, `causes set <файл>`, `causes clear <id>` | нет | `query.causes`, событие пересчёта |
+| замок sheet | служебная `ui.move_lock {projects, on}` | `ui move-lock set\|clear <id>…` | нет | `ui.window`: открытый sheet и его набор |
+| перетаскивание | служебная `ui.drop {path}` | `ui drop --path <путь>` | нет | `ui.receipts`, источник `drop` |
+
+- Семь действий P1.1 получают имена keymap этой таблицы. Клавиша по умолчанию в этом плане одна: `Cmd-1`…`Cmd-9` в контексте `global` вызывают `workspace.focus.index {index: 1..9}` ([ADR-0010](0010-input-and-navigation.md)). Клавиши строки проекта (`x`, `r`, `m`, `D`, `J`, `K`, `a`, `Enter`) в контексте `panel.navigator` привязывает второй план.
+- `folder.open` без клавиши по умолчанию: его входы это аргумент запуска, перетаскивание и форма добавления второго плана.
+- Палитра в этом плане не меняется: её строки команд берутся из фиксированного списка, а не из имён keymap.
+- `--json`, вывод ошибок и коды выхода по правилам P1.2.
+
+### Чтение `query.catalog`
+
+`query.catalog {workspace, section, order, query?, snapshot?, offset, limit}`, `limit` не больше 100.
+
+- Разделы: `all`, `listed`, `removed`. Запрос и порядок применяются в ядре ко всей выборке до `offset` и `limit`.
+- Порядки: `name`; `opened` (по `last_opened_at`, затем по имени); `list` (как навигатор); `picker` (участники списка в своём порядке, затем открывавшиеся по `last_opened_at`, затем остальные по имени, [ADR-0025](0025-workspaces-and-project-catalog.md), «Выбор проектов»). При равенстве: `id`.
+- Запрос: подстрока без учёта регистра по имени и пути корня. Непустой запрос ранжирует совпадения функцией прототипа `projScore`, перенесённой в ядро. При равном балле: выбранный порядок.
+- Строка: id, имя, корни, признак списка, позиция, признак убранного, последнее открытие, число рабочих областей.
+- Итоги: «в списке», «зарегистрировано», «убрано», «всего найдено».
+- Снимок порядка выбора. Служебная `catalog.snapshot_open {workspace}` сохраняет в акторе несохраняемый порядок `picker` всех `ProjectId` воркспейса и отдаёт короткий id снимка. Снимок живёт до `catalog.snapshot_close` или до конца его владельца: закрытия соединения сокета или закрытия поповера окна.
+- Снимков не больше 8. При восьми занятых новое открытие получает отказ `snapshot_limit`, занятые не вытесняются.
+- `query.catalog {snapshot}` ранжирует совпадения по текущим полям, при равном балле по месту в снимке, проверяет текущий воркспейс и исключает ушедших и убранных. Новые проекты в снимок не входят до следующего открытия.
+
+### Чтение `query.causes`
+
+- Причина: `id`, `kind`, `project`, `title`, `related`. Виды и правила препятствий: [ADR-0025](0025-workspaces-and-project-catalog.md), «Уточнено в P1.7 (планирование)», «Модель причин».
+- В области воркспейса отдаются причины его проектов, связанный проект другого воркспейса называется только по id. Агрегат внимания по воркспейсам (число без имён) отдаётся отдельным полем.
+- `causes.set <файл>` и `causes.clear <id>` принимает только владелец с явным `SHELLIO_STATE_DIR`, как `ui.cell` и `ui.window.size`. Изменение даёт событие пересчёта причин.
+
+### Ответ `folder.open`
+
+Ответ: `{project, workbench, outcome}`.
+Исходы: `created`, `found`, `restored`, `other_workspace`, `choice_required`, `workspace_deleted`, `folder_missing`.
+Таблица исходов по состоянию корня записана в [ADR-0025](0025-workspaces-and-project-catalog.md), «Уточнено в P1.7 (планирование)», «Открытие папки».
+
+- `other_workspace`, `choice_required` и `workspace_deleted` бывают только под `all`. Под областью воркспейса все три дают одинаковый отказ `root_taken` с `project` и `workspace` владельца, без изменений.
+- `choice_required`, `workspace_deleted` и `folder_missing` ничего не меняют и ревизии не дают.
+- Внешний CLI задаёт `--workspace` или `--all`. Запуск и перетаскивание это доверенный вход `all` с целевым воркспейсом, активным в окне на приёме всей группы.
+
+### Квитанция `launch`
+
+- `LaunchReceipt` получает исход `folder.open` каждого аргумента-папки: проект, рабочая область и исход. Открывается последняя открываемая папка.
+- Поаргументные отказы остаются: `path_not_found`, `not_a_directory`, `unknown_argument`, локальная `arg_not_utf8` и причины разрешения корня P1.1 (`path_not_utf8`, `git_link_invalid` и другие). Валидная папка в смешанном запуске открывается.
+- Причина `folder_open_unsupported` удаляется из провода в протоколе 7. Это исключение из правила раздела «Уточнено в P1.2 (планирование)» «коды не переименовываются»: код не переименован, а снят вместе с отказом, который заменило действие. Его история остаётся в разделах P1.2 этого ADR и [ADR-0006](0006-single-instance.md).
+
+### Матрица области
+
+Дополнение матрицы [ADR-0025](0025-workspaces-and-project-catalog.md), «Уточнено в P1.2 (планирование)»:
+
+| Запрос | Допустимая область | Проверка |
+| --- | --- | --- |
+| `project.show`, `project.hide`, `project.order`, `project.rename`, `project.remove`, `project.restore`, `project.forget`, `project.open` | `all` или воркспейс проектов | цель: проект |
+| `project.add`, `project.scan`, `workspace.delete` | `all` или тот же воркспейс | цель: воркспейс |
+| `project.move`, включая `preview`, `workspace.order`, `workspace.restore` | только `all` | воркспейс: `invalid_argument` с причиной `scope_requires_all` до раскрытия состава и причин |
+| `folder.open` из сокета | `all` или воркспейс | цель: воркспейс; запуск и перетаскивание: доверенный вход `all` |
+| `query.catalog`, `query.causes`, `catalog.snapshot_open` | `all` или воркспейс | в самом чтении |
+| `causes.set`, `causes.clear`, `ui.move_lock`, `ui.drop` | не задаётся | только явный `SHELLIO_STATE_DIR` |
+
+Набор проектов массовой команды принадлежит одному воркспейсу.
+
+### Отказы
+
+Новые причины `invalid_argument` (`details.reason`), как отказы по состоянию P1.4 и P1.5:
+
+| Причина | `field` | Детали | Когда |
+| --- | --- | --- | --- |
+| `move_blocked` | `projects` | `causes`: препятствия | исполнение `project.move` нашло препятствие на своём снимке |
+| `move_sheet_open` | `projects` | `projects`: проекты под замком | `project.move` из сокета для проекта под замком sheet |
+| `sheet_open` | цель команды | нет | смена активного воркспейса при открытом sheet окна |
+| `set_changed` | `projects` | участники, которые исчезли, уже в целевом состоянии или конфликтуют по имени | исполнение массовых `project.remove` и `project.restore` |
+| `forget_blocked` | `projects` | `causes`: препятствия | одиночный `project.forget` с препятствием |
+| `workspace_not_empty` | `workspace` | нет | `workspace.delete` воркспейса с зарегистрированными проектами |
+| `delete_blocked` | `workspace` | `causes`: препятствия | `workspace.delete` при препятствии у убранного проекта |
+| `last_workspace` | `workspace` | нет | `workspace.delete` последнего неудалённого воркспейса |
+| `snapshot_limit` | `workspace` | `limit` | девятое открытие снимка порядка выбора |
+
+- `name_taken` проверяется и при возврате, повторном добавлении и переносе. Ответ `root_taken` под `all` получает признаки `removed` и `workspace_deleted`.
+- Отказ ничего не меняет и ревизии не даёт.
+- Выбор формы (причины `invalid_argument`, а не новые коды `CoreError`, столбец `field` и детали) сделан исполнителем при записи этого раздела по правилу плана: ближайший к существующему контракту и самый дешёвый вариант. Состав деталей сверх названного задают задачи плана.
+
+### События
+
+- Новые изменения показа, скрытия, порядка, переименования, переноса, удаления, возврата и «забыть» несут затронутые id, исходный воркспейс и прежние позиции, целевой воркспейс и происхождение (интерфейс или сокет).
+- Происхождение в запрос не входит: признак входа интерфейса ядру передаёт владелец.
+- Изменение причин даёт событие пересчёта, на которое подписаны поверхности второго плана.
+
+### Протокол 7
+
+Новые команды, чтения, изменения, ответы, признаки `root_taken` и квитанция `launch` меняют провод, поэтому `PROTOCOL` становится 7.
+Клиент и владелец разных версий расходятся на `hello` явным `protocol_mismatch` в обоих направлениях.
+Тип, читаемый исчерпывающим `match` (`Command`, `PreparedCommand`, `ReplyValue`, `Change`, `Query`, `UiCommand`), меняется в одной задаче со всеми потребителями, включая `apps/shellioctl/src/output.rs`.
+
+### Законченное действие
+
+У каждого действия таблицы есть команда, обработчик, CLI, чтение результата, имя в keymap и тесты.
+Меню, клавиша, палитра и CLI зовут один обработчик.
+Служебные `causes.*`, `catalog.snapshot_*`, `ui.move_lock` и `ui.drop` имён в keymap не имеют.
+
+Передачи: поверхности над `query.catalog`, `query.causes` и событиями, провайдеры палитры и `:go`, клавиши строки проекта: план `navigator-panel`; клонирование по URL: P3.1.
 
 ## Условие пересмотра
 
