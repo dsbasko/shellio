@@ -346,7 +346,9 @@
 - [x] каждое действие таблицы — команда, обработчик, CLI, чтение, имя keymap и тесты
 - [x] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: обязательные пункты матрицы — `pass`, перенятые без регрессии, вердикт по `result.json`
-- [ ] приёмочный проход исполнителя: открытие папки из терминала, `Cmd-1`…`Cmd-9`, удаление текущего проекта во время ввода; сырые артефакты в `target/`
+- [x] приёмочный проход исполнителя: открытие папки из терминала, `Cmd-1`…`Cmd-9`, удаление текущего проекта во время ввода; сырые артефакты в `target/`
+
+Приёмочный проход: `target/task11/accept.sh` под `with-latin-input.sh` на бандле итогового `make e2e`, временный профиль, клавиши кодами System Events владельцу на переднем плане; выход — `target/task11/accept/20261128-191543-50717/` (журнал `log`, сырые ответы CLI, `keys.log`). Все 13 проверок `pass`: первый запуск `open -n … --args <папка>` — проект и область с именем ветки `accept/alpha`; второй запуск `shellio beta` из терминала с относительным путём — код 0, проект в «Основном», маршрут на область `beta-main`, без `folder_open_unsupported`; повтор `shellio .` из папки — те же id; `Cmd-2` — второй воркспейс и его область, `Cmd-1` — прежняя область, `Cmd-9` — воркспейс прежний и строка «Воркспейса 9 нет»; «Демо: поле» во Вводе, `ab`, `shellioctl project remove` текущего проекта, `c` — маршрут прежний, поле дописано `abc`, режим `input`; после `Esc`, `Cmd-2`, `Cmd-1` — не область убранного проекта, `project list --section removed` называет его. Первый запуск сценария (`…/20261128-191505-49875/`) уронил две проверки ошибкой самого сценария (`ui mode` без операнда `get`), исправлено.
 
 Сверка таблицы действий: 22 имени keymap (`CATALOG_ACTIONS` и `workspace.focus.index` в `apps/shellio/src/key_actions.rs`, тест `catalog_actions_are_the_host_names_of_core_commands`), подкоманды `shellioctl project add|scan|rename|show|hide|order|move|remove|restore|forget|open|list`, `workspace new|rename|order|delete|restore|focus`, `folder open`, `causes` с тестами в `apps/shellioctl/tests/cli.rs`. `make check` — rc 0 (`target/task11/check.log`).
 
