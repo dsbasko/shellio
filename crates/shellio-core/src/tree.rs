@@ -222,6 +222,7 @@ mod tests {
                     list_position,
                     removed_at: None,
                     last_opened_at: None,
+                    last_workbench: None,
                 },
             );
             id

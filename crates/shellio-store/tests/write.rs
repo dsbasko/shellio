@@ -105,6 +105,7 @@ fn project(ids: &mut dyn IdGen, workspace: WorkspaceId, name: &str) -> TestResul
         list_position: Some(0),
         removed_at: None,
         last_opened_at: None,
+        last_workbench: None,
     })
 }
 
@@ -209,7 +210,7 @@ fn every_change_is_written_and_reloads() {
     let loaded = store.persist.load().unwrap();
     assert_eq!(loaded.revision, Revision::ZERO);
     assert_eq!(loaded.state, State::default());
-    assert_eq!(loaded.storage.schema_version, 3);
+    assert_eq!(loaded.storage.schema_version, 4);
     assert_eq!(loaded.storage.state_db, store.profile.state_db());
 
     let mut ids = SequentialIds::new();
@@ -229,6 +230,10 @@ fn every_change_is_written_and_reloads() {
         ..project(&mut ids, work.id, "old").unwrap()
     };
     let old_root = root(&mut ids, old.id, "/src/old", RootKind::Folder);
+    // Проект вставляется вместе со ссылкой на свою последнюю область.
+    let mut site = project(&mut ids, home.id, "site").unwrap();
+    let site_main = workbench(&mut ids, site.id, "main", 0).unwrap();
+    site.last_workbench = Some(site_main.id);
     let main = workbench(&mut ids, app.id, "main", 0).unwrap();
     let review = workbench(&mut ids, app.id, "review", 1).unwrap();
     let navigator = panel(&mut ids, main.id, "navigator").unwrap();
@@ -285,6 +290,10 @@ fn every_change_is_written_and_reloads() {
                 workspace: work.id,
                 workbench: Some(main.id),
             },
+            Change::ProjectLastWorkbenchSet {
+                project: app.id,
+                workbench: Some(main.id),
+            },
             Change::WindowSet {
                 active: work.id,
                 route: Route::Workbench(main.id),
@@ -297,6 +306,13 @@ fn every_change_is_written_and_reloads() {
                 project: old,
                 roots: vec![old_root],
             },
+            Change::ProjectInserted {
+                project: site,
+                roots: Vec::new(),
+            },
+            Change::WorkbenchInserted {
+                workbench: site_main,
+            },
         ],
         vec![Change::WindowSet {
             active: work.id,
@@ -305,6 +321,10 @@ fn every_change_is_written_and_reloads() {
         vec![Change::WorkspaceLastWorkbenchSet {
             workspace: work.id,
             workbench: None,
+        }],
+        vec![Change::ProjectLastWorkbenchSet {
+            project: app.id,
+            workbench: Some(review.id),
         }],
         vec![
             Change::PanelAdd {
@@ -668,6 +688,10 @@ fn change_of_record_missing_in_database_is_conflict() {
         Change::ProjectOpened {
             project: ghost_project,
             at: NOW,
+        },
+        Change::ProjectLastWorkbenchSet {
+            project: ghost_project,
+            workbench: None,
         },
         Change::WorkbenchRenamed {
             workbench: ghost_workbench,

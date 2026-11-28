@@ -1052,7 +1052,7 @@ mod tests {
             let mut ctx = Ctx::new(&w.clock, &mut ids, &w.registry);
             let outcome = workbench_open(&probe, w.a, &mut ctx).unwrap();
             probe.apply_all(&outcome.changes);
-            assert_eq!(outcome.changes.len(), 3, "{:?}", outcome.changes);
+            assert_eq!(outcome.changes.len(), 4, "{:?}", outcome.changes);
             outcome.changes
         };
         let (again, home, outcome, changes) = w.open_with("proj", None, None, None);

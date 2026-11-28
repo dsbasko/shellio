@@ -269,6 +269,7 @@ mod tests {
                 list_position: Some(0),
                 removed_at: None,
                 last_opened_at: None,
+                last_workbench: None,
             },
         );
         fixture.state.workbenches.insert(

@@ -25,7 +25,8 @@
           "title": "shellio",
           "list_position": 0,
           "removed_at": null,
-          "last_opened_at": 1795000000000
+          "last_opened_at": 1795000000000,
+          "last_workbench": null
         },
         "00000000-0000-0000-0000-000000000006": {
           "id": "00000000-0000-0000-0000-000000000006",
@@ -33,7 +34,8 @@
           "title": "notes",
           "list_position": null,
           "removed_at": null,
-          "last_opened_at": null
+          "last_opened_at": null,
+          "last_workbench": null
         }
       },
       "roots": {

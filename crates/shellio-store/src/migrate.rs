@@ -32,6 +32,10 @@ const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: include_str!("../migrations/0003_panel_state.sql"),
     },
+    Migration {
+        version: 4,
+        sql: include_str!("../migrations/0004_project_last_workbench.sql"),
+    },
 ];
 
 const BACKUPS_DIR_MODE: u32 = 0o700;
@@ -262,7 +266,7 @@ mod tests {
     fn builtin_versions_are_consecutive_from_one() {
         let migrator = Migrator::default();
         assert!(consecutive(migrator.migrations()));
-        assert_eq!(migrator.latest(), 3);
+        assert_eq!(migrator.latest(), 4);
     }
 
     #[test]
@@ -270,7 +274,7 @@ mod tests {
     fn gap_in_versions_is_refused() {
         let mut migrations = MIGRATIONS.to_vec();
         migrations.push(Migration {
-            version: 5,
+            version: 6,
             sql: "",
         });
         Migrator::new(migrations);

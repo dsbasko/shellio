@@ -283,7 +283,7 @@ fn fixture_v1_loads_without_findings() {
         .load()
         .unwrap();
     assert_eq!(loaded.revision, Revision(12));
-    assert_eq!(loaded.storage.schema_version, 3);
+    assert_eq!(loaded.storage.schema_version, 4);
     assert_eq!(
         loaded.fingerprint, None,
         "база v1 отпечатка реестра не несёт"
@@ -514,6 +514,73 @@ fn values_outside_model_are_reset_or_reported() {
     }
 }
 
+/// Последняя область проекта: чужая, несуществующая или не 16 байт обнуляется с находкой, проект
+/// остаётся; `NULL` штатен и находки не даёт. База не меняется.
+#[test]
+fn project_last_workbench_is_reset_when_missing_or_foreign() {
+    let db = Db::new().unwrap();
+    let raw = db.raw().unwrap();
+    let w = |n| id(WS, n);
+    let p = |n| id(PR, n);
+    let b = |n| id(WB, n);
+
+    workspace_row(&raw, 1, &w(1), "Работа", 0).unwrap();
+    for (n, name) in [
+        (1, "app"),
+        (2, "site"),
+        (3, "web"),
+        (4, "docs"),
+        (5, "notes"),
+    ] {
+        project_row(&raw, i64::from(n), &p(n), &w(1), name, Some(i64::from(n))).unwrap();
+    }
+    workbench_row(&raw, 1, &b(1), &p(1), "main", 0).unwrap();
+    workbench_row(&raw, 2, &b(2), &p(2), "main", 0).unwrap();
+    // Владельца области нет: строка пропускается, ссылка на неё висит.
+    workbench_row(&raw, 3, &b(3), &p(9), "main", 0).unwrap();
+    let last: [(i64, Option<Vec<u8>>); 5] = [
+        (1, Some(b(1).to_vec())),
+        (2, Some(b(1).to_vec())),
+        (3, Some(b(3).to_vec())),
+        (4, Some(b(2)[..15].to_vec())),
+        (5, None),
+    ];
+    for (rowid, workbench) in &last {
+        raw.execute(
+            "UPDATE projects SET last_workbench_id = ?2 WHERE rowid = ?1",
+            (rowid, workbench.as_deref()),
+        )
+        .unwrap();
+    }
+    set_window(&raw, Some(&w(1)), Some(&b(1))).unwrap();
+    raw.execute(
+        "UPDATE workspaces SET last_workbench_id = ?1 WHERE rowid = 1",
+        [b(1).as_slice()],
+    )
+    .unwrap();
+    drop(raw);
+    let before = db.bytes().unwrap();
+
+    let state = db.load().unwrap().state;
+    assert_eq!(
+        state.diagnostics,
+        [
+            diag("workbenches", 3, "owner_missing"),
+            diag("projects", 2, "last_workbench_foreign"),
+            diag("projects", 3, "last_workbench_missing"),
+            diag("projects", 4, "last_workbench_missing"),
+        ]
+    );
+    assert_eq!(state.projects.len(), 5);
+    let last_of = |n| state.projects[&project_id(n)].last_workbench;
+    assert_eq!(last_of(1), Some(workbench_id(1)));
+    for n in 2..=5 {
+        assert_eq!(last_of(n), None, "проект {n}");
+    }
+    assert_eq!(state.check_invariants(), Vec::new());
+    assert_eq!(db.bytes().unwrap(), before, "загрузка ничего не пишет");
+}
+
 #[test]
 fn text_not_in_utf8_and_remaining_position_findings_are_reported() {
     let db = Db::new().unwrap();
@@ -735,7 +802,7 @@ async fn dangling_active_workspace_is_reset_and_start_focuses_in_one_record() {
         status.diagnostics,
         [diag("window_state", 1, "active_workspace_missing")]
     );
-    assert_eq!(status.schema_version, 3);
+    assert_eq!(status.schema_version, 4);
     assert_eq!(status.state_db, db.profile.state_db());
     core.shutdown().await;
 

@@ -357,6 +357,7 @@ fn project_add(
             list_position: Some(list_position),
             removed_at: None,
             last_opened_at: None,
+            last_workbench: None,
         },
         roots: vec![ProjectRoot {
             id: root_id,
@@ -464,6 +465,12 @@ pub(crate) fn workbench_open(
     if workspace.last_workbench != Some(workbench) {
         changes.push(Change::WorkspaceLastWorkbenchSet {
             workspace: workspace.id,
+            workbench: Some(workbench),
+        });
+    }
+    if project.last_workbench != Some(workbench) {
+        changes.push(Change::ProjectLastWorkbenchSet {
+            project: project.id,
             workbench: Some(workbench),
         });
     }
@@ -1044,6 +1051,7 @@ mod tests {
                     list_position: Some(0),
                     removed_at: None,
                     last_opened_at: None,
+                    last_workbench: None,
                 },
                 roots: vec![ProjectRoot {
                     id: root,
@@ -1159,6 +1167,10 @@ mod tests {
                     workspace: main,
                     workbench: Some(first),
                 },
+                Change::ProjectLastWorkbenchSet {
+                    project: app,
+                    workbench: Some(first),
+                },
                 Change::ProjectOpened {
                     project: app,
                     at: START,
@@ -1167,12 +1179,14 @@ mod tests {
         );
         assert_eq!(h.state.window.route, Route::Workbench(first));
         assert_eq!(h.state.workspaces[&main].last_workbench, Some(first));
+        assert_eq!(h.state.projects[&app].last_workbench, Some(first));
         assert_eq!(h.state.projects[&app].last_opened_at, Some(START));
 
         h.clock.advance(10);
         h.ok(Command::WorkbenchOpen { workbench: second });
         assert_eq!(h.state.window.route, Route::Workbench(second));
         assert_eq!(h.state.workspaces[&main].last_workbench, Some(second));
+        assert_eq!(h.state.projects[&app].last_workbench, Some(second));
         assert_eq!(
             h.state.projects[&app].last_opened_at,
             Some(UnixMillis(START.0 + 10))
@@ -1205,6 +1219,53 @@ mod tests {
         );
         assert_eq!(h.state.workspaces[&work].last_workbench, Some(workbench));
         assert_eq!(h.state.workspaces[&main].last_workbench, None);
+        assert_eq!(h.state.projects[&app].last_workbench, Some(workbench));
+    }
+
+    #[test]
+    fn workbench_open_keeps_last_workbench_of_each_project() {
+        let mut h = Harness::new();
+        let main = h.bootstrap_workspace();
+        let (app, _) = h.add_project(main, "/src/shellio");
+        let (notes, _) = h.add_project(main, "/notes");
+        let review = h.create_workbench(app, "Ревью");
+        let draft = h.create_workbench(notes, "Черновик");
+
+        h.ok(Command::WorkbenchOpen { workbench: review });
+        h.ok(Command::WorkbenchOpen { workbench: draft });
+        assert_eq!(h.state.workspaces[&main].last_workbench, Some(draft));
+        assert_eq!(h.state.projects[&app].last_workbench, Some(review));
+        assert_eq!(h.state.projects[&notes].last_workbench, Some(draft));
+        assert_eq!(h.state.check_invariants(), Vec::new());
+    }
+
+    /// Поле, обнулённое загрузкой у уже открытой области, повторное открытие восстанавливает
+    /// одной дельтой без смены окна.
+    #[test]
+    fn workbench_open_restores_reset_project_last_workbench() {
+        let mut h = Harness::new();
+        let main = h.bootstrap_workspace();
+        let (app, _) = h.add_project(main, "/src/shellio");
+        let workbench = h.create_workbench(app, "Основная");
+        h.ok(Command::WorkbenchOpen { workbench });
+        h.state.projects.get_mut(&app).unwrap().last_workbench = None;
+
+        h.clock.advance(5);
+        let outcome = h.ok(Command::WorkbenchOpen { workbench });
+        assert_eq!(
+            outcome.changes,
+            vec![
+                Change::ProjectLastWorkbenchSet {
+                    project: app,
+                    workbench: Some(workbench),
+                },
+                Change::ProjectOpened {
+                    project: app,
+                    at: UnixMillis(START.0 + 5),
+                },
+            ]
+        );
+        assert_eq!(h.state.projects[&app].last_workbench, Some(workbench));
     }
 
     #[test]

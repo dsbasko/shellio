@@ -352,6 +352,10 @@ fn change_text(change: &Change) -> String {
             format!("project_inserted {} «{}»", project.id, project.title)
         }
         Change::ProjectOpened { project, .. } => format!("project_opened {project}"),
+        Change::ProjectLastWorkbenchSet { project, workbench } => match workbench {
+            Some(workbench) => format!("project_last_workbench_set {project} {workbench}"),
+            None => format!("project_last_workbench_set {project} нет"),
+        },
         Change::WorkbenchInserted { workbench } => {
             format!("workbench_inserted {} «{}»", workbench.id, workbench.title)
         }

@@ -570,6 +570,7 @@ fn deleted_state() -> TestResult<Deleted> {
                 list_position: Some(0),
                 removed_at: None,
                 last_opened_at: None,
+                last_workbench: None,
             },
         );
         let root = ProjectRootId::generate(ids);

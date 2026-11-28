@@ -6,7 +6,8 @@
     "title": "shellio",
     "list_position": 0,
     "removed_at": null,
-    "last_opened_at": null
+    "last_opened_at": null,
+    "last_workbench": null
   },
   "roots": [
     {

@@ -147,6 +147,8 @@ struct Loader {
     workbench_rows: BTreeMap<WorkbenchId, i64>,
     /// `last_workbench_id` загруженных воркспейсов: проверяется после рабочих областей.
     last_workbenches: Vec<(i64, WorkspaceId, SoftRef)>,
+    /// `last_workbench_id` загруженных проектов: проверяется после рабочих областей.
+    project_last_workbenches: Vec<(i64, ProjectId, SoftRef)>,
     /// Рабочие области, у которых есть строка раскладки, даже испорченная.
     layout_rows: BTreeSet<WorkbenchId>,
 }
@@ -197,8 +199,8 @@ impl Loader {
 
     fn projects(&mut self, conn: &Connection) -> rusqlite::Result<()> {
         let mut stmt = conn.prepare(
-            "SELECT rowid, id, workspace_id, title, list_position, removed_at, last_opened_at \
-             FROM projects ORDER BY rowid",
+            "SELECT rowid, id, workspace_id, title, list_position, removed_at, last_opened_at, \
+             last_workbench_id FROM projects ORDER BY rowid",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
@@ -217,15 +219,18 @@ impl Loader {
                     list_position: optional_position(row, 4)?,
                     removed_at: millis(row, 5)?,
                     last_opened_at: millis(row, 6)?,
+                    last_workbench: None,
                 };
-                Ok((project, trimmed))
+                Ok((project, trimmed, soft_ref(row, 7)))
             })();
             match parsed {
-                Ok((project, trimmed)) => {
+                Ok((project, trimmed, last)) => {
                     if trimmed {
                         self.note(PROJECTS, rowid, TITLE_TRIMMED);
                     }
                     self.project_rows.insert(project.id, rowid);
+                    self.project_last_workbenches
+                        .push((rowid, project.id, last));
                     self.state.projects.insert(project.id, project);
                 }
                 Err(reason) => self.note(PROJECTS, rowid, reason),
@@ -304,7 +309,7 @@ impl Loader {
         Ok(())
     }
 
-    /// Последняя рабочая область воркспейса должна существовать и принадлежать ему.
+    /// Последняя рабочая область воркспейса и проекта должна существовать и принадлежать ему.
     fn last_workbenches(&mut self) {
         for (rowid, workspace, last) in std::mem::take(&mut self.last_workbenches) {
             let resolved = match last {
@@ -329,6 +334,32 @@ impl Loader {
                 }
             };
             if let Some(record) = self.state.workspaces.get_mut(&workspace) {
+                record.last_workbench = resolved;
+            }
+        }
+        for (rowid, project, last) in std::mem::take(&mut self.project_last_workbenches) {
+            let resolved = match last {
+                SoftRef::Unset => None,
+                SoftRef::Invalid => {
+                    self.note(PROJECTS, rowid, LAST_WORKBENCH_MISSING);
+                    None
+                }
+                SoftRef::Id(bytes) => {
+                    let workbench = WorkbenchId::from_bytes(bytes);
+                    match self.state.workbenches.get(&workbench) {
+                        Some(owner) if owner.project == project => Some(workbench),
+                        Some(_) => {
+                            self.note(PROJECTS, rowid, LAST_WORKBENCH_FOREIGN);
+                            None
+                        }
+                        None => {
+                            self.note(PROJECTS, rowid, LAST_WORKBENCH_MISSING);
+                            None
+                        }
+                    }
+                }
+            };
+            if let Some(record) = self.state.projects.get_mut(&project) {
                 record.last_workbench = resolved;
             }
         }

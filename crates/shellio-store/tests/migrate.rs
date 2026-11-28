@@ -1,5 +1,5 @@
-//! Открытие `state.db` и миграции на временных каталогах: последняя схема v3, миграция образцов
-//! v1 и v2, резервная копия, откат, отказ на новой схеме и на повреждённом файле.
+//! Открытие `state.db` и миграции на временных каталогах: последняя схема v4, миграция образцов
+//! v1, v2 и v3, резервная копия, откат, отказ на новой схеме и на повреждённом файле.
 
 use std::error::Error;
 use std::fs;
@@ -18,21 +18,23 @@ const NOW: UnixMillis = UnixMillis(1_795_000_000_000);
 const SCHEMA_V1: &str = include_str!("schema_v1.sql");
 const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 const SCHEMA_V3: &str = include_str!("schema_v3.sql");
+const SCHEMA_V4: &str = include_str!("schema_v4.sql");
 const FIXTURE_V1: &str = include_str!("fixtures/v1.sql");
 const FIXTURE_V2: &str = include_str!("fixtures/v2.sql");
+const FIXTURE_V3: &str = include_str!("fixtures/v3.sql");
 /// Последняя версия схемы этой сборки.
-const LATEST: u32 = 3;
+const LATEST: u32 = 4;
 
-/// Синтетическая v4 после последней: настоящее изменение схемы и данных.
-const V4: Migration = Migration {
-    version: 4,
+/// Синтетическая v5 после последней: настоящее изменение схемы и данных.
+const V5: Migration = Migration {
+    version: 5,
     sql: "CREATE TABLE extra (x INTEGER NOT NULL) STRICT;\n\
           ALTER TABLE workspaces ADD COLUMN color TEXT;",
 };
 
-/// Синтетическая v4, которая падает после настоящего изменения схемы.
-const V4_BROKEN: Migration = Migration {
-    version: 4,
+/// Синтетическая v5, которая падает после настоящего изменения схемы.
+const V5_BROKEN: Migration = Migration {
+    version: 5,
     sql: "CREATE TABLE extra (x INTEGER NOT NULL) STRICT;\n\
           INSERT INTO missing_table VALUES (1);",
 };
@@ -163,7 +165,7 @@ fn fresh_database_matches_latest_schema() -> TestResult {
         );
         assert_eq!(
             schema(conn)?,
-            SCHEMA_V3,
+            SCHEMA_V4,
             "схема после открытия расходится с эталоном"
         );
         assert_eq!(user_version(conn)?, i64::from(LATEST));
@@ -204,10 +206,10 @@ fn migration_after_latest_backs_up_first() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.latest_with_workspace()?;
 
-    let db = fixture.open_with(&[V4])?;
-    assert_eq!(db.schema_version(), 4);
+    let db = fixture.open_with(&[V5])?;
+    assert_eq!(db.schema_version(), 5);
     let conn = db.connection();
-    assert_eq!(user_version(conn)?, 4);
+    assert_eq!(user_version(conn)?, 5);
     assert!(table_exists(conn, "extra")?);
     assert_eq!(workspace_titles(conn)?, ["Работа"]);
 
@@ -222,7 +224,7 @@ fn migration_after_latest_backs_up_first() -> TestResult {
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?;
     assert_eq!(user_version(&copy)?, i64::from(LATEST));
-    assert_eq!(schema(&copy)?, SCHEMA_V3);
+    assert_eq!(schema(&copy)?, SCHEMA_V4);
     assert_eq!(workspace_titles(&copy)?, ["Работа"]);
     let journal: String = copy.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     assert_eq!(journal, "delete");
@@ -236,16 +238,16 @@ fn failed_second_migration_rolls_back_and_keeps_backup() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.latest_with_workspace()?;
 
-    let error = fixture.open_with(&[V4_BROKEN]).err();
+    let error = fixture.open_with(&[V5_BROKEN]).err();
     assert!(
-        matches!(error, Some(StoreError::Migration { to: 4, .. })),
+        matches!(error, Some(StoreError::Migration { to: 5, .. })),
         "{error:?}"
     );
 
     let raw = fixture.raw()?;
     assert_eq!(user_version(&raw)?, i64::from(LATEST));
-    assert!(!table_exists(&raw, "extra")?, "первый оператор v4 откатан");
-    assert_eq!(schema(&raw)?, SCHEMA_V3);
+    assert!(!table_exists(&raw, "extra")?, "первый оператор v5 откатан");
+    assert_eq!(schema(&raw)?, SCHEMA_V4);
     assert_eq!(workspace_titles(&raw)?, ["Работа"]);
     drop(raw);
 
@@ -274,15 +276,15 @@ fn failed_second_migration_rolls_back_and_keeps_backup() -> TestResult {
 #[test]
 fn failed_migration_on_fresh_file_stays_on_last_good_version() -> TestResult {
     let fixture = Fixture::new()?;
-    let error = fixture.open_with(&[V4_BROKEN]).err();
+    let error = fixture.open_with(&[V5_BROKEN]).err();
     assert!(
-        matches!(error, Some(StoreError::Migration { to: 4, .. })),
+        matches!(error, Some(StoreError::Migration { to: 5, .. })),
         "{error:?}"
     );
 
     let raw = fixture.raw()?;
     assert_eq!(user_version(&raw)?, i64::from(LATEST));
-    assert_eq!(schema(&raw)?, SCHEMA_V3);
+    assert_eq!(schema(&raw)?, SCHEMA_V4);
     assert!(!fixture.profile.backups_dir().exists());
     Ok(())
 }
@@ -294,7 +296,7 @@ fn backup_failure_prevents_migration() -> TestResult {
     let backups = fixture.profile.backups_dir();
     fs::write(&backups, b"not a directory")?;
 
-    let error = fixture.open_with(&[V4]).err();
+    let error = fixture.open_with(&[V5]).err();
     assert!(
         matches!(
             &error,
@@ -309,7 +311,7 @@ fn backup_failure_prevents_migration() -> TestResult {
     let raw = fixture.raw()?;
     assert_eq!(user_version(&raw)?, i64::from(LATEST));
     assert!(!table_exists(&raw, "extra")?);
-    assert_eq!(schema(&raw)?, SCHEMA_V3);
+    assert_eq!(schema(&raw)?, SCHEMA_V4);
     assert_eq!(workspace_titles(&raw)?, ["Работа"]);
     assert_eq!(fs::read(&backups)?, b"not a directory");
     Ok(())
@@ -324,7 +326,7 @@ fn existing_backup_name_is_not_overwritten() -> TestResult {
     let taken = backups.join(Fixture::backup_name(LATEST));
     fs::write(&taken, b"earlier copy")?;
 
-    let error = fixture.open_with(&[V4]).err();
+    let error = fixture.open_with(&[V5]).err();
     assert!(
         matches!(
             &error,
@@ -336,8 +338,8 @@ fn existing_backup_name_is_not_overwritten() -> TestResult {
     assert_eq!(user_version(&fixture.raw()?)?, i64::from(LATEST));
 
     fixture.clock.advance(1);
-    let db = fixture.open_with(&[V4])?;
-    assert_eq!(db.schema_version(), 4);
+    let db = fixture.open_with(&[V5])?;
+    assert_eq!(db.schema_version(), 5);
     assert_eq!(
         fixture.backups()?,
         [
@@ -354,7 +356,7 @@ fn newer_schema_is_refused_without_writing() -> TestResult {
     fs::create_dir_all(fixture.profile.state_dir())?;
     {
         let raw = fixture.raw()?;
-        raw.execute_batch("CREATE TABLE future (x INTEGER); PRAGMA user_version = 4;")?;
+        raw.execute_batch("CREATE TABLE future (x INTEGER); PRAGMA user_version = 5;")?;
         let journal: String = raw.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
         assert_eq!(
             journal, "delete",
@@ -368,7 +370,7 @@ fn newer_schema_is_refused_without_writing() -> TestResult {
         matches!(
             error,
             Some(StoreError::NewerSchema {
-                found: 4,
+                found: 5,
                 supported: LATEST
             })
         ),
@@ -382,7 +384,7 @@ fn newer_schema_is_refused_without_writing() -> TestResult {
 #[test]
 fn refusal_leaves_outstanding_wal_unapplied() -> TestResult {
     let cases = [
-        ("новая схема", 4, "NewerSchema"),
+        ("новая схема", 5, "NewerSchema"),
         ("отрицательная версия", -1, "Corrupt"),
     ];
     for (label, version, expected) in cases {
@@ -412,7 +414,7 @@ fn refusal_leaves_outstanding_wal_unapplied() -> TestResult {
             "NewerSchema" => matches!(
                 error,
                 Some(StoreError::NewerSchema {
-                    found: 4,
+                    found: 5,
                     supported: LATEST
                 })
             ),
@@ -560,7 +562,7 @@ fn fixture_v1_migrates_to_latest_with_backup() -> TestResult {
     let conn = db.connection();
     assert_eq!(db.schema_version(), LATEST);
     assert_eq!(user_version(conn)?, i64::from(LATEST));
-    assert_eq!(schema(conn)?, SCHEMA_V3);
+    assert_eq!(schema(conn)?, SCHEMA_V4);
     assert_eq!(counts(conn)?, expected);
     for table in [
         "panels",
@@ -602,11 +604,11 @@ fn fixture_v1_migrates_to_latest_with_backup() -> TestResult {
     Ok(())
 }
 
-/// Образец v2 с панелями и раскладками мигрирует до v3 с резервной копией: строки прежние,
-/// вызывающей панели ни у кого нет, данных панелей и отпечатка реестра миграция не пишет — их
-/// дописывает запуск ядра.
+/// Образец v2 с панелями и раскладками мигрирует до последней схемы с резервной копией: строки
+/// прежние, вызывающей панели ни у кого нет, данных панелей и отпечатка реестра миграция не пишет —
+/// их дописывает запуск ядра.
 #[test]
-fn fixture_v2_migrates_to_v3_with_backup() -> TestResult {
+fn fixture_v2_migrates_to_latest_with_backup() -> TestResult {
     const PANELS: &str = "SELECT hex(id) || ':' || hex(workbench) || ':' || plugin || ':' || title \
                           || ':' || created_at FROM panels ORDER BY id";
     const LAYOUTS: &str =
@@ -636,9 +638,9 @@ fn fixture_v2_migrates_to_v3_with_backup() -> TestResult {
 
     let db = fixture.open()?;
     let conn = db.connection();
-    assert_eq!(db.schema_version(), 3);
-    assert_eq!(user_version(conn)?, 3);
-    assert_eq!(schema(conn)?, SCHEMA_V3);
+    assert_eq!(db.schema_version(), LATEST);
+    assert_eq!(user_version(conn)?, i64::from(LATEST));
+    assert_eq!(schema(conn)?, SCHEMA_V4);
     assert_eq!(rows(conn, PANELS)?, panels);
     assert_eq!(rows(conn, LAYOUTS)?, layouts);
     let count = |sql: &str| -> TestResult<i64> { Ok(conn.query_row(sql, [], |row| row.get(0))?) };
@@ -667,7 +669,103 @@ fn fixture_v2_migrates_to_v3_with_backup() -> TestResult {
     drop(copy);
 
     fixture.clock.advance(1);
-    assert_eq!(fixture.open()?.schema_version(), 3);
+    assert_eq!(fixture.open()?.schema_version(), LATEST);
+    assert_eq!(fixture.backups()?, [name.as_str()]);
+    Ok(())
+}
+
+/// Профиль шага P1.6 (схема v3) мигрирует до v4 с резервной копией: последняя область проекта
+/// берётся из последней области воркспейса только у проекта, которому она принадлежит, у остальных
+/// проектов — `NULL`; прочие строки и ревизия прежние.
+#[test]
+fn fixture_v3_migrates_to_latest_with_project_last_workbench() -> TestResult {
+    const ROWS: &str = "SELECT hex(id) || ':' || title || ':' || coalesce(list_position, '-') \
+                        || ':' || coalesce(removed_at, '-') || ':' || coalesce(last_opened_at, '-') \
+                        FROM projects ORDER BY id";
+    const LAST: &str = "SELECT hex(id) || ':' || iif(last_workbench_id IS NULL, '-', hex(last_workbench_id)) \
+                        FROM projects ORDER BY id";
+    let rows = |conn: &Connection, sql: &str| -> TestResult<Vec<String>> {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(rows)
+    };
+    let others = |conn: &Connection| -> TestResult<Vec<i64>> {
+        [
+            "workspaces",
+            "project_roots",
+            "workbenches",
+            "panels",
+            "workbench_layouts",
+            "panel_states",
+            "plugin_registry",
+        ]
+        .iter()
+        .map(|table| {
+            Ok(
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .collect()
+    };
+
+    let fixture = Fixture::new()?;
+    fs::create_dir_all(fixture.profile.state_dir())?;
+    fixture.raw()?.execute_batch(FIXTURE_V3)?;
+    let raw = fixture.raw()?;
+    assert_eq!(
+        schema(&raw)?,
+        SCHEMA_V3,
+        "образец v3 расходится со схемой v3"
+    );
+    assert_eq!(user_version(&raw)?, 3);
+    let projects = rows(&raw, ROWS)?;
+    let counts = others(&raw)?;
+    assert_eq!(counts, [3, 4, 3, 7, 3, 1, 1]);
+    drop(raw);
+
+    let db = fixture.open()?;
+    let conn = db.connection();
+    assert_eq!(db.schema_version(), LATEST);
+    assert_eq!(user_version(conn)?, i64::from(LATEST));
+    assert_eq!(schema(conn)?, SCHEMA_V4);
+    assert_eq!(rows(conn, ROWS)?, projects);
+    assert_eq!(others(conn)?, counts);
+    // shellio — область «main» «Основного»; notes в том же воркспейсе без своей области; site —
+    // область «main» «Работы»; убранный old в «Работе» чужую область не получает. Чужая ссылка
+    // удалённого «Архива» никуда не копируется.
+    assert_eq!(
+        rows(conn, LAST)?,
+        [
+            "019A8F2E00007000800000000000B001:019A8F2E00007000800000000000C001",
+            "019A8F2E00007000800000000000B002:-",
+            "019A8F2E00007000800000000000B003:019A8F2E00007000800000000000C003",
+            "019A8F2E00007000800000000000B004:-",
+        ]
+    );
+    let revision: i64 =
+        conn.query_row("SELECT value FROM meta WHERE key = 'revision'", [], |row| {
+            row.get(0)
+        })?;
+    assert_eq!(revision, 31, "миграция схемы ревизию не меняет");
+    drop(db);
+
+    let name = Fixture::backup_name(3);
+    assert_eq!(fixture.backups()?, [name.as_str()]);
+    let copy = Connection::open_with_flags(
+        fixture.profile.backups_dir().join(&name),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    assert_eq!(user_version(&copy)?, 3);
+    assert_eq!(schema(&copy)?, SCHEMA_V3);
+    assert_eq!(rows(&copy, ROWS)?, projects);
+    drop(copy);
+
+    fixture.clock.advance(1);
+    assert_eq!(fixture.open()?.schema_version(), LATEST);
     assert_eq!(fixture.backups()?, [name.as_str()]);
     Ok(())
 }

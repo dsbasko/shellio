@@ -125,6 +125,16 @@ fn write_change(tx: &mut Writer<'_>, change: &Change) -> Result<(), CommitError>
             "UPDATE projects SET last_opened_at = ?2 WHERE id = ?1",
             (project.as_bytes().as_slice(), at.0),
         ),
+        Change::ProjectLastWorkbenchSet { project, workbench } => update_one(
+            tx,
+            "projects",
+            project,
+            "UPDATE projects SET last_workbench_id = ?2 WHERE id = ?1",
+            (
+                project.as_bytes().as_slice(),
+                workbench.as_ref().map(|id| id.as_bytes().as_slice()),
+            ),
+        ),
         Change::WorkbenchInserted { workbench } => insert_workbench(tx, workbench),
         Change::WorkbenchRenamed { workbench, title } => update_one(
             tx,
@@ -253,8 +263,9 @@ fn insert_workspace(tx: &mut Writer<'_>, workspace: &Workspace) -> Result<(), Co
 fn insert_project(tx: &mut Writer<'_>, project: &Project) -> Result<(), CommitError> {
     tx.exec(
         "INSERT INTO projects \
-         (id, workspace_id, title, list_position, removed_at, last_opened_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+         (id, workspace_id, title, list_position, removed_at, last_opened_at, \
+         last_workbench_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         (
             project.id.as_bytes().as_slice(),
             project.workspace.as_bytes().as_slice(),
@@ -262,6 +273,10 @@ fn insert_project(tx: &mut Writer<'_>, project: &Project) -> Result<(), CommitEr
             project.list_position.map(i64::from),
             project.removed_at.map(|at| at.0),
             project.last_opened_at.map(|at| at.0),
+            project
+                .last_workbench
+                .as_ref()
+                .map(|id| id.as_bytes().as_slice()),
         ),
     )
     .map(drop)

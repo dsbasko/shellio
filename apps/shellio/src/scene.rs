@@ -1499,6 +1499,7 @@ pub(crate) mod tests {
                 list_position: Some(0),
                 removed_at: None,
                 last_opened_at: None,
+                last_workbench: None,
             },
         );
         state.workbenches.insert(

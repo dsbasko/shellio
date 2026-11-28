@@ -35,6 +35,11 @@ pub enum Change {
     },
     /// Проект открыт в момент `at`.
     ProjectOpened { project: ProjectId, at: UnixMillis },
+    /// Последняя открытая рабочая область проекта. `None` — ссылки больше нет.
+    ProjectLastWorkbenchSet {
+        project: ProjectId,
+        workbench: Option<WorkbenchId>,
+    },
     /// Новая рабочая область.
     WorkbenchInserted { workbench: Workbench },
     /// Новое имя рабочей области.
@@ -105,6 +110,11 @@ impl State {
             Change::ProjectOpened { project, at } => {
                 if let Some(record) = self.projects.get_mut(project) {
                     record.last_opened_at = Some(*at);
+                }
+            }
+            Change::ProjectLastWorkbenchSet { project, workbench } => {
+                if let Some(record) = self.projects.get_mut(project) {
+                    record.last_workbench = *workbench;
                 }
             }
             Change::WorkbenchInserted { workbench } => {
@@ -221,6 +231,7 @@ mod tests {
             list_position: Some(0),
             removed_at: None,
             last_opened_at: None,
+            last_workbench: None,
         };
         let root_record = ProjectRoot {
             id: root,
@@ -277,6 +288,10 @@ mod tests {
                 workspace,
                 workbench: Some(workbench),
             },
+            Change::ProjectLastWorkbenchSet {
+                project,
+                workbench: Some(workbench),
+            },
             Change::WindowSet {
                 active: workspace,
                 route: Route::Workbench(workbench),
@@ -289,6 +304,7 @@ mod tests {
             Some(UnixMillis(42))
         );
         assert_eq!(state.workspaces[&workspace].last_workbench, Some(workbench));
+        assert_eq!(state.projects[&project].last_workbench, Some(workbench));
         assert_eq!(state.window.route, Route::Workbench(workbench));
         assert_eq!(state.check_invariants(), Vec::new());
 
@@ -297,6 +313,11 @@ mod tests {
             workbench: None,
         });
         assert_eq!(state.workspaces[&workspace].last_workbench, None);
+        state.apply(&Change::ProjectLastWorkbenchSet {
+            project,
+            workbench: None,
+        });
+        assert_eq!(state.projects[&project].last_workbench, None);
 
         let navigator = PanelId::generate(ids);
         let terminal = PanelId::generate(ids);
@@ -356,6 +377,10 @@ mod tests {
             Change::ProjectOpened {
                 project: ProjectId::generate(ids),
                 at: UnixMillis(1),
+            },
+            Change::ProjectLastWorkbenchSet {
+                project: ProjectId::generate(ids),
+                workbench: None,
             },
             Change::WorkbenchRenamed {
                 workbench: WorkbenchId::generate(ids),

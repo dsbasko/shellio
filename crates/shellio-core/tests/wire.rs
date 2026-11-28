@@ -326,6 +326,7 @@ fn change_golden(change: &Change) -> &'static str {
         Change::WorkspaceLastWorkbenchSet { .. } => "change.workspace_last_workbench_set",
         Change::ProjectInserted { .. } => "change.project_inserted",
         Change::ProjectOpened { .. } => "change.project_opened",
+        Change::ProjectLastWorkbenchSet { .. } => "change.project_last_workbench_set",
         Change::WorkbenchInserted { .. } => "change.workbench_inserted",
         Change::WorkbenchRenamed { .. } => "change.workbench_renamed",
         Change::WindowSet { .. } => "change.window_set",
@@ -367,6 +368,7 @@ fn change_samples() -> Result<Samples, String> {
                 list_position: Some(0),
                 removed_at: None,
                 last_opened_at: None,
+                last_workbench: None,
             },
             roots: vec![ProjectRoot {
                 id: ids.root,
@@ -379,6 +381,10 @@ fn change_samples() -> Result<Samples, String> {
         Change::ProjectOpened {
             project: ids.project,
             at: UnixMillis(1_795_000_000_000),
+        },
+        Change::ProjectLastWorkbenchSet {
+            project: ids.project,
+            workbench: Some(ids.workbench),
         },
         Change::WorkbenchInserted {
             workbench: Workbench {
@@ -511,6 +517,7 @@ fn tree_state(ids: &Ids) -> Result<State, String> {
                 list_position,
                 removed_at: None,
                 last_opened_at,
+                last_workbench: None,
             },
         );
     }

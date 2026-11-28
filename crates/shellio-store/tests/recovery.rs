@@ -839,6 +839,7 @@ fn seven_statement_record(ids: &mut dyn IdGen) -> TestResult<Vec<Change>> {
                 list_position: Some(0),
                 removed_at: None,
                 last_opened_at: None,
+                last_workbench: None,
             },
             roots: vec![
                 root(ids, REPO, RootKind::Git, REPO_KEY),
@@ -1307,6 +1308,7 @@ const fn change_name(change: &Change) -> &'static str {
         Change::WorkspaceLastWorkbenchSet { .. } => "workspace_last_workbench_set",
         Change::ProjectInserted { .. } => "project_inserted",
         Change::ProjectOpened { .. } => "project_opened",
+        Change::ProjectLastWorkbenchSet { .. } => "project_last_workbench_set",
         Change::WorkbenchInserted { .. } => "workbench_inserted",
         Change::WorkbenchRenamed { .. } => "workbench_renamed",
         Change::WindowSet { .. } => "window_set",
@@ -1348,7 +1350,7 @@ impl Coverage {
             "команды с записью"
         );
         // Все дельты, кроме переезда панели, вызывающей панели и статуса: их пишет `panel.open`.
-        assert_eq!(self.changes.len(), 12, "дельты: {:?}", self.changes);
+        assert_eq!(self.changes.len(), 13, "дельты: {:?}", self.changes);
         assert_eq!(
             self.refused,
             BTreeSet::from(["invalid_argument", "name_taken", "not_found", "root_taken"]),

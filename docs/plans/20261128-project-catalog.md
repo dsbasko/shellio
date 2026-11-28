@@ -198,10 +198,14 @@
 - Create: `crates/shellio-store/migrations/0004_project_last_workbench.sql`
 - Modify: `crates/shellio-core/src/model.rs`, `crates/shellio-core/src/handler.rs`, `crates/shellio-store/src/write.rs`, `crates/shellio-store/src/` (загрузка)
 
-- [ ] поле `last_workbench` у `Project`, запись в `workbench.open`, загрузка с правилом повреждённой записи
-- [ ] функция уплотнения позиций родителя по правилам «Порядок» и «Уплотнение»
-- [ ] тесты: миграция на профиле P1.6, повреждённое поле, уплотнение со всеми видами записей
-- [ ] `make check`
+- [x] поле `last_workbench` у `Project`, запись в `workbench.open`, загрузка с правилом повреждённой записи
+- [x] функция уплотнения позиций родителя по правилам «Порядок» и «Уплотнение»
+- [x] тесты: миграция на профиле P1.6, повреждённое поле, уплотнение со всеми видами записей
+- [x] `make check`
+
+⚠️ Эталоны провода (`crates/shellio-core/tests/wire`) меняются в этой задаче: у `Project` новое поле `last_workbench` (эталоны `change.project_inserted` и `events_since.reset`), новая дельта `project_last_workbench_set` получила свой эталон. Решение исполнителя по правилу плана (ближайшее к ADR, самое дешёвое): `PROTOCOL` остаётся 6 до задачи 3, которая поднимает его до 7 вместе с командами; промежуточный коммит не выпускается.
+
+⚠️ Решение исполнителя по правилу плана: уплотнение и перестановка — функции `arrange`, `State::compact_project_list`, `compact_workspaces`, `order_project`, `order_workspace` в `crates/shellio-core/src/positions.rs`. Они возвращают только записи с изменившейся позицией; место `to` считается с 0 среди живых записей, отказ `NotLive` или `OutOfRange` без нормализации, смысл `--to` в проводе выбирает задача 3. Дельты позиций появятся с первой командой, которая их пишет (задача 3). Синтетические миграции тестов хранилища сдвинуты на v5, эталон схемы — `schema_v4.sql`, образец профиля P1.6 — `tests/fixtures/v3.sql`.
 
 ### Task 3: Видимость, порядок и переименование
 

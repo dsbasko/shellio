@@ -83,6 +83,8 @@ pub struct Project {
     pub list_position: Option<u32>,
     pub removed_at: Option<UnixMillis>,
     pub last_opened_at: Option<UnixMillis>,
+    /// Последняя открытая рабочая область проекта. Ссылка мягкая: `None` штатен.
+    pub last_workbench: Option<WorkbenchId>,
 }
 
 impl Project {
@@ -205,6 +207,16 @@ pub enum Violation {
     /// Последняя рабочая область воркспейса принадлежит не ему.
     LastWorkbenchForeign {
         workspace: WorkspaceId,
+        workbench: WorkbenchId,
+    },
+    /// Последняя рабочая область проекта не существует.
+    ProjectLastWorkbenchMissing {
+        project: ProjectId,
+        workbench: WorkbenchId,
+    },
+    /// Последняя рабочая область проекта принадлежит другому проекту.
+    ProjectLastWorkbenchForeign {
+        project: ProjectId,
         workbench: WorkbenchId,
     },
     /// Активный воркспейс не существует.
@@ -456,6 +468,19 @@ impl State {
             }
         }
 
+        for (&project, record) in &self.projects {
+            let Some(workbench) = record.last_workbench else {
+                continue;
+            };
+            match self.workbenches.get(&workbench) {
+                None => out.push(Violation::ProjectLastWorkbenchMissing { project, workbench }),
+                Some(owner) if owner.project != project => {
+                    out.push(Violation::ProjectLastWorkbenchForeign { project, workbench });
+                }
+                Some(_) => {}
+            }
+        }
+
         let active = self.window.active_workspace;
         match active {
             Some(workspace) if !self.workspaces.contains_key(&workspace) => {
@@ -632,6 +657,7 @@ mod tests {
             list_position,
             removed_at,
             last_opened_at: None,
+            last_workbench: None,
         };
         let root = |id, project, path: &str, kind| ProjectRoot {
             id,
@@ -821,6 +847,36 @@ mod tests {
             vec![Violation::LastWorkbenchForeign {
                 workspace: f.home,
                 workbench: f.review,
+            }]
+        );
+    }
+
+    #[test]
+    fn project_last_workbench_must_exist_in_own_project() {
+        let mut f = fixture();
+        f.state.projects.get_mut(&f.app).unwrap().last_workbench = Some(f.review);
+        f.state.projects.get_mut(&f.removed).unwrap().last_workbench = None;
+        assert_eq!(f.state.check_invariants(), Vec::new());
+
+        let ghost = unknown(|ids| WorkbenchId::generate(ids));
+        let mut f = fixture();
+        f.state.projects.get_mut(&f.app).unwrap().last_workbench = Some(ghost);
+        assert_eq!(
+            f.state.check_invariants(),
+            vec![Violation::ProjectLastWorkbenchMissing {
+                project: f.app,
+                workbench: ghost,
+            }]
+        );
+
+        // Область того же воркспейса, но другого проекта, тоже чужая.
+        let mut f = fixture();
+        f.state.projects.get_mut(&f.removed).unwrap().last_workbench = Some(f.main);
+        assert_eq!(
+            f.state.check_invariants(),
+            vec![Violation::ProjectLastWorkbenchForeign {
+                project: f.removed,
+                workbench: f.main,
             }]
         );
     }

@@ -20,6 +20,7 @@ mod panel;
 mod panel_cmd;
 mod persist;
 mod plugin_host;
+mod positions;
 mod query;
 mod root;
 mod title;
@@ -50,6 +51,7 @@ pub use panel::{
 };
 pub use persist::{CommitError, LoadError, Loaded, Persist};
 pub use plugin_host::{STATUS_RULES, SplitOpen, fingerprint, min_size, split_open};
+pub use positions::{OrderError, Reorder, Slot, arrange};
 pub use query::{
     LayoutPanel, LayoutView, PanelView, PluginsView, Query, StatusView, StorageInfo, read,
 };
