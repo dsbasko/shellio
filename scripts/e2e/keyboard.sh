@@ -5123,7 +5123,7 @@ item_move_lock() {
   if ui_cmd "$profile" "$dir/lock" ui move-lock set "$p"; then
     locked=1
     ctl "$profile" "$dir/move-locked" --json --timeout "$CTL_TIMEOUT_MS" project move "$p" --to "$other" --all || code=$?
-    reason="$(jv "$dir/move-locked.stdout" error.details.reason 2>/dev/null || echo "?")"
+    reason="$(jv "$dir/move-locked.stdout" core_error.details.reason 2>/dev/null || echo "?")"
     [[ $code -eq 1 && "$reason" == move_sheet_open ]] ||
       failures+=("project move под замком: код $code, причина «${reason}», ожидались 1 и move_sheet_open: $(oneline "$dir/move-locked.stdout")")
     if act "$dir" digit workspace.focus.index "${K_DIGIT[other_n]}+command"; then
