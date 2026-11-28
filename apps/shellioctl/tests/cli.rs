@@ -778,6 +778,121 @@ async fn project_list_and_causes_calls() -> TestResult {
     owner.stop().await
 }
 
+/// `project move` отдельным процессом: состав и препятствия `--preview`, отказ `move_blocked`,
+/// перенос набора с блоком в конце списка цели и событие с исходным и целевым воркспейсами.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_move_calls() -> TestResult {
+    let dir = Dir::new()?;
+    let owner = Owner::start(&dir).await?;
+    let home = tree(&dir, &["--all"])
+        .await?
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let created = dir
+        .run(&["workspace", "new", "Работа", "--all", "--json"])
+        .await?
+        .expect(0)?;
+    let CommandValue::Workspace { workspace: work } = created.command_value()? else {
+        return Err(format!("ожидался воркспейс: {created:?}").into());
+    };
+    let (home_id, work_id) = (home.to_string(), work.to_string());
+    let a = add_project(&dir, &home_id, "a").await?;
+    let b = add_project(&dir, &home_id, "b").await?;
+    let x = add_project(&dir, &work_id, "x").await?;
+    let (a_id, b_id) = (a.to_string(), b.to_string());
+
+    let file = dir.dir.path().join("causes.json");
+    fs::write(
+        &file,
+        json!({"causes": [
+            {"id": "t1", "kind": "assignment", "project": a, "title": "Поручение", "related": [b]},
+        ]})
+        .to_string(),
+    )?;
+    let file_arg = file.to_str().ok_or("путь не в UTF-8")?;
+    dir.run(&["causes", "set", file_arg]).await?.expect(0)?;
+
+    let preview = dir
+        .run(&[
+            "project",
+            "move",
+            &a_id,
+            "--to",
+            &work_id,
+            "--preview",
+            "--all",
+            "--json",
+        ])
+        .await?
+        .expect(0)?;
+    match preview.command_value()? {
+        CommandValue::MovePreview {
+            moving,
+            obstacles,
+            conflicts,
+        } => {
+            assert_eq!(moving, [a]);
+            assert_eq!(
+                obstacles
+                    .iter()
+                    .map(|cause| cause.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["t1"]
+            );
+            assert!(conflicts.is_empty());
+        }
+        other => return Err(format!("ожидался состав переноса, получено {other:?}").into()),
+    }
+    let blocked = refusal(
+        dir.run(&[
+            "project", "move", &a_id, "--to", &work_id, "--all", "--json",
+        ])
+        .await?,
+        "move_blocked",
+    )?;
+    assert!(blocked.detail("causes").is_some(), "{blocked:?}");
+
+    let moved = dir
+        .run(&["project", "move", &b_id, &a_id, "--to", &work_id, "--all"])
+        .await?
+        .expect(0)?;
+    assert!(
+        moved.stdout.contains(&format!(
+            "перенесены: {b_id}, {a_id}; из {home_id} в {work_id}"
+        )),
+        "{moved:?}"
+    );
+    assert_eq!(
+        listed(&dir, &work_id).await?,
+        [(x, Some(0)), (a, Some(1)), (b, Some(2))]
+    );
+    let events = dir
+        .run(&["events", "--since", "1", "--all"])
+        .await?
+        .expect(0)?;
+    assert!(
+        events
+            .stdout
+            .contains(&format!("project_moved {a_id} {home_id} → {work_id}"))
+            && events.stdout.contains("(сокет): project_moved"),
+        "{events:?}"
+    );
+    let usage = dir
+        .run(&[
+            "project",
+            "move",
+            &a_id,
+            "--to",
+            &home_id,
+            "--workspace",
+            &work_id,
+        ])
+        .await?
+        .expect(2)?;
+    assert!(usage.stderr.contains("--workspace"), "{usage:?}");
+    owner.stop().await
+}
+
 /// `project show|hide|order|rename` и `workspace order` отдельным процессом: ответы обоих режимов
 /// вывода, чтение итога деревом и матрица области сервера.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

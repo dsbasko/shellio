@@ -45,6 +45,7 @@ pub const USAGE: &str = "\
   project remove <id>… [--preview] (--workspace <id> | --all)
   project restore <id>… [--preview] (--workspace <id> | --all)
   project forget <id>… [--preview] (--workspace <id> | --all)
+  project move <id>… --to <воркспейс> [--preview] --all
   project list [--section <all|listed|removed>] [--order <name|opened|list|picker>] [--query <текст>] [--offset <n>] [--limit <n>] [--target <id>] (--workspace <id> | --all)
   causes (--workspace <id> | --all)
   causes set <файл>
@@ -80,6 +81,7 @@ pub const USAGE: &str = "\
   ui window
   ui window size <ширина> <высота>
   ui latency reset [--ticks]
+  ui move-lock <set|clear> <id>…
   ui inspect
   ui stats
   ui receipts [--after <номер>]
@@ -123,6 +125,9 @@ project remove убирает проекты из каталога, ничего
 печатает состав без изменений. Набор, изменившийся с показа, получает отказ set_changed.
 workspace delete удаляет воркспейс без зарегистрированных проектов, workspace restore возвращает
 его вместе с его убранными проектами.
+project move переносит проекты одного воркспейса в воркспейс --to: бывшие в списке встают в конец
+его списка, убранные возвращаются; окно остаётся в исходном воркспейсе. --preview печатает состав,
+препятствия и занятые имена без изменений; препятствие даёт отказ move_blocked.
 project list — страница каталога воркспейса: раздел all (без убранных), listed или removed, порядок
 name, opened, list (как навигатор) или picker (как выбор проектов), --query ищет подстроку в имени и
 пути корня; по умолчанию раздел all, порядок list у listed и name у остальных, --limit 100 (не
@@ -151,6 +156,10 @@ ui window size — служебный вход тестов: размер окн
 ui latency reset — служебный вход тестов: новая серия измерителя задержки палитры обычного окна
 у владельца с явным SHELLIO_STATE_DIR, с --ticks — с тактами CADisplayLink окна; ряды читает
 ui stats --json.
+ui move-lock — служебный вход тестов у владельца с явным SHELLIO_STATE_DIR: set открывает sheet
+окна с замком на проекты вместо прежнего, clear снимает проекты с замка, sheet без проектов
+закрывается. Под замком project move получает move_sheet_open, при открытом sheet смена
+воркспейса — sheet_open; sheet читает ui window.
 --json печатает кадры ответа построчно, --timeout задаёт срок вызова (по умолчанию 5000 мс).
 Вызовы gallery — служебные входы тестов, только у владельца в режиме --gallery; auto у gallery cell
 оставляет ось без переопределения галереи.
@@ -822,6 +831,24 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 _ => Command::ProjectForget { projects, preview },
             };
             command(set, scope)
+        }
+        "project move" => {
+            given.only(call, &[Flag::To, Flag::Preview, Flag::All])?;
+            let projects = project_ids(call, rest)?;
+            let scope = given.all_only(call)?;
+            let workspace = given
+                .value(Flag::To)
+                .ok_or_else(|| usage(format!("{call}: нужен --to <воркспейс>")))
+                .and_then(|id| parse_id(Flag::To, id))?;
+            let preview = given.has(Flag::Preview);
+            command(
+                Command::ProjectMove {
+                    projects,
+                    workspace,
+                    preview,
+                },
+                scope,
+            )
         }
         "project show" | "project hide" => {
             given.only(call, &[Flag::Workspace, Flag::All])?;
@@ -1516,6 +1543,23 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 _ => Err(usage(format!("{call}: ожидается reset, получено «{verb}»"))),
             }
         }
+        "ui move-lock" => {
+            given.only(call, &[])?;
+            let Some((verb, ids)) = rest.split_first() else {
+                return Err(usage(format!("{call}: ожидается set или clear")));
+            };
+            let on = match verb.as_str() {
+                "set" => true,
+                "clear" => false,
+                _ => {
+                    return Err(usage(format!(
+                        "{call}: ожидается set или clear, получено «{verb}»"
+                    )));
+                }
+            };
+            let projects = project_ids(call, ids)?;
+            Ok(Action::Ui(UiRequest::MoveLock { projects, on }))
+        }
         "ui overlay" => {
             given.only(call, &[])?;
             operands::<0>(call, rest)?;
@@ -2010,6 +2054,36 @@ mod tests {
             )
         );
         assert_eq!(
+            action_of(&["project", "move", PROJECT, PROJECT, "--to", HOME, "--all"]),
+            command(
+                Command::ProjectMove {
+                    projects: vec![id(PROJECT), id(PROJECT)],
+                    workspace: id(HOME),
+                    preview: false,
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
+            action_of(&[
+                "project",
+                "move",
+                PROJECT,
+                "--to",
+                HOME,
+                "--preview",
+                "--all"
+            ]),
+            command(
+                Command::ProjectMove {
+                    projects: vec![id(PROJECT)],
+                    workspace: id(HOME),
+                    preview: true,
+                },
+                TreeScope::All
+            )
+        );
+        assert_eq!(
             action_of(&["workspace", "delete", HOME, "--workspace", HOME]),
             command(
                 Command::WorkspaceDelete {
@@ -2497,6 +2571,15 @@ mod tests {
             &["workspace", "new", "Альфа", "--workspace", WORK][..],
             &["workspace", "order", HOME, "--to", "1", "--workspace", WORK],
             &["workspace", "restore", HOME, "--workspace", WORK],
+            &[
+                "project",
+                "move",
+                PROJECT,
+                "--to",
+                HOME,
+                "--workspace",
+                WORK,
+            ],
             &["events", "--since", "1", "--workspace", WORK],
             &["events", "--follow", "--workspace", WORK],
         ] {
@@ -2514,6 +2597,16 @@ mod tests {
                 "неверный идентификатор проекта",
             ),
             (&["project", "order", PROJECT, "--all"], "--to"),
+            (&["project", "move", PROJECT, "--all"], "--to <воркспейс>"),
+            (
+                &["project", "move", PROJECT, "--to", "x", "--all"],
+                "неверный идентификатор",
+            ),
+            (
+                &["project", "move", "--to", HOME, "--all"],
+                "хотя бы один проект",
+            ),
+            (&["project", "move", PROJECT, "--to", HOME], "--all"),
             (
                 &["project", "order", PROJECT, "--to", "0", "--all"],
                 "с единицы",
@@ -3560,9 +3653,27 @@ mod tests {
             action_of(&["ui", "latency", "reset", "--ticks"]),
             Action::Ui(UiRequest::Latency { ticks: true })
         );
+        assert_eq!(
+            action_of(&["ui", "move-lock", "set", PROJECT, PROJECT]),
+            Action::Ui(UiRequest::MoveLock {
+                projects: vec![id(PROJECT), id(PROJECT)],
+                on: true,
+            })
+        );
+        assert_eq!(
+            action_of(&["ui", "move-lock", "clear", PROJECT]),
+            Action::Ui(UiRequest::MoveLock {
+                projects: vec![id(PROJECT)],
+                on: false,
+            })
+        );
         for (args, part) in [
             (&["ui", "latency"][..], "ui latency"),
             (&["ui", "latency", "start"], "ожидается reset"),
+            (&["ui", "move-lock"], "set или clear"),
+            (&["ui", "move-lock", "open", PROJECT], "set или clear"),
+            (&["ui", "move-lock", "set"], "хотя бы один проект"),
+            (&["ui", "move-lock", "set", PROJECT, "--all"], "не применим"),
             (&["ui", "latency", "reset", "--query", "x"], "не применим"),
             (&["ui", "overlay", "get"], "ui overlay"),
             (&["ui", "palette"], "ui palette"),

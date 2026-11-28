@@ -169,6 +169,23 @@ fn write_change(tx: &mut Writer<'_>, change: &Change) -> Result<(), CommitError>
             [project.as_bytes().as_slice()],
         ),
         Change::ProjectForgotten { project, .. } => forget_project(tx, project),
+        Change::ProjectMoved {
+            project,
+            to,
+            position,
+            ..
+        } => update_one(
+            tx,
+            "projects",
+            project,
+            "UPDATE projects SET workspace_id = ?2, list_position = ?3, removed_at = NULL \
+             WHERE id = ?1",
+            (
+                project.as_bytes().as_slice(),
+                to.as_bytes().as_slice(),
+                position.map(i64::from),
+            ),
+        ),
         Change::ProjectOpened { project, at } => update_one(
             tx,
             "projects",

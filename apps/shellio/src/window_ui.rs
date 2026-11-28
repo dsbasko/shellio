@@ -57,14 +57,15 @@ use shellio_control::{
     MaterialView, MenuItemView, MenuView, ModeReceiver, ModeView, OverlaySourceView, OverlayView,
     OverlayViewKind, OwnedWindowRole, OwnedWindowView, PaletteCategory, PaletteChange,
     PaletteGroupView, PaletteLatencyView, PaletteRowView, PaletteSampleView, PaletteStateView,
-    PanelMode, ReceiptSource, Rect, RunLoopView, ScreenView, Size, StartupView, StatsView,
-    StripButtonView, TabAxis, TabItemView, TabRegime, TabStatusView, TabStripView, TabZone,
-    TextFieldView, TreeListView, TreeRowView, UiRefusal, UiReply, UiRequest, VirtualListView,
-    WhichItemView, WhichKeyView, WindowView,
+    PanelMode, ReceiptSource, Rect, RunLoopView, ScreenView, SheetView, Size, StartupView,
+    StatsView, StripButtonView, TabAxis, TabItemView, TabRegime, TabStatusView, TabStripView,
+    TabZone, TextFieldView, TreeListView, TreeRowView, UiRefusal, UiReply, UiRequest,
+    VirtualListView, WhichItemView, WhichKeyView, WindowView,
 };
 use shellio_core::{
     AppearanceChoice, Command, CoreError, CoreHandle, Delivery, HistoryStep, ListAction, Mirror,
-    MirrorStep, ModeAction, OverlayKind, PanelId, Reply, ToggleTarget, UiCommand, open_workbench,
+    MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Reply, SheetMarker, ToggleTarget,
+    UiCommand, open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
@@ -177,6 +178,76 @@ struct CoreLink {
     /// Квитанции действий главного потока: пишутся при завершении действия или квитанции ядра,
     /// читаются `ui.receipts`.
     receipts: RefCell<Ring>,
+    /// Служебный sheet `ui.move_lock`, замок которого стоит в ядре; читается `ui.window`.
+    sheet: RefCell<Option<LockSheet>>,
+}
+
+/// Служебный sheet окна: маркер его замка в ядре и проекты под замком.
+struct LockSheet {
+    marker: SheetMarker,
+    projects: Vec<ProjectId>,
+}
+
+/// `ui.move_lock`: поставить служебный sheet с замком на `projects` вместо прежнего (`on`) или
+/// снять проекты с замка; sheet без проектов закрывается. Запрос замка встаёт в очередь ядра до
+/// ответа, поэтому команда, поданная после ответа, уже видит замок. Очередь занята — `ui_timeout`
+/// без изменений.
+fn move_lock(projects: Vec<ProjectId>, on: bool) -> Result<(), UiRefusal> {
+    CORE.with(|slot| {
+        let slot = slot.borrow();
+        let link = slot.as_ref().ok_or(UiRefusal::NoUi)?;
+        let mut sheet = link.sheet.borrow_mut();
+        let next = if on {
+            let mut set = projects;
+            let mut seen = std::collections::BTreeSet::new();
+            set.retain(|project| seen.insert(*project));
+            Some(set)
+        } else {
+            match sheet.as_ref() {
+                None => return Ok(()),
+                Some(open) => Some(
+                    open.projects
+                        .iter()
+                        .copied()
+                        .filter(|project| !projects.contains(project))
+                        .collect::<Vec<_>>(),
+                )
+                .filter(|rest| !rest.is_empty()),
+            }
+        };
+        match next {
+            Some(set) => {
+                let marker = link
+                    .core
+                    .try_sheet_open(set.clone())
+                    .map_err(|_| UiRefusal::CoreBusy)?;
+                *sheet = Some(LockSheet {
+                    marker,
+                    projects: set,
+                });
+            }
+            None => {
+                if let Some(open) = sheet.as_ref() {
+                    link.core
+                        .try_sheet_close(open.marker)
+                        .map_err(|_| UiRefusal::CoreBusy)?;
+                }
+                *sheet = None;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Открытый служебный sheet для `ui.window`.
+fn sheet_view() -> Option<SheetView> {
+    CORE.with(|slot| {
+        let slot = slot.borrow();
+        let sheet = slot.as_ref()?.sheet.borrow();
+        sheet.as_ref().map(|sheet| SheetView {
+            projects: sheet.projects.clone(),
+        })
+    })
 }
 
 /// Завершение действия главного потока для кольца квитанций; действие без записи (`None`) в него
@@ -1107,6 +1178,7 @@ impl OwnerWindow {
             mirror_revision,
             generation: self.generation.get(),
             windows: std::iter::once(main).chain(palette).collect(),
+            sheet: sheet_view(),
         }
     }
 
@@ -2473,6 +2545,7 @@ pub fn attach_core(_app: &App, core: CoreHandle, runtime: tokio::runtime::Handle
             core,
             runtime,
             receipts: RefCell::new(Ring::default()),
+            sheet: RefCell::new(None),
         });
     });
 }
@@ -3228,6 +3301,11 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
         UiRequest::CmdlineRun { text } => with_window(|_| ())
             .and_then(|()| cmdline_run(app, text))
             .map(|run| UiReply::Cmdline(Box::new(run))),
+        UiRequest::MoveLock { projects, on } => {
+            with_window(|_| ()).ok_or(UiRefusal::NoUi)?;
+            move_lock(projects, on)?;
+            with_window(|owner| owner.accepted_named(name))
+        }
         UiRequest::Gallery(_) => None,
     };
     reply.ok_or(UiRefusal::NoUi)

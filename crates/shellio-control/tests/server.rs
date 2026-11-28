@@ -770,6 +770,15 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
             json!({"cmd": "workspace.restore", "workspace": w.work}),
             CoreError::scope_requires_all("workspace.restore"),
         ),
+        (
+            json!({"cmd": "project.move", "projects": [w.home_project], "workspace": w.work}),
+            CoreError::scope_requires_all("project.move"),
+        ),
+        (
+            json!({"cmd": "project.move", "projects": [w.work_project], "workspace": w.home,
+                "preview": true}),
+            CoreError::scope_requires_all("project.move"),
+        ),
     ];
     for (index, (command, expected)) in refused.into_iter().enumerate() {
         let id = 200 + u64::try_from(index)?;
@@ -835,6 +844,25 @@ async fn scope_matrix_for_two_workspaces() -> TestResult {
     let everything = peer.tree(405, all()).await?;
     assert_eq!(everything.workspaces.len(), 2);
     assert_eq!(everything.active_workspace, Some(w.home));
+
+    // Перенос текущего проекта из сокета: окно остаётся в исходном воркспейсе.
+    let route = peer.tree(408, all()).await?.route;
+    assert_eq!(route, Some(Route::Workbench(w.home_workbench)));
+    let moving = json!({"cmd": "project.move", "projects": [w.home_project], "workspace": w.work});
+    peer.command(409, moving, all()).await??;
+    let moved = peer.tree(410, all()).await?;
+    assert_eq!(moved.active_workspace, Some(w.home));
+    assert_eq!(moved.route, Some(Route::WorkspaceHome));
+    let work = moved
+        .workspaces
+        .iter()
+        .find(|ws| ws.id == w.work)
+        .ok_or("нет воркспейса work")?;
+    assert!(
+        work.projects
+            .iter()
+            .any(|project| project.id == w.home_project)
+    );
     Ok(())
 }
 

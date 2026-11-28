@@ -82,6 +82,15 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "is_false")]
         preview: bool,
     },
+    /// Перенести проекты одного воркспейса в воркспейс `workspace`. `preview` — состав и
+    /// препятствия.
+    #[serde(rename = "project.move")]
+    ProjectMove {
+        projects: Vec<ProjectId>,
+        workspace: WorkspaceId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        preview: bool,
+    },
     /// Удалить пустой воркспейс.
     #[serde(rename = "workspace.delete")]
     WorkspaceDelete { workspace: WorkspaceId },
@@ -275,6 +284,7 @@ impl Command {
             Self::ProjectRemove { .. } => "project.remove",
             Self::ProjectRestore { .. } => "project.restore",
             Self::ProjectForget { .. } => "project.forget",
+            Self::ProjectMove { .. } => "project.move",
             Self::WorkspaceDelete { .. } => "workspace.delete",
             Self::WorkspaceRestore { .. } => "workspace.restore",
             Self::WorkbenchCreate { .. } => "workbench.create",
@@ -315,6 +325,7 @@ impl Command {
             | Self::ProjectRemove { .. }
             | Self::ProjectRestore { .. }
             | Self::ProjectForget { .. }
+            | Self::ProjectMove { .. }
             | Self::WorkspaceDelete { .. }
             | Self::WorkspaceRestore { .. }
             | Self::WorkbenchCreate { .. }
@@ -352,9 +363,12 @@ impl Command {
 
     const fn target(&self) -> Target {
         match self {
+            // Перенос, включая `preview`, только в области всех воркспейсов: отказ до раскрытия
+            // состава и причин.
             Self::WorkspaceCreate { .. }
             | Self::WorkspaceOrder { .. }
-            | Self::WorkspaceRestore { .. } => Target::Global(self.name()),
+            | Self::WorkspaceRestore { .. }
+            | Self::ProjectMove { .. } => Target::Global(self.name()),
             Self::WorkspaceRename { workspace, .. }
             | Self::ProjectAdd { workspace, .. }
             | Self::WorkspaceDelete { workspace }
@@ -464,6 +478,15 @@ impl Command {
             Self::ProjectForget { projects, preview } => PreparedCommand::ProjectSet {
                 action: SetAction::Forget,
                 projects,
+                preview,
+            },
+            Self::ProjectMove {
+                projects,
+                workspace,
+                preview,
+            } => PreparedCommand::ProjectMove {
+                projects,
+                workspace,
                 preview,
             },
             Self::WorkspaceDelete { workspace } => PreparedCommand::WorkspaceDelete { workspace },
@@ -844,6 +867,11 @@ pub(crate) enum PreparedCommand {
         projects: Vec<ProjectId>,
         preview: bool,
     },
+    ProjectMove {
+        projects: Vec<ProjectId>,
+        workspace: WorkspaceId,
+        preview: bool,
+    },
     WorkspaceDelete {
         workspace: WorkspaceId,
     },
@@ -1136,6 +1164,19 @@ pub enum CommandValue {
         blocked: Vec<Blocked>,
         refused: Vec<SetMember>,
     },
+    /// `project.move` с `preview`: проекты набора, препятствия переноса и проекты, чьё имя занято
+    /// в целевом воркспейсе.
+    MovePreview {
+        moving: Vec<ProjectId>,
+        obstacles: Vec<Cause>,
+        conflicts: Vec<ProjectId>,
+    },
+    /// `project.move`: перенесённые проекты, исходный и целевой воркспейсы.
+    Moved {
+        moved: Vec<ProjectId>,
+        from: WorkspaceId,
+        to: WorkspaceId,
+    },
     /// `project.remove`: убранные проекты.
     Removed { removed: Vec<ProjectId> },
     /// `project.restore`: возвращённые проекты.
@@ -1226,13 +1267,18 @@ mod tests {
                 workspace,
                 to: NonZeroU32::MIN,
             },
+            Command::ProjectMove {
+                projects: vec![project],
+                workspace,
+                preview: true,
+            },
         ]
     }
 
     #[test]
     fn name_matches_json_tag() {
         let commands = all_commands();
-        assert_eq!(commands.len(), 12);
+        assert_eq!(commands.len(), 13);
         for command in commands {
             let json = serde_json::to_value(&command).unwrap();
             assert_eq!(json["cmd"], command.name());

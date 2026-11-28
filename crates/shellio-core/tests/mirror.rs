@@ -121,6 +121,8 @@ impl Known {
             | CommandValue::Removed { .. }
             | CommandValue::Restored { .. }
             | CommandValue::Forgotten { .. }
+            | CommandValue::MovePreview { .. }
+            | CommandValue::Moved { .. }
             | CommandValue::None => {}
         }
     }
@@ -473,6 +475,7 @@ fn empty_slot_waits_for_snapshot_then_applies() {
         Delivery::Event(Event {
             revision: Revision(revision),
             changes: Vec::new(),
+            origin: None,
         })
     };
     let mut slot = None;

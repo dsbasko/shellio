@@ -17,7 +17,7 @@ use shellio_core::{
     StartError, State, StatusView, TERMINAL_PLUGIN, Title, TreeRoot, TreeScope, TreeView,
     UnixMillis, WindowState, Workbench, WorkbenchId, Workspace, WorkspaceId, fingerprint,
 };
-use shellio_core::{OpenOutcome, PanelData, PanelId, Reply};
+use shellio_core::{OpenOutcome, Origin, PanelData, PanelId, Reply};
 use shellio_layout::Viewport;
 use shellio_plugin_api::Cardinality;
 use tokio::runtime::Handle;
@@ -363,6 +363,69 @@ async fn failed_commit_changes_nothing_and_next_command_passes() {
             if *renamed == workspace && title.as_str() == "Работа"
     ));
     assert_eq!(memory.revision(), before.revision.next());
+}
+
+/// Событие команды несёт её происхождение: сокет у `request`, интерфейс у `try_request`.
+#[tokio::test]
+async fn event_carries_origin_of_its_command() {
+    let memory = MemoryPersist::new();
+    let (core, _faults) = start_on(&memory).unwrap();
+    let (_, mut events) = core.subscribe().await.unwrap();
+    core.request(create("Сокет")).await.unwrap();
+    core.try_request(create("Окно"))
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    let origins = [
+        events.recv().await.unwrap().origin,
+        events.recv().await.unwrap().origin,
+    ];
+    assert_eq!(origins, [Some(Origin::Socket), Some(Origin::Interface)]);
+}
+
+/// Замок sheet ставится до возврата `try_sheet_open`: команда, поданная позже, уже его видит.
+/// Подтверждение sheet с его маркером проходит, закрытие снимает замок.
+#[tokio::test]
+async fn open_sheet_blocks_switch_until_closed_and_its_confirmation_passes() {
+    let memory = MemoryPersist::new();
+    let (core, _faults) = start_on(&memory).unwrap();
+    let main = active(&core).await.unwrap();
+    let work = match core.request(create("Работа")).await.unwrap().value {
+        ReplyValue::Command(CommandValue::Workspace { workspace }) => workspace,
+        other => panic!("неожиданное значение {other:?}"),
+    };
+    let focus = |workspace| Command::WindowFocusWorkspace { workspace };
+    let marker = core.try_sheet_open(Vec::new()).unwrap();
+    let error = core.request(focus(work)).await.unwrap_err();
+    assert_eq!(error.detail_str("reason"), Some("sheet_open"));
+    let error = core
+        .try_request(focus(work))
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.detail_str("reason"), Some("sheet_open"));
+    assert_eq!(active(&core).await.unwrap(), main);
+
+    core.try_request_in_sheet(marker, focus(work))
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(active(&core).await.unwrap(), work);
+
+    let other = core.try_sheet_open(Vec::new()).unwrap();
+    core.try_sheet_close(marker).unwrap();
+    let error = core.request(focus(main)).await.unwrap_err();
+    assert_eq!(
+        error.detail_str("reason"),
+        Some("sheet_open"),
+        "закрытие чужого маркера sheet не снимает"
+    );
+    core.try_sheet_close(other).unwrap();
+    core.request(focus(main)).await.unwrap();
+    assert_eq!(active(&core).await.unwrap(), main);
 }
 
 #[tokio::test]

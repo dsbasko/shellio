@@ -24,9 +24,11 @@ mod persist;
 mod plugin_host;
 mod positions;
 mod project_cmd;
+mod project_move;
 mod query;
 mod removal;
 mod root;
+mod sheet;
 mod title;
 mod tree;
 mod ui_command;
@@ -69,12 +71,13 @@ pub use query::{
     read, read_volatile,
 };
 pub use root::{FsRootResolver, ResolvedRoot, RootError, RootKey, RootKind, RootResolver};
+pub use sheet::SheetMarker;
 pub use title::{Title, TitleError};
 pub use tree::{TreeProject, TreeRoot, TreeScope, TreeView, TreeWorkbench, TreeWorkspace};
 pub use ui_command::{
     AppearanceChoice, HistoryStep, ListAction, ModeAction, OverlayKind, ToggleTarget, UiCommand,
 };
-pub use wire::{Event, Reply, ReplyValue};
+pub use wire::{Event, Origin, Reply, ReplyValue};
 
 /// Тестовая поддержка ядра, доступная только с функцией `test-support`.
 #[cfg(feature = "test-support")]

@@ -19,11 +19,12 @@ use crate::clock::Clock;
 use crate::command::{Command, PreparedCommand};
 use crate::error::CoreError;
 use crate::events::{EventsSince, Snapshot};
-use crate::ids::{IdGen, WorkspaceId};
+use crate::ids::{IdGen, ProjectId, WorkspaceId};
 use crate::model::Revision;
 use crate::persist::{LoadError, Persist};
 use crate::query::Query;
 use crate::root::RootResolver;
+use crate::sheet::{Entry, SheetMarker};
 use crate::tree::TreeScope;
 use crate::wire::{Event, Reply};
 
@@ -94,6 +95,7 @@ impl Core {
                 resolver,
                 viewport,
                 owners: AtomicU64::new(0),
+                sheets: AtomicU64::new(0),
             }),
         })
     }
@@ -114,6 +116,8 @@ struct Shared {
     viewport: watch::Sender<Option<Viewport>>,
     /// Счётчик владельцев снимков порядка выбора.
     owners: AtomicU64,
+    /// Счётчик маркеров sheet.
+    sheets: AtomicU64,
 }
 
 impl fmt::Debug for CoreHandle {
@@ -185,7 +189,8 @@ impl CoreHandle {
         self.request_in(TreeScope::All, command).await
     }
 
-    /// Выполнить команду в области `scope`: ответ приходит после записи. Ждёт места в очереди.
+    /// Выполнить команду управляющего сокета в области `scope`: ответ приходит после записи.
+    /// Ждёт места в очереди.
     ///
     /// Принадлежность цели области проверяет актор на том же снимке, что и обработчик. Цель вне
     /// области — `not_found`, как у несуществующей записи. Прямой воркспейс вне области
@@ -199,6 +204,7 @@ impl CoreHandle {
             .call(|reply| Request::Command {
                 scope,
                 command,
+                entry: Entry::SOCKET,
                 reply,
             })
             .await?
@@ -210,7 +216,23 @@ impl CoreHandle {
     /// Команда с вводом-выводом (`project.add`) готовится задачей на runtime: она сразу
     /// получает квитанцию, а любой отказ, включая `busy` и `shutting_down`, приходит через
     /// неё. Брошенная квитанция принятую команду не отменяет.
+    ///
+    /// Вход команды — интерфейс окна: перенос текущего проекта уводит окно за ним.
     pub fn try_request(&self, command: Command) -> Result<ReplyReceipt, CoreError> {
+        self.try_request_as(Entry::INTERFACE, command)
+    }
+
+    /// Подать подтверждение открытого sheet с маркером `marker` без ожидания, как
+    /// [`Self::try_request`]. Замок и признак этого sheet команду не держат.
+    pub fn try_request_in_sheet(
+        &self,
+        marker: SheetMarker,
+        command: Command,
+    ) -> Result<ReplyReceipt, CoreError> {
+        self.try_request_as(Entry::sheet(marker), command)
+    }
+
+    fn try_request_as(&self, entry: Entry, command: Command) -> Result<ReplyReceipt, CoreError> {
         let (reply, receipt) = oneshot::channel();
         let scope = command.in_scope(TreeScope::All);
         if command.needs_io() {
@@ -225,6 +247,7 @@ impl CoreHandle {
                     Ok((command, permit)) => permit.send(Request::Command {
                         scope,
                         command,
+                        entry,
                         reply,
                     }),
                     Err(error) => {
@@ -239,9 +262,30 @@ impl CoreHandle {
         self.shared.try_reserve()?.send(Request::Command {
             scope,
             command,
+            entry,
             reply,
         });
         Ok(receipt)
+    }
+
+    /// Открыть sheet окна с замком на `projects` без ожидания (ADR-0025, «Замок sheet и признак
+    /// открытого sheet»). Пустой набор — sheet без проектов. Прежний sheet заменяется. Запрос
+    /// встаёт в очередь актора до возврата: команда, поданная позже, уже видит замок. При полной
+    /// очереди — `busy`.
+    pub fn try_sheet_open(&self, projects: Vec<ProjectId>) -> Result<SheetMarker, CoreError> {
+        let permit = self.shared.try_reserve()?;
+        let marker = SheetMarker(self.shared.sheets.fetch_add(1, Ordering::Relaxed) + 1);
+        permit.send(Request::SheetOpen { marker, projects });
+        Ok(marker)
+    }
+
+    /// Закрыть sheet с маркером `marker` без ожидания. Другой или уже закрытый sheet не
+    /// трогается.
+    pub fn try_sheet_close(&self, marker: SheetMarker) -> Result<(), CoreError> {
+        self.shared
+            .try_reserve()?
+            .send(Request::SheetClose { marker });
+        Ok(())
     }
 
     /// Число запросов, которые стоят в очереди актора и ещё не взяты им. Тест гонки подтверждает

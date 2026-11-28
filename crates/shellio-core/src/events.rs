@@ -108,6 +108,7 @@ mod tests {
                 active: WorkspaceId::generate(&mut ids),
                 route: Route::WorkspaceHome,
             }],
+            origin: None,
         }
     }
 

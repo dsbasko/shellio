@@ -614,6 +614,7 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Connection<C, L
             Ok(Err(UiRefusal::NoUi)) => Err(ControlError::no_ui()),
             Ok(Err(UiRefusal::GalleryOnly)) => Err(ControlError::gallery_only()),
             Ok(Err(UiRefusal::IsolatedProfileOnly)) => Err(ControlError::isolated_profile_only()),
+            Ok(Err(UiRefusal::CoreBusy)) => Err(ControlError::ui_timeout(UI_TIMEOUT)),
             Err(Expired) if !gate.cancel() && mutation => {
                 Err(ControlError::outcome_unknown(format_args!(
                     "{} начат на главном потоке и не закончен за {} мс",

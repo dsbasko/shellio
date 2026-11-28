@@ -28,7 +28,7 @@ use shellio_control::{
     TabStatusView, TabStripView, TabZone, TextFieldView, TreeListView, TreeMutation, TreeRowView,
     UI_TIMEOUT, UiReply, UiRequest, VirtualListView, WindowMode, WindowView,
 };
-use shellio_control::{CatalogRequest, CausesRequest};
+use shellio_control::{CatalogRequest, CausesRequest, SheetView};
 use shellio_control::{
     CellContrast, CellMotion, CellView, FontView, IconView, InsetsView, LineSide, Rgba, ShadowView,
     StyleView,
@@ -50,7 +50,7 @@ use shellio_core::test_support::{
 use shellio_core::{
     AppearanceChoice, Change, Command, CommandValue, Core, CoreError, Entity, ErrorCode, Event,
     EventsSince, FsRootResolver, HistoryStep, IdGen, LayoutView, ListAction, ModeAction,
-    OpenOutcome, OverlayKind, PanelId, PanelStatus, PanelView, PluginsView, Query, Reply,
+    OpenOutcome, Origin, OverlayKind, PanelId, PanelStatus, PanelView, PluginsView, Query, Reply,
     ReplyValue, Revision, Route, Snapshot, State, StatusView, Title, ToggleTarget, TreeScope,
     TreeView, UiCommand, UnixMillis, WindowState, WorkbenchId, Workspace, WorkspaceId,
 };
@@ -282,6 +282,7 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Ui(UiRequest::Cell { .. }) => "request.ui.cell",
         RequestBody::Ui(UiRequest::WindowSize { .. }) => "request.ui.window_size",
         RequestBody::Ui(UiRequest::Latency { .. }) => "request.ui.latency",
+        RequestBody::Ui(UiRequest::MoveLock { .. }) => "request.ui.move_lock",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
             GalleryCommand::Motion(_) => "request.ui.gallery_motion",
@@ -455,6 +456,14 @@ fn requests() -> Vec<Request> {
         ),
         // `command-overlays`, задача 8: новая серия измерителя задержки палитры.
         request(65, RequestBody::Ui(UiRequest::Latency { ticks: true })),
+        // `project-catalog`, задача 6: служебный замок sheet.
+        request(
+            66,
+            RequestBody::Ui(UiRequest::MoveLock {
+                projects: vec![ProjectId::from_bytes([0x02; 16])],
+                on: true,
+            }),
+        ),
         // `prototype-conformance`, задача 7: ячейка обычного окна.
         request(
             43,
@@ -899,6 +908,7 @@ fn responses() -> Result<Vec<Response>, String> {
                     workspace,
                     title: title("Дом")?,
                 }],
+                origin: Some(Origin::Socket),
             }])),
         ),
         ok(4, OkValue::EventsSince(EventsSince::Reset(snapshot(13)?))),
@@ -1160,6 +1170,7 @@ fn responses() -> Result<Vec<Response>, String> {
                     active: workspace,
                     route: Route::WorkspaceHome,
                 }],
+                origin: Some(Origin::Interface),
             },
         },
         Response::Reset {
@@ -1329,6 +1340,7 @@ fn window_view() -> WindowView {
         mirror_revision: Some(13),
         generation: 7,
         windows: Vec::new(),
+        sheet: None,
     }
 }
 
@@ -1356,6 +1368,9 @@ fn window_with_palette_view() -> WindowView {
                 screen: Some(0),
             },
         ],
+        sheet: Some(SheetView {
+            projects: vec![ProjectId::from_bytes([0x02; 16])],
+        }),
         ..window_view()
     }
 }

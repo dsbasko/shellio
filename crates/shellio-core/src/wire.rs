@@ -57,4 +57,18 @@ impl From<CommandValue> for ReplyValue {
 pub struct Event {
     pub revision: Revision,
     pub changes: Vec<Change>,
+    /// Происхождение команды события. Нет у записей без команды: запуска и пересчёта причин.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+}
+
+/// Происхождение команды (ADR-0007, «Уточнено в P1.7 (планирование)», «События»). В запрос не
+/// входит: признак входа интерфейса ядру передаёт владелец.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// Интерфейс окна: меню, клавиша, палитра, sheet.
+    Interface,
+    /// Управляющий сокет: `shellioctl` и другие клиенты.
+    Socket,
 }

@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shellio_core::test_support::{SequentialIds, registry};
-use shellio_core::{Blocked, MemberState, SetMember};
+use shellio_core::{Blocked, MemberState, Origin, SetMember};
 use shellio_core::{
     CATALOG_LIMIT, CatalogOrder, CatalogSection, Cause, CauseKind, CauseProvider, Causes,
     SnapshotId, Snapshots, Volatile, read_volatile,
@@ -156,6 +156,7 @@ fn command_golden(command: &Command) -> &'static str {
         Command::ProjectRemove { .. } => "command.project.remove",
         Command::ProjectRestore { .. } => "command.project.restore",
         Command::ProjectForget { .. } => "command.project.forget",
+        Command::ProjectMove { .. } => "command.project.move",
         Command::WorkspaceDelete { .. } => "command.workspace.delete",
         Command::WorkspaceRestore { .. } => "command.workspace.restore",
         Command::WorkbenchCreate { .. } => "command.workbench.create",
@@ -319,6 +320,11 @@ fn commands() -> Vec<Command> {
             projects: vec![ids.project],
             preview: true,
         },
+        Command::ProjectMove {
+            projects: vec![ids.project],
+            workspace: ids.second_workspace,
+            preview: true,
+        },
         Command::WorkspaceDelete {
             workspace: ids.second_workspace,
         },
@@ -401,6 +407,7 @@ fn change_golden(change: &Change) -> &'static str {
         Change::ProjectRemoved { .. } => "change.project_removed",
         Change::ProjectRestored { .. } => "change.project_restored",
         Change::ProjectForgotten { .. } => "change.project_forgotten",
+        Change::ProjectMoved { .. } => "change.project_moved",
         Change::ProjectInserted { .. } => "change.project_inserted",
         Change::ProjectOpened { .. } => "change.project_opened",
         Change::ProjectLastWorkbenchSet { .. } => "change.project_last_workbench_set",
@@ -544,6 +551,12 @@ fn change_samples() -> Result<Samples, String> {
         Change::ProjectForgotten {
             project: ids.project,
             workspace: ids.workspace,
+        },
+        Change::ProjectMoved {
+            project: ids.project,
+            from: ids.workspace,
+            to: ids.second_workspace,
+            position: Some(0),
         },
     ];
     Ok(changes
@@ -717,6 +730,8 @@ fn reply_golden(reply: &Reply) -> &'static str {
         ReplyValue::Command(CommandValue::Removed { .. }) => "reply.removed",
         ReplyValue::Command(CommandValue::Restored { .. }) => "reply.restored",
         ReplyValue::Command(CommandValue::Forgotten { .. }) => "reply.forgotten",
+        ReplyValue::Command(CommandValue::MovePreview { .. }) => "reply.move_preview",
+        ReplyValue::Command(CommandValue::Moved { .. }) => "reply.moved",
         ReplyValue::Command(CommandValue::None) => "reply.none",
     }
 }
@@ -968,6 +983,28 @@ fn reply_samples() -> Result<Samples, String> {
             },
         ),
         command(
+            21,
+            CommandValue::MovePreview {
+                moving: vec![ids.project, ids.second_project],
+                obstacles: vec![Cause {
+                    id: "a1".into(),
+                    kind: CauseKind::Assignment,
+                    project: ids.project,
+                    title: "Поручение".into(),
+                    related: vec![ProjectId::from_bytes([0xee; 16])],
+                }],
+                conflicts: vec![ids.second_project],
+            },
+        ),
+        command(
+            22,
+            CommandValue::Moved {
+                moved: vec![ids.project],
+                from: ids.workspace,
+                to: ids.second_workspace,
+            },
+        ),
+        command(
             3,
             CommandValue::Workbench {
                 workbench: ids.workbench,
@@ -1015,6 +1052,7 @@ fn event_sample() -> Event {
                 route: Route::Workbench(ids.workbench),
             },
         ],
+        origin: Some(Origin::Socket),
     }
 }
 

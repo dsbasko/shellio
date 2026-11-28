@@ -163,6 +163,7 @@ mod tests {
                 workspace,
                 title: title(name),
             }],
+            origin: None,
         })
     }
 

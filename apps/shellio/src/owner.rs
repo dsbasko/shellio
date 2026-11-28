@@ -562,12 +562,16 @@ impl<U: Ui> UiHandler for UiPort<U> {
     }
 }
 
-/// Допуск запроса `ui` до главного потока: `ui.cell`, `ui.window.size` и `ui.latency` принимает
-/// только владелец с явным каталогом состояния (ADR-0007, «Уточнено в `prototype-conformance`»).
+/// Допуск запроса `ui` до главного потока: `ui.cell`, `ui.window.size`, `ui.latency` и
+/// `ui.move_lock` принимает только владелец с явным каталогом состояния (ADR-0007, «Уточнено в
+/// `prototype-conformance`» и «Уточнено в P1.7 (планирование)»).
 /// Отказ приходит до изменения.
 pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefusal> {
     match request {
-        UiRequest::Cell { .. } | UiRequest::WindowSize { .. } | UiRequest::Latency { .. }
+        UiRequest::Cell { .. }
+        | UiRequest::WindowSize { .. }
+        | UiRequest::Latency { .. }
+        | UiRequest::MoveLock { .. }
             if !explicit =>
         {
             Err(UiRefusal::IsolatedProfileOnly)
@@ -575,6 +579,7 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         UiRequest::Cell { .. }
         | UiRequest::WindowSize { .. }
         | UiRequest::Latency { .. }
+        | UiRequest::MoveLock { .. }
         | UiRequest::Window
         | UiRequest::Inspect
         | UiRequest::Stats
@@ -910,8 +915,8 @@ mod tests {
         assert!(versions.recv().await.is_none());
     }
 
-    /// `ui.cell`, `ui.window.size` и `ui.latency` принимает только владелец с явным каталогом
-    /// состояния; остальные запросы `ui` от профиля не зависят.
+    /// `ui.cell`, `ui.window.size`, `ui.latency` и `ui.move_lock` принимает только владелец с
+    /// явным каталогом состояния; остальные запросы `ui` от профиля не зависят.
     #[test]
     fn cell_is_admitted_only_on_an_explicit_profile() {
         use shellio_control::{CellContrast, CellMotion, GalleryCommand};
@@ -937,6 +942,10 @@ mod tests {
                 height: 720,
             },
             UiRequest::Latency { ticks: false },
+            UiRequest::MoveLock {
+                projects: Vec::new(),
+                on: true,
+            },
         ];
         for cell in cells {
             assert_eq!(admit_ui(&cell, isolated.is_explicit()), Ok(()));

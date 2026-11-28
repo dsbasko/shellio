@@ -482,6 +482,46 @@ impl CoreError {
         )
     }
 
+    /// Исполнение `project.move` нашло препятствия `causes` на своём снимке.
+    pub fn move_blocked(causes: &[Cause]) -> Self {
+        Self::refused(
+            "projects",
+            "move_blocked",
+            format!(
+                "project.move: перенос держат незавершённые дела: {}",
+                causes.len()
+            ),
+            [("causes", serde_json::to_value(causes).unwrap_or_default())],
+        )
+    }
+
+    /// Проекты `projects` набора `project.move` под замком открытого sheet.
+    pub fn move_sheet_open(projects: &[ProjectId]) -> Self {
+        Self::refused(
+            "projects",
+            "move_sheet_open",
+            format!(
+                "project.move: для проектов набора открыт диалог: {}",
+                projects.len()
+            ),
+            [(
+                "projects",
+                serde_json::to_value(projects).unwrap_or_default(),
+            )],
+        )
+    }
+
+    /// Команда `command` сменила бы активный воркспейс при открытом sheet окна. `field` — цель
+    /// команды.
+    pub fn sheet_open(command: &str, field: &str) -> Self {
+        Self::refused(
+            field,
+            "sheet_open",
+            format!("{command}: открыт диалог, воркспейс не переключается"),
+            [],
+        )
+    }
+
     /// В воркспейсе `workspace` есть зарегистрированные проекты.
     pub fn workspace_not_empty(workspace: WorkspaceId) -> Self {
         Self::refused(

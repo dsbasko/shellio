@@ -79,6 +79,14 @@ pub enum Change {
         project: ProjectId,
         workspace: WorkspaceId,
     },
+    /// Проект перенесён из воркспейса `from` в воркспейс `to` с позицией списка `position`.
+    /// Перенос снимает `removed_at`.
+    ProjectMoved {
+        project: ProjectId,
+        from: WorkspaceId,
+        to: WorkspaceId,
+        position: Option<u32>,
+    },
     /// Проект открыт в момент `at`.
     ProjectOpened { project: ProjectId, at: UnixMillis },
     /// Последняя открытая рабочая область проекта. `None` — ссылки больше нет.
@@ -190,6 +198,18 @@ impl State {
                 }
             }
             Change::ProjectForgotten { project, .. } => self.forget_project(*project),
+            Change::ProjectMoved {
+                project,
+                to,
+                position,
+                ..
+            } => {
+                if let Some(record) = self.projects.get_mut(project) {
+                    record.workspace = *to;
+                    record.list_position = *position;
+                    record.removed_at = None;
+                }
+            }
             Change::ProjectOpened { project, at } => {
                 if let Some(record) = self.projects.get_mut(project) {
                     record.last_opened_at = Some(*at);

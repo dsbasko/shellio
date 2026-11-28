@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use serde::{Deserialize, Serialize};
 use shellio_core::{
     AppearanceChoice, HistoryStep, ListAction, ModeAction, OpenOutcome, OverlayKind, PanelId,
-    PanelStatus, Revision, ToggleTarget, UiCommand, WorkbenchId, WorkspaceId,
+    PanelStatus, ProjectId, Revision, ToggleTarget, UiCommand, WorkbenchId, WorkspaceId,
 };
 use shellio_layout::{SizeClass, Zone};
 
@@ -80,6 +80,11 @@ pub enum UiRequest {
     OverlayClose(OverlayKind),
     /// `cmdline.run`: выполнить текст командной строки, как `Enter` в её поле.
     CmdlineRun { text: String },
+    /// `ui.move_lock`: служебный sheet окна с замком на `projects` у владельца с явным
+    /// `SHELLIO_STATE_DIR` (ADR-0025, «Замок sheet и признак открытого sheet»). `on` ставит sheet
+    /// с этим набором вместо прежнего, иначе проекты снимаются с замка, и sheet без проектов
+    /// закрывается. Итог читает `ui.window`.
+    MoveLock { projects: Vec<ProjectId>, on: bool },
 }
 
 /// Категория выдачи палитры на проводе и в CLI.
@@ -337,6 +342,7 @@ impl UiRequest {
             Self::OverlayClose(OverlayKind::Hints) => "hints.close",
             Self::OverlayClose(OverlayKind::Cmdline) => "cmdline.close",
             Self::CmdlineRun { .. } => "cmdline.run",
+            Self::MoveLock { .. } => "ui.move_lock",
         }
     }
 
@@ -359,7 +365,8 @@ impl UiRequest {
             | Self::Latency { .. }
             | Self::PaletteOpen { .. }
             | Self::OverlayClose(_)
-            | Self::CmdlineRun { .. } => true,
+            | Self::CmdlineRun { .. }
+            | Self::MoveLock { .. } => true,
         }
     }
 
@@ -383,7 +390,8 @@ impl UiRequest {
                         | Self::WindowSize { .. }
                         | Self::Latency { .. }
                         | Self::PaletteOpen { .. }
-                        | Self::OverlayClose(_),
+                        | Self::OverlayClose(_)
+                        | Self::MoveLock { .. },
                     UiReply::Accepted(_)
                 )
                 | (Self::Cell { .. }, UiReply::Cell(_))
@@ -460,6 +468,13 @@ struct PaletteOpenArgs {
 #[serde(deny_unknown_fields)]
 struct CmdlineRunArgs {
     text: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveLockArgs {
+    projects: Vec<ProjectId>,
+    on: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -579,6 +594,8 @@ enum WireUiRequest {
     WindowSize(WindowSizeArgs),
     #[serde(rename = "ui.latency")]
     Latency(LatencyArgs),
+    #[serde(rename = "ui.move_lock")]
+    MoveLock(MoveLockArgs),
     #[serde(rename = "ui.overlay")]
     Overlay(NoArgs),
     #[serde(rename = "palette.open")]
@@ -704,6 +721,9 @@ impl From<WireUiRequest> for UiRequest {
                 Self::WindowSize { width, height }
             }
             WireUiRequest::Latency(LatencyArgs { ticks }) => Self::Latency { ticks },
+            WireUiRequest::MoveLock(MoveLockArgs { projects, on }) => {
+                Self::MoveLock { projects, on }
+            }
             WireUiRequest::Overlay(NoArgs {}) => Self::Overlay,
             WireUiRequest::PaletteOpen(PaletteOpenArgs {
                 query: None,
@@ -822,6 +842,7 @@ impl From<UiRequest> for WireUiRequest {
                 Self::WindowSize(WindowSizeArgs { width, height })
             }
             UiRequest::Latency { ticks } => Self::Latency(LatencyArgs { ticks }),
+            UiRequest::MoveLock { projects, on } => Self::MoveLock(MoveLockArgs { projects, on }),
             UiRequest::Overlay => Self::Overlay(NoArgs {}),
             UiRequest::Command(UiCommand::OverlayOpen(kind)) => match kind {
                 OverlayKind::Palette => Self::PaletteOpen(PaletteOpenArgs {
@@ -1422,6 +1443,17 @@ pub struct WindowView {
     /// Пустой список — владелец до плана `command-overlays`, ключа в кадре нет.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub windows: Vec<OwnedWindowView>,
+    /// Открытый sheet окна и проекты под его замком. Нет sheet — ключа в кадре нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<SheetView>,
+}
+
+/// Открытый sheet окна в [`WindowView::sheet`]: проекты под замком, пустой набор — sheet без
+/// проектов.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SheetView {
+    pub projects: Vec<ProjectId>,
 }
 
 /// Назначение окна владельца в [`WindowView::windows`].
@@ -2194,6 +2226,8 @@ pub enum UiRefusal {
     GalleryOnly,
     /// Запрос `ui.cell` или `ui.window.size` владельцу без явного `SHELLIO_STATE_DIR`.
     IsolatedProfileOnly,
+    /// Очередь ядра занята или закрыта: запрос, которому нужно ядро, не начинался и повторяем.
+    CoreBusy,
 }
 
 const QUEUED: u8 = 0;

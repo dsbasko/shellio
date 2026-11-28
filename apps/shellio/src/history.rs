@@ -506,6 +506,7 @@ mod tests {
                 },
                 Change::PanelRemove { panel: c },
             ],
+            origin: None,
         });
         assert_eq!(mirror.apply(closed), MirrorStep::Applied);
         assert_eq!(mirror.state(), &fixture.state, "зеркало пришло к закрытию");

@@ -20,8 +20,9 @@ use crate::model::{Revision, State};
 use crate::persist::{Persist, StorageThread};
 use crate::plugin_host::{fingerprint, load_panels};
 use crate::query::{Query, StorageInfo, Volatile, read_volatile};
+use crate::sheet::{Entry, Sheet, SheetMarker};
 use crate::tree::TreeScope;
-use crate::wire::{Event, Reply};
+use crate::wire::{Event, Origin, Reply};
 
 /// Ёмкость очереди запросов ядра.
 pub const QUEUE_CAPACITY: usize = 256;
@@ -36,6 +37,7 @@ pub(crate) enum Request {
     Command {
         scope: CommandScope,
         command: PreparedCommand,
+        entry: Entry,
         reply: ReplySender,
     },
     Query {
@@ -79,6 +81,15 @@ pub(crate) enum Request {
         id: String,
         reply: ReplySender,
     },
+    /// Открыть sheet окна с замком на `projects`: прежний sheet заменяется.
+    SheetOpen {
+        marker: SheetMarker,
+        projects: Vec<crate::ids::ProjectId>,
+    },
+    /// Закрыть sheet с маркером `marker`. Другой или закрытый sheet не трогается.
+    SheetClose {
+        marker: SheetMarker,
+    },
     /// Принятое до него доводится до ответа, затем очередь закрывается.
     Shutdown,
 }
@@ -99,6 +110,8 @@ pub(crate) struct Actor {
     causes: Causes,
     /// Снимки порядка выбора: не хранятся и ревизии не дают.
     snapshots: Snapshots,
+    /// Открытый sheet окна и его замок: не хранится и ревизии не даёт.
+    sheet: Option<Sheet>,
 }
 
 impl Actor {
@@ -128,6 +141,7 @@ impl Actor {
             viewport,
             causes: Causes::default(),
             snapshots: Snapshots::default(),
+            sheet: None,
         };
         match actor.startup(loaded.fingerprint.as_deref()) {
             Ok(()) => Ok(actor),
@@ -171,7 +185,7 @@ impl Actor {
             Arc::make_mut(&mut self.state).apply_all(&changes);
             self.revision = self.revision.next();
         } else {
-            self.publish(changes);
+            self.publish(changes, None);
         }
         Ok(())
     }
@@ -205,9 +219,10 @@ impl Actor {
             Request::Command {
                 scope,
                 command,
+                entry,
                 reply,
             } => {
-                let result = self.command(scope, command).await;
+                let result = self.command(scope, command, entry).await;
                 let _ = reply.send(result);
             }
             Request::Query { query, reply } => {
@@ -277,6 +292,21 @@ impl Actor {
                 let result = self.recount(next).await;
                 let _ = reply.send(result);
             }
+            Request::SheetOpen { marker, projects } => {
+                self.sheet = Some(Sheet {
+                    marker,
+                    projects: projects.into_iter().collect(),
+                });
+            }
+            Request::SheetClose { marker } => {
+                if self
+                    .sheet
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.marker == marker)
+                {
+                    self.sheet = None;
+                }
+            }
             Request::Shutdown => {}
         }
     }
@@ -285,17 +315,20 @@ impl Actor {
         &mut self,
         scope: CommandScope,
         command: PreparedCommand,
+        entry: Entry,
     ) -> Result<Reply, CoreError> {
         scope.check(&self.state)?;
         let viewport = *self.viewport.borrow();
         let mut ctx = Ctx::new(&*self.clock, &mut *self.ids, &self.registry)
             .with_viewport(viewport)
             .with_scope(scope.scope())
-            .with_causes(&self.causes);
+            .with_causes(&self.causes)
+            .with_entry(entry)
+            .with_sheet(self.sheet.as_ref());
         let Outcome { value, changes } = handle(&self.state, command, &mut ctx)?;
         if !changes.is_empty() {
             self.storage.commit(self.revision, changes.clone()).await?;
-            self.publish(changes);
+            self.publish(changes, Some(entry.origin));
         }
         Ok(Reply {
             revision: self.revision,
@@ -320,18 +353,20 @@ impl Actor {
             let changes = vec![Change::CausesChanged {}];
             self.storage.commit(self.revision, changes.clone()).await?;
             self.causes = next;
-            self.publish(changes);
+            self.publish(changes, None);
         }
         Ok(self.reply(CommandValue::None))
     }
 
-    /// Применить записанные дельты: состояние, ревизия, буфер и подписчики.
-    fn publish(&mut self, changes: Vec<Change>) {
+    /// Применить записанные дельты: состояние, ревизия, буфер и подписчики. `origin` —
+    /// происхождение команды, у записи без команды его нет.
+    fn publish(&mut self, changes: Vec<Change>, origin: Option<Origin>) {
         Arc::make_mut(&mut self.state).apply_all(&changes);
         self.revision = self.revision.next();
         let event = Event {
             revision: self.revision,
             changes,
+            origin,
         };
         // Подписчиков может не быть: событие остаётся в буфере.
         let _ = self.events.send(event.clone());

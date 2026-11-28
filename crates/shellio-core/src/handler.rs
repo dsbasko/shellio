@@ -21,8 +21,10 @@ use crate::plugin_host::created;
 use crate::project_cmd::{
     Edits, list_changes, project_hide, project_order, project_rename, project_show, workspace_order,
 };
+use crate::project_move::project_move;
 use crate::removal::{project_set, workspace_delete, workspace_restore};
 use crate::root::ResolvedRoot;
+use crate::sheet::{Entry, Sheet};
 use crate::title::Title;
 use crate::tree::TreeScope;
 
@@ -41,6 +43,10 @@ pub(crate) struct Ctx<'a> {
     pub(crate) scope: TreeScope,
     /// Причины поставщиков: препятствия «забыть» и удаления воркспейса.
     pub(crate) causes: &'a Causes,
+    /// Вход команды: происхождение и маркер sheet.
+    pub(crate) entry: Entry,
+    /// Открытый sheet окна.
+    pub(crate) sheet: Option<&'a Sheet>,
 }
 
 /// Причины контекста без поставщиков.
@@ -60,7 +66,28 @@ impl<'a> Ctx<'a> {
             viewport: None,
             scope: TreeScope::All,
             causes: &NO_CAUSES,
+            entry: Entry::SOCKET,
+            sheet: None,
         }
+    }
+
+    /// Контекст со входом команды.
+    pub(crate) const fn with_entry(mut self, entry: Entry) -> Self {
+        self.entry = entry;
+        self
+    }
+
+    /// Контекст с открытым sheet окна.
+    pub(crate) const fn with_sheet(mut self, sheet: Option<&'a Sheet>) -> Self {
+        self.sheet = sheet;
+        self
+    }
+
+    /// Открытый sheet, от имени которого команда не подана: он блокирует смену воркспейса и
+    /// перенос проектов своего набора.
+    pub(crate) fn foreign_sheet(&self) -> Option<&'a Sheet> {
+        self.sheet
+            .filter(|sheet| self.entry.sheet != Some(sheet.marker))
     }
 
     /// Контекст с причинами поставщиков.
@@ -100,7 +127,43 @@ impl Outcome {
 }
 
 /// Обработать подготовленную команду над снимком состояния.
+///
+/// Открытый sheet окна блокирует смену активного воркспейса любой командой, кроме подтверждения
+/// самого sheet: отказ `sheet_open` (ADR-0025, «Переключение»).
 pub(crate) fn handle(
+    state: &State,
+    command: PreparedCommand,
+    ctx: &mut Ctx<'_>,
+) -> Result<Outcome, CoreError> {
+    let (name, field) = switch_target(&command);
+    let outcome = dispatch(state, command, ctx)?;
+    if ctx.foreign_sheet().is_some() && switches_workspace(state, &outcome.changes) {
+        return Err(CoreError::sheet_open(name, field));
+    }
+    Ok(outcome)
+}
+
+/// Имя команды и её цель для отказа `sheet_open`. Активный воркспейс меняют только эти команды.
+fn switch_target(command: &PreparedCommand) -> (&'static str, &'static str) {
+    match command {
+        PreparedCommand::WindowFocusWorkspace { .. } => ("window.focus_workspace", "workspace"),
+        PreparedCommand::WorkbenchOpen { .. } => ("workbench.open", "workbench"),
+        PreparedCommand::WorkspaceDelete { .. } => ("workspace.delete", "workspace"),
+        PreparedCommand::ProjectMove { .. } => ("project.move", "projects"),
+        PreparedCommand::PanelOpen { .. } => ("panel.open", "plugin"),
+        _ => ("command", "command"),
+    }
+}
+
+/// Дельты переводят окно в другой воркспейс.
+fn switches_workspace(state: &State, changes: &[Change]) -> bool {
+    changes.iter().any(|change| {
+        matches!(change, Change::WindowSet { active, .. }
+            if state.window.active_workspace != Some(*active))
+    })
+}
+
+fn dispatch(
     state: &State,
     command: PreparedCommand,
     ctx: &mut Ctx<'_>,
@@ -129,6 +192,11 @@ pub(crate) fn handle(
             projects,
             preview,
         } => project_set(state, action, projects, preview, ctx),
+        PreparedCommand::ProjectMove {
+            projects,
+            workspace,
+            preview,
+        } => project_move(state, &projects, workspace, preview, ctx),
         PreparedCommand::WorkspaceDelete { workspace } => workspace_delete(state, workspace, ctx),
         PreparedCommand::WorkspaceRestore { workspace } => workspace_restore(state, workspace),
         PreparedCommand::WorkbenchCreate { project, title } => {

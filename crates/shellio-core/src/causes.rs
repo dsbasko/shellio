@@ -185,6 +185,26 @@ impl Causes {
             .cloned()
             .collect()
     }
+
+    /// Препятствия переноса набора `set`: поручение, которое связывает проект набора с проектом
+    /// вне его в любом направлении, и внешняя запись проекта набора. Поручение внутри набора
+    /// переезжает вместе с ним и перенос не держит.
+    pub fn move_obstacles(&self, set: &BTreeSet<ProjectId>) -> Vec<Cause> {
+        self.iter()
+            .filter(|cause| match cause.kind {
+                CauseKind::Assignment => {
+                    let inside = set.contains(&cause.project);
+                    cause
+                        .related
+                        .iter()
+                        .any(|related| set.contains(related) != inside)
+                }
+                CauseKind::ExternalWrite => set.contains(&cause.project),
+                CauseKind::AgentWaiting | CauseKind::RunFailed | CauseKind::LiveSession => false,
+            })
+            .cloned()
+            .collect()
+    }
 }
 
 /// Число причин внимания воркспейса, без имён.
@@ -395,6 +415,38 @@ mod tests {
         assert_eq!(error.detail_str("reason"), Some("cause_not_found"));
         let empty = cleared.without(CauseProvider::Fixture, "y").unwrap();
         assert_eq!(empty, Causes::default());
+    }
+
+    #[test]
+    fn move_obstacles_are_links_crossing_the_set_and_external_writes() {
+        let f = fixture();
+        let set = vec![
+            cause("out", CauseKind::Assignment, f.a, vec![f.c]),
+            cause("in", CauseKind::Assignment, f.c, vec![f.b]),
+            cause("inner", CauseKind::Assignment, f.a, vec![f.b]),
+            cause("write", CauseKind::ExternalWrite, f.b, vec![]),
+            cause("session", CauseKind::LiveSession, f.a, vec![]),
+            cause("wait", CauseKind::AgentWaiting, f.a, vec![]),
+        ];
+        let causes = Causes::default()
+            .replaced(CauseProvider::Fixture, set.clone())
+            .unwrap()
+            .unwrap();
+        let ids = |causes: Vec<Cause>| causes.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(causes.move_obstacles(&BTreeSet::from([f.a, f.b]))),
+            ["out", "in", "write"],
+            "связь внутри набора и не-препятствия перенос не держат"
+        );
+        assert_eq!(
+            ids(causes.move_obstacles(&BTreeSet::from([f.a]))),
+            ["out", "inner"]
+        );
+        assert_eq!(
+            ids(causes.move_obstacles(&BTreeSet::from([f.a, f.b, f.c]))),
+            ["write"],
+            "все концы поручений в наборе"
+        );
     }
 
     #[test]

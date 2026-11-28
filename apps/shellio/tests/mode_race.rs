@@ -188,6 +188,7 @@ fn window_view(mode: WindowMode) -> WindowView {
         mirror_revision: None,
         generation: 0,
         windows: Vec::new(),
+        sheet: None,
     }
 }
 

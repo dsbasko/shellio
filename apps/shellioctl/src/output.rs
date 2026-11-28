@@ -19,7 +19,8 @@ use shellio_control::{
 };
 use shellio_core::{
     CatalogView, CausesView, Change, CommandValue, Event, EventsSince, ListSlot, MemberState,
-    OpenOutcome, ProjectId, Reply, ReplyValue, RootKind, Route, SetMember, StatusView, TreeView,
+    OpenOutcome, Origin, ProjectId, Reply, ReplyValue, RootKind, Route, SetMember, StatusView,
+    TreeView,
 };
 
 use shellio_layout::{SizeClass, Zone};
@@ -274,6 +275,29 @@ fn reply_text(reply: &Reply) -> String {
                         refused_text(refused)
                     )
                 }
+                CommandValue::MovePreview {
+                    moving,
+                    obstacles,
+                    conflicts,
+                } => {
+                    let obstacles: Vec<String> = obstacles
+                        .iter()
+                        .map(|cause| format!("{} ({})", cause.id, cause.project))
+                        .collect();
+                    let obstacles = if obstacles.is_empty() {
+                        "нет".to_owned()
+                    } else {
+                        obstacles.join(", ")
+                    };
+                    format!(
+                        "переносятся: {}; препятствия: {obstacles}; имя занято: {}",
+                        ids_text(moving),
+                        ids_text(conflicts)
+                    )
+                }
+                CommandValue::Moved { moved, from, to } => {
+                    format!("перенесены: {}; из {from} в {to}", ids_text(moved))
+                }
                 CommandValue::Removed { removed } => format!("убраны: {}", ids_text(removed)),
                 CommandValue::Restored { restored } => {
                     format!("возвращены: {}", ids_text(restored))
@@ -489,7 +513,16 @@ fn events_since_text(since: &EventsSince) -> String {
 
 fn event_text(event: &Event) -> String {
     let changes: Vec<String> = event.changes.iter().map(change_text).collect();
-    format!("ревизия {}: {}\n", event.revision.0, changes.join("; "))
+    let origin = match event.origin {
+        None => "",
+        Some(Origin::Interface) => " (интерфейс)",
+        Some(Origin::Socket) => " (сокет)",
+    };
+    format!(
+        "ревизия {}{origin}: {}\n",
+        event.revision.0,
+        changes.join("; ")
+    )
 }
 
 fn change_text(change: &Change) -> String {
@@ -527,6 +560,9 @@ fn change_text(change: &Change) -> String {
         Change::ProjectForgotten { project, workspace } => {
             format!("project_forgotten {project} в {workspace}")
         }
+        Change::ProjectMoved {
+            project, from, to, ..
+        } => format!("project_moved {project} {from} → {to}"),
         Change::ProjectOpened { project, .. } => format!("project_opened {project}"),
         Change::ProjectRenamed { project, title } => {
             format!("project_renamed {project} «{title}»")
@@ -913,6 +949,13 @@ fn window_text(window: &WindowView) -> String {
             owned.backing_scale_factor,
             yes_no(owned.visible),
             yes_no(owned.key)
+        );
+    }
+    if let Some(sheet) = &window.sheet {
+        let _ = writeln!(
+            out,
+            "открыт sheet, под замком: {}",
+            ids_text(&sheet.projects)
         );
     }
     let revision = window
@@ -1401,9 +1444,10 @@ mod tests {
                     route: Route::Workbench(workbench),
                 },
             ],
+            origin: Some(Origin::Socket),
         };
         let event_line = format!(
-            "ревизия 8: workspace_renamed {workspace} «Бета»; window_set {workspace}, рабочая область {workbench}\n"
+            "ревизия 8 (сокет): workspace_renamed {workspace} «Бета»; window_set {workspace}, рабочая область {workbench}\n"
         );
         assert_eq!(
             out(&Response::Event {
@@ -1432,6 +1476,7 @@ mod tests {
                 },
                 Change::PanelRemove { panel },
             ],
+            origin: None,
         };
         assert_eq!(
             out(&Response::Event {
@@ -1464,6 +1509,7 @@ mod tests {
                     to: 2,
                 },
             ],
+            origin: None,
         };
         assert_eq!(
             out(&Response::Event {
@@ -1499,6 +1545,7 @@ mod tests {
                     opened_from: None,
                 },
             ],
+            origin: None,
         };
         assert_eq!(
             out(&Response::Event {
@@ -1789,6 +1836,9 @@ mod tests {
             screens: Vec::new(),
             mirror_revision: None,
             generation: 3,
+            sheet: Some(shellio_control::SheetView {
+                projects: Vec::new(),
+            }),
             windows: vec![
                 OwnedWindowView {
                     role: OwnedWindowRole::Main,
@@ -1811,6 +1861,7 @@ mod tests {
             ],
         };
         let shown = ui_text(&UiReply::Window(Box::new(window)));
+        assert!(shown.contains("открыт sheet, под замком: нет"), "{shown}");
         assert!(
             shown.contains(
                 "окно главное 7: кадр 1180×720 в (370, 240), масштаб 2, экран 0, видимо — да, key — нет"

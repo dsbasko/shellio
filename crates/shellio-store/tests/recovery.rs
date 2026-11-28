@@ -1313,6 +1313,7 @@ const fn change_name(change: &Change) -> &'static str {
         Change::ProjectRemoved { .. } => "project_removed",
         Change::ProjectRestored { .. } => "project_restored",
         Change::ProjectForgotten { .. } => "project_forgotten",
+        Change::ProjectMoved { .. } => "project_moved",
         Change::ProjectOpened { .. } => "project_opened",
         Change::ProjectLastWorkbenchSet { .. } => "project_last_workbench_set",
         Change::ProjectRenamed { .. } => "project_renamed",

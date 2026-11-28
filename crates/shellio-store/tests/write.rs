@@ -556,9 +556,22 @@ fn removal_changes_are_written_and_forget_erases_every_row_of_the_project() {
                 workspace: main.id,
                 at: NOW,
             },
+            Change::ProjectMoved {
+                project: project.id,
+                from: main.id,
+                to: other.id,
+                position: Some(0),
+            },
+        ],
+        vec![
+            Change::ProjectRemoved {
+                project: project.id,
+                workspace: other.id,
+                at: NOW,
+            },
             Change::ProjectForgotten {
                 project: project.id,
-                workspace: main.id,
+                workspace: other.id,
             },
         ],
     ];
@@ -572,6 +585,12 @@ fn removal_changes_are_written_and_forget_erases_every_row_of_the_project() {
         if step == 1 {
             assert!(reloaded.state.projects[&project.id].is_removed());
             assert!(reloaded.state.workspaces[&other.id].is_deleted());
+        }
+        if step == 3 {
+            let moved = &reloaded.state.projects[&project.id];
+            assert_eq!(moved.workspace, other.id, "перенос пишет воркспейс");
+            assert_eq!(moved.list_position, Some(0));
+            assert!(!moved.is_removed(), "перенос снимает removed_at");
         }
     }
     assert_eq!(expected.check_invariants(), Vec::new());
@@ -857,6 +876,12 @@ fn change_of_record_missing_in_database_is_conflict() {
         Change::ProjectForgotten {
             project: ghost_project,
             workspace: workspace.id,
+        },
+        Change::ProjectMoved {
+            project: ghost_project,
+            from: workspace.id,
+            to: workspace.id,
+            position: None,
         },
     ];
     for change in cases {
