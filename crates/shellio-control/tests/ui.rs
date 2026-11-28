@@ -98,6 +98,7 @@ impl<U: UiHandler> Fixture<U> {
             server: "test 0.1.0".to_owned(),
             pid: PID,
             grace: shellio_control::SHUTDOWN_GRACE,
+            explicit: false,
         };
         let server = Server::start(
             &Handle::current(),

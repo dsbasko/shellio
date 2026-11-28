@@ -49,8 +49,9 @@ pub use ui::{
     WhichKeyView, WindowMode, WindowView,
 };
 pub use wire::{
-    Activation, Hello, HelloReply, Launch, LaunchReceipt, OkValue, OwnerState, PROTOCOL,
-    RefuseReason, RefusedArg, Rejected, Request, RequestBody, RequestId, Response,
+    Activation, CatalogRequest, CausesRequest, Hello, HelloReply, Launch, LaunchReceipt, OkValue,
+    OwnerState, PROTOCOL, RefuseReason, RefusedArg, Rejected, Request, RequestBody, RequestId,
+    Response,
 };
 
 /// Тестовая поддержка управления, доступная только с функцией `test-support`.

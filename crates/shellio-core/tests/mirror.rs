@@ -115,6 +115,7 @@ impl Known {
             | CommandValue::Panel { .. }
             | CommandValue::Hidden { .. }
             | CommandValue::Shown { .. }
+            | CommandValue::Snapshot { .. }
             | CommandValue::None => {}
         }
     }

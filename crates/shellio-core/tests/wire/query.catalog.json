@@ -1,0 +1,13 @@
+{
+  "query": "catalog",
+  "scope": {
+    "workspace": "00000000-0000-0000-0000-000000000001"
+  },
+  "workspace": "00000000-0000-0000-0000-000000000001",
+  "section": "listed",
+  "order": "picker",
+  "search": "app",
+  "snapshot": 3,
+  "offset": 0,
+  "limit": 100
+}

@@ -29,7 +29,8 @@ use shellio_control::{
     UiRequest, socket_path,
 };
 use shellio_core::{
-    Core, CoreHandle, Delivery, Event, FsRootResolver, MirrorStep, SystemClock, SystemIds,
+    CauseProvider, Core, CoreHandle, Delivery, Event, FsRootResolver, MirrorStep, SystemClock,
+    SystemIds,
 };
 use shellio_store::{Database, Profile, ProfileError, SqlitePersist};
 use tokio::runtime::{Builder, Handle, Runtime};
@@ -38,6 +39,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, spawn_blocking};
 
+use crate::causes_fixture;
 use crate::keymap_service::{Actions, KeymapPort, KeymapService, KeymapSnapshot};
 use crate::launch::{self, Outgoing, Run, WindowMode};
 use crate::plugins;
@@ -638,6 +640,24 @@ async fn load_core(profile: Profile) -> Result<CoreHandle, String> {
     .await
 }
 
+/// Поставщик фикстуры причин до публикации сокета: первый `query.causes` уже видит файл профиля.
+/// Неверный файл и непринятый набор — строка диагностики, запуск идёт дальше.
+async fn load_causes(core: &CoreHandle, profile: &Profile) {
+    let (state_dir, explicit) = (profile.state_dir().to_owned(), profile.is_explicit());
+    let loaded = blocking(move || causes_fixture::load(&state_dir, explicit)).await;
+    if let Some(diagnostic) = loaded.diagnostic {
+        say_err(diagnostic);
+    }
+    if loaded.causes.is_empty() {
+        return;
+    }
+    if let Err(error) = core.set_causes(CauseProvider::Fixture, loaded.causes).await {
+        say_err(format_args!(
+            "shellio: фикстура причин не принята ядром: {error}"
+        ));
+    }
+}
+
 /// Шаг 5 порядка завершения и отказа старта: свой сокет удаляется, блокировка отпускается
 /// последней.
 async fn release(ownership: Ownership) {
@@ -681,6 +701,7 @@ async fn serve<U: Ui>(
     };
     ui.ready().await;
     ui.attach_core(core.clone()).await;
+    load_causes(&core, &profile).await;
 
     // Служба keymap отдаёт первичный снимок до публикации сокета: первый `query.keymap` уже видит
     // таблицу по файлу профиля.
@@ -723,7 +744,10 @@ async fn serve<U: Ui>(
         },
         keymap.port(),
         TokioClock,
-        ServerConfig::new(VERSION),
+        ServerConfig {
+            explicit,
+            ..ServerConfig::new(VERSION)
+        },
     ) {
         Ok(server) => server,
         Err(error) => {

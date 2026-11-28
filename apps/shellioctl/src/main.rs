@@ -9,10 +9,10 @@ mod output;
 use std::process::ExitCode;
 
 use shellio_control::{
-    Address, AddressError, Client, ClientError, Exit, KeymapRequest, RequestBody, Response,
-    SOCKET_VAR, Subscription, TokioClock,
+    Address, AddressError, CausesRequest, Client, ClientError, Exit, KeymapRequest, RequestBody,
+    Response, SOCKET_VAR, Subscription, TokioClock,
 };
-use shellio_core::Query;
+use shellio_core::{CausesFile, Query};
 use shellio_store::Profile;
 
 use crate::args::{Action, Invocation, Parsed};
@@ -77,6 +77,23 @@ async fn execute(client: &Client<TokioClock>, action: Action, printer: Printer) 
         Action::Command { command, scope } => RequestBody::Command { command, scope },
         Action::EventsSince(cursor) => RequestBody::EventsSince { cursor },
         Action::Ui(request) => RequestBody::Ui(request),
+        Action::Read(query) => RequestBody::Query(query),
+        Action::CausesSet(path) => {
+            let causes = match std::fs::read_to_string(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|text| CausesFile::parse(&text))
+            {
+                Ok(causes) => causes,
+                Err(error) => {
+                    return output::failure(format_args!(
+                        "causes set: файл {} не принят: {error}",
+                        path.display()
+                    ));
+                }
+            };
+            RequestBody::Causes(CausesRequest::Set { causes })
+        }
+        Action::CausesClear(id) => RequestBody::Causes(CausesRequest::Clear { id }),
     };
     finish(printer, client.call(body).await)
 }

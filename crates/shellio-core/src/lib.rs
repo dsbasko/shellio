@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 mod actor;
+mod catalog;
+mod causes;
 mod change;
 mod clock;
 mod command;
@@ -30,6 +32,11 @@ mod ui_command;
 mod wire;
 
 pub use actor::{QUEUE_CAPACITY, SUBSCRIBER_CAPACITY};
+pub use catalog::{
+    CATALOG_LIMIT, CatalogOrder, CatalogRequest, CatalogRow, CatalogSection, CatalogTotals,
+    CatalogView, SNAPSHOT_LIMIT, SnapshotId, SnapshotOwner, Snapshots,
+};
+pub use causes::{AttentionCount, Cause, CauseKind, CauseProvider, Causes, CausesFile, CausesView};
 pub use change::Change;
 pub use clock::{Clock, SystemClock, UnixMillis};
 pub use command::{
@@ -56,7 +63,8 @@ pub use persist::{CommitError, LoadError, Loaded, Persist};
 pub use plugin_host::{STATUS_RULES, SplitOpen, fingerprint, min_size, split_open};
 pub use positions::{OrderError, Reorder, Slot, arrange};
 pub use query::{
-    LayoutPanel, LayoutView, PanelView, PluginsView, Query, StatusView, StorageInfo, read,
+    LayoutPanel, LayoutView, PanelView, PluginsView, Query, StatusView, StorageInfo, Volatile,
+    read, read_volatile,
 };
 pub use root::{FsRootResolver, ResolvedRoot, RootError, RootKey, RootKind, RootResolver};
 pub use title::{Title, TitleError};

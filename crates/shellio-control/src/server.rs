@@ -25,7 +25,7 @@ use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::time::Duration;
 
-use shellio_core::{CoreError, CoreHandle};
+use shellio_core::{CauseProvider, CoreError, CoreHandle, SnapshotOwner};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -41,8 +41,8 @@ use crate::instance::admit_peer;
 use crate::keymap::{KeymapHandler, KeymapRequest, KeymapView, WithoutKeymap};
 use crate::ui::{UI_TIMEOUT, UiGate, UiRefusal, UiReply, UiRequest};
 use crate::wire::{
-    Hello, HelloReply, Launch, LaunchReceipt, OkValue, OwnerState, PROTOCOL, Rejected, Request,
-    RequestBody, RequestId, Response,
+    CatalogRequest, CausesRequest, Hello, HelloReply, Launch, LaunchReceipt, OkValue, OwnerState,
+    PROTOCOL, Rejected, Request, RequestBody, RequestId, Response,
 };
 
 /// Срок шагов отмены и отправки при завершении владельца.
@@ -91,15 +91,20 @@ pub struct ServerConfig {
     pub pid: u32,
     /// Срок шагов отмены и отправки при завершении.
     pub grace: Duration,
+    /// Каталог состояния владельца задан явно: служебные запросы `causes` принимаются только при
+    /// нём.
+    pub explicit: bool,
 }
 
 impl ServerConfig {
-    /// Сведения с версией `server`, PID текущего процесса и сроком [`SHUTDOWN_GRACE`].
+    /// Сведения с версией `server`, PID текущего процесса, сроком [`SHUTDOWN_GRACE`] и неявным
+    /// каталогом состояния.
     pub fn new(server: impl Into<String>) -> Self {
         Self {
             server: server.into(),
             pid: std::process::id(),
             grace: SHUTDOWN_GRACE,
+            explicit: false,
         }
     }
 }
@@ -387,23 +392,36 @@ struct Connection<C: Clock, L, U, K> {
     writer: OwnedWriteHalf,
     leaving: watch::Receiver<Option<C::Deadline>>,
     greeted: bool,
+    /// Владелец снимков порядка выбора этого соединения.
+    owner: SnapshotOwner,
+    /// Соединение открывало снимки: в конце их надо освободить.
+    snapshots: bool,
 }
 
 impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Connection<C, L, U, K> {
     fn new(shared: Arc<Shared<C, L, U, K>>, stream: UnixStream) -> Self {
         let (reader, writer) = stream.into_split();
         let leaving = shared.leaving.subscribe();
+        let owner = shared.core.snapshot_owner();
         Self {
             shared,
             reader: LineReader::new(BufReader::new(reader), REQUEST_LINE_LIMIT),
             writer,
             leaving,
             greeted: false,
+            owner,
+            snapshots: false,
         }
     }
 
+    /// Снимки порядка соединения освобождаются до закрытия сокета: клиент, увидевший конец
+    /// соединения, уже видит их закрытыми.
     async fn serve(mut self) {
         let _ = self.run().await;
+        if self.snapshots {
+            // Ядро могло уже остановиться: тогда снимков нет.
+            let _ = self.shared.core.snapshot_release(self.owner).await;
+        }
     }
 
     /// Запросы по одному. Отмена — только в ожидании строки: прочитанная строка всегда
@@ -501,6 +519,41 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Connection<C, L
                 self.keymap_reply(id, table(&applied)).await
             }
             RequestBody::Keymap(KeymapRequest::Subscribe) => self.keymap_stream(id).await,
+            RequestBody::Catalog(request) => {
+                let result = match request {
+                    CatalogRequest::SnapshotOpen { scope, workspace } => {
+                        self.snapshots = true;
+                        self.shared
+                            .core
+                            .snapshot_open(self.owner, scope, workspace)
+                            .await
+                    }
+                    CatalogRequest::SnapshotClose { snapshot } => {
+                        self.shared.core.snapshot_close(self.owner, snapshot).await
+                    }
+                };
+                self.reply(id, result.map(OkValue::Reply)).await
+            }
+            RequestBody::Causes(_) if !self.shared.config.explicit => {
+                self.shared.hooks.before_reply().await;
+                self.send(&transport_error(
+                    Some(id),
+                    ControlError::isolated_profile_only(),
+                ))
+                .await
+            }
+            RequestBody::Causes(request) => {
+                let core = &self.shared.core;
+                let result = match request {
+                    CausesRequest::Set { causes } => {
+                        core.set_causes(CauseProvider::Fixture, causes).await
+                    }
+                    CausesRequest::Clear { id } => {
+                        core.clear_cause(CauseProvider::Fixture, id).await
+                    }
+                };
+                self.reply(id, result.map(OkValue::Reply)).await
+            }
         }
     }
 

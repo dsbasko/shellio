@@ -231,7 +231,7 @@ impl CoreError {
     }
 
     /// Отказ по состоянию: причина `reason` поля `field` с собственными деталями.
-    fn refused<const N: usize>(
+    pub(crate) fn refused<const N: usize>(
         field: &str,
         reason: &str,
         message: String,

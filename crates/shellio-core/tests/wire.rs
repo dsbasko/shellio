@@ -17,6 +17,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shellio_core::test_support::{SequentialIds, registry};
 use shellio_core::{
+    CATALOG_LIMIT, CatalogOrder, CatalogSection, Cause, CauseKind, CauseProvider, Causes,
+    SnapshotId, Snapshots, Volatile, read_volatile,
+};
+use shellio_core::{
     Change, Command, CommandValue, CoreError, Diagnostic, Entity, ErrorCode, Event, EventsSince,
     IdGen, ListSlot, OpenOutcome, Panel, PanelData, PanelId, PanelStatus, PluginId, Project,
     ProjectId, ProjectRoot, ProjectRootId, Query, Reply, ReplyValue, Revision, RootError, RootKey,
@@ -319,6 +323,8 @@ fn query_golden(query: &Query) -> &'static str {
         Query::Layout { .. } => "query.layout",
         Query::Panel { .. } => "query.panel",
         Query::Plugins {} => "query.plugins",
+        Query::Catalog { .. } => "query.catalog",
+        Query::Causes { .. } => "query.causes",
     }
 }
 
@@ -341,6 +347,19 @@ fn query_samples() -> Samples {
             panel: ids.terminal,
         },
         Query::Plugins {},
+        Query::Catalog {
+            scope: TreeScope::Workspace(ids.workspace),
+            workspace: ids.workspace,
+            section: CatalogSection::Listed,
+            order: CatalogOrder::Picker,
+            search: Some("app".into()),
+            snapshot: Some(SnapshotId(3)),
+            offset: 0,
+            limit: CATALOG_LIMIT,
+        },
+        Query::Causes {
+            scope: TreeScope::All,
+        },
     ]
     .into_iter()
     .map(|query| sample(query_golden(&query), query))
@@ -350,6 +369,7 @@ fn query_samples() -> Samples {
 fn change_golden(change: &Change) -> &'static str {
     match change {
         Change::WorkspaceInserted { .. } => "change.workspace_inserted",
+        Change::CausesChanged {} => "change.causes_changed",
         Change::WorkspaceRenamed { .. } => "change.workspace_renamed",
         Change::WorkspaceLastWorkbenchSet { .. } => "change.workspace_last_workbench_set",
         Change::ProjectInserted { .. } => "change.project_inserted",
@@ -475,6 +495,7 @@ fn change_samples() -> Result<Samples, String> {
             workbench: ids.workbench,
             layout: WorkbenchLayout::default_for(ids.navigator, ids.terminal),
         },
+        Change::CausesChanged {},
     ];
     Ok(changes
         .into_iter()
@@ -627,6 +648,9 @@ fn reply_golden(reply: &Reply) -> &'static str {
         ReplyValue::Layout(_) => "reply.layout",
         ReplyValue::Panel(_) => "reply.panel_view",
         ReplyValue::Plugins(_) => "reply.plugins",
+        ReplyValue::Catalog(_) => "reply.catalog",
+        ReplyValue::Causes(_) => "reply.causes",
+        ReplyValue::Command(CommandValue::Snapshot { .. }) => "reply.snapshot",
         ReplyValue::Command(CommandValue::Opened { .. }) => "reply.opened",
         ReplyValue::Command(CommandValue::Panel { .. }) => "reply.panel",
         ReplyValue::Command(CommandValue::Workspace { .. }) => "reply.workspace",
@@ -642,24 +666,44 @@ fn reply_samples() -> Result<Samples, String> {
     let ids = ids();
     let mut state = tree_state(&ids)?;
     let registry = registry();
-    let tree = read(
+    let causes = Causes::default()
+        .replaced(
+            CauseProvider::Fixture,
+            vec![Cause {
+                id: "c1".into(),
+                kind: CauseKind::AgentWaiting,
+                project: ids.project,
+                title: "Агент ждёт ответа".into(),
+                related: Vec::new(),
+            }],
+        )
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    let snapshots = Snapshots::default();
+    let volatile = Volatile {
+        causes: &causes,
+        snapshots: &snapshots,
+    };
+    let tree = read_volatile(
         &state,
         &registry,
         Revision(12),
         &storage(),
         None,
+        volatile,
         &Query::Tree {
             scope: TreeScope::All,
         },
     )
     .map_err(|error| error.to_string())?;
     // Область неактивного воркспейса: поля окна пусты, активный воркспейс не раскрыт.
-    let scoped_inactive = read(
+    let scoped_inactive = read_volatile(
         &state,
         &registry,
         Revision(12),
         &storage(),
         None,
+        volatile,
         &Query::Tree {
             scope: TreeScope::Workspace(ids.second_workspace),
         },
@@ -670,12 +714,13 @@ fn reply_samples() -> Result<Samples, String> {
         rowid: 7,
         reason: "висячая ссылка workspace_id".into(),
     });
-    let status = read(
+    let status = read_volatile(
         &state,
         &registry,
         Revision(12),
         &storage(),
         None,
+        volatile,
         &Query::Status {},
     )
     .map_err(|error| error.to_string())?;
@@ -705,25 +750,58 @@ fn reply_samples() -> Result<Samples, String> {
         panel: ids.terminal,
         opened_from: Some(ids.navigator),
     });
-    let panel = read(
+    let panel = read_volatile(
         &state,
         &registry,
         Revision(12),
         &storage(),
         None,
+        volatile,
         &Query::Panel {
             scope: TreeScope::All,
             panel: ids.terminal,
         },
     )
     .map_err(|error| error.to_string())?;
-    let plugins = read(
+    let plugins = read_volatile(
         &state,
         &registry,
         Revision(12),
         &storage(),
         None,
+        volatile,
         &Query::Plugins {},
+    )
+    .map_err(|error| error.to_string())?;
+    let catalog = read_volatile(
+        &state,
+        &registry,
+        Revision(12),
+        &storage(),
+        None,
+        volatile,
+        &Query::Catalog {
+            scope: TreeScope::All,
+            workspace: ids.workspace,
+            section: CatalogSection::All,
+            order: CatalogOrder::Name,
+            search: None,
+            snapshot: None,
+            offset: 0,
+            limit: CATALOG_LIMIT,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let causes_reply = read_volatile(
+        &state,
+        &registry,
+        Revision(12),
+        &storage(),
+        None,
+        volatile,
+        &Query::Causes {
+            scope: TreeScope::All,
+        },
     )
     .map_err(|error| error.to_string())?;
     let command = |revision, value: CommandValue| Reply {
@@ -737,6 +815,14 @@ fn reply_samples() -> Result<Samples, String> {
         layout,
         panel,
         plugins,
+        catalog,
+        causes_reply,
+        command(
+            12,
+            CommandValue::Snapshot {
+                snapshot: SnapshotId(1),
+            },
+        ),
         command(
             14,
             CommandValue::Opened {

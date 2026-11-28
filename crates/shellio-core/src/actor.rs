@@ -6,9 +6,11 @@ use shellio_layout::Viewport;
 use shellio_plugin_api::Registry;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
+use crate::catalog::{SnapshotId, SnapshotOwner, Snapshots};
+use crate::causes::{Cause, CauseProvider, Causes};
 use crate::change::Change;
 use crate::clock::Clock;
-use crate::command::{CommandScope, PreparedCommand};
+use crate::command::{CommandScope, CommandValue, PreparedCommand};
 use crate::error::CoreError;
 use crate::events::{EVENT_BUFFER, EventLog, EventsSince, Snapshot};
 use crate::handle::StartError;
@@ -17,7 +19,8 @@ use crate::ids::IdGen;
 use crate::model::{Revision, State};
 use crate::persist::{Persist, StorageThread};
 use crate::plugin_host::{fingerprint, load_panels};
-use crate::query::{Query, StorageInfo, read};
+use crate::query::{Query, StorageInfo, Volatile, read_volatile};
+use crate::tree::TreeScope;
 use crate::wire::{Event, Reply};
 
 /// Ёмкость очереди запросов ядра.
@@ -46,6 +49,36 @@ pub(crate) enum Request {
         cursor: Revision,
         reply: oneshot::Sender<Result<EventsSince, CoreError>>,
     },
+    /// Открыть снимок порядка выбора.
+    SnapshotOpen {
+        owner: SnapshotOwner,
+        scope: TreeScope,
+        workspace: crate::ids::WorkspaceId,
+        reply: ReplySender,
+    },
+    /// Закрыть снимок владельца.
+    SnapshotClose {
+        owner: SnapshotOwner,
+        snapshot: SnapshotId,
+        reply: ReplySender,
+    },
+    /// Закрыть все снимки владельца.
+    SnapshotRelease {
+        owner: SnapshotOwner,
+        reply: oneshot::Sender<()>,
+    },
+    /// Заменить набор причин поставщика.
+    CausesSet {
+        provider: CauseProvider,
+        causes: Vec<Cause>,
+        reply: ReplySender,
+    },
+    /// Снять причину поставщика.
+    CausesClear {
+        provider: CauseProvider,
+        id: String,
+        reply: ReplySender,
+    },
     /// Принятое до него доводится до ответа, затем очередь закрывается.
     Shutdown,
 }
@@ -62,6 +95,10 @@ pub(crate) struct Actor {
     registry: Arc<Registry>,
     /// Размер окна от главного потока: читается на каждом запросе, ревизию не меняет.
     viewport: watch::Receiver<Option<Viewport>>,
+    /// Причины поставщиков: не хранятся, их изменение даёт дельту `causes_changed`.
+    causes: Causes,
+    /// Снимки порядка выбора: не хранятся и ревизии не дают.
+    snapshots: Snapshots,
 }
 
 impl Actor {
@@ -89,6 +126,8 @@ impl Actor {
             ids,
             registry,
             viewport,
+            causes: Causes::default(),
+            snapshots: Snapshots::default(),
         };
         match actor.startup(loaded.fingerprint.as_deref()) {
             Ok(()) => Ok(actor),
@@ -173,12 +212,17 @@ impl Actor {
             }
             Request::Query { query, reply } => {
                 let viewport = *self.viewport.borrow();
-                let _ = reply.send(read(
+                let volatile = Volatile {
+                    causes: &self.causes,
+                    snapshots: &self.snapshots,
+                };
+                let _ = reply.send(read_volatile(
                     &self.state,
                     &self.registry,
                     self.revision,
                     &self.storage_info,
                     viewport,
+                    volatile,
                     &query,
                 ));
             }
@@ -187,6 +231,51 @@ impl Actor {
             }
             Request::EventsSince { cursor, reply } => {
                 let _ = reply.send(self.events_since(cursor));
+            }
+            Request::SnapshotOpen {
+                owner,
+                scope,
+                workspace,
+                reply,
+            } => {
+                let opened = self
+                    .snapshots
+                    .open(&self.state, owner, scope, workspace)
+                    .map(|snapshot| self.reply(CommandValue::Snapshot { snapshot }));
+                let _ = reply.send(opened);
+            }
+            Request::SnapshotClose {
+                owner,
+                snapshot,
+                reply,
+            } => {
+                let closed = self
+                    .snapshots
+                    .close(owner, snapshot)
+                    .map(|()| self.reply(CommandValue::None));
+                let _ = reply.send(closed);
+            }
+            Request::SnapshotRelease { owner, reply } => {
+                self.snapshots.release(owner);
+                let _ = reply.send(());
+            }
+            Request::CausesSet {
+                provider,
+                causes,
+                reply,
+            } => {
+                let next = self.causes.replaced(provider, causes);
+                let result = self.recount(next).await;
+                let _ = reply.send(result);
+            }
+            Request::CausesClear {
+                provider,
+                id,
+                reply,
+            } => {
+                let next = self.causes.without(provider, &id).map(Some);
+                let result = self.recount(next).await;
+                let _ = reply.send(result);
             }
             Request::Shutdown => {}
         }
@@ -211,6 +300,28 @@ impl Actor {
             revision: self.revision,
             value: value.into(),
         })
+    }
+
+    fn reply(&self, value: CommandValue) -> Reply {
+        Reply {
+            revision: self.revision,
+            value: value.into(),
+        }
+    }
+
+    /// Принять новый набор причин: запись дельты `causes_changed`, затем сам набор. Без изменений
+    /// записи и события нет.
+    async fn recount(
+        &mut self,
+        next: Result<Option<Causes>, CoreError>,
+    ) -> Result<Reply, CoreError> {
+        if let Some(next) = next? {
+            let changes = vec![Change::CausesChanged {}];
+            self.storage.commit(self.revision, changes.clone()).await?;
+            self.causes = next;
+            self.publish(changes);
+        }
+        Ok(self.reply(CommandValue::None))
     }
 
     /// Применить записанные дельты: состояние, ревизия, буфер и подписчики.

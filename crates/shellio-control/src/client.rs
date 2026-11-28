@@ -473,6 +473,9 @@ impl<C: Clock> Session<C> {
             RequestBody::Keymap(KeymapRequest::Query | KeymapRequest::Reload) => {
                 (Expect::Keymap, false)
             }
+            // Снимок порядка не хранится и ревизии не даёт: исход повторяем.
+            RequestBody::Catalog(_) => (Expect::Reply, false),
+            RequestBody::Causes(_) => (Expect::Reply, true),
             RequestBody::Subscribe | RequestBody::Keymap(KeymapRequest::Subscribe) => {
                 return Err(ClientError::Failed(
                     "подписка идёт через Session::subscribe".to_owned(),

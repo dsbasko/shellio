@@ -4,7 +4,7 @@ use std::error::Error;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use shellio_layout::Viewport;
 use shellio_plugin_api::Registry;
@@ -13,11 +13,13 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::actor::{Actor, QUEUE_CAPACITY, Request};
+use crate::catalog::{SnapshotId, SnapshotOwner};
+use crate::causes::{Cause, CauseProvider};
 use crate::clock::Clock;
 use crate::command::{Command, PreparedCommand};
 use crate::error::CoreError;
 use crate::events::{EventsSince, Snapshot};
-use crate::ids::IdGen;
+use crate::ids::{IdGen, WorkspaceId};
 use crate::model::Revision;
 use crate::persist::{LoadError, Persist};
 use crate::query::Query;
@@ -91,6 +93,7 @@ impl Core {
                 runtime: runtime.clone(),
                 resolver,
                 viewport,
+                owners: AtomicU64::new(0),
             }),
         })
     }
@@ -109,6 +112,8 @@ struct Shared {
     runtime: Handle,
     resolver: Arc<dyn RootResolver>,
     viewport: watch::Sender<Option<Viewport>>,
+    /// Счётчик владельцев снимков порядка выбора.
+    owners: AtomicU64,
 }
 
 impl fmt::Debug for CoreHandle {
@@ -276,6 +281,84 @@ impl CoreHandle {
     pub async fn events_since(&self, cursor: Revision) -> Result<EventsSince, CoreError> {
         self.shared
             .call(|reply| Request::EventsSince { cursor, reply })
+            .await?
+    }
+
+    /// Новый владелец снимков порядка выбора: соединение сокета или поповер окна.
+    pub fn snapshot_owner(&self) -> SnapshotOwner {
+        SnapshotOwner(self.shared.owners.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// `catalog.snapshot_open`: снимок порядка `picker` воркспейса `workspace` в области `scope`
+    /// для владельца `owner`. Ответ — `{snapshot}`, ревизия не меняется. Девятый открытый снимок —
+    /// `invalid_argument` с причиной `snapshot_limit`.
+    pub async fn snapshot_open(
+        &self,
+        owner: SnapshotOwner,
+        scope: TreeScope,
+        workspace: WorkspaceId,
+    ) -> Result<Reply, CoreError> {
+        self.shared
+            .call(|reply| Request::SnapshotOpen {
+                owner,
+                scope,
+                workspace,
+                reply,
+            })
+            .await?
+    }
+
+    /// `catalog.snapshot_close`: закрыть снимок владельца. Чужой или неизвестный —
+    /// `snapshot_not_found`.
+    pub async fn snapshot_close(
+        &self,
+        owner: SnapshotOwner,
+        snapshot: SnapshotId,
+    ) -> Result<Reply, CoreError> {
+        self.shared
+            .call(|reply| Request::SnapshotClose {
+                owner,
+                snapshot,
+                reply,
+            })
+            .await?
+    }
+
+    /// Закрыть все снимки владельца: конец соединения или закрытие поповера.
+    pub async fn snapshot_release(&self, owner: SnapshotOwner) -> Result<(), CoreError> {
+        self.shared
+            .call(|reply| Request::SnapshotRelease { owner, reply })
+            .await
+    }
+
+    /// Заменить набор причин поставщика `provider`. Изменение пишет дельту `causes_changed` и даёт
+    /// событие пересчёта, тот же набор ничего не меняет.
+    pub async fn set_causes(
+        &self,
+        provider: CauseProvider,
+        causes: Vec<Cause>,
+    ) -> Result<Reply, CoreError> {
+        self.shared
+            .call(|reply| Request::CausesSet {
+                provider,
+                causes,
+                reply,
+            })
+            .await?
+    }
+
+    /// Снять причину `id` поставщика `provider`. Причины нет — `cause_not_found`.
+    pub async fn clear_cause(
+        &self,
+        provider: CauseProvider,
+        id: String,
+    ) -> Result<Reply, CoreError> {
+        self.shared
+            .call(|reply| Request::CausesClear {
+                provider,
+                id,
+                reply,
+            })
             .await?
     }
 

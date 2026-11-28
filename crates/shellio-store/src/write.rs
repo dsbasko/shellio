@@ -94,6 +94,7 @@ impl Writer<'_> {
 fn write_change(tx: &mut Writer<'_>, change: &Change) -> Result<(), CommitError> {
     match change {
         Change::WorkspaceInserted { workspace } => insert_workspace(tx, workspace),
+        Change::CausesChanged {} => Ok(()),
         Change::WorkspaceRenamed { workspace, title } => update_one(
             tx,
             "workspaces",

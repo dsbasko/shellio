@@ -1304,6 +1304,7 @@ fn default_title(path: &Path) -> TestResult<Title> {
 const fn change_name(change: &Change) -> &'static str {
     match change {
         Change::WorkspaceInserted { .. } => "workspace_inserted",
+        Change::CausesChanged {} => "causes_changed",
         Change::WorkspaceRenamed { .. } => "workspace_renamed",
         Change::WorkspaceLastWorkbenchSet { .. } => "workspace_last_workbench_set",
         Change::ProjectInserted { .. } => "project_inserted",

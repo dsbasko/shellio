@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shellio_core::{
-    Command, CoreError, Event, EventsSince, Query, Reply, Revision, Snapshot, TreeScope,
+    Cause, Command, CoreError, Event, EventsSince, Query, Reply, Revision, Snapshot, SnapshotId,
+    TreeScope, WorkspaceId,
 };
 
 use crate::error::ControlError;
@@ -23,7 +24,8 @@ use crate::ui::{UiReply, UiRequest};
 /// запрос `keymap` и кадр подписки keymap (ADR-0007, «Уточнено в P1.6 (планирование)»), версия 6 —
 /// наложения: `ui.overlay`, открытие и закрытие наложений, `cmdline.run` (ADR-0007, «Уточнено в
 /// P1.6 (планирование): наложения»), версия 7 — каталог проектов: видимость, порядок и имя
-/// проектов, порядок воркспейсов и их дельты (ADR-0007, «Уточнено в P1.7 (планирование)»):
+/// проектов, порядок воркспейсов и их дельты, чтения `query.catalog` и `query.causes`, запросы
+/// `catalog` и `causes` (ADR-0007, «Уточнено в P1.7 (планирование)»):
 /// смешанные версии расходятся на `hello`.
 pub const PROTOCOL: u32 = 7;
 
@@ -65,6 +67,53 @@ pub enum RequestBody {
     Ui(UiRequest),
     /// Запрос к службе keymap владельца (P1.6): без ядра и без главного потока.
     Keymap(KeymapRequest),
+    /// Служебный запрос снимков порядка выбора (P1.7): владелец снимков — соединение.
+    Catalog(CatalogRequest),
+    /// Служебный запрос причин (P1.7): только у владельца с явным каталогом состояния.
+    Causes(CausesRequest),
+}
+
+/// Служебный запрос `catalog`: снимки порядка выбора `query.catalog`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CatalogRequest {
+    /// `catalog.snapshot_open`: снимок порядка `picker` воркспейса в области `scope`.
+    SnapshotOpen {
+        scope: TreeScope,
+        workspace: WorkspaceId,
+    },
+    /// `catalog.snapshot_close`: закрыть снимок этого соединения.
+    SnapshotClose { snapshot: SnapshotId },
+}
+
+impl CatalogRequest {
+    /// Стабильное имя запроса.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::SnapshotOpen { .. } => "catalog.snapshot_open",
+            Self::SnapshotClose { .. } => "catalog.snapshot_close",
+        }
+    }
+}
+
+/// Служебный запрос `causes`: набор причин поставщика фикстуры.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CausesRequest {
+    /// `causes.set`: заменить набор причин фикстуры.
+    Set { causes: Vec<Cause> },
+    /// `causes.clear`: снять причину `id`.
+    Clear { id: String },
+}
+
+impl CausesRequest {
+    /// Стабильное имя запроса.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Set { .. } => "causes.set",
+            Self::Clear { .. } => "causes.clear",
+        }
+    }
 }
 
 impl RequestBody {
@@ -79,6 +128,8 @@ impl RequestBody {
             Self::Launch(_) => "launch",
             Self::Ui(_) => "ui",
             Self::Keymap(_) => "keymap",
+            Self::Catalog(_) => "catalog",
+            Self::Causes(_) => "causes",
         }
     }
 }
@@ -144,10 +195,15 @@ struct WireRequest {
     #[serde(default, deserialize_with = "present")]
     keymap: Option<KeymapRequest>,
     #[serde(default, deserialize_with = "present")]
+    catalog: Option<CatalogRequest>,
+    #[serde(default, deserialize_with = "present")]
+    causes: Option<CausesRequest>,
+    #[serde(default, deserialize_with = "present")]
     scope: Option<TreeScope>,
 }
 
-const REQUEST_KINDS: &str = "hello, command, query, events_since, subscribe, launch, ui, keymap";
+const REQUEST_KINDS: &str =
+    "hello, command, query, events_since, subscribe, launch, ui, keymap, catalog, causes";
 
 /// У вида `kind` поля `scope` нет.
 fn without_scope(kind: &str, scope: Option<TreeScope>) -> Result<(), ControlError> {
@@ -180,6 +236,8 @@ impl WireRequest {
             launch,
             ui,
             keymap,
+            catalog,
+            causes,
             scope,
         } = self;
         let kinds = [
@@ -191,6 +249,8 @@ impl WireRequest {
             launch.is_some(),
             ui.is_some(),
             keymap.is_some(),
+            catalog.is_some(),
+            causes.is_some(),
         ]
         .into_iter()
         .filter(|present| *present)
@@ -224,6 +284,12 @@ impl WireRequest {
         } else if let Some(keymap) = keymap {
             without_scope("keymap", scope)?;
             Ok(RequestBody::Keymap(keymap))
+        } else if let Some(catalog) = catalog {
+            without_scope("catalog", scope)?;
+            Ok(RequestBody::Catalog(catalog))
+        } else if let Some(causes) = causes {
+            without_scope("causes", scope)?;
+            Ok(RequestBody::Causes(causes))
         } else {
             Err(ControlError::malformed_request(format_args!(
                 "нет вида запроса, ожидается одно из: {REQUEST_KINDS}"
@@ -319,6 +385,8 @@ impl Serialize for Request {
             RequestBody::Launch(launch) => map.serialize_entry(kind, launch)?,
             RequestBody::Ui(ui) => map.serialize_entry(kind, ui)?,
             RequestBody::Keymap(keymap) => map.serialize_entry(kind, keymap)?,
+            RequestBody::Catalog(catalog) => map.serialize_entry(kind, catalog)?,
+            RequestBody::Causes(causes) => map.serialize_entry(kind, causes)?,
         }
         map.end()
     }

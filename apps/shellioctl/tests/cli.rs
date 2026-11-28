@@ -35,10 +35,10 @@ use shellio_core::test_support::{
     registry_of,
 };
 use shellio_core::{
-    CommandValue, Core, CoreError, Entity, ErrorCode, EventsSince, FsRootResolver, HistoryStep,
-    IdGen, LayoutView, ListSlot, ModeAction, OpenOutcome, OverlayKind, PanelId, PanelStatus,
-    PanelView, PluginsView, ProjectId, Reply, ReplyValue, Revision, Route, TreeView, UiCommand,
-    UnixMillis, WorkbenchId, WorkspaceId,
+    CatalogView, CommandValue, Core, CoreError, Entity, ErrorCode, EventsSince, FsRootResolver,
+    HistoryStep, IdGen, LayoutView, ListSlot, ModeAction, OpenOutcome, OverlayKind, PanelId,
+    PanelStatus, PanelView, PluginsView, ProjectId, Reply, ReplyValue, Revision, Route, TreeView,
+    UiCommand, UnixMillis, WorkbenchId, WorkspaceId,
 };
 use shellio_layout::{Viewport, Zone};
 use shellio_plugin_api::{Cardinality, Registry};
@@ -242,6 +242,8 @@ impl<U: UiHandler> Owner<U> {
             server: "test 0.1.0".to_owned(),
             pid: PID,
             grace: SHUTDOWN_GRACE,
+            // Профиль `Profile::isolated` явный: владелец принимает служебные `causes`.
+            explicit: true,
         };
         let clock = ManualClock::new();
         let server = Server::start(
@@ -641,6 +643,139 @@ async fn listed(dir: &Dir, workspace: &str) -> TestResult<Vec<(ProjectId, Option
         .iter()
         .map(|project| (project.id, project.list_position))
         .collect())
+}
+
+/// `project list` и `causes` отдельным процессом: страница каталога, поиск, предел страницы и
+/// причины фикстуры на живом владельце.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_list_and_causes_calls() -> TestResult {
+    let dir = Dir::new()?;
+    let owner = Owner::start(&dir).await?;
+    let home = tree(&dir, &["--all"])
+        .await?
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let home_id = home.to_string();
+    let a = add_project(&dir, &home_id, "alpha").await?;
+    let b = add_project(&dir, &home_id, "beta").await?;
+    dir.run(&["project", "hide", &b.to_string(), "--all"])
+        .await?
+        .expect(0)?;
+
+    let catalog = |run: Run| -> TestResult<CatalogView> {
+        match run.expect(0)?.reply()?.value {
+            ReplyValue::Catalog(view) => Ok(*view),
+            other => Err(format!("ожидался каталог, получено {other:?}").into()),
+        }
+    };
+    let all = catalog(
+        dir.run(&["project", "list", "--workspace", &home_id, "--json"])
+            .await?,
+    )?;
+    assert_eq!(
+        all.rows
+            .iter()
+            .map(|row| (row.id, row.listed))
+            .collect::<Vec<_>>(),
+        [(a, true), (b, false)]
+    );
+    assert_eq!((all.totals.listed, all.totals.registered), (1, 2));
+    let found = catalog(
+        dir.run(&[
+            "project", "list", "--query", "BET", "--target", &home_id, "--all", "--json",
+        ])
+        .await?,
+    )?;
+    assert_eq!(found.rows.iter().map(|row| row.id).collect::<Vec<_>>(), [b]);
+    let text = dir
+        .run(&[
+            "project",
+            "list",
+            "--section",
+            "listed",
+            "--workspace",
+            &home_id,
+        ])
+        .await?
+        .expect(0)?;
+    assert!(
+        text.stdout
+            .contains("в списке 1, зарегистрировано 2, убрано 0, найдено 1")
+            && text
+                .stdout
+                .contains(&format!("проект {a} «alpha» (в списке: 0")),
+        "{text:?}"
+    );
+    let usage = dir
+        .run(&["project", "list", "--limit", "101", "--workspace", &home_id])
+        .await?
+        .expect(2)?;
+    assert!(usage.stderr.contains("--limit"), "{usage:?}");
+    let usage = dir
+        .run(&[
+            "project",
+            "list",
+            "--order",
+            "size",
+            "--workspace",
+            &home_id,
+        ])
+        .await?
+        .expect(2)?;
+    assert!(usage.stderr.contains("--order"), "{usage:?}");
+
+    let file = dir.dir.path().join("causes.json");
+    fs::write(
+        &file,
+        json!({"causes": [
+            {"id": "c1", "kind": "run_failed", "project": a, "title": "Запуск упал"},
+        ]})
+        .to_string(),
+    )?;
+    let file_arg = file.to_str().ok_or("путь не в UTF-8")?;
+    dir.run(&["causes", "set", file_arg]).await?.expect(0)?;
+    let listed = dir
+        .run(&["causes", "--workspace", &home_id])
+        .await?
+        .expect(0)?;
+    assert!(
+        listed
+            .stdout
+            .contains(&format!("причина c1 run_failed проекта {a}: Запуск упал"))
+            && listed
+                .stdout
+                .contains(&format!("внимание: воркспейс {home} — 1")),
+        "{listed:?}"
+    );
+    let events = dir
+        .run(&["events", "--since", "1", "--all"])
+        .await?
+        .expect(0)?;
+    assert!(events.stdout.contains("causes_changed"), "{events:?}");
+    dir.run(&["causes", "clear", "c1"]).await?.expect(0)?;
+    let ReplyValue::Causes(view) = dir
+        .run(&["causes", "--all", "--json"])
+        .await?
+        .expect(0)?
+        .reply()?
+        .value
+    else {
+        return Err("ожидались причины".into());
+    };
+    assert!(
+        view.causes.is_empty() && view.attention.is_empty(),
+        "{view:?}"
+    );
+    refusal(
+        dir.run(&["causes", "clear", "c1", "--json"]).await?,
+        "cause_not_found",
+    )?;
+    fs::write(&file, r#"{"causes": [{"id": "x"}]}"#)?;
+    let bad = dir.run(&["causes", "set", file_arg]).await?.expect(1)?;
+    assert!(bad.stderr.contains("не принят"), "{bad:?}");
+    let usage = dir.run(&["causes", "set"]).await?.expect(2)?;
+    assert!(!usage.stderr.is_empty(), "{usage:?}");
+    owner.stop().await
 }
 
 /// `project show|hide|order|rename` и `workspace order` отдельным процессом: ответы обоих режимов

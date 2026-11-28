@@ -1,0 +1,14 @@
+{
+  "id": 48,
+  "query": {
+    "query": "catalog",
+    "scope": "all",
+    "workspace": "00000000-0000-0000-0000-000000000001",
+    "section": "all",
+    "order": "picker",
+    "search": "api",
+    "snapshot": 2,
+    "offset": 0,
+    "limit": 100
+  }
+}

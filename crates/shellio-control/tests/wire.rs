@@ -28,6 +28,7 @@ use shellio_control::{
     TabStatusView, TabStripView, TabZone, TextFieldView, TreeListView, TreeMutation, TreeRowView,
     UI_TIMEOUT, UiReply, UiRequest, VirtualListView, WindowMode, WindowView,
 };
+use shellio_control::{CatalogRequest, CausesRequest};
 use shellio_control::{
     CellContrast, CellMotion, CellView, FontView, IconView, InsetsView, LineSide, Rgba, ShadowView,
     StyleView,
@@ -52,6 +53,9 @@ use shellio_core::{
     OpenOutcome, OverlayKind, PanelId, PanelStatus, PanelView, PluginsView, Query, Reply,
     ReplyValue, Revision, Route, Snapshot, State, StatusView, Title, ToggleTarget, TreeScope,
     TreeView, UiCommand, UnixMillis, WindowState, WorkbenchId, Workspace, WorkspaceId,
+};
+use shellio_core::{
+    CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, ProjectId, SnapshotId,
 };
 use shellio_layout::{Direction, Edge, Hideable, SizeClass, Zone};
 use tokio::runtime::Handle;
@@ -187,6 +191,8 @@ fn request_golden(request: &Request) -> String {
         RequestBody::Query(Query::Layout { .. }) => return "request.query.layout".to_owned(),
         RequestBody::Query(Query::Panel { .. }) => return "request.query.panel".to_owned(),
         RequestBody::Query(Query::Plugins {}) => return "request.query.plugins".to_owned(),
+        RequestBody::Query(Query::Catalog { .. }) => return "request.query.catalog".to_owned(),
+        RequestBody::Query(Query::Causes { .. }) => return "request.query.causes".to_owned(),
         _ => request_golden_static(request),
     };
     name.to_owned()
@@ -203,6 +209,14 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Keymap(KeymapRequest::Query) => "request.keymap.query",
         RequestBody::Keymap(KeymapRequest::Reload) => "request.keymap.reload",
         RequestBody::Keymap(KeymapRequest::Subscribe) => "request.keymap.subscribe",
+        RequestBody::Catalog(CatalogRequest::SnapshotOpen { .. }) => {
+            "request.catalog.snapshot_open"
+        }
+        RequestBody::Catalog(CatalogRequest::SnapshotClose { .. }) => {
+            "request.catalog.snapshot_close"
+        }
+        RequestBody::Causes(CausesRequest::Set { .. }) => "request.causes.set",
+        RequestBody::Causes(CausesRequest::Clear { .. }) => "request.causes.clear",
         RequestBody::Ui(UiRequest::Window) => "request.ui.window",
         RequestBody::Ui(UiRequest::Inspect) => "request.ui.inspect",
         RequestBody::Ui(UiRequest::Stats) => "request.ui.stats",
@@ -628,6 +642,55 @@ fn requests() -> Vec<Request> {
         request(45, RequestBody::Keymap(KeymapRequest::Query)),
         request(46, RequestBody::Keymap(KeymapRequest::Reload)),
         request(47, RequestBody::Keymap(KeymapRequest::Subscribe)),
+        // P1.7, задача 4: каталог, причины и их служебные запросы.
+        request(
+            48,
+            RequestBody::Query(Query::Catalog {
+                scope: TreeScope::All,
+                workspace,
+                section: CatalogSection::All,
+                order: CatalogOrder::Picker,
+                search: Some("api".into()),
+                snapshot: Some(SnapshotId(2)),
+                offset: 0,
+                limit: 100,
+            }),
+        ),
+        request(
+            49,
+            RequestBody::Query(Query::Causes {
+                scope: TreeScope::Workspace(workspace),
+            }),
+        ),
+        request(
+            50,
+            RequestBody::Catalog(CatalogRequest::SnapshotOpen {
+                scope: TreeScope::Workspace(workspace),
+                workspace,
+            }),
+        ),
+        request(
+            51,
+            RequestBody::Catalog(CatalogRequest::SnapshotClose {
+                snapshot: SnapshotId(2),
+            }),
+        ),
+        request(
+            52,
+            RequestBody::Causes(CausesRequest::Set {
+                causes: vec![Cause {
+                    id: "c1".into(),
+                    kind: CauseKind::Assignment,
+                    project: ProjectId::from_bytes([7; 16]),
+                    title: "Поручение".into(),
+                    related: vec![ProjectId::from_bytes([8; 16])],
+                }],
+            }),
+        ),
+        request(
+            53,
+            RequestBody::Causes(CausesRequest::Clear { id: "c1".into() }),
+        ),
     ])
     .collect()
 }
@@ -2156,6 +2219,12 @@ fn request_golden_names_follow_frame_keys() {
                 let suffix = keymap.name().replace("keymap", "");
                 assert_eq!(name, format!("{kind}.{}", suffix.trim_matches('.')));
             }
+            RequestBody::Catalog(catalog) => {
+                assert_eq!(name, format!("request.{}", catalog.name()));
+            }
+            RequestBody::Causes(causes) => {
+                assert_eq!(name, format!("request.{}", causes.name()));
+            }
             RequestBody::Command { command, .. } if name != kind => {
                 assert_eq!(name, format!("{kind}.{}", command.name().replace('.', "_")));
             }
@@ -3177,6 +3246,8 @@ fn untagged_reply_value_fits_exactly_one_variant() {
             ("layout", fits::<LayoutView>(&value)),
             ("panel", fits::<PanelView>(&value)),
             ("plugins", fits::<PluginsView>(&value)),
+            ("catalog", fits::<CatalogView>(&value)),
+            ("causes", fits::<CausesView>(&value)),
             ("command", fits::<CommandValue>(&value)),
         ]
         .into_iter()
@@ -3188,6 +3259,8 @@ fn untagged_reply_value_fits_exactly_one_variant() {
             ReplyValue::Layout(_) => "layout",
             ReplyValue::Panel(_) => "panel",
             ReplyValue::Plugins(_) => "plugins",
+            ReplyValue::Catalog(_) => "catalog",
+            ReplyValue::Causes(_) => "causes",
             ReplyValue::Command(_) => "command",
         };
         assert_eq!(accepted, [parsed], "{name}");
@@ -3195,7 +3268,9 @@ fn untagged_reply_value_fits_exactly_one_variant() {
     }
     assert_eq!(
         seen.into_iter().collect::<Vec<_>>(),
-        ["command", "layout", "panel", "plugins", "status", "tree"],
+        [
+            "catalog", "causes", "command", "layout", "panel", "plugins", "status", "tree"
+        ],
         "эталоны ядра покрывают каждый вариант ответа"
     );
 }

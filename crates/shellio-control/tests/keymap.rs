@@ -129,6 +129,7 @@ impl Fixture {
                 server: "test 0.1.0".to_owned(),
                 pid: 4242,
                 grace: SHUTDOWN_GRACE,
+                explicit: false,
             },
         )?;
         Ok(Self {

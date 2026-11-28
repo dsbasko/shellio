@@ -18,6 +18,9 @@ use crate::title::Title;
 pub enum Change {
     /// Новый воркспейс.
     WorkspaceInserted { workspace: Workspace },
+    /// Причины пересчитаны: поверхности перечитывают `query.causes`. Сами причины не хранятся,
+    /// дельта ничего не пишет и состояния не меняет.
+    CausesChanged {},
     /// Новое имя воркспейса.
     WorkspaceRenamed {
         workspace: WorkspaceId,
@@ -133,6 +136,7 @@ impl State {
                     record.title = title.clone();
                 }
             }
+            Change::CausesChanged {} => {}
             Change::ProjectPositionSet { project, to, .. } => {
                 if let Some(record) = self.projects.get_mut(project) {
                     record.list_position = *to;

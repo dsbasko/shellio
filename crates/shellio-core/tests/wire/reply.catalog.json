@@ -1,0 +1,38 @@
+{
+  "revision": 12,
+  "value": {
+    "workspace": "00000000-0000-0000-0000-000000000001",
+    "rows": [
+      {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "title": "notes",
+        "roots": [
+          "/src/notes"
+        ],
+        "listed": false,
+        "position": null,
+        "removed": false,
+        "last_opened_at": null,
+        "workbenches": 0
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000002",
+        "title": "shellio",
+        "roots": [
+          "/src/shellio"
+        ],
+        "listed": true,
+        "position": 0,
+        "removed": false,
+        "last_opened_at": 1795000000000,
+        "workbenches": 2
+      }
+    ],
+    "totals": {
+      "listed": 1,
+      "registered": 2,
+      "removed": 0,
+      "found": 2
+    }
+  }
+}

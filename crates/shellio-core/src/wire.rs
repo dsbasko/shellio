@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::CatalogView;
+use crate::causes::CausesView;
 use crate::change::Change;
 use crate::command::CommandValue;
 use crate::model::Revision;
@@ -35,6 +37,10 @@ pub enum ReplyValue {
     Panel(Box<PanelView>),
     /// `query.plugins`.
     Plugins(PluginsView),
+    /// `query.catalog`.
+    Catalog(Box<CatalogView>),
+    /// `query.causes`.
+    Causes(CausesView),
     /// Команда: идентификаторы созданных записей или `null`.
     Command(CommandValue),
 }

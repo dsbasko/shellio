@@ -18,8 +18,8 @@ use shellio_control::{
     OverlayViewKind,
 };
 use shellio_core::{
-    Change, CommandValue, Event, EventsSince, ListSlot, OpenOutcome, Reply, ReplyValue, RootKind,
-    Route, StatusView, TreeView,
+    CatalogView, CausesView, Change, CommandValue, Event, EventsSince, ListSlot, OpenOutcome,
+    Reply, ReplyValue, RootKind, Route, StatusView, TreeView,
 };
 
 use shellio_layout::{SizeClass, Zone};
@@ -219,6 +219,8 @@ fn reply_text(reply: &Reply) -> String {
             Ok(json) => format!("{json}\n"),
             Err(error) => format!("ревизия {revision}: плагины не выводятся: {error}\n"),
         },
+        ReplyValue::Catalog(view) => catalog_text(revision, view),
+        ReplyValue::Causes(view) => causes_text(revision, view),
         ReplyValue::Command(value) => {
             let value = match value {
                 CommandValue::Opened {
@@ -237,11 +239,72 @@ fn reply_text(reply: &Reply) -> String {
                 CommandValue::Panel { panel } => format!("панель {panel}"),
                 CommandValue::Hidden { hidden } => slots_text("скрыты", "прежние позиции", hidden),
                 CommandValue::Shown { shown } => slots_text("показаны", "позиции", shown),
+                CommandValue::Snapshot { snapshot } => format!("снимок порядка {}", snapshot.0),
                 CommandValue::None => "готово".to_owned(),
             };
             format!("ревизия {revision}: {value}\n")
         }
     }
+}
+
+/// Страница каталога: итоги, затем строка на проект.
+fn catalog_text(revision: u64, view: &CatalogView) -> String {
+    let totals = &view.totals;
+    let mut out = format!(
+        "ревизия {revision}\nворкспейс {}: в списке {}, зарегистрировано {}, убрано {}, найдено {}\n",
+        view.workspace, totals.listed, totals.registered, totals.removed, totals.found
+    );
+    for row in &view.rows {
+        let mut marks = Vec::new();
+        if let (true, Some(position)) = (row.listed, row.position) {
+            marks.push(format!("в списке: {position}"));
+        }
+        if row.removed {
+            marks.push("убран".to_owned());
+        }
+        marks.push(format!("областей {}", row.workbenches));
+        let _ = writeln!(
+            out,
+            "проект {} «{}» ({})",
+            row.id,
+            row.title,
+            marks.join(", ")
+        );
+        for root in &row.roots {
+            let _ = writeln!(out, "  корень {}", root.display());
+        }
+    }
+    out
+}
+
+/// Причины области и агрегат внимания.
+fn causes_text(revision: u64, view: &CausesView) -> String {
+    let mut out = format!("ревизия {revision}\n");
+    if view.causes.is_empty() {
+        out.push_str("причин нет\n");
+    }
+    for cause in &view.causes {
+        let kind = serde_json::to_value(cause.kind)
+            .ok()
+            .and_then(|kind| kind.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "причина {} {kind} проекта {}: {}",
+            cause.id, cause.project, cause.title
+        );
+        for related in &cause.related {
+            let _ = writeln!(out, "  связан с {related}");
+        }
+    }
+    for count in &view.attention {
+        let _ = writeln!(
+            out,
+            "внимание: воркспейс {} — {}",
+            count.workspace, count.count
+        );
+    }
+    out
 }
 
 /// Места проектов ответа `project.hide` и `project.show`: пустой набор — ничего не изменилось.
@@ -360,6 +423,7 @@ fn change_text(change: &Change) -> String {
         Change::WorkspaceRenamed { workspace, title } => {
             format!("workspace_renamed {workspace} «{title}»")
         }
+        Change::CausesChanged {} => "causes_changed".to_owned(),
         Change::WorkspacePositionSet {
             workspace,
             from,

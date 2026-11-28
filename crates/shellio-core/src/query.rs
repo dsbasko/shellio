@@ -7,10 +7,14 @@ use serde_json::Value;
 use shellio_layout::{Frames, MinSize, Viewport, geometry};
 use shellio_plugin_api::{PluginInfo, Registry};
 
+use crate::catalog::{
+    CatalogOrder, CatalogRequest, CatalogSection, CatalogView, SnapshotId, Snapshots,
+};
+use crate::causes::{Causes, CausesView};
 use crate::clock::UnixMillis;
 use crate::command::{scoped_panel, scoped_workbench};
 use crate::error::{CoreError, Entity};
-use crate::ids::{PanelId, WorkbenchId};
+use crate::ids::{PanelId, WorkbenchId, WorkspaceId};
 use crate::layout_cmd::panel_min_size;
 use crate::model::{Diagnostic, Revision, State};
 use crate::panel::{Panel, PanelData, PanelStatus, PluginId, WorkbenchLayout, layout_metrics};
@@ -46,6 +50,25 @@ pub enum Query {
     /// пользователя.
     #[serde(rename = "plugins")]
     Plugins {},
+    /// Каталог проектов воркспейса `workspace` в области `scope`: раздел, порядок, запрос, снимок
+    /// порядка выбора и страница (ADR-0007, «Уточнено в P1.7 (планирование)»).
+    #[serde(rename = "catalog")]
+    Catalog {
+        scope: TreeScope,
+        workspace: WorkspaceId,
+        section: CatalogSection,
+        order: CatalogOrder,
+        /// Запрос поиска. Имя `query` занято тегом чтения.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot: Option<SnapshotId>,
+        offset: u32,
+        limit: u32,
+    },
+    /// Причины проектов области `scope` и агрегат внимания по воркспейсам.
+    #[serde(rename = "causes")]
+    Causes { scope: TreeScope },
 }
 
 impl Query {
@@ -57,6 +80,8 @@ impl Query {
             Self::Layout { .. } => "query.layout",
             Self::Panel { .. } => "query.panel",
             Self::Plugins {} => "query.plugins",
+            Self::Catalog { .. } => "query.catalog",
+            Self::Causes { .. } => "query.causes",
         }
     }
 }
@@ -233,14 +258,55 @@ pub struct PluginsView {
     pub plugins: Vec<PluginInfo>,
 }
 
-/// Выполнить чтение над снимком состояния с ревизией `revision`. `viewport` — размер окна, по
-/// которому `query.layout` считает кадры, `registry` даёт `min_size` панелей.
+/// Несохраняемое состояние актора, которое видят чтения: причины и снимки порядка выбора.
+#[derive(Clone, Copy, Debug)]
+pub struct Volatile<'a> {
+    pub causes: &'a Causes,
+    pub snapshots: &'a Snapshots,
+}
+
+impl Volatile<'static> {
+    /// Без причин и снимков.
+    pub fn empty() -> Self {
+        static CAUSES: Causes = Causes::EMPTY;
+        static SNAPSHOTS: Snapshots = Snapshots::EMPTY;
+        Self {
+            causes: &CAUSES,
+            snapshots: &SNAPSHOTS,
+        }
+    }
+}
+
+/// Выполнить чтение над снимком состояния с ревизией `revision` без причин и снимков порядка.
+/// `viewport` — размер окна, по которому `query.layout` считает кадры, `registry` даёт `min_size`
+/// панелей.
 pub fn read(
     state: &State,
     registry: &Registry,
     revision: Revision,
     storage: &StorageInfo,
     viewport: Option<Viewport>,
+    query: &Query,
+) -> Result<Reply, CoreError> {
+    read_volatile(
+        state,
+        registry,
+        revision,
+        storage,
+        viewport,
+        Volatile::empty(),
+        query,
+    )
+}
+
+/// Выполнить чтение как [`read`], с причинами и снимками порядка `volatile`.
+pub fn read_volatile(
+    state: &State,
+    registry: &Registry,
+    revision: Revision,
+    storage: &StorageInfo,
+    viewport: Option<Viewport>,
+    volatile: Volatile<'_>,
     query: &Query,
 ) -> Result<Reply, CoreError> {
     let value = match query {
@@ -259,6 +325,35 @@ pub fn read(
         Query::Plugins {} => ReplyValue::Plugins(PluginsView {
             plugins: registry.infos(),
         }),
+        Query::Catalog {
+            scope,
+            workspace,
+            section,
+            order,
+            search,
+            snapshot,
+            offset,
+            limit,
+        } => {
+            let request = CatalogRequest {
+                workspace: *workspace,
+                section: *section,
+                order: *order,
+                query: search.clone(),
+                snapshot: *snapshot,
+                offset: *offset,
+                limit: *limit,
+            };
+            ReplyValue::Catalog(Box::new(CatalogView::build(
+                state,
+                volatile.snapshots,
+                *scope,
+                &request,
+            )?))
+        }
+        Query::Causes { scope } => {
+            ReplyValue::Causes(CausesView::build(state, volatile.causes, *scope)?)
+        }
     };
     Ok(Reply { revision, value })
 }

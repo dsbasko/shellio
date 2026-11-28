@@ -26,6 +26,7 @@ use shellio::owner::{
     ActivationHandoff, Claim, HANDOFF_TIMEOUT, Handoff, HandoffOutcome, Reopen,
     SECOND_LAUNCH_TIMEOUT, Second, claim,
 };
+use shellio_control::CausesRequest;
 use shellio_control::test_support::ManualClock;
 use shellio_control::{
     Activation, Address, Client, ControlError, ControlErrorCode, Exit, HelloReply, KeymapSource,
@@ -33,7 +34,10 @@ use shellio_control::{
     REQUEST_LINE_LIMIT, RequestBody, RequestId, Response, TokioClock, encode_line, lock_path,
     probe_owner, socket_path,
 };
-use shellio_core::{Command as CoreCommand, Query, ReplyValue, Revision, TreeScope, TreeView};
+use shellio_core::{
+    CausesView, Command as CoreCommand, CommandValue, Query, ReplyValue, Revision, TreeScope,
+    TreeView,
+};
 use shellio_store::Profile;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
@@ -654,6 +658,79 @@ fn terminated_owner_cleans_up_and_keeps_accepted_command() {
     assert_clean_exit(status, &rest, &stderr, "SIGINT");
     assert!(!socket_path(&profile).exists());
     assert_eq!(probe_owner(&profile).unwrap(), Probe::NotRunning);
+}
+
+impl Fixture {
+    fn causes(&self) -> CausesView {
+        match self.call(RequestBody::Query(Query::Causes {
+            scope: TreeScope::All,
+        })) {
+            ReplyValue::Causes(view) => view,
+            value => panic!("причины: {value:?}"),
+        }
+    }
+
+    fn write_causes(&self, text: &str) {
+        let dir = self.state().join("fixtures");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("causes.json"), text).unwrap();
+    }
+}
+
+/// Фикстура причин явного профиля читается при старте владельца; на живом владельце причину
+/// снимает `causes.clear`; неверный файл — строка диагностики и пустой источник, а не отказ.
+#[test]
+fn causes_fixture_is_read_at_start_of_explicit_owner() {
+    let fixture = Fixture::new();
+    let mut owner = fixture.owner();
+    owner.handled();
+    let workspace = fixture.tree().active_workspace.unwrap();
+    let project = match fixture.call(RequestBody::Command {
+        command: CoreCommand::ProjectAdd {
+            workspace,
+            path: fixture.work(),
+            title: None,
+        },
+        scope: TreeScope::All,
+    }) {
+        ReplyValue::Command(CommandValue::Project { project, .. }) => project,
+        value => panic!("проект: {value:?}"),
+    };
+    let (status, rest, stderr) = owner.stop(Signal::TERM);
+    assert_clean_exit(status, &rest, &stderr, "SIGTERM");
+
+    fixture.write_causes(&format!(
+        r#"{{"causes":[{{"id":"wait","kind":"agent_waiting","project":"{project}","title":"ждёт"}}]}}"#
+    ));
+    let mut owner = fixture.owner();
+    owner.handled();
+    let view = fixture.causes();
+    assert_eq!(
+        view.causes
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        ["wait"]
+    );
+    assert_eq!(view.attention.len(), 1);
+    fixture.call(RequestBody::Causes(CausesRequest::Clear {
+        id: "wait".into(),
+    }));
+    assert!(fixture.causes().causes.is_empty(), "причина снята");
+    let (status, rest, stderr) = owner.stop(Signal::TERM);
+    assert_clean_exit(status, &rest, &stderr, "SIGTERM");
+
+    fixture.write_causes(r#"{"causes": "нет"}"#);
+    let mut owner = fixture.owner();
+    owner.handled();
+    assert!(fixture.causes().causes.is_empty());
+    let (status, rest, stderr) = owner.stop(Signal::TERM);
+    assert!(status.success(), "{status} {stderr}");
+    assert!(rest.contains("завершение: SIGTERM"), "{rest}");
+    assert!(
+        stderr.contains("shellio: фикстура причин ") && stderr.contains("не принята"),
+        "{stderr}"
+    );
 }
 
 #[test]

@@ -8,6 +8,7 @@ use std::num::NonZeroU32;
 
 use shellio_layout::{Axis, Dimension, Direction, Edge, Hideable, Zone};
 
+use crate::catalog::SnapshotId;
 use crate::error::{CoreError, Entity};
 use crate::ids::{PanelId, ProjectId, ProjectRootId, WorkbenchId, WorkspaceId};
 use crate::model::{Route, State};
@@ -1004,6 +1005,8 @@ pub enum CommandValue {
     Workbench { workbench: WorkbenchId },
     /// `layout.split` с `open`: новая панель. `panel.command`: панель действия.
     Panel { panel: PanelId },
+    /// `catalog.snapshot_open`: снимок порядка выбора.
+    Snapshot { snapshot: SnapshotId },
     /// Команды без значения.
     None,
 }

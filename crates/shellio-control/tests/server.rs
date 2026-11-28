@@ -23,8 +23,8 @@ use shellio_core::test_support::{
 };
 use shellio_core::{
     CommandValue, Core, CoreError, CoreHandle, Entity, ErrorCode, Event, EventsSince, OpenOutcome,
-    ProjectId, Reply, ReplyValue, Revision, Route, SUBSCRIBER_CAPACITY, Snapshot, StatusView,
-    TreeView, UnixMillis, WorkbenchId, WorkspaceId,
+    ProjectId, Reply, ReplyValue, Revision, Route, SNAPSHOT_LIMIT, SUBSCRIBER_CAPACITY, Snapshot,
+    SnapshotId, StatusView, TreeView, UnixMillis, WorkbenchId, WorkspaceId,
 };
 use tempfile::TempDir;
 use tokio::io::{AsyncWriteExt, BufReader};
@@ -93,6 +93,15 @@ impl Fixture {
     }
 
     async fn start_on(memory: MemoryPersist) -> TestResult<Self> {
+        Self::start_with(memory, false).await
+    }
+
+    /// Владелец с явным каталогом состояния: принимает служебные `causes`.
+    async fn start_explicit() -> TestResult<Self> {
+        Self::start_with(MemoryPersist::new(), true).await
+    }
+
+    async fn start_with(memory: MemoryPersist, explicit: bool) -> TestResult<Self> {
         let dir = tempfile::Builder::new()
             .prefix("shellio-")
             .tempdir_in("/tmp")?;
@@ -119,6 +128,7 @@ impl Fixture {
             server: SERVER.to_owned(),
             pid: PID,
             grace: shellio_control::SHUTDOWN_GRACE,
+            explicit,
         };
         let server = Server::start(
             &Handle::current(),
@@ -253,6 +263,42 @@ impl Peer {
             ReplyValue::Status(status) => Ok((reply.revision, status)),
             other => Err(format!("ожидался статус, получено {other:?}").into()),
         }
+    }
+
+    /// Чтение с телом `query`, ответ — квитанция ядра или его отказ.
+    async fn query(&mut self, id: u64, query: Value) -> TestResult<Result<Reply, CoreError>> {
+        let line = json!({"id": id, "query": query}).to_string();
+        reply_or_core_error(id, self.call(&line).await?)
+    }
+
+    /// Служебный запрос вида `kind` с телом `body`.
+    async fn service(&mut self, id: u64, kind: &str, body: Value) -> TestResult<Response> {
+        let line = json!({"id": id, kind: body}).to_string();
+        self.call(&line).await
+    }
+
+    /// Открыть снимок порядка выбора: номер снимка или отказ ядра.
+    async fn snapshot_open(
+        &mut self,
+        id: u64,
+        workspace: WorkspaceId,
+        scope: Value,
+    ) -> TestResult<Result<SnapshotId, CoreError>> {
+        let body = json!({"snapshot_open": {"scope": scope, "workspace": workspace}});
+        let response = self.service(id, "catalog", body).await?;
+        Ok(match reply_or_core_error(id, response)? {
+            Ok(reply) => match command_value(reply)? {
+                CommandValue::Snapshot { snapshot } => Ok(snapshot),
+                other => return Err(format!("ожидался снимок, получено {other:?}").into()),
+            },
+            Err(error) => Err(error),
+        })
+    }
+
+    /// Закрыть свою сторону записи: сервер видит конец ввода.
+    async fn finish(&mut self) -> TestResult {
+        self.writer.shutdown().await?;
+        Ok(())
     }
 
     async fn events_since(&mut self, id: u64, cursor: u64) -> TestResult<Response> {
@@ -1340,5 +1386,202 @@ async fn two_clients_racing_panel_open_get_one_panel_and_one_revision() -> TestR
         .collect();
     assert_eq!(navigators, [one.0]);
     assert_eq!(state.layouts[&w.home_workbench].navigator, Some(one.0));
+    Ok(())
+}
+
+fn catalog_query(scope: Value, workspace: WorkspaceId) -> Value {
+    json!({
+        "query": "catalog", "scope": scope, "workspace": workspace,
+        "section": "all", "order": "name", "offset": 0, "limit": 100,
+    })
+}
+
+fn reason(error: &CoreError) -> Option<&str> {
+    error.detail_str("reason")
+}
+
+/// Каталог, причины и снимок порядка в области воркспейса видят только его: чужой — `not_found`.
+#[tokio::test]
+async fn catalog_causes_and_snapshot_follow_the_scope_matrix() -> TestResult {
+    let fixture = Fixture::start().await?;
+    let mut peer = fixture.greeted().await?;
+    let w = world(&mut peer).await?;
+    let home = in_workspace(w.home);
+    let not_found = CoreError::not_found(Entity::Workspace, w.work);
+
+    let error = peer
+        .query(1, catalog_query(home.clone(), w.work))
+        .await?
+        .err()
+        .ok_or("чужой каталог прочитан")?;
+    assert_eq!(error, not_found);
+    let error = peer
+        .query(2, json!({"query": "causes", "scope": in_workspace(w.work)}))
+        .await?;
+    assert!(error.is_ok(), "своя область читается: {error:?}");
+    let error = peer
+        .snapshot_open(3, w.work, home.clone())
+        .await?
+        .err()
+        .ok_or("снимок чужого воркспейса открыт")?;
+    assert_eq!(error, not_found);
+
+    for (id, scope) in [(4, home.clone()), (5, all())] {
+        let ReplyValue::Catalog(view) = peer.query(id, catalog_query(scope, w.home)).await??.value
+        else {
+            return Err("ожидался каталог".into());
+        };
+        assert_eq!(view.workspace, w.home);
+        assert_eq!(
+            view.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![w.home_project]
+        );
+        assert_eq!(view.totals.registered, 1);
+    }
+
+    let snapshot = peer.snapshot_open(6, w.home, home.clone()).await??;
+    let mut picker = catalog_query(home, w.home);
+    picker["order"] = json!("picker");
+    picker["snapshot"] = json!(snapshot);
+    picker["search"] = json!("home");
+    let ReplyValue::Catalog(view) = peer.query(7, picker).await??.value else {
+        return Err("ожидался каталог по снимку".into());
+    };
+    assert_eq!(view.totals.found, 1);
+    Ok(())
+}
+
+/// Снимков не больше восьми на всех; соединение закрывает только свои, его конец освобождает их.
+#[tokio::test]
+async fn snapshots_belong_to_their_connection() -> TestResult {
+    let fixture = Fixture::start().await?;
+    let mut first = fixture.greeted().await?;
+    let mut second = fixture.greeted().await?;
+    let w = world(&mut first).await?;
+    let mut opened = Vec::new();
+    for id in 0..SNAPSHOT_LIMIT as u64 {
+        opened.push(first.snapshot_open(10 + id, w.home, all()).await??);
+    }
+    let error = second
+        .snapshot_open(30, w.home, all())
+        .await?
+        .err()
+        .ok_or("девятый снимок открыт")?;
+    assert_eq!(reason(&error), Some("snapshot_limit"));
+
+    let close = |snapshot: SnapshotId| json!({"snapshot_close": {"snapshot": snapshot}});
+    let response = second.service(31, "catalog", close(opened[0])).await?;
+    let error = reply_or_core_error(31, response)?
+        .err()
+        .ok_or("чужой снимок закрыт")?;
+    assert_eq!(reason(&error), Some("snapshot_not_found"));
+    let response = first.service(32, "catalog", close(opened[0])).await?;
+    assert_eq!(
+        command_value(reply_or_core_error(32, response)??)?,
+        CommandValue::None
+    );
+    second.snapshot_open(33, w.home, all()).await??;
+
+    first.finish().await?;
+    first.assert_closed().await?;
+    for id in 0..(SNAPSHOT_LIMIT as u64 - 1) {
+        second.snapshot_open(40 + id, w.home, all()).await??;
+    }
+    let error = second
+        .snapshot_open(50, w.home, all())
+        .await?
+        .err()
+        .ok_or("снимков больше восьми")?;
+    assert_eq!(reason(&error), Some("snapshot_limit"));
+    Ok(())
+}
+
+/// Служебные `causes` принимает только владелец с явным каталогом состояния.
+#[tokio::test]
+async fn causes_need_an_explicit_profile() -> TestResult {
+    let fixture = Fixture::start().await?;
+    let mut peer = fixture.greeted().await?;
+    let (before, _) = peer.status(1).await?;
+    for (id, body) in [
+        (2, json!({"set": {"causes": []}})),
+        (3, json!({"clear": {"id": "x"}})),
+    ] {
+        let response = peer.service(id, "causes", body).await?;
+        let error = control_error(Some(id), response)?;
+        assert_eq!(error.code(), ControlErrorCode::IsolatedProfileOnly);
+    }
+    assert_eq!(peer.status(4).await?.0, before);
+    Ok(())
+}
+
+/// `causes set` и `causes clear` меняют выдачу `query.causes` на живом владельце и дают событие
+/// пересчёта; тот же набор события не даёт.
+#[tokio::test]
+async fn causes_set_and_clear_on_a_live_owner() -> TestResult {
+    let fixture = Fixture::start_explicit().await?;
+    let mut peer = fixture.greeted().await?;
+    let w = world(&mut peer).await?;
+    let causes = json!([
+        {"id": "wait", "kind": "agent_waiting", "project": w.home_project, "title": "Агент ждёт"},
+        {"id": "task", "kind": "assignment", "project": w.work_project, "title": "Поручение",
+         "related": [w.home_project]},
+    ]);
+    let (before, _) = peer.status(1).await?;
+    let set = json!({"set": {"causes": causes}});
+    let reply = reply_or_core_error(2, peer.service(2, "causes", set.clone()).await?)??;
+    assert_eq!(reply.revision, before.next());
+    let since = peer.events_since(3, before.0).await?;
+    let Response::Ok {
+        value: OkValue::EventsSince(EventsSince::Events(events)),
+        ..
+    } = since
+    else {
+        return Err(format!("ожидались события, получено {since:?}").into());
+    };
+    assert_eq!(
+        serde_json::to_value(&events[0].changes)?,
+        json!([{"change": "causes_changed"}])
+    );
+    let reply = reply_or_core_error(4, peer.service(4, "causes", set).await?)??;
+    assert_eq!(
+        reply.revision,
+        before.next(),
+        "тот же набор ревизии не даёт"
+    );
+
+    let ReplyValue::Causes(home) = peer
+        .query(5, json!({"query": "causes", "scope": in_workspace(w.home)}))
+        .await??
+        .value
+    else {
+        return Err("ожидались причины".into());
+    };
+    assert_eq!(
+        home.causes
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        ["wait"]
+    );
+    assert_eq!(home.attention.len(), 1);
+    assert_eq!(home.attention[0].workspace, w.home);
+
+    let clear = json!({"clear": {"id": "wait"}});
+    reply_or_core_error(6, peer.service(6, "causes", clear.clone()).await?)??;
+    let ReplyValue::Causes(home) = peer
+        .query(7, json!({"query": "causes", "scope": in_workspace(w.home)}))
+        .await??
+        .value
+    else {
+        return Err("ожидались причины".into());
+    };
+    assert!(
+        home.causes.is_empty() && home.attention.is_empty(),
+        "{home:?}"
+    );
+    let error = reply_or_core_error(8, peer.service(8, "causes", clear).await?)?
+        .err()
+        .ok_or("снята несуществующая причина")?;
+    assert_eq!(reason(&error), Some("cause_not_found"));
     Ok(())
 }

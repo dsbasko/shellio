@@ -20,6 +20,7 @@ use shellio_core::{
     AppearanceChoice, Command, HistoryStep, ListAction, ModeAction, OverlayKind, PanelId,
     ProjectId, Revision, SplitAxis, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
 };
+use shellio_core::{CATALOG_LIMIT, CatalogOrder, CatalogSection, Query};
 use shellio_layout::{Dimension, Direction, Edge, Hideable, Zone};
 
 /// Справка.
@@ -39,6 +40,10 @@ pub const USAGE: &str = "\
   project hide <id>… (--workspace <id> | --all)
   project order <id> --to <место> (--workspace <id> | --all)
   project rename <id> <имя> (--workspace <id> | --all)
+  project list [--section <all|listed|removed>] [--order <name|opened|list|picker>] [--query <текст>] [--offset <n>] [--limit <n>] [--target <id>] (--workspace <id> | --all)
+  causes (--workspace <id> | --all)
+  causes set <файл>
+  causes clear <id>
   workbench new --target <проект> <имя> (--workspace <id> | --all)
   workbench rename --target <id> <имя> (--workspace <id> | --all)
   workbench open --target <id> (--workspace <id> | --all)
@@ -108,6 +113,12 @@ project show ставит проекты в конец списка ворксп
 печатает прежние позиции; проекты одного вызова принадлежат одному воркспейсу. Место у
 project order и workspace order считается с единицы среди участников списка без убранных
 и среди неудалённых воркспейсов.
+project list — страница каталога воркспейса: раздел all (без убранных), listed или removed, порядок
+name, opened, list (как навигатор) или picker (как выбор проектов), --query ищет подстроку в имени и
+пути корня; по умолчанию раздел all, порядок list у listed и name у остальных, --limit 100 (не
+больше 100). causes — причины проектов области и число причин внимания по воркспейсам. causes set и
+causes clear — служебные входы тестов у владельца с явным SHELLIO_STATE_DIR: set заменяет набор
+фикстуры файлом {\"causes\": [...]}, clear снимает причину по id.
 Зона — left, right, center или bottom. Размер у layout resize — точки зоны, с --part-of — доля
 части в тысячных. Команда с панелью берёт её рабочую область, без панели — --workbench, иначе
 открытую в окне.
@@ -184,6 +195,12 @@ pub enum Action {
     Ui(UiRequest),
     /// Запрос к службе keymap владельца; `keymap.subscribe` — поток до закрытия.
     Keymap(KeymapRequest),
+    /// Чтение ядра без своего вызова-обёртки: `query.catalog`, `query.causes`.
+    Read(Query),
+    /// `causes.set`: файл причин читает и проверяет сам вызов.
+    CausesSet(PathBuf),
+    /// `causes.clear`.
+    CausesClear(String),
 }
 
 /// Ошибка использования.
@@ -231,11 +248,15 @@ enum Flag {
     Query,
     Category,
     Ticks,
+    Section,
+    Order,
+    Offset,
+    Limit,
     Help,
 }
 
 impl Flag {
-    const ALL: [Self; 30] = [
+    const ALL: [Self; 34] = [
         Self::Json,
         Self::Timeout,
         Self::Socket,
@@ -265,6 +286,10 @@ impl Flag {
         Self::Query,
         Self::Category,
         Self::Ticks,
+        Self::Section,
+        Self::Order,
+        Self::Offset,
+        Self::Limit,
         Self::Help,
     ];
 
@@ -299,6 +324,10 @@ impl Flag {
             Self::Query => "--query",
             Self::Category => "--category",
             Self::Ticks => "--ticks",
+            Self::Section => "--section",
+            Self::Order => "--order",
+            Self::Offset => "--offset",
+            Self::Limit => "--limit",
             Self::Help => "--help",
         }
     }
@@ -326,7 +355,11 @@ impl Flag {
             | Self::By
             | Self::Panel
             | Self::Query
-            | Self::Category => true,
+            | Self::Category
+            | Self::Section
+            | Self::Order
+            | Self::Offset
+            | Self::Limit => true,
             Self::Json
             | Self::All
             | Self::Follow
@@ -367,7 +400,11 @@ impl Flag {
             | Self::Panel
             | Self::Query
             | Self::Category
-            | Self::Ticks => false,
+            | Self::Ticks
+            | Self::Section
+            | Self::Order
+            | Self::Offset
+            | Self::Limit => false,
         }
     }
 
@@ -691,6 +728,12 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 None => return Err(usage(format!("{group}: не указано действие"))),
             }
         }
+        Some((group, rest)) if group == "causes" => match rest.split_first() {
+            Some((verb, rest)) if verb == "set" || verb == "clear" => {
+                (format!("causes {verb}"), rest)
+            }
+            _ => (group.clone(), rest),
+        },
         Some((call, rest)) => (call.clone(), rest),
     };
     let call = call.as_str();
@@ -767,6 +810,101 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
             let scope = given.scope(call)?;
             let project = operand_id(call, "проекта", &project)?;
             command(Command::ProjectRename { project, title }, scope)
+        }
+        "project list" => {
+            given.only(
+                call,
+                &[
+                    Flag::Section,
+                    Flag::Order,
+                    Flag::Query,
+                    Flag::Offset,
+                    Flag::Limit,
+                    Flag::Target,
+                    Flag::Workspace,
+                    Flag::All,
+                ],
+            )?;
+            operands::<0>(call, rest)?;
+            let scope = given.scope(call)?;
+            let workspace = given.workspace_target(call, scope)?;
+            let section = given
+                .value(Flag::Section)
+                .map(|section| {
+                    name_of(
+                        Flag::Section.name(),
+                        section,
+                        &[
+                            ("all", CatalogSection::All),
+                            ("listed", CatalogSection::Listed),
+                            ("removed", CatalogSection::Removed),
+                        ],
+                    )
+                })
+                .transpose()?
+                .unwrap_or(CatalogSection::All);
+            let order = given
+                .value(Flag::Order)
+                .map(|order| {
+                    name_of(
+                        Flag::Order.name(),
+                        order,
+                        &[
+                            ("name", CatalogOrder::Name),
+                            ("opened", CatalogOrder::Opened),
+                            ("list", CatalogOrder::List),
+                            ("picker", CatalogOrder::Picker),
+                        ],
+                    )
+                })
+                .transpose()?
+                .unwrap_or(match section {
+                    CatalogSection::Listed => CatalogOrder::List,
+                    CatalogSection::All | CatalogSection::Removed => CatalogOrder::Name,
+                });
+            let number = |flag: Flag, default: u32| -> Result<u32, Usage> {
+                given.value(flag).map_or(Ok(default), |value| {
+                    value.parse().map_err(|_| {
+                        usage(format!(
+                            "{}: ожидается целое число без знака, получено «{value}»",
+                            flag.name()
+                        ))
+                    })
+                })
+            };
+            let limit = number(Flag::Limit, CATALOG_LIMIT)?;
+            if limit == 0 || limit > CATALOG_LIMIT {
+                return Err(usage(format!(
+                    "--limit: ожидается число от 1 до {CATALOG_LIMIT}, получено {limit}"
+                )));
+            }
+            Ok(Action::Read(Query::Catalog {
+                scope,
+                workspace,
+                section,
+                order,
+                search: given.value(Flag::Query).map(str::to_owned),
+                snapshot: None,
+                offset: number(Flag::Offset, 0)?,
+                limit,
+            }))
+        }
+        "causes" => {
+            given.only(call, &[Flag::Workspace, Flag::All])?;
+            operands::<0>(call, rest)?;
+            Ok(Action::Read(Query::Causes {
+                scope: given.scope(call)?,
+            }))
+        }
+        "causes set" => {
+            given.only(call, &[])?;
+            let [path] = operands(call, rest)?;
+            Ok(Action::CausesSet(PathBuf::from(path)))
+        }
+        "causes clear" => {
+            given.only(call, &[])?;
+            let [id] = operands(call, rest)?;
+            Ok(Action::CausesClear(id))
         }
         "project add" => {
             given.only(
