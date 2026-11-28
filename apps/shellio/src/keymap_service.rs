@@ -99,13 +99,18 @@ enum HostArgs {
     FilterText,
     /// Обязательная цель: `{panel}`.
     PanelTarget,
+    /// Действие каталога: необязательные `args` — поля одноимённой команды ядра без `cmd`.
+    Command,
+    /// Обязательный номер воркспейса с единицы: `{index}`.
+    WorkspaceIndex,
 }
 
-/// Действия хоста с именем keymap (ADR-0007 и ADR-0010, «Уточнено в P1.6 (планирование)»). Имена
-/// `panel.open.<plugin>` строятся по реестру.
-const HOST_ACTIONS: [(&str, HostArgs); 53] = [
+/// Действия хоста с именем keymap (ADR-0007 и ADR-0010, «Уточнено в P1.6 (планирование)» и
+/// «Уточнено в P1.7 (планирование)»). Имена `panel.open.<plugin>` строятся по реестру.
+const HOST_ACTIONS: [(&str, HostArgs); 75] = [
     ("app.quit", HostArgs::None),
     ("cmdline.open", HostArgs::None),
+    ("folder.open", HostArgs::Command),
     ("hints.open", HostArgs::None),
     ("history.back", HostArgs::None),
     ("history.forward", HostArgs::None),
@@ -149,6 +154,17 @@ const HOST_ACTIONS: [(&str, HostArgs); 53] = [
     ("panel.move_part.next", HostArgs::None),
     ("panel.move_part.prev", HostArgs::None),
     ("panel.select", HostArgs::PanelTarget),
+    ("project.add", HostArgs::Command),
+    ("project.forget", HostArgs::Command),
+    ("project.hide", HostArgs::Command),
+    ("project.move", HostArgs::Command),
+    ("project.open", HostArgs::Command),
+    ("project.order", HostArgs::Command),
+    ("project.remove", HostArgs::Command),
+    ("project.rename", HostArgs::Command),
+    ("project.restore", HostArgs::Command),
+    ("project.scan", HostArgs::Command),
+    ("project.show", HostArgs::Command),
     ("tab.next", HostArgs::None),
     ("tab.prev", HostArgs::None),
     ("tab.select", HostArgs::TabIndex),
@@ -157,6 +173,16 @@ const HOST_ACTIONS: [(&str, HostArgs); 53] = [
     ("ui.appearance.light", HostArgs::None),
     ("ui.appearance.system", HostArgs::None),
     ("window.close", HostArgs::None),
+    ("window.focus_workspace", HostArgs::Command),
+    ("workbench.create", HostArgs::Command),
+    ("workbench.open", HostArgs::Command),
+    ("workbench.rename", HostArgs::Command),
+    ("workspace.create", HostArgs::Command),
+    ("workspace.delete", HostArgs::Command),
+    ("workspace.focus.index", HostArgs::WorkspaceIndex),
+    ("workspace.order", HostArgs::Command),
+    ("workspace.rename", HostArgs::Command),
+    ("workspace.restore", HostArgs::Command),
 ];
 
 const PANEL_OPEN: &str = "panel.open.";
@@ -177,9 +203,19 @@ fn only_keys(args: &Value, allowed: &[&str]) -> Result<(), String> {
     }
 }
 
-fn host_args(rule: HostArgs, args: Option<&Value>) -> Result<(), String> {
+fn host_args(name: &str, rule: HostArgs, args: Option<&Value>) -> Result<(), String> {
     match (rule, args) {
-        (HostArgs::None | HostArgs::SplitAxis | HostArgs::FilterText, None) => Ok(()),
+        (HostArgs::None | HostArgs::SplitAxis | HostArgs::FilterText | HostArgs::Command, None) => {
+            Ok(())
+        }
+        (HostArgs::Command, Some(args)) => {
+            crate::key_actions::catalog_command(name, args).map(drop)
+        }
+        (HostArgs::WorkspaceIndex, args) => {
+            let args = args.ok_or_else(|| "нужен index".to_owned())?;
+            only_keys(args, &["index"])?;
+            crate::key_actions::workspace_index(args.get("index")).map(drop)
+        }
         (HostArgs::None, Some(_)) => Err("действие не принимает аргументы".to_owned()),
         (HostArgs::SplitAxis, Some(args)) => {
             only_keys(args, &["axis"])?;
@@ -251,7 +287,7 @@ impl Actions {
     /// проверяется только по имени: аргументы клавише даёт вид панели.
     pub fn check(&self, action: &str, args: Option<&Value>) -> Result<(), ActionError> {
         if let Some((_, rule)) = HOST_ACTIONS.iter().find(|(name, _)| *name == action) {
-            return host_args(*rule, args).map_err(ActionError::Args);
+            return host_args(action, *rule, args).map_err(ActionError::Args);
         }
         if let Some(plugin) = action.strip_prefix(PANEL_OPEN) {
             if !self
@@ -261,7 +297,7 @@ impl Actions {
             {
                 return Err(ActionError::Unknown);
             }
-            return host_args(HostArgs::None, args).map_err(ActionError::Args);
+            return host_args(action, HostArgs::None, args).map_err(ActionError::Args);
         }
         let owner = self
             .registry

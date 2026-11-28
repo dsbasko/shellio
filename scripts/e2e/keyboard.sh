@@ -28,6 +28,10 @@
 # Пункт, который меняет раскладку, идёт в своей рабочей области (fresh_bench): отказ одного пункта не портит
 # сцену следующего. Команда ядра с клавиши судится ещё и одной дельтой events --since от ревизии до нажатия.
 #
+# Пункты плана project-catalog (folder-drop, workspace-digit, workspace-return, move-lock, cli-move-current,
+# remove-current-view) идут последними у основного владельца: перетаскивание — служебный ui drop тем же обработчиком,
+# что настоящее, Cmd-<n> судят записи ui.receipts и дерево tree --all, перенос и удаление — свои проекты пункта.
+#
 # Пункты exit-chord и exit-chord-cancel идут на галерее (--gallery) своего профиля после выхода основного владельца:
 # фокус приёмнику отдаёт gallery focus input, свидетели — журнал приёмника (gallery input journal) и ui.mode.
 #
@@ -69,18 +73,20 @@ WINDOW_H=720
 # Ширина левой и правой зон подготовки: центру остаётся место на две части не уже min_size терминала.
 SIDE_W=240
 
-# Пункты матрицы по порядку плана и срез задачи 10, который делает пункт обязательным (12 — план command-overlays);
-# 0 — необязательный.
+# Пункты матрицы по порядку плана и срез задачи 10, который делает пункт обязательным (12 — план command-overlays,
+# 13 — план project-catalog); 0 — необязательный.
 ITEMS=(focus-hjkl list-owns-keys move-and-split wrong-axis resize-zoom tabs zones-toggle appearance-cycle
   window-quit field-input exit-chord exit-chord-cancel history filter hot-reload hot-reload-menu key-and-menu-once
   relative-resize-cli bad-line bad-file cyrillic-physical exit-chord-hid palette-latency palette-open palette-no-results
   palette-space-text palette-return overlay-keys-blocked palette-filter-tab palette-run palette-open-panel
   palette-split-axis palette-args palette-run-focus palette-shadow-click whichkey-continuation whichkey-show-hide
-  whichkey-remap cmdline-run cmdline-unknown hints-activate hints-f-label hints-cancel hints-hidden)
-STAGE=(1 2 2 3 5 2 4 1 6 8 11 11 8 7 9 9 6 5 10 10 10 0 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12)
+  whichkey-remap cmdline-run cmdline-unknown hints-activate hints-f-label hints-cancel hints-hidden folder-drop
+  folder-drop-hid workspace-digit workspace-return remove-current-view cli-move-current move-lock)
+STAGE=(1 2 2 3 5 2 4 1 6 8 11 11 8 7 9 9 6 5 10 10 10 0 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12
+  13 0 13 13 13 13 13)
 # Срез, до которого сценарий доведён: пункты более поздних срезов не судятся. Срез 12 — пункты наложений плана
-# command-overlays.
-DONE_STAGE=12
+# command-overlays, срез 13 — пункты каталога проектов и воркспейсов плана project-catalog.
+DONE_STAGE=13
 
 # Коды клавиш (kVK_ANSI_*).
 K_H=4
@@ -4870,6 +4876,378 @@ item_hints_hidden() {
   conclude "$item" "контроль: у видимого «Демо: список» метки на $rows строках и на нижней зоне; после layout toggle bottom и второго терминала поверх списка: меток с целью zone.bottom.* и на строках списка нет, у вкладки списка метка есть; Esc закрывает метки"
 }
 
+# --- каталог проектов и воркспейсы (план project-catalog, срез 13) ---
+
+# Коды цифр 0…9 (kVK_ANSI_0…kVK_ANSI_9): Cmd-<n> — workspace.focus.index.
+K_DIGIT=(29 18 19 20 21 23 22 26 28 25)
+
+# Дерево основного профиля: tree --all в <prefix>.stdout; активный воркспейс — в T_ACTIVE, рабочая область маршрута
+# (пусто — главная воркспейса) — в T_ROUTE, воркспейсы по порядку номеров Cmd-<n> через пробел — в T_ORDER; иначе WHY.
+T_ACTIVE=""
+T_ROUTE=""
+T_ORDER=""
+tree_now() {
+  local prefix="$1" facts=""
+  WHY=""
+  if ! ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" tree --all; then
+    WHY="tree --all не прочитан: $(oneline "$prefix.stdout") $(oneline "$prefix.stderr")"
+    return 1
+  fi
+  facts="$(/usr/bin/perl -MJSON::PP -e 'local $/; my $t = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{value};
+    my $r = ref $t->{route} eq "HASH" ? ($t->{route}{workbench} // "") : "";
+    print join("|", $t->{active_workspace} // "", $r, join(" ", map { $_->{id} } @{ $t->{workspaces} })), "\n"' \
+    <"$prefix.stdout" 2>/dev/null || true)"
+  if [[ -z "$facts" ]]; then
+    WHY="ответ tree --all не разобран: $(oneline "$prefix.stdout")"
+    return 1
+  fi
+  IFS='|' read -r T_ACTIVE T_ROUTE T_ORDER <<<"$facts"
+}
+
+# Воркспейс проекта project в дереве <file>; пусто — проекта нет.
+ws_of_project() {
+  /usr/bin/perl -MJSON::PP -e 'open my $fh, "<", $ARGV[0] or exit 2; local $/;
+    my $t = JSON::PP->new->utf8->decode(<$fh>)->{ok}{value};
+    for my $w (@{ $t->{workspaces} }) { for my $p (@{ $w->{projects} }) { print "$w->{id}\n" if $p->{id} eq $ARGV[1] } }' \
+    "$1" "$2"
+}
+
+# Проект рабочей области wb в дереве <file>; пусто — области нет.
+project_of_bench() {
+  /usr/bin/perl -MJSON::PP -e 'open my $fh, "<", $ARGV[0] or exit 2; local $/;
+    my $t = JSON::PP->new->utf8->decode(<$fh>)->{ok}{value};
+    for my $w (@{ $t->{workspaces} }) { for my $p (@{ $w->{projects} }) {
+      for my $b (@{ $p->{workbenches} // [] }) { print "$p->{id}\n" if $b->{id} eq $ARGV[1] } } }' "$1" "$2"
+}
+
+# Номер Cmd-<n> воркспейса id по T_ORDER; пусто — воркспейса нет среди неудалённых.
+ws_number() {
+  local id="$1" n=0 w
+  for w in $T_ORDER; do
+    n=$((n + 1))
+    if [[ "$w" == "$id" ]]; then
+      echo "$n"
+      return 0
+    fi
+  done
+}
+
+# Опрос дерева до активного воркспейса want; чтение — <prefix>.stdout, иначе WHY.
+wait_active() {
+  local prefix="$1" want="$2" deadline
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    tree_now "$prefix" && [[ "$T_ACTIVE" == "$want" ]] && return 0
+    if (($(now_ms) >= deadline)); then
+      WHY="${WHY:-за $MIRROR_MS мс активный воркспейс — ${T_ACTIVE:-?}, ожидался $want}"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Воркспейсы пункта: ws — номер ws_n, другой неудалённый воркспейс — other и other_n; их не больше восьми, чтобы у
+# Cmd-9 не было воркспейса. Нарушение — ошибка исполнения подготовки.
+other=""
+other_n=""
+ws_n=""
+digit_scene() {
+  local item="$1" dir="$2" w count=0
+  tree_now "$dir/scene" || fatal "$item: подготовка: $WHY"
+  other=""
+  for w in $T_ORDER; do
+    count=$((count + 1))
+    [[ -n "$other" || "$w" == "$ws" ]] || other="$w"
+  done
+  ws_n="$(ws_number "$ws")"
+  other_n="$(ws_number "$other")"
+  [[ -n "$other" && -n "$ws_n" && -n "$other_n" ]] || fatal "$item: подготовка: в дереве нет двух воркспейсов: $T_ORDER"
+  ((count <= 8)) || fatal "$item: подготовка: воркспейсов $count, у Cmd-9 нашёлся бы воркспейс"
+}
+
+# Cmd-<n> клавишей: dstep <каталог> <имя> <n> <воркспейс> — одна запись workspace.focus.index без отказа и активный
+# воркспейс дерева; нарушения — в failures.
+dstep() {
+  local dir="$1" name="$2" n="$3" want="$4"
+  if ! act "$dir" "$name" workspace.focus.index "${K_DIGIT[n]}+command"; then
+    failures+=("$name: $WHY")
+    return 0
+  fi
+  [[ "$OUTCOME" == ok ]] || failures+=("$name: workspace.focus.index отказало: $OUTCOME")
+  wait_active "$dir/$name.tree" "$want" || failures+=("$name: $WHY")
+  once "$dir" "$name" || failures+=("$name: $WHY")
+}
+
+# Новый проект пункта в воркспейсе ws с собственной папкой: id — в NEW_PROJECT.
+NEW_PROJECT=""
+new_project() {
+  local item="$1" dir="$2" title="$3" folder
+  folder="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)"
+  profiles+=("$folder")
+  core_cmd "$profile" "$dir/add-$title" project add "$folder" --title "$title" --workspace "$ws" ||
+    fatal "$item: подготовка: $WHY"
+  NEW_PROJECT="$(tree_id "$dir" "project-$title" "$title")" || fatal "$item: подготовка: проект $title не найден в tree"
+}
+
+# Открытая рабочая область пункта у проекта p (fresh_bench над ним): область — в wb_a.
+bench_of() {
+  local item="$1" dir="$2" p="$3" keep="$project"
+  project="$p"
+  fresh_bench "$item" "$dir"
+  project="$keep"
+}
+
+# Перетаскивание папки в окно через служебный ui drop (тот же разбор pasteboard и обработчик, что у настоящего
+# перетаскивания): одна запись ui.receipts folder.open с источником drop без отказа, проект папки — в списке
+# активного воркспейса, маршрут — его рабочая область.
+item_folder_drop() {
+  local item=folder-drop dir="$run/folder-drop" repo before got p p_ws listed route_p
+  log "== $item"
+  failures=()
+  repo="$(mktemp -d /tmp/shellio-e2e-drop.XXXXXX)"
+  profiles+=("$repo")
+  repo="$(cd "$repo" && pwd -P)"
+  mkdir -p "$repo/.git"
+  printf 'ref: refs/heads/e2e/drop\n' >"$repo/.git/HEAD"
+  tree_now "$dir/start" || fatal "$item: подготовка: $WHY"
+  receipts_last "$profile" "$dir/before" || fatal "$item: подготовка: $WHY"
+  before="$LAST"
+  if ui_cmd "$profile" "$dir/drop" ui drop --path "$repo"; then
+    if wait_receipts "$profile" "$dir/receipts" "$before" 1; then
+      got="$(rc "$dir/receipts.stdout" 0 action) от $(rc "$dir/receipts.stdout" 0 source), отказ $(rc "$dir/receipts.stdout" 0 error)"
+      [[ "$got" == "folder.open от drop, отказ нет" ]] ||
+        failures+=("запись кольца — «${got}», ожидалась «folder.open от drop, отказ нет»")
+    else
+      failures+=("ui drop: $WHY")
+    fi
+  else
+    failures+=("ui drop: $WHY")
+  fi
+  if tree_now "$dir/after"; then
+    p="$(/usr/bin/perl -MJSON::PP -e 'open my $fh, "<", $ARGV[0] or exit 2; local $/;
+      my $t = JSON::PP->new->utf8->decode(<$fh>)->{ok}{value};
+      for my $w (@{ $t->{workspaces} }) { for my $p (@{ $w->{projects} }) {
+        print "$p->{id}|", (defined $p->{list_position} ? 1 : 0), "\n" if grep { $_->{path} eq $ARGV[1] } @{ $p->{roots} } } }' \
+      "$dir/after.stdout" "$repo" 2>/dev/null || true)"
+    listed="${p#*|}"
+    p="${p%%|*}"
+    if [[ -z "$p" ]]; then
+      failures+=("в дереве нет проекта с корнем $repo")
+    else
+      p_ws="$(ws_of_project "$dir/after.stdout" "$p")"
+      [[ "$p_ws" == "$T_ACTIVE" ]] || failures+=("проект папки в воркспейсе $p_ws, активный — $T_ACTIVE")
+      [[ "$listed" == 1 ]] || failures+=("проект папки не в списке воркспейса")
+      route_p="$(project_of_bench "$dir/after.stdout" "$T_ROUTE")"
+      [[ "$route_p" == "$p" ]] || failures+=("маршрут — рабочая область «${T_ROUTE}» проекта «${route_p}», ожидалась область проекта папки $p")
+    fi
+  else
+    failures+=("$WHY")
+  fi
+  conclude "$item" "ui drop --path папки-репозитория — одна запись ui.receipts folder.open с источником drop без отказа; проект корня в списке активного воркспейса, маршрут — его рабочая область"
+}
+
+# Cmd-<n> по номеру среди неудалённых воркспейсов: в Navigation у терминала, во Вводе из поля «Демо: поле»; Cmd-9 без
+# девятого воркспейса — запись not_applicable, сообщение строки статуса, активный воркспейс прежний.
+item_workspace_digit() {
+  local item=workspace-digit dir="$run/workspace-digit" demo
+  log "== $item"
+  failures=()
+  fresh_bench "$item" "$dir"
+  digit_scene "$item" "$dir"
+  to_front "$dir" "$item"
+  dstep "$dir" nav-other "$other_n" "$other"
+  dstep "$dir" nav-back "$ws_n" "$ws"
+  open_panel "$dir/open-field" demo-native center
+  demo="$PANEL"
+  wait_focus "$dir/open-field.layout" "$demo" || fatal "$item: $WHY"
+  wait_mode "$dir/field.mode" input || fatal "$item: подготовка: $WHY"
+  dstep "$dir" field-other "$other_n" "$other"
+  dstep "$dir" field-back "$ws_n" "$ws"
+  if act "$dir" nine workspace.focus.index "${K_DIGIT[9]}+command"; then
+    [[ "$OUTCOME" == not_applicable ]] || failures+=("Cmd-9: исход записи — $OUTCOME, ожидался not_applicable")
+    if wait_status "$dir/nine.status" shown; then
+      [[ "$STATUS_TEXT" == "Воркспейса 9 нет" ]] ||
+        failures+=("Cmd-9: строка статуса — «${STATUS_TEXT}», ожидалось «Воркспейса 9 нет»")
+    else
+      failures+=("Cmd-9: $WHY")
+    fi
+    tree_now "$dir/nine.tree" || failures+=("Cmd-9: $WHY")
+    [[ "$T_ACTIVE" == "$ws" ]] || failures+=("Cmd-9: активный воркспейс сменился на $T_ACTIVE")
+    once "$dir" nine || failures+=("Cmd-9: $WHY")
+  else
+    failures+=("Cmd-9: $WHY")
+  fi
+  conclude "$item" "Cmd-$other_n и Cmd-$ws_n у терминала в Navigation и из поля «Демо: поле» во Вводе — по одной записи workspace.focus.index с источником key без отказа, активный воркспейс по номеру; Cmd-9 — запись not_applicable, строка статуса «Воркспейса 9 нет», воркспейс прежний"
+}
+
+# Возврат в воркспейс: «Демо: поле» в правой зоне во Вводе поля, Cmd-<другой>, Cmd-<свой> — та же рабочая область,
+# панель с фокусом и режим input с вводом в поле.
+item_workspace_return() {
+  local item=workspace-return dir="$run/workspace-return" demo field
+  log "== $item"
+  failures=()
+  fresh_bench "$item" "$dir"
+  digit_scene "$item" "$dir"
+  open_panel "$dir/open-field" demo-native right
+  demo="$PANEL"
+  field="layout.panel.$demo.field"
+  wait_focus "$dir/open-field.layout" "$demo" || fatal "$item: $WHY"
+  settle_layout "$profile" "$dir/start" "$wb_a" "$REV" || fatal "$item: $WHY"
+  no_stubs "$dir/start.layout.stdout" || fatal "$item: подготовка: $WHY"
+  pmode_wait "$dir/start.mode" "input|$demo|idle|нет" || fatal "$item: подготовка: $WHY"
+  to_front "$dir" "$item"
+  dstep "$dir" away "$other_n" "$other"
+  dstep "$dir" back "$ws_n" "$ws"
+  if ((${#failures[@]} == 0)); then
+    [[ "$T_ROUTE" == "$wb_a" ]] || failures+=("после возврата маршрут — «${T_ROUTE}», ожидалась область $wb_a")
+    wait_focus "$dir/back.layout" "$demo" || failures+=("после возврата: $WHY")
+    pmode_wait "$dir/back.mode" "input|$demo|idle|нет" || failures+=("после возврата: $WHY")
+    wait_inspect "$profile" "$dir/back.field" "$field" state.text_field.editing true ||
+      failures+=("после возврата: $WHY")
+  fi
+  fkey "$dir" esc "$K_ESC"
+  conclude "$item" "«Демо: поле» справа во Вводе; Cmd-$other_n и Cmd-$ws_n — по записи workspace.focus.index; после возврата маршрут — та же область, фокус query.layout на «Демо: поле», ui.mode — input у неё, поле держит ввод"
+}
+
+# Замок sheet: ui move-lock set на проект, project move из CLI — отказ move_sheet_open; Cmd-<другой> при открытом
+# sheet — запись с отказом, сообщение строки статуса, воркспейс прежний; после clear перенос проходит.
+item_move_lock() {
+  local item=move-lock dir="$run/move-lock" p code=0 reason locked=0
+  log "== $item"
+  failures=()
+  digit_scene "$item" "$dir"
+  new_project "$item" "$dir" "keyboard-lock-$$"
+  p="$NEW_PROJECT"
+  to_front "$dir" "$item"
+  if ui_cmd "$profile" "$dir/lock" ui move-lock set "$p"; then
+    locked=1
+    ctl "$profile" "$dir/move-locked" --json --timeout "$CTL_TIMEOUT_MS" project move "$p" --to "$other" --all || code=$?
+    reason="$(jv "$dir/move-locked.stdout" error.details.reason 2>/dev/null || echo "?")"
+    [[ $code -eq 1 && "$reason" == move_sheet_open ]] ||
+      failures+=("project move под замком: код $code, причина «${reason}», ожидались 1 и move_sheet_open: $(oneline "$dir/move-locked.stdout")")
+    if act "$dir" digit workspace.focus.index "${K_DIGIT[other_n]}+command"; then
+      [[ "$OUTCOME" == invalid_argument ]] || failures+=("Cmd-$other_n при sheet: исход записи — $OUTCOME, ожидался отказ invalid_argument (sheet_open)")
+      if wait_status "$dir/digit.status" shown; then
+        [[ "$STATUS_TEXT" == "Открыт диалог: воркспейс не переключается" ]] ||
+          failures+=("Cmd-$other_n при sheet: строка статуса — «${STATUS_TEXT}»")
+      else
+        failures+=("Cmd-$other_n при sheet: $WHY")
+      fi
+      tree_now "$dir/digit.tree" || failures+=("Cmd-$other_n при sheet: $WHY")
+      [[ "$T_ACTIVE" == "$ws" ]] || failures+=("Cmd-$other_n при sheet: активный воркспейс сменился на $T_ACTIVE")
+      once "$dir" digit || failures+=("Cmd-$other_n при sheet: $WHY")
+    else
+      failures+=("Cmd-$other_n при sheet: $WHY")
+    fi
+  else
+    failures+=("ui move-lock set: $WHY")
+  fi
+  # Замок снимается на любом пути: следующий пункт меняет воркспейс.
+  ui_cmd "$profile" "$dir/unlock" ui move-lock clear "$p" || {
+    ((locked == 0)) || fatal "$item: замок не снят: $WHY"
+  }
+  if ((locked)); then
+    if core_cmd "$profile" "$dir/move" project move "$p" --to "$other" --all; then
+      tree_now "$dir/moved" || failures+=("после clear: $WHY")
+      [[ "$(ws_of_project "$dir/moved.stdout" "$p")" == "$other" ]] || failures+=("после clear проект не в воркспейсе $other")
+    else
+      failures+=("project move после clear: $WHY")
+    fi
+  fi
+  conclude "$item" "ui move-lock set — project move того же проекта из CLI: код 1, move_sheet_open; Cmd-$other_n при sheet — запись с отказом invalid_argument, строка статуса «Открыт диалог: воркспейс не переключается», воркспейс прежний; после ui move-lock clear перенос проходит"
+}
+
+# Перенос текущего проекта из CLI: окно остаётся в исходном воркспейсе на допустимой области или главной, проект —
+# в целевом, событие project_moved называет исходный и целевой воркспейсы.
+item_cli_move_current() {
+  local item=cli-move-current dir="$run/cli-move-current" p bench before moved route_p
+  log "== $item"
+  failures=()
+  digit_scene "$item" "$dir"
+  new_project "$item" "$dir" "keyboard-move-$$"
+  p="$NEW_PROJECT"
+  bench_of "$item" "$dir" "$p"
+  bench="$wb_a"
+  before="$REV"
+  tree_now "$dir/start" || fatal "$item: подготовка: $WHY"
+  [[ "$T_ROUTE" == "$bench" ]] || fatal "$item: подготовка: маршрут — «${T_ROUTE}», ожидалась область $bench"
+  if core_cmd "$profile" "$dir/move" project move "$p" --to "$other" --all; then
+    tree_now "$dir/after" || failures+=("$WHY")
+    [[ "$T_ACTIVE" == "$ws" ]] || failures+=("активный воркспейс — $T_ACTIVE, ожидался исходный $ws")
+    if [[ -n "$T_ROUTE" ]]; then
+      route_p="$(project_of_bench "$dir/after.stdout" "$T_ROUTE")"
+      [[ -n "$route_p" && "$route_p" != "$p" && "$(ws_of_project "$dir/after.stdout" "$route_p")" == "$ws" ]] ||
+        failures+=("маршрут — область «${T_ROUTE}» проекта «${route_p}», ожидалась область другого проекта воркспейса $ws или главная")
+    fi
+    [[ "$(ws_of_project "$dir/after.stdout" "$p")" == "$other" ]] || failures+=("проект не в воркспейсе $other")
+    if ctl "$profile" "$dir/events" --json --timeout "$CTL_TIMEOUT_MS" events --since "$before" --all; then
+      moved="$(/usr/bin/perl -MJSON::PP -e 'local $/; my $ok = JSON::PP->new->utf8->decode(<STDIN>)->{ok};
+        for my $e (@{ $ok->{events} // [] }) { for my $c (@{ $e->{changes} }) {
+          print "$c->{from}>$c->{to}\n" if ($c->{change} // "") eq "project_moved" && $c->{project} eq $ARGV[0] } }' \
+        "$p" <"$dir/events.stdout" 2>/dev/null || true)"
+      [[ "$moved" == "$ws>$other" ]] || failures+=("событие project_moved — «${moved}», ожидалось «$ws>$other»")
+    else
+      failures+=("events --since $before не прочитан: $(oneline "$dir/events.stderr")")
+    fi
+  else
+    failures+=("project move: $WHY")
+  fi
+  conclude "$item" "project move текущего проекта из CLI: активный воркспейс исходный, маршрут — ${T_ROUTE:-главная воркспейса}, проект в целевом воркспейсе, событие project_moved из $ws в $other"
+}
+
+# Удаление текущего проекта из каталога во время ввода: вид, поле и клавиши живы до ухода; после Cmd-<другой> и
+# Cmd-<свой> — другая область или главная, query.catalog называет проект в «Убранных».
+item_remove_current_view() {
+  local item=remove-current-view dir="$run/remove-current-view" p bench demo field value removed
+  log "== $item"
+  failures=()
+  digit_scene "$item" "$dir"
+  new_project "$item" "$dir" "keyboard-remove-$$"
+  p="$NEW_PROJECT"
+  bench_of "$item" "$dir" "$p"
+  bench="$wb_a"
+  open_panel "$dir/open-field" demo-native center
+  demo="$PANEL"
+  field="layout.panel.$demo.field"
+  wait_focus "$dir/open-field.layout" "$demo" || fatal "$item: $WHY"
+  wait_mode "$dir/field.mode" input || fatal "$item: подготовка: $WHY"
+  wait_inspect "$profile" "$dir/field" "$field" state.text_field.editing true || fatal "$item: подготовка: $WHY"
+  value="$(comp "$dir/field.stdout" "$field" state.text_field.value 2>/dev/null || true)"
+  to_front "$dir" "$item"
+  core_cmd "$profile" "$dir/remove" project remove "$p" --all || failures+=("project remove: $WHY")
+  if ((${#failures[@]} == 0)); then
+    settle_layout "$profile" "$dir/removed" "$bench" "$REV" || failures+=("после remove: $WHY")
+    tree_now "$dir/removed.tree" || failures+=("после remove: $WHY")
+    [[ "$T_ROUTE" == "$bench" ]] || failures+=("после remove маршрут — «${T_ROUTE}», ожидалась прежняя область $bench")
+    fkey "$dir" letter-a "$K_A"
+    fkey "$dir" letter-b "$K_B"
+    wait_inspect "$profile" "$dir/typed.field" "$field" state.text_field.value "${value}ab" ||
+      failures+=("ввод после remove: $WHY")
+    wait_mode "$dir/typed.mode" input || failures+=("ввод после remove: $WHY")
+    fkey "$dir" esc "$K_ESC"
+    wait_mode "$dir/esc.mode" navigation || failures+=("Esc после remove: $WHY")
+    if act "$dir" focus-right panel.focus.right "$K_W+control" "$K_L"; then
+      [[ "$OUTCOME" == ok ]] || failures+=("Ctrl-w l после remove: отказ $OUTCOME")
+      wait_focus "$dir/focus-right.layout" "$p_right" || failures+=("Ctrl-w l после remove: $WHY")
+      once "$dir" focus-right || failures+=("Ctrl-w l после remove: $WHY")
+    else
+      failures+=("Ctrl-w l после remove: $WHY")
+    fi
+    dstep "$dir" away "$other_n" "$other"
+    dstep "$dir" back "$ws_n" "$ws"
+    [[ "$T_ROUTE" != "$bench" ]] || failures+=("после возврата маршрут — область убранного проекта $bench")
+    if ctl "$profile" "$dir/catalog" --json --timeout "$CTL_TIMEOUT_MS" project list --section removed --workspace "$ws"; then
+      removed="$(/usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{value};
+        print join(" ", map { $_->{id} } @{ $v->{rows} // [] }), "\n"' <"$dir/catalog.stdout" 2>/dev/null || true)"
+      [[ " $removed " == *" $p "* ]] || failures+=("query.catalog «Убранные» — «${removed}», проекта $p нет")
+    else
+      failures+=("project list --section removed не прочитан: $(oneline "$dir/catalog.stdout") $(oneline "$dir/catalog.stderr")")
+    fi
+  fi
+  conclude "$item" "project remove текущего проекта при вводе в поле: маршрут прежний, буквы a и b дописываются в поле в режиме input, Esc — navigation, Ctrl-w l — одна запись panel.focus.right без отказа и фокус справа; после Cmd-$other_n и Cmd-$ws_n маршрут — ${T_ROUTE:-главная воркспейса}, не область убранного проекта; query.catalog «Убранные» называет проект"
+}
+
 prepare
 preconditions
 setup_main
@@ -4916,6 +5294,16 @@ item_hints_activate
 item_hints_f_label
 item_hints_cancel
 item_hints_hidden
+# Пункты среза 13 (план project-catalog) идут последними у основного владельца: перенос и удаление проектов меняют
+# каталог, удаление текущего проекта — последним.
+if ((DONE_STAGE >= 13)); then
+  item_folder_drop
+  item_workspace_digit
+  item_workspace_return
+  item_move_lock
+  item_cli_move_current
+  item_remove_current_view
+fi
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"
@@ -4937,4 +5325,5 @@ for i in "${!ITEMS[@]}"; do
   fi
 done
 record exit-chord-hid not_run "наблюдает только человек: Ctrl-\\ на настоящей клавиатуре через системные сочетания и источники ввода (ADR-0010, «Уточнено в P0.3»)"
+record folder-drop-hid not_run "наблюдает только человек: настоящее перетаскивание папки из Finder в окно (ADR-0025, «Уточнено в P1.7 (планирование)», «Открытие папки»)"
 completed=1

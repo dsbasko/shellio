@@ -32,7 +32,7 @@ enum Ctx {
     Input,
 }
 
-const HOST: [(Ctx, &str, &str, Option<&str>); 53] = [
+const HOST: [(Ctx, &str, &str, Option<&str>); 62] = [
     (Ctx::Global, "Cmd-w", "window.close", None),
     (Ctx::Global, "Cmd-q", "app.quit", None),
     (Ctx::Global, "Cmd-0", "layout.toggle.navigator", None),
@@ -40,6 +40,17 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 53] = [
     (Ctx::Global, "Cmd-Alt-0", "layout.toggle.side", None),
     (Ctx::Global, "Cmd-Alt-t", "ui.appearance.cycle", None),
     (Ctx::Global, "Cmd-k", "palette.open", None),
+    // Воркспейс по номеру (ADR-0010, «Уточнено в P1.7 (планирование)»): контекст `global` идёт
+    // сквозь Ввод и поля, контексты панели эти аккорды не занимают.
+    (Ctx::Global, "Cmd-1", "workspace.focus.index", None),
+    (Ctx::Global, "Cmd-2", "workspace.focus.index", None),
+    (Ctx::Global, "Cmd-3", "workspace.focus.index", None),
+    (Ctx::Global, "Cmd-4", "workspace.focus.index", None),
+    (Ctx::Global, "Cmd-5", "workspace.focus.index", None),
+    (Ctx::Global, "Cmd-6", "workspace.focus.index", None),
+    (Ctx::Global, "Cmd-7", "workspace.focus.index", None),
+    (Ctx::Global, "Cmd-8", "workspace.focus.index", None),
+    (Ctx::Global, "Cmd-9", "workspace.focus.index", None),
     (Ctx::Input, "Ctrl-\\", "mode.navigation", None),
     (Ctx::Navigation, "Ctrl-\\", "mode.toggle", None),
     (Ctx::Navigation, "i", "mode.input", None),
@@ -101,6 +112,25 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 53] = [
     (Ctx::Navigation, "Ctrl-i", "history.forward", None),
 ];
 
+/// Аккорд, который приложение держит за собой: `Cmd-1`…`Cmd-9` (ADR-0010, «Уточнено в P1.7
+/// (планирование)»). Последовательность контекста панели с него не начинается: иначе она скрыла
+/// бы привязку `global`.
+pub fn reserved(chord: Chord) -> bool {
+    chord.mods
+        == (Mods {
+            cmd: true,
+            ..Mods::NONE
+        })
+        && (1..=9).any(|digit| {
+            Chord::parse(&format!("Cmd-{digit}")).is_ok_and(|known| known.key == chord.key)
+        })
+}
+
+/// Причина отказа строке контекста панели с аккордом приложения.
+pub(crate) fn reserved_reason(chord: Chord) -> String {
+    format!("«{chord}» зарезервировано приложением")
+}
+
 /// Фильтр панели стоит отдельно от таблицы: у него нет ни оси, ни номера.
 const FILTER: (&str, &str) = ("/", "panel.filter");
 
@@ -146,6 +176,10 @@ fn args(action: &str, sequence: &str, axis: Option<&str>) -> Option<Value> {
         ("tab.select", _) => sequence
             .parse::<u8>()
             .ok()
+            .map(|index| json!({ "index": index })),
+        ("workspace.focus.index", _) => sequence
+            .strip_prefix("Cmd-")
+            .and_then(|digit| digit.parse::<u8>().ok())
             .map(|index| json!({ "index": index })),
         _ => None,
     }
@@ -213,7 +247,17 @@ impl Keymap {
             let own = panel
                 .defaults
                 .iter()
-                .map(|key| binding(&context, &key.sequence, &key.action, None, leader))
+                .map(|key| {
+                    let own = binding(&context, &key.sequence, &key.action, None, leader)?;
+                    match own.sequence.chords().first() {
+                        Some(&first) if reserved(first) => Err(DefaultsError {
+                            context: context.clone(),
+                            sequence: key.sequence.clone(),
+                            reason: reserved_reason(first),
+                        }),
+                        _ => Ok(own),
+                    }
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let list = if panel.list_keys { &LIST_KEYS[..] } else { &[] };
             for (sequence, action) in list {
@@ -361,7 +405,30 @@ mod tests {
         assert_eq!(nav("Ctrl-i"), plain("history.forward"));
         assert_eq!(nav("/"), plain("panel.filter"));
         assert_eq!(nav("Ctrl-w"), plain("…"));
-        assert_eq!(nav("Cmd-1"), None);
+        for index in 1..=9u8 {
+            let digit = Some((
+                "workspace.focus.index".to_owned(),
+                Some(json!({ "index": index })),
+            ));
+            assert_eq!(nav(&format!("Cmd-{index}")), digit);
+            assert_eq!(
+                act(&keymap, "demo-list", Mode::Input, &format!("Cmd-{index}")),
+                digit,
+                "Cmd-{index} идёт сквозь Ввод"
+            );
+        }
+        assert_eq!(nav("Cmd-0"), plain("layout.toggle.navigator"));
+    }
+
+    #[test]
+    fn only_cmd_digits_are_reserved() {
+        let parse = |text: &str| Chord::parse(text).unwrap();
+        for digit in 1..=9 {
+            assert!(reserved(parse(&format!("Cmd-{digit}"))), "Cmd-{digit}");
+        }
+        for text in ["Cmd-0", "1", "Cmd-Shift-1", "Cmd-Alt-1", "Ctrl-1", "Cmd-k"] {
+            assert!(!reserved(parse(text)), "{text}");
+        }
     }
 
     #[test]
@@ -418,6 +485,11 @@ mod tests {
         let overlap = with("g", true).unwrap_err();
         assert_eq!(overlap.reason, "пересекается с привязкой «g g»");
         assert!(with("g", false).is_ok());
+        // Аккорд приложения плагин не занимает ни клавишей, ни началом последовательности.
+        for sequence in ["Cmd-3", "Cmd-3 x"] {
+            let reserved = with(sequence, false).unwrap_err();
+            assert_eq!(reserved.reason, "«Cmd-3» зарезервировано приложением");
+        }
     }
 
     #[test]

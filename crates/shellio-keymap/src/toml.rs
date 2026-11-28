@@ -6,7 +6,9 @@ use serde_json::Value;
 use toml::de::DeTable;
 
 use crate::chord::Chord;
-use crate::defaults::{DefaultsError, LEADER, PanelKeys, overlap_reason};
+use crate::defaults::{
+    DefaultsError, LEADER, PanelKeys, overlap_reason, reserved, reserved_reason,
+};
 use crate::keymap::{Binding, Context, Diagnostic, DiagnosticKind, Keymap, Source};
 use crate::sequence::{Sequence, SequenceError};
 
@@ -248,6 +250,13 @@ impl Keymap {
                     continue;
                 }
             };
+            if matches!(raw.context, Context::Panel(_))
+                && let Some(&first) = sequence.chords().first()
+                && reserved(first)
+            {
+                report.add(raw.line, DiagnosticKind::Reserved, reserved_reason(first));
+                continue;
+            }
             let Some(op) = op(raw.value) else {
                 report.add(raw.line, DiagnosticKind::BadValue, BAD_VALUE);
                 continue;

@@ -26,7 +26,7 @@ pub use cmdline::{
     Cmdline, CmdlineCommand, Theme, parse as parse_cmdline, resolve as resolve_cmdline,
     unknown_message,
 };
-pub use defaults::{DefaultsError, KeyDefault, LIST_KEYS, PanelKeys};
+pub use defaults::{DefaultsError, KeyDefault, LIST_KEYS, PanelKeys, reserved};
 pub use exit_chord::{Cancel, ExitChord, KeyDown};
 pub use hints::{HINT_ALPHABET, HintLabels, HintStep, MAX_HINT_TARGETS, hint_labels};
 pub use jump_list::{JUMP_DEPTH, JumpList};

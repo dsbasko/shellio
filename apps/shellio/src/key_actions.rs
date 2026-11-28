@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use serde_json::Value;
-use shellio_core::{Command, PanelId, ResizeStep, SplitAxis, UiCommand};
+use shellio_core::{Command, PanelId, ResizeStep, SplitAxis, State, UiCommand, WorkspaceId};
 use shellio_keymap::{Chord, Context, Keymap, Mods, Sequence};
 use shellio_layout::Direction;
 use shellio_plugin_api::Registry;
@@ -16,6 +16,35 @@ use shellio_plugin_api::Registry;
 use crate::scene::{self, PanelMenuItem, Scene};
 
 const PANEL_OPEN: &str = "panel.open.";
+
+/// Воркспейс по номеру: `Cmd-1`…`Cmd-9` (ADR-0010, «Уточнено в P1.7 (планирование)»).
+pub const WORKSPACE_INDEX: &str = "workspace.focus.index";
+
+/// Действия каталога (ADR-0007, «Уточнено в P1.7 (планирование)»): имя keymap совпадает с именем
+/// команды ядра, `args` привязки — её поля без `cmd`.
+pub const CATALOG_ACTIONS: [&str; 21] = [
+    "folder.open",
+    "project.add",
+    "project.forget",
+    "project.hide",
+    "project.move",
+    "project.open",
+    "project.order",
+    "project.remove",
+    "project.rename",
+    "project.restore",
+    "project.scan",
+    "project.show",
+    "window.focus_workspace",
+    "workbench.create",
+    "workbench.open",
+    "workbench.rename",
+    "workspace.create",
+    "workspace.delete",
+    "workspace.order",
+    "workspace.rename",
+    "workspace.restore",
+];
 
 /// Действие раскладки для панели с фокусом: одна команда ядра.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +85,45 @@ pub enum KeyAction {
     },
     /// `keymap.reload`: служба читает файл заново.
     Reload,
+    /// Действие каталога: команда ядра из `args` привязки, тот же обработчик, что у CLI. Без
+    /// `args` цель даёт вид панели (план `navigator-panel`), до него действовать не на что.
+    Catalog(Option<Command>),
+    /// `workspace.focus.index`: `window.focus_workspace` по номеру с единицы.
+    WorkspaceIndex(NonZeroU32),
+}
+
+/// Команда ядра действия каталога `name` по `args` привязки: поля команды без `cmd`, лишнее и
+/// недостающее поле — отказ.
+pub fn catalog_command(name: &str, args: &Value) -> Result<Command, String> {
+    let Some(object) = args.as_object() else {
+        return Err("аргументы — таблица".to_owned());
+    };
+    if object.contains_key("cmd") {
+        return Err("лишнее поле «cmd»".to_owned());
+    }
+    let mut fields = object.clone();
+    fields.insert("cmd".to_owned(), Value::String(name.to_owned()));
+    serde_json::from_value(Value::Object(fields))
+        .map_err(|_| format!("аргументы — поля команды «{name}»"))
+}
+
+/// Номер воркспейса из поля `index`.
+pub fn workspace_index(index: Option<&Value>) -> Result<NonZeroU32, String> {
+    index
+        .and_then(Value::as_u64)
+        .and_then(|index| u32::try_from(index).ok())
+        .and_then(NonZeroU32::new)
+        .ok_or_else(|| "index — номер воркспейса с единицы".to_owned())
+}
+
+/// Воркспейс номера `index`: место среди неудалённых по `(position, id)`, начиная с единицы.
+/// `None` — воркспейса с таким номером нет.
+pub fn workspace_at(state: &State, index: NonZeroU32) -> Option<WorkspaceId> {
+    let place = usize::try_from(index.get() - 1).ok()?;
+    state
+        .workspaces_in_order()
+        .get(place)
+        .map(|workspace| workspace.id)
 }
 
 /// Единственное поле `key` таблицы `args`.
@@ -152,6 +220,21 @@ pub fn recognize(
     }
     if let Some(action) = layout(name, args) {
         return Some(action.map(KeyAction::Layout));
+    }
+    if CATALOG_ACTIONS.contains(&name) {
+        return Some(match args {
+            None => Ok(KeyAction::Catalog(None)),
+            Some(args) => {
+                catalog_command(name, args).map(|command| KeyAction::Catalog(Some(command)))
+            }
+        });
+    }
+    if name == WORKSPACE_INDEX {
+        return Some(
+            field(args, "index")
+                .and_then(workspace_index)
+                .map(KeyAction::WorkspaceIndex),
+        );
     }
     let plain = |action: KeyAction| Some(no_args(args).map(|()| action));
     if name == "keymap.reload" {
@@ -338,6 +421,7 @@ mod tests {
         match name {
             "tab.select" => Some(json!({ "index": 2 })),
             "panel.select" => Some(json!({ "panel": "00000000-0000-0000-0000-000000000009" })),
+            WORKSPACE_INDEX => Some(json!({ "index": 2 })),
             _ => None,
         }
     }
@@ -791,5 +875,98 @@ mod tests {
         ] {
             assert_eq!(command(&scene, action), None, "{action:?}");
         }
+    }
+
+    #[test]
+    fn catalog_actions_are_the_host_names_of_core_commands() {
+        let registry = registry();
+        for name in CATALOG_ACTIONS {
+            assert!(host_action_names().any(|host| host == name), "{name}");
+            assert_eq!(
+                known(&registry, name, None),
+                KeyAction::Catalog(None),
+                "{name}"
+            );
+        }
+        let project = "00000000-0000-0000-0000-000000000002";
+        assert_eq!(
+            known(
+                &registry,
+                "project.open",
+                Some(json!({ "project": project }))
+            ),
+            KeyAction::Catalog(Some(Command::ProjectOpen {
+                project: crate::scene::tests::id(2),
+            }))
+        );
+        assert_eq!(
+            known(
+                &registry,
+                "folder.open",
+                Some(json!({ "path": "/tmp/repo" }))
+            ),
+            KeyAction::Catalog(Some(Command::FolderOpen {
+                path: "/tmp/repo".into(),
+                workspace: None,
+            }))
+        );
+        for (name, args) in [
+            ("project.open", json!({})),
+            ("project.open", json!({ "project": project, "extra": 1 })),
+            (
+                "project.open",
+                json!({ "project": project, "cmd": "project.hide" }),
+            ),
+            ("project.open", json!({ "project": 7 })),
+            ("workspace.create", json!([])),
+        ] {
+            assert!(
+                matches!(recognize(&registry, name, Some(&args)), Some(Err(_))),
+                "{name} {args}"
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_index_counts_live_workspaces_from_one() {
+        let registry = registry();
+        assert_eq!(
+            known(&registry, WORKSPACE_INDEX, Some(json!({ "index": 3 }))),
+            KeyAction::WorkspaceIndex(NonZeroU32::new(3).unwrap())
+        );
+        for args in [
+            None,
+            Some(json!({ "index": 0 })),
+            Some(json!({ "index": 1, "x": 1 })),
+        ] {
+            assert!(
+                matches!(
+                    recognize(&registry, WORKSPACE_INDEX, args.as_ref()),
+                    Some(Err(_))
+                ),
+                "{args:?}"
+            );
+        }
+
+        let mut state = fixture().state;
+        let first = *state.workspaces.keys().next().unwrap();
+        let workspace = |n: u8, position: u32, deleted: bool| shellio_core::Workspace {
+            id: crate::scene::tests::id(n),
+            title: shellio_core::Title::new(&format!("w{n}")).unwrap(),
+            position,
+            last_workbench: None,
+            deleted_at: deleted.then_some(shellio_core::UnixMillis(1)),
+        };
+        // Удалённый между живыми номер не занимает; равные позиции идут по id.
+        for (n, position, deleted) in [(40, 1, true), (30, 2, false), (20, 2, false)] {
+            let workspace = workspace(n, position, deleted);
+            state.workspaces.insert(workspace.id, workspace);
+        }
+        let at = |index: u32| workspace_at(&state, NonZeroU32::new(index).unwrap());
+        assert_eq!(at(1), Some(first));
+        assert_eq!(at(2), Some(crate::scene::tests::id(20)));
+        assert_eq!(at(3), Some(crate::scene::tests::id(30)));
+        assert_eq!(at(4), None);
+        assert_eq!(at(9), None);
     }
 }

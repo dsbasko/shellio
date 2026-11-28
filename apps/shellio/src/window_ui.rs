@@ -64,8 +64,8 @@ use shellio_control::{
 };
 use shellio_core::{
     AppearanceChoice, Command, CoreError, CoreHandle, Delivery, HistoryStep, ListAction, Mirror,
-    MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Reply, SheetMarker, ToggleTarget,
-    UiCommand, open_workbench,
+    MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Reply, SheetMarker, State,
+    ToggleTarget, UiCommand, WorkbenchId, WorkspaceId, open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
@@ -106,6 +106,9 @@ thread_local! {
     /// Панель с фокусом видимого окна для решения о клавише. Пишет её отрисовка раскладки:
     /// обработчик монитора работает внутри AppKit и окно не заимствует.
     static KEY_PANEL: RefCell<Option<PanelFocus<ModeReceiver>>> = const { RefCell::new(None) };
+    /// Активный воркспейс и открытая рабочая область последней отрисовки раскладки: по их смене
+    /// сбрасываются последовательность и поповеры и возвращается режим панели с фокусом.
+    static SHOWN: Cell<(Option<WorkspaceId>, Option<WorkbenchId>)> = const { Cell::new((None, None)) };
     /// История переходов воркспейсов (ADR-0010): точки по доставкам зеркала, в базу не пишется.
     static HISTORY: RefCell<History> = RefCell::new(History::default());
     /// Приёмник ввода галереи: поколение и журнал принятых событий.
@@ -815,11 +818,29 @@ impl OwnerWindow {
             let mirror = mirror.borrow();
             let state = mirror.as_ref().map(Mirror::state);
             layout.render(app, state, viewport, visible);
+            let shown = (
+                state.and_then(|state| state.window.active_workspace),
+                state.and_then(open_workbench),
+            );
+            let before = SHOWN.with(|slot| slot.replace(shown));
+            // Смена воркспейса из любого входа (клавиша, CLI, запуск, перетаскивание) сбрасывает
+            // начатую последовательность и немодальные поповеры (ADR-0010, «Уточнено в P1.7
+            // (планирование)», «Режим при смене воркспейса»).
+            if before.0 != shown.0 {
+                with_router(|router| router.cancel(Cancel::Focus));
+                layout.close_popovers();
+            }
+            if before.1 != shown.1 && visible {
+                restore_input(layout);
+            }
             let focus = visible.then(|| layout.key_focus()).flatten();
             let typing = layout.typing().map(ModeReceiver::Panel);
-            sync_keys(focus, typing, |panel| {
-                state.is_none_or(|state| state.panels.contains_key(&panel))
-            });
+            sync_keys(
+                focus,
+                typing,
+                |panel| state.is_none_or(|state| state.panels.contains_key(&panel)),
+                shown_in(state),
+            );
             if let Some(panels) = input_panels() {
                 layout.set_input_panels(panels);
             }
@@ -1884,6 +1905,7 @@ fn sync_keys(
     focus: Option<PanelFocus<ModeReceiver>>,
     typing: Option<ModeReceiver>,
     alive: impl Fn(PanelId) -> bool,
+    shown: impl Fn(&ModeReceiver) -> bool,
 ) {
     let moved = KEY_PANEL.with(|slot| {
         let mut slot = slot.borrow_mut();
@@ -1900,8 +1922,37 @@ fn sync_keys(
         if moved {
             router.cancel(Cancel::Focus);
         }
-        router.follow_field(typing.as_ref());
+        router.follow_field_in(typing.as_ref(), shown);
     });
+}
+
+/// Получатель стоит в показанной рабочей области `state`: только его режим следует за полем, режим
+/// панели другой области хранится до её возвращения. Без зеркала показанным считается любой.
+fn shown_in(state: Option<&State>) -> impl Fn(&ModeReceiver) -> bool + '_ {
+    let open = state.and_then(open_workbench);
+    move |receiver| match receiver {
+        ModeReceiver::Panel(panel) => state
+            .and_then(|state| state.panels.get(panel))
+            .is_none_or(|panel| Some(panel.workbench) == open),
+        ModeReceiver::GalleryInput(_) => true,
+    }
+}
+
+/// Рабочая область снова показана: панель с фокусом, оставленная в `Input`, получает ввод в своё
+/// поле до согласования режимов с окном. Поле, которое ввод не взяло, вернёт режим к факту окна.
+fn restore_input(layout: &LayoutUi) {
+    let Some(focus) = layout.key_focus() else {
+        return;
+    };
+    let ModeReceiver::Panel(panel) = focus.receiver else {
+        return;
+    };
+    if !focus.input || layout.typing() == Some(panel) {
+        return;
+    }
+    if with_router(|router| router.mode(&focus.receiver)) == Some(Mode::Input) {
+        layout.set_input(panel, true);
+    }
 }
 
 /// Режим вслед за полем (ADR-0010): панель, чьё поле держит ввод, в `Input`, остальные в
@@ -1910,7 +1961,11 @@ fn follow_field() {
     let typing = with_window(|owner| owner.layout.as_ref().map(LayoutUi::typing));
     if let Some(Some(typing)) = typing {
         let receiver = typing.map(ModeReceiver::Panel);
-        with_router(|router| router.follow_field(receiver.as_ref()));
+        MIRROR.with(|mirror| {
+            let mirror = mirror.borrow();
+            let shown = shown_in(mirror.as_ref().map(Mirror::state));
+            with_router(|router| router.follow_field_in(receiver.as_ref(), shown));
+        });
     }
     show_modes();
 }
@@ -2447,6 +2502,27 @@ fn run_action_with(
             let tag = source.map(|source| Sent::action(RELOAD, source));
             if !reload_keymap(move || note_receipt(tag, Ending::Done)) {
                 not_applicable();
+            }
+        }
+        KeyAction::Catalog(Some(command)) => {
+            let sent = source.map(|source| Sent::command(name, &command, source));
+            send_ui(app, command, sent);
+        }
+        KeyAction::Catalog(None) => refused(&format!(
+            "«{name}» не выполнено: нужны аргументы — поля команды"
+        )),
+        KeyAction::WorkspaceIndex(index) => {
+            let workspace = MIRROR.with(|mirror| {
+                let mirror = mirror.borrow();
+                key_actions::workspace_at(mirror.as_ref()?.state(), index)
+            });
+            match workspace {
+                Some(workspace) => {
+                    let command = Command::WindowFocusWorkspace { workspace };
+                    let sent = source.map(|source| Sent::command(name, &command, source));
+                    send_ui(app, command, sent);
+                }
+                None => refused(&format!("Воркспейса {index} нет")),
             }
         }
     }

@@ -235,18 +235,26 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// второго аккорда не снимает; расхождение — чужая смена ответчика, она ожидание снимает.
     /// `true` — режимы изменились.
     pub fn follow_field(&mut self, typing: Option<&R>) -> bool {
+        self.follow_field_in(typing, |_| true)
+    }
+
+    /// [`Self::follow_field`] для показанных получателей: `shown` — получатель стоит в показанной
+    /// рабочей области. Режим панели другой области факт окна не опровергает: он хранится до её
+    /// возвращения (ADR-0010, «Уточнено в P1.7 (планирование)», «Режим при смене воркспейса»).
+    pub fn follow_field_in(&mut self, typing: Option<&R>, shown: impl Fn(&R) -> bool) -> bool {
         // Поле наложения держит ввод вместо поля источника: режим источника ждёт закрытия.
         if self.modal.is_some() {
             return false;
         }
+        let mut visible = self.input.keys().filter(|receiver| shown(receiver));
         let agrees = match typing {
-            Some(receiver) => self.input.len() == 1 && self.input.contains_key(receiver),
-            None => self.input.is_empty(),
+            Some(receiver) => visible.next() == Some(receiver) && visible.next().is_none(),
+            None => visible.next().is_none(),
         };
         if agrees {
             return false;
         }
-        self.input.clear();
+        self.input.retain(|receiver, ()| !shown(receiver));
         if let Some(receiver) = typing {
             self.input.insert(receiver.clone(), ());
         }
@@ -1268,6 +1276,66 @@ mod tests {
         ));
         assert!(!router.follow_field(Some(&FIELD)));
         assert_eq!(router.mode(&FIELD), Mode::Input);
+    }
+
+    #[test]
+    fn mode_of_a_panel_outside_the_shown_workbench_waits_for_its_return() {
+        let mut router = Router::default();
+        // Поле панели первой области держит ввод.
+        let first = |receiver: &u8| *receiver != TERMINAL;
+        assert!(router.follow_field_in(Some(&FIELD), first));
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+
+        // Другой воркспейс: показана область терминала, поле первой ушло из окна.
+        let second = |receiver: &u8| *receiver == TERMINAL;
+        assert!(
+            !router.follow_field_in(None, second),
+            "факт показанной области не расходится"
+        );
+        assert_eq!(router.mode(&FIELD), Mode::Input, "режим хранится на панель");
+
+        // Во второй области своё поле получило ввод: режим первой не трогается.
+        assert!(router.follow_field_in(Some(&TERMINAL), second));
+        assert_eq!(router.mode(&TERMINAL), Mode::Input);
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+
+        // Возврат: поле первой снова держит ввод, терминал другой области хранит свой режим.
+        assert!(!router.follow_field_in(Some(&FIELD), first));
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+        assert_eq!(router.mode(&TERMINAL), Mode::Input);
+
+        // В показанной области правило «режим вслед за полем» прежнее.
+        assert!(router.follow_field_in(Some(&LIST), first));
+        assert_eq!(router.mode(&FIELD), Mode::Navigation);
+        assert_eq!(router.mode(&LIST), Mode::Input);
+        assert!(router.follow_field_in(None, first));
+        assert_eq!(router.mode(&LIST), Mode::Navigation);
+        assert_eq!(router.inputs().collect::<Vec<_>>(), [&TERMINAL]);
+    }
+
+    #[test]
+    fn cmd_digits_reach_the_workspace_through_input_and_fields() {
+        let mut router = Router::default();
+        let index = |n: u8| {
+            Decision::Run(Action {
+                name: "workspace.focus.index".to_owned(),
+                args: Some(json!({ "index": n })),
+            })
+        };
+        assert_eq!(down(&mut router, &body(LIST), "Cmd-2"), index(2));
+        router.set_mode(FIELD, Mode::Input);
+        assert_eq!(down(&mut router, &body(FIELD), "Cmd-1"), index(1));
+        let field = focus(Responder::Field, FIELD);
+        assert_eq!(down(&mut router, &field, "Cmd-9"), index(9));
+        assert_eq!(
+            router.mode(&FIELD),
+            Mode::Input,
+            "клавиша воркспейса режим не меняет"
+        );
+        // Аккорд воркспейса после начала последовательности её обрывает и ничего не делает.
+        assert_eq!(down(&mut router, &body(LIST), "Ctrl-w"), Decision::Swallow);
+        assert_eq!(down(&mut router, &body(LIST), "Cmd-3"), Decision::Swallow);
+        assert!(router.pending().is_empty());
     }
 
     /// Таблица с привязками наложений из `keymap.toml`.

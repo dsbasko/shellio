@@ -317,6 +317,20 @@ impl LayoutUi {
         true
     }
 
+    /// Закрывает немодальные поповеры раскладки: выбор «Открыть в новой части» и меню «…» плиток.
+    pub fn close_popovers(&self) {
+        if let Some(picker) = &self.picker {
+            picker.close();
+        }
+        self.picker_panel.set(None);
+        for plate in self.plates.values() {
+            plate.strip().menu().menu().close();
+        }
+        if let Some(zoom) = &self.zoom {
+            zoom.strip().menu().menu().close();
+        }
+    }
+
     /// Плитка, в которой стоит вид панели `panel`.
     fn plate_of(&self, panel: PanelId) -> Option<&Plate> {
         let bench = self.scene.as_ref()?.bench.as_ref()?;

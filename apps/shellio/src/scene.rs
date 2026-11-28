@@ -1395,6 +1395,7 @@ pub fn refusal_text(
             "Размер центра — остаток: меняйте размер соседней зоны".to_owned()
         }
         Some("panel_not_in_zone") => "Панель стоит в другой зоне".to_owned(),
+        Some("sheet_open") => "Открыт диалог: воркспейс не переключается".to_owned(),
         _ => error.message().to_owned(),
     }
 }
@@ -2940,6 +2941,15 @@ pub(crate) mod tests {
         assert_eq!(
             refusal_text(&zone, &CoreError::busy(), titles),
             "Ядро занято: повторите действие"
+        );
+        let focus = Command::WindowFocusWorkspace { workspace: id(1) };
+        assert_eq!(
+            refusal_text(
+                &focus,
+                &CoreError::sheet_open("window.focus_workspace", "workspace"),
+                titles
+            ),
+            "Открыт диалог: воркспейс не переключается"
         );
     }
 

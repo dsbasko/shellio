@@ -301,3 +301,64 @@ fn the_leader_moves_leader_sequences() {
         assert_eq!(keymap.version(), base.version());
     }
 }
+
+#[test]
+fn cmd_digits_are_reserved_from_panel_contexts_but_free_in_global() {
+    let base = defaults();
+    let keymap = apply(
+        &base,
+        r#"[panel.demo-list]
+"Cmd-2" = "layout.zoom"
+"Cmd-3 x" = "layout.zoom"
+"Cmd-4" = false
+"x" = { action = "demo-list.details", args = { open = true } }
+
+[global]
+"Cmd-5" = "layout.zoom"
+"#,
+    );
+    assert_eq!(
+        problems(&keymap),
+        [
+            (Some(2), DiagnosticKind::Reserved),
+            (Some(3), DiagnosticKind::Reserved),
+            (Some(4), DiagnosticKind::Reserved),
+        ]
+    );
+    assert_eq!(
+        keymap.diagnostics()[0].message(),
+        "keymap.toml, строка 2: «Cmd-2» зарезервировано приложением — привязка отключена"
+    );
+    // Остальные строки действуют, `Cmd-2` в панели по-прежнему ведёт в воркспейс по номеру.
+    let list = |typed: &str| {
+        find(&keymap, "demo-list", Mode::Navigation, typed)
+            .map(|binding| (binding.action.clone(), binding.args.clone()))
+    };
+    assert_eq!(
+        list("x"),
+        Some((
+            "demo-list.details".to_owned(),
+            Some(json!({ "open": true }))
+        ))
+    );
+    assert_eq!(
+        list("Cmd-2"),
+        Some((
+            "workspace.focus.index".to_owned(),
+            Some(json!({ "index": 2 }))
+        ))
+    );
+    assert_eq!(
+        list("Cmd-3"),
+        Some((
+            "workspace.focus.index".to_owned(),
+            Some(json!({ "index": 3 }))
+        ))
+    );
+    // Переназначение в `global` разрешено.
+    assert_eq!(nav(&keymap, "Cmd-5"), Some("layout.zoom"));
+    assert_eq!(
+        find(&keymap, "demo-list", Mode::Input, "Cmd-5").map(|binding| binding.action.as_str()),
+        Some("layout.zoom")
+    );
+}

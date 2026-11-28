@@ -89,6 +89,8 @@ pub enum DiagnosticKind {
     BadArgs,
     BadValue,
     BadLeader,
+    /// Строка контекста панели занимает аккорд приложения `Cmd-1`…`Cmd-9`.
+    Reserved,
 }
 
 /// Запись диагностики последнего разбора `keymap.toml`.
