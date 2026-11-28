@@ -343,10 +343,14 @@
 
 ### Task 11: Verify acceptance criteria
 
-- [ ] каждое действие таблицы — команда, обработчик, CLI, чтение, имя keymap и тесты
-- [ ] `make check`
+- [x] каждое действие таблицы — команда, обработчик, CLI, чтение, имя keymap и тесты
+- [x] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: обязательные пункты матрицы — `pass`, перенятые без регрессии, вердикт по `result.json`
 - [ ] приёмочный проход исполнителя: открытие папки из терминала, `Cmd-1`…`Cmd-9`, удаление текущего проекта во время ввода; сырые артефакты в `target/`
+
+Сверка таблицы действий: 22 имени keymap (`CATALOG_ACTIONS` и `workspace.focus.index` в `apps/shellio/src/key_actions.rs`, тест `catalog_actions_are_the_host_names_of_core_commands`), подкоманды `shellioctl project add|scan|rename|show|hide|order|move|remove|restore|forget|open|list`, `workspace new|rename|order|delete|restore|focus`, `folder open`, `causes` с тестами в `apps/shellioctl/tests/cli.rs`. `make check` — rc 0 (`target/task11/check.log`).
+
+⚠️ Первый итоговый `make e2e` (рабочее дерево с остатком `command-overlays`): код 3. `single-instance.sh` — код 0, все обязательные пункты `pass`, включая `forward-folder`, `forward-folder-repeat`, `forward-folder-mixed`, `start-folder` (`target/e2e/single-instance/20261128-185522-70397/`); `layout.sh` и `plugins.sh` — код 0 (`target/e2e/layout/20261128-185858-87939/`, `target/e2e/plugins/20261128-190114-93748/`); `conformance.sh` — код 3 только из-за `conform-layout-empty-workbench`, остальные 33 обязательных — `pass` (`target/e2e/conformance/20261128-190326-421/`), это правило «Готовность при коде 3»; `keyboard.sh` — код 3, все шесть обязательных пунктов P1.7 — `pass`, `fail` у перенятого `palette-latency` (`target/e2e/keyboard/20261128-190702-20659/`); `appkit.sh` — код 3, `fail` у перенятого `startup-warm` (`target/e2e/appkit/20261128-185559-74407/`). `startup-warm`: максимум 541,6 мс при бюджете 500 мс, один-два выброса в ряду из десяти; в базе плана (прогоны `target/e2e/appkit/20261128-0830…0857`) тот же пункт падал в четырёх прогонах из шести (максимумы 502,8–561,2 мс) — нестабилен с базы, не регрессия плана. `palette-latency`: p95 открытия в блоках B 17,09 и 17,59 мс, закрытие 15,28 и 15,42 мс; в двух прогонах после задачи 9 было наоборот (закрытие 16,2–16,9 мс, открытие 14,1–14,5 мс); медианы открытия и закрытия ниже базы (12,04 и 11,05 мс против 12,81 и 11,38 мс), растёт только хвост то одного, то другого направления. Правки задачи 9 в пути закрытия и отрисовки — сравнения идентификаторов без обхода состояния. Пункт `make e2e` не отмечен: регрессия перенятого пункта `keyboard.sh` блокирует готовность, нужен повтор.
 
 ### Task 12: [Final] Документы
 
