@@ -1,6 +1,7 @@
 //! Сцена на общих входных данных (ADR-0037, «Сцена на общих входных данных») и ожидаемый состав.
 //!
-//! Сцена задаёт входы состояния: название воркспейса, каталог плагинов в порядке регистрации, вкладки каждой части и
+//! Сцена задаёт входы состояния: записи мира (воркспейсы, проекты, рабочие области, причины,
+//! маршрут), отсутствующие возможности версии, каталог плагинов в порядке регистрации, вкладки каждой части и
 //! активную панель, фокус, доступность пунктов с причинами и выбор оформления. Прототип загружает
 //! её вместо стартового мира, продукт создаёт ту же сцену штатным CLI. Состав — семантические узлы
 //! состояния, которые сверяются до сопоставления элементов по ключам.
@@ -173,12 +174,194 @@ impl SceneStatus {
     }
 }
 
+/// Возможности версии, которые сцена может назвать отсутствующими.
+pub const CAPABILITIES: &[&str] = &[
+    "clone",
+    "worktree",
+    "workbench_templates",
+    "plugin.agent",
+    "plugin.nvim",
+];
+
+/// Проект мира сцены. Имя — стабильное имя записи: рецепты ссылаются на него, а не на id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneProject {
+    pub name: String,
+    /// Проект показан в списке навигатора.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listed: bool,
+    /// Проект убран из каталога.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+    /// Время открытия: секунд назад от времени подготовки сцены. Без поля проект не открывался.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_ago_s: Option<u64>,
+    /// Имена рабочих областей по порядку.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workbenches: Vec<String>,
+}
+
+/// Воркспейс мира сцены.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneWorkspace {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<SceneProject>,
+}
+
+/// Причина мира сцены: фикстура источников будущих фаз. Шаг `set_cause` ставит и снимает её по
+/// имени.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneCause {
+    pub name: String,
+    pub project: String,
+    /// Вид причины под именем `query.causes`.
+    pub kind: String,
+    /// Причина стоит с начала сцены.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+}
+
+/// Маршрут сцены: активный воркспейс и открытая рабочая область проекта. Без проекта — Home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneRoute {
+    pub workspace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbench: Option<String>,
+}
+
+/// Мир сцены. Сцена без записей проектов оставляет проект и рабочую область подготовке: вид
+/// таких сцен их не показывает.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct World {
+    pub workspaces: Vec<SceneWorkspace>,
+    pub route: SceneRoute,
+    /// Каталог корней проектов: корень проекта — `<roots>/<имя>`. Паспорт и продукт показывают
+    /// один путь.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causes: Vec<SceneCause>,
+}
+
+fn named(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name
+}
+
+impl World {
+    pub fn workspace(&self, name: &str) -> Option<&SceneWorkspace> {
+        self.workspaces.iter().find(|w| w.name == name)
+    }
+
+    /// Проект по стабильному имени и его воркспейс.
+    pub fn project(&self, name: &str) -> Option<(&SceneWorkspace, &SceneProject)> {
+        self.workspaces
+            .iter()
+            .find_map(|w| w.projects.iter().find(|p| p.name == name).map(|p| (w, p)))
+    }
+
+    pub fn cause(&self, name: &str) -> Option<&SceneCause> {
+        self.causes.iter().find(|c| c.name == name)
+    }
+
+    /// Правила мира: имена воркспейсов, проектов и причин названы и не повторяются, убранный
+    /// проект не стоит в списке, маршрут и причины ссылаются на существующие записи, корни
+    /// проектов — абсолютный каталог.
+    fn check(&self) -> Result<(), String> {
+        if self.workspaces.is_empty() {
+            return Err("в мире нет воркспейса".to_owned());
+        }
+        let mut workspaces = BTreeSet::new();
+        let mut projects = BTreeSet::new();
+        for workspace in &self.workspaces {
+            if !named(&workspace.name) || !workspaces.insert(workspace.name.as_str()) {
+                return Err(format!(
+                    "воркспейс «{}» не назван или повторяется",
+                    workspace.name
+                ));
+            }
+            for project in &workspace.projects {
+                if !named(&project.name)
+                    || project.name.contains('/')
+                    || !projects.insert(project.name.as_str())
+                {
+                    return Err(format!(
+                        "проект «{}» не назван именем каталога или повторяется",
+                        project.name
+                    ));
+                }
+                if project.removed && project.listed {
+                    return Err(format!("проект «{}» убран и стоит в списке", project.name));
+                }
+                let mut workbenches = BTreeSet::new();
+                for workbench in &project.workbenches {
+                    if !named(workbench) || !workbenches.insert(workbench.as_str()) {
+                        return Err(format!(
+                            "проект «{}»: область «{workbench}» не названа или повторяется",
+                            project.name
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(roots) = &self.roots
+            && (!roots.starts_with('/') || roots.ends_with('/'))
+        {
+            return Err(format!("каталог корней «{roots}» не абсолютный путь"));
+        }
+        if !projects.is_empty() && self.roots.is_none() {
+            return Err("у мира с проектами нет каталога корней".to_owned());
+        }
+        let route = &self.route;
+        let workspace = self
+            .workspace(&route.workspace)
+            .ok_or_else(|| format!("маршрут: воркспейса «{}» нет", route.workspace))?;
+        match (&route.project, &route.workbench) {
+            (None, None) => {}
+            (Some(project), Some(workbench)) => {
+                let found = workspace
+                    .projects
+                    .iter()
+                    .find(|p| &p.name == project)
+                    .ok_or_else(|| format!("маршрут: проекта «{project}» в воркспейсе нет"))?;
+                if !found.workbenches.contains(workbench) {
+                    return Err(format!("маршрут: области «{workbench}» у проекта нет"));
+                }
+            }
+            _ => return Err("маршрут называет проект и область вместе".to_owned()),
+        }
+        let mut causes = BTreeSet::new();
+        for cause in &self.causes {
+            if !named(&cause.name) || !named(&cause.kind) || !causes.insert(cause.name.as_str()) {
+                return Err(format!(
+                    "причина «{}» не названа или повторяется",
+                    cause.name
+                ));
+            }
+            if !projects.contains(cause.project.as_str()) {
+                return Err(format!(
+                    "причина «{}»: проекта «{}» нет",
+                    cause.name, cause.project
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Сцена.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
-    /// Название единственного воркспейса сцены: подпись кнопки воркспейса в заголовке.
-    pub workspace: String,
+    /// Записи мира сцены: воркспейсы, проекты, рабочие области, причины и маршрут.
+    pub world: World,
     pub catalog: Vec<Plugin>,
     pub zones: Vec<SceneZone>,
     pub focus: PartRef,
@@ -196,6 +379,10 @@ pub struct Scene {
     /// строки статуса их не называют.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands_absent: Vec<String>,
+    /// Возможности, которых в версии мира сцены нет (`CAPABILITIES`): контрол виден недоступным
+    /// с объяснением, действие не вызывается. Мир будущих версий признак не задаёт.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities_absent: Vec<String>,
 }
 
 impl Scene {
@@ -206,12 +393,25 @@ impl Scene {
         Ok(scene)
     }
 
-    /// Внутренние правила сцены: каталог без повторов, размещения допустимы, вкладки ссылаются на
+    /// Название активного воркспейса сцены: подпись кнопки воркспейса в заголовке.
+    pub fn workspace(&self) -> &str {
+        &self.world.route.workspace
+    }
+
+    /// Внутренние правила сцены: мир и возможности по своим правилам, каталог без повторов, размещения допустимы, вкладки ссылаются на
     /// каталог и стоят в разрешённой зоне, в каждой части ровно одна активная вкладка, фокус
     /// указывает на существующую часть.
     pub fn check(&self) -> Result<(), String> {
-        if self.workspace.trim().is_empty() {
-            return Err("пустое название воркспейса".to_owned());
+        self.world.check()?;
+        let mut capabilities = BTreeSet::new();
+        for capability in &self.capabilities_absent {
+            if !CAPABILITIES.contains(&capability.as_str())
+                || !capabilities.insert(capability.as_str())
+            {
+                return Err(format!(
+                    "capabilities_absent: возможность «{capability}» неизвестна или повторяется"
+                ));
+            }
         }
         let mut ids = BTreeSet::new();
         for plugin in &self.catalog {

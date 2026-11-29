@@ -17,7 +17,7 @@ use shellio_conformance::validity::{Inputs, Problem, SNAP_SCHEMA, check_registry
 use shellio_conformance::{Zone, plans};
 
 const SCENE: &str = r#"{
-  "workspace": "Работа",
+  "world": {"workspaces": [{"name": "Работа"}], "route": {"workspace": "Работа"}},
   "catalog": [
     {"id": "terminal", "title": "Терминал", "icon": "terminal", "cardinality": "multi",
      "placements": ["left", "right", "center", "bottom"], "default_zone": "center",
@@ -1123,4 +1123,233 @@ fn scene_rejects_bad_capabilities_and_absent_commands() {
     assert!(reason.contains("palette"), "{reason}");
     let reason = with(&|v| v["commands_absent"] = serde_json::json!([" "]));
     assert!(reason.contains("commands_absent"), "{reason}");
+}
+
+const P17: &str = include_str!("../../../conformance/scenes/p17.json");
+
+const WORLD_SCENE: &str = r#"{
+  "world": {
+    "workspaces": [
+      {"name": "Работа", "projects": [
+        {"name": "orbit", "listed": true, "opened_ago_s": 3600, "workbenches": ["feature-sso", "review"]},
+        {"name": "billing-core"},
+        {"name": "cms-admin-old", "removed": true}]},
+      {"name": "Личное", "projects": [{"name": "dotfiles", "listed": true, "workbenches": ["main"]}]},
+      {"name": "Песочница"}],
+    "route": {"workspace": "Работа", "project": "orbit", "workbench": "feature-sso"},
+    "roots": "/private/tmp/shellio-conformance-t/src",
+    "causes": [{"name": "agent-waiting", "project": "dotfiles", "kind": "agent_waiting"}]
+  },
+  "catalog": [
+    {"id": "terminal", "title": "Терминал", "icon": "terminal", "cardinality": "multi",
+     "placements": ["left", "right", "center", "bottom"], "default_zone": "center",
+     "min_size": {"width": 320, "height": 120}}],
+  "zones": [{"zone": "center", "parts": [{"tabs": [{"plugin": "terminal", "active": true}]}]}],
+  "focus": {"zone": "center", "part": 1},
+  "appearance": "dark",
+  "capabilities_absent": ["clone", "worktree"]
+}"#;
+
+#[test]
+fn scene_world_names_workspaces_projects_route_and_capabilities() {
+    let scene = Scene::parse("w.json", WORLD_SCENE).unwrap();
+    assert_eq!(scene.workspace(), "Работа");
+    assert_eq!(scene.world.workspaces.len(), 3);
+    let (workspace, project) = scene.world.project("orbit").unwrap();
+    assert_eq!(workspace.name, "Работа");
+    assert!(project.listed);
+    assert_eq!(project.opened_ago_s, Some(3600));
+    assert_eq!(project.workbenches, ["feature-sso", "review"]);
+    assert!(scene.world.project("cms-admin-old").unwrap().1.removed);
+    assert!(
+        scene
+            .world
+            .workspace("Песочница")
+            .unwrap()
+            .projects
+            .is_empty()
+    );
+    assert_eq!(
+        scene.world.cause("agent-waiting").unwrap().project,
+        "dotfiles"
+    );
+    assert_eq!(scene.capabilities_absent, ["clone", "worktree"]);
+    // Каноническая запись сцены не теряет полей мира.
+    let again: Scene = serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+    assert_eq!(again, scene);
+}
+
+#[test]
+fn scene_world_rejects_inconsistent_records() {
+    for (from, to, word) in [
+        (
+            r#"{"name": "billing-core"}"#,
+            r#"{"name": "orbit"}"#,
+            "orbit",
+        ),
+        (
+            r#"{"name": "cms-admin-old", "removed": true}"#,
+            r#"{"name": "cms-admin-old", "removed": true, "listed": true}"#,
+            "убран",
+        ),
+        (
+            r#""workbench": "feature-sso"}"#,
+            r#""workbench": "infra"}"#,
+            "infra",
+        ),
+        (
+            r#""project": "orbit", "workbench": "feature-sso"}"#,
+            r#""project": "orbit"}"#,
+            "вместе",
+        ),
+        (
+            r#"{"workspace": "Работа","#,
+            r#"{"workspace": "Архив","#,
+            "Архив",
+        ),
+        (
+            r#"{"name": "Песочница"}"#,
+            r#"{"name": "Личное"}"#,
+            "Личное",
+        ),
+        (
+            r#""roots": "/private/tmp/shellio-conformance-t/src","#,
+            "",
+            "каталога корней",
+        ),
+        (
+            r#""roots": "/private/tmp/shellio-conformance-t/src","#,
+            r#""roots": "src/","#,
+            "абсолютный",
+        ),
+        (
+            r#""project": "dotfiles", "kind""#,
+            r#""project": "нет", "kind""#,
+            "нет",
+        ),
+        (
+            r#"["clone", "worktree"]"#,
+            r#"["clone", "telepathy"]"#,
+            "telepathy",
+        ),
+        (r#"["clone", "worktree"]"#, r#"["clone", "clone"]"#, "clone"),
+        (r#""name": "billing-core""#, r#""name": "a/b""#, "a/b"),
+    ] {
+        assert!(WORLD_SCENE.contains(from), "{from}");
+        let reason = Scene::parse("w.json", &WORLD_SCENE.replace(from, to))
+            .unwrap_err()
+            .reason;
+        assert!(reason.contains(word), "{to}: {reason}");
+    }
+    let empty = WORLD_SCENE.replace(r#""workspaces": ["#, r#""workspaces": [], "x": ["#);
+    assert!(Scene::parse("w.json", &empty).is_err());
+}
+
+#[test]
+fn recipe_world_steps_name_records_of_the_scene() {
+    let scene = Scene::parse("w.json", WORLD_SCENE).unwrap();
+    let expected = |step: &str| {
+        Recipe::parse(
+            "r.json",
+            &format!(
+                r#"{{"scene": "w", "steps": [{step}], "post": {{"parts": {{"center": 1}}}}}}"#
+            ),
+        )
+        .unwrap()
+        .expected(&scene)
+    };
+    for step in [
+        r#"{"op": "move_project_cli", "project": "billing-core", "to": "Личное"}"#,
+        r#"{"op": "set_cause", "cause": "agent-waiting", "on": true}"#,
+        r#"{"op": "register_projects", "fixture": "scan-300"}"#,
+    ] {
+        assert!(expected(step).is_ok(), "{step}");
+    }
+    for (step, word) in [
+        (
+            r#"{"op": "move_project_cli", "project": "ledger", "to": "Личное"}"#,
+            "ledger",
+        ),
+        (
+            r#"{"op": "move_project_cli", "project": "billing-core", "to": "Архив"}"#,
+            "Архив",
+        ),
+        (
+            r#"{"op": "move_project_cli", "project": "billing-core", "to": "Работа"}"#,
+            "уже",
+        ),
+        (
+            r#"{"op": "set_cause", "cause": "run-failed", "on": true}"#,
+            "run-failed",
+        ),
+    ] {
+        let reason = expected(step).unwrap_err();
+        assert!(reason.contains(word), "{step}: {reason}");
+    }
+    let p15 = Scene::parse("p15.json", P15).unwrap();
+    let no_roots = Recipe::parse(
+        "r.json",
+        r#"{"scene": "p15", "steps": [{"op": "register_projects", "fixture": "scan-300"}],
+           "post": {"parts": {"left": 1, "center": 1}}}"#,
+    )
+    .unwrap()
+    .expected(&p15)
+    .unwrap_err();
+    assert!(no_roots.contains("каталога корней"), "{no_roots}");
+}
+
+#[test]
+fn p15_keeps_one_workspace_without_project_records() {
+    let scene = Scene::parse("p15.json", P15).unwrap();
+    assert_eq!(scene.workspace(), "Работа");
+    assert_eq!(scene.world.workspaces.len(), 1);
+    assert!(scene.world.workspaces[0].projects.is_empty());
+    assert!(scene.world.route.project.is_none());
+    assert!(scene.capabilities_absent.is_empty());
+}
+
+#[test]
+fn p17_world_matches_the_plan() {
+    let scene = Scene::parse("p17.json", P17).unwrap();
+    let names: Vec<_> = scene
+        .world
+        .workspaces
+        .iter()
+        .map(|w| w.name.as_str())
+        .collect();
+    assert_eq!(names, ["Работа", "Личное", "Песочница"]);
+    let work = &scene.world.workspaces[0].projects;
+    assert_eq!(work.iter().filter(|p| !p.removed).count(), 45);
+    assert_eq!(work.iter().filter(|p| p.removed).count(), 1);
+    let listed: Vec<_> = work
+        .iter()
+        .filter(|p| p.listed)
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(
+        listed,
+        ["orbit", "payments-gateway", "api-gateway", "atlas"]
+    );
+    assert!(scene.world.workspaces[2].projects.is_empty());
+    assert_eq!(scene.world.route.project.as_deref(), Some("orbit"));
+    assert_eq!(scene.world.route.workbench.as_deref(), Some("feature-sso"));
+    assert_eq!(
+        scene.world.roots.as_deref(),
+        Some("/private/tmp/shellio-conformance-p17/src")
+    );
+    assert_eq!(
+        scene.capabilities_absent,
+        [
+            "clone",
+            "worktree",
+            "workbench_templates",
+            "plugin.agent",
+            "plugin.nvim"
+        ]
+    );
+    // Вид окна сцены p17 — вид p15: каталог плагинов, зоны и фокус те же.
+    let p15 = Scene::parse("p15.json", P15).unwrap();
+    assert_eq!(scene.catalog, p15.catalog);
+    assert_eq!(scene.zones, p15.zones);
+    assert_eq!(scene.focus, p15.focus);
 }

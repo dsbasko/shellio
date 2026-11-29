@@ -118,11 +118,12 @@
     St.sceneInputs = {
       capabilities: Object.fromEntries(scene.catalog.map((c) => [c.id, { input: false, list_keys: false, filter: false, hints: [], ...(c.capabilities || {}) }])),
       commandsAbsent: scene.commands_absent || [],
+      capabilitiesAbsent: scene.capabilities_absent || [],
       right: { load: (scene.status || {}).load || null },
       keymapText: null,
     };
-    // Воркспейс сцены единственный: подпись из сцены, сводок других воркспейсов нет.
-    const ws = S.ws(); ws.title = scene.workspace;
+    // Активный воркспейс сцены — воркспейс маршрута: подпись из сцены, сводок других воркспейсов нет.
+    const ws = S.ws(); ws.title = scene.world.route.workspace;
     W.workspaces.length = 0; W.workspaces.push(ws);
     St.overlays = []; St.pending = [];
     S.resetLayouts();
@@ -242,6 +243,20 @@
       [...(s.typed || '')].forEach((c) => { press(c); S.renderNow(); });
       if (!S.ov.has('hints')) throw new Error(`метки закрылись набором «${s.typed}»`);
     },
+    // Нажатие контрола по ключу сверки: щелчок идёт видимому включённому элементу.
+    press_control: (s) => {
+      const el = document.querySelector(`[data-ck="${s.ck}"]`);
+      if (!el) throw new Error(`контрола ${s.ck} нет`);
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw new Error(`контрол ${s.ck} недоступен`);
+      el.click();
+    },
+    // Текст поля по ключу сверки: поле получает фокус, значение и событие ввода.
+    set_field: (s) => {
+      const el = document.querySelector(`[data-ck="${s.ck}"]`);
+      if (!el || !('value' in el)) throw new Error(`поля ${s.ck} нет`);
+      el.focus(); el.value = s.text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    },
     // Текст запроса открытой палитры: выбор возвращается к первой строке.
     query: (s) => {
       const o = S.ov.has('palette'); if (!o) throw new Error('палитра не открыта');
@@ -288,6 +303,11 @@
   // приглушена `opacity`, а не цветом.
   const ownOpacity = (cs) => { const o = +cs.opacity; const c = parseRgba(cs.color); if (o === 1 || !c) return cs.color; return `rgba(${c.r}, ${c.g}, ${c.b}, ${Math.round(c.a * o * 1e6) / 1e6})`; };
 
+  const MENU_CK = /^(picker|zone\.[a-z]+\.part\.\d+\.menu)$/;
+  // Прокручиваемые списки, которые обрезают свои строки по вертикали. Вид с новым прокручиваемым
+  // списком добавляет сюда его класс.
+  const CLIP_LISTS = '.pal-list, .pop-b, .sheet-b, .pick-list, .sw-list, .pl-list';
+
   const facts = () => {
     const L = S.layout();
     const ck = (el) => el.dataset.ck;
@@ -305,13 +325,16 @@
     });
     const focusEl = document.querySelector('.group.is-focus[data-zone]') || (L.focus && document.querySelector(`.group[data-active="${L.focus}"]`));
     const focus = focusEl ? { zone: focusEl.dataset.zone, part: (zones[focusEl.dataset.zone] || []).length && [...document.querySelectorAll(`.group[data-zone="${focusEl.dataset.zone}"]`)].indexOf(focusEl) + 1 } : null;
-    const pop = document.querySelector('.pop[data-ck]');
+    // Меню — поповер с ключом меню части или выбора части: его пункты входят в состав. Остальные
+    // поповеры (воркспейс, выбор проектов, уведомления) судятся элементами и чтением ui.overlay.
+    const pop = [...document.querySelectorAll('.pop[data-ck]')].find((el) => MENU_CK.test(el.dataset.ck));
     const menu = pop ? [...pop.querySelectorAll('.row')].map((row) => ({ title: row.querySelector('.row-t').textContent, enabled: !row.classList.contains('dim') })) : undefined;
     const controls = (root) => [...document.querySelectorAll(`${root} button[data-ck]`)].map(ck);
-    // Строки за границей видимой области списка палитры в паспорт не входят: продукт строит
-    // только видимые строки VirtualList, полный состав судит чтение ui.overlay.
+    // Строки за границей видимой области списка палитры, тела поповера и sheet, списков выбора и
+    // переключателя и списка каталога в паспорт не входят: продукт строит только видимые строки
+    // VirtualList и TreeList, полный состав судят чтения ui.overlay и query.catalog.
     const clipped = (el) => {
-      const list = el.parentElement && el.parentElement.closest('.pal-list');
+      const list = el.parentElement && el.parentElement.closest(CLIP_LISTS);
       if (!list) return false;
       const r = el.getBoundingClientRect(); const c = list.getBoundingClientRect();
       return r.bottom <= c.top || r.top >= c.bottom;

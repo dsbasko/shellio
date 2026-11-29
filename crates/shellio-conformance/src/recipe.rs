@@ -197,6 +197,33 @@ impl Step {
         )
     }
 
+    /// Имена записей шага есть в мире сцены: проект, воркспейс назначения и причина.
+    fn check_names(&self, scene: &Scene) -> Result<(), String> {
+        let op = self.op();
+        match self {
+            Step::MoveProjectCli { project, to } => {
+                let (from, _) = scene
+                    .world
+                    .project(project)
+                    .ok_or_else(|| format!("шаг {op}: проекта «{project}» в сцене нет"))?;
+                if scene.world.workspace(to).is_none() {
+                    return Err(format!("шаг {op}: воркспейса «{to}» в сцене нет"));
+                }
+                if &from.name == to {
+                    return Err(format!("шаг {op}: проект «{project}» уже в «{to}»"));
+                }
+                Ok(())
+            }
+            Step::SetCause { cause, .. } if scene.world.cause(cause).is_none() => {
+                Err(format!("шаг {op}: причины «{cause}» в сцене нет"))
+            }
+            Step::RegisterProjects { .. } if scene.world.roots.is_none() => {
+                Err(format!("шаг {op}: у сцены нет каталога корней"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Внутренние правила шага: клавиши и клавиши команд прототипа названы, сообщение шага keymap
     /// не пусто, ключ контрола есть в таблице шаблонов, имена записей сцены и фикстуры названы.
     fn check(&self) -> Result<(), String> {
@@ -288,6 +315,9 @@ impl Recipe {
 
     /// Ожидаемый состав рецепта над сценой. Число частей постусловия обязано совпадать с ним.
     pub fn expected(&self, scene: &Scene) -> Result<Composition, String> {
+        for step in &self.steps {
+            step.check_names(scene)?;
+        }
         let composition = self
             .post
             .composition

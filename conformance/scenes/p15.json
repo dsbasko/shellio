@@ -1,5 +1,14 @@
 {
-  "workspace": "Работа",
+  "world": {
+    "workspaces": [
+      {
+        "name": "Работа"
+      }
+    ],
+    "route": {
+      "workspace": "Работа"
+    }
+  },
   "catalog": [
     {
       "id": "terminal",
@@ -38,7 +47,7 @@
     {
       "id": "demo-list",
       "title": "Демо: список",
-      "icon": "file",
+      "icon": "list",
       "cardinality": "per_workbench",
       "placements": [
         "left",
@@ -59,7 +68,7 @@
     {
       "id": "demo-native",
       "title": "Демо: поле",
-      "icon": "file",
+      "icon": "field",
       "cardinality": "per_app",
       "placements": [
         "left",

@@ -1,0 +1,356 @@
+{
+  "world": {
+    "workspaces": [
+      {
+        "name": "Работа",
+        "projects": [
+          {
+            "name": "orbit",
+            "listed": true,
+            "opened_ago_s": 3600,
+            "workbenches": [
+              "feature-sso",
+              "review",
+              "infra"
+            ]
+          },
+          {
+            "name": "payments-gateway",
+            "listed": true,
+            "opened_ago_s": 10800
+          },
+          {
+            "name": "api-gateway",
+            "listed": true,
+            "opened_ago_s": 12600
+          },
+          {
+            "name": "atlas",
+            "listed": true,
+            "opened_ago_s": 7200,
+            "workbenches": [
+              "main"
+            ]
+          },
+          {
+            "name": "analytics-pipeline"
+          },
+          {
+            "name": "auth-service"
+          },
+          {
+            "name": "billing-core",
+            "opened_ago_s": 18000
+          },
+          {
+            "name": "catalog-sync"
+          },
+          {
+            "name": "checkout-web"
+          },
+          {
+            "name": "ci-templates"
+          },
+          {
+            "name": "cms-admin"
+          },
+          {
+            "name": "cms-admin-old",
+            "removed": true
+          },
+          {
+            "name": "data-warehouse"
+          },
+          {
+            "name": "design-tokens"
+          },
+          {
+            "name": "docs-portal"
+          },
+          {
+            "name": "email-worker"
+          },
+          {
+            "name": "event-bus"
+          },
+          {
+            "name": "experiments-2023"
+          },
+          {
+            "name": "feature-flags"
+          },
+          {
+            "name": "fraud-rules"
+          },
+          {
+            "name": "helm-charts"
+          },
+          {
+            "name": "infra-terraform"
+          },
+          {
+            "name": "inventory-api",
+            "opened_ago_s": 21600
+          },
+          {
+            "name": "k8s-operators"
+          },
+          {
+            "name": "ledger"
+          },
+          {
+            "name": "legacy-billing"
+          },
+          {
+            "name": "loadtest"
+          },
+          {
+            "name": "logging-stack"
+          },
+          {
+            "name": "mobile-android"
+          },
+          {
+            "name": "mobile-ios"
+          },
+          {
+            "name": "notifications"
+          },
+          {
+            "name": "old-admin"
+          },
+          {
+            "name": "onboarding-flow"
+          },
+          {
+            "name": "partner-portal"
+          },
+          {
+            "name": "pricing-engine"
+          },
+          {
+            "name": "recommendations"
+          },
+          {
+            "name": "reporting"
+          },
+          {
+            "name": "search-index",
+            "opened_ago_s": 25200
+          },
+          {
+            "name": "session-store"
+          },
+          {
+            "name": "shipping-api"
+          },
+          {
+            "name": "sso-proxy"
+          },
+          {
+            "name": "status-page"
+          },
+          {
+            "name": "support-desk"
+          },
+          {
+            "name": "tax-rules"
+          },
+          {
+            "name": "user-profile"
+          },
+          {
+            "name": "webhooks"
+          }
+        ]
+      },
+      {
+        "name": "Личное",
+        "projects": [
+          {
+            "name": "dotfiles",
+            "listed": true,
+            "opened_ago_s": 3600,
+            "workbenches": [
+              "main"
+            ]
+          },
+          {
+            "name": "blog"
+          },
+          {
+            "name": "budget-tracker"
+          },
+          {
+            "name": "home-lab"
+          },
+          {
+            "name": "recipes"
+          },
+          {
+            "name": "sketchbook"
+          }
+        ]
+      },
+      {
+        "name": "Песочница"
+      }
+    ],
+    "route": {
+      "workspace": "Работа",
+      "project": "orbit",
+      "workbench": "feature-sso"
+    },
+    "roots": "/private/tmp/shellio-conformance-p17/src"
+  },
+  "catalog": [
+    {
+      "id": "terminal",
+      "title": "Терминал",
+      "icon": "term",
+      "cardinality": "multi",
+      "placements": [
+        "left",
+        "right",
+        "center",
+        "bottom"
+      ],
+      "default_zone": "center",
+      "min_size": {
+        "width": 200,
+        "height": 120
+      }
+    },
+    {
+      "id": "navigator",
+      "title": "Навигатор",
+      "icon": "grid",
+      "cardinality": "per_workbench",
+      "placements": [
+        "left",
+        "right",
+        "center",
+        "bottom"
+      ],
+      "default_zone": "left",
+      "min_size": {
+        "width": 200,
+        "height": 120
+      }
+    },
+    {
+      "id": "demo-list",
+      "title": "Демо: список",
+      "icon": "list",
+      "cardinality": "per_workbench",
+      "placements": [
+        "left",
+        "right",
+        "center",
+        "bottom"
+      ],
+      "default_zone": "right",
+      "min_size": {
+        "width": 260,
+        "height": 160
+      },
+      "capabilities": {
+        "list_keys": true,
+        "filter": true
+      }
+    },
+    {
+      "id": "demo-native",
+      "title": "Демо: поле",
+      "icon": "field",
+      "cardinality": "per_app",
+      "placements": [
+        "left",
+        "right",
+        "center",
+        "bottom"
+      ],
+      "default_zone": "center",
+      "min_size": {
+        "width": 220,
+        "height": 140
+      },
+      "capabilities": {
+        "input": true
+      }
+    }
+  ],
+  "zones": [
+    {
+      "zone": "left",
+      "parts": [
+        {
+          "tabs": [
+            {
+              "plugin": "navigator",
+              "active": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "zone": "center",
+      "parts": [
+        {
+          "tabs": [
+            {
+              "plugin": "terminal",
+              "active": true
+            },
+            {
+              "plugin": "demo-native"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "zone": "right",
+      "parts": [
+        {
+          "tabs": [
+            {
+              "plugin": "demo-list",
+              "active": true
+            },
+            {
+              "plugin": "terminal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "zone": "bottom",
+      "parts": [
+        {
+          "tabs": [
+            {
+              "plugin": "terminal",
+              "active": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "focus": {
+    "zone": "center",
+    "part": 1
+  },
+  "appearance": "system",
+  "mode": "nav",
+  "capabilities_absent": [
+    "clone",
+    "worktree",
+    "workbench_templates",
+    "plugin.agent",
+    "plugin.nvim"
+  ]
+}

@@ -1088,7 +1088,7 @@ build_scene() {
   fi
   dir1="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)"
   profiles+=("$dir1")
-  title="$(jv "$scene" workspace)" || fatal "подготовка: в сцене нет названия воркспейса"
+  title="$(jv "$scene" world.route.workspace)" || fatal "подготовка: в сцене нет названия воркспейса"
   core_cmd "$profile" "$dir/ws" workspace new "$title" --all || fatal "подготовка: $WHY"
   ws="$(tree_id "$dir" ws "$title")" || fatal "подготовка: воркспейс «$title» не найден в tree"
   core_cmd "$profile" "$dir/project" project add "$dir1" --title "conformance-p" --workspace "$ws" ||

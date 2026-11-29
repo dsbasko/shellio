@@ -95,6 +95,8 @@ const P = {
   term: '<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="M4.8 6.3l2 1.7-2 1.7M8.6 10h2.6"/>',
   agent: '<path d="M8 2.2v11.6M2.2 8h11.6M3.9 3.9l8.2 8.2M12.1 3.9l-8.2 8.2"/>',
   file: '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>',
+  field: '<rect x="1.5" y="4" width="13" height="8" rx="1.8"/><path d="M5 6v4M4 6h2M4 10h2M8 8h3.5"/>',
+  list: '<circle cx="3.5" cy="4.5" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="11.5" r="1" fill="currentColor" stroke="none"/><path d="M6.5 4.5h7M6.5 8h7M6.5 11.5h7"/>',
   folder: '<path d="M2 4.5h4.2l1.5 1.5H14v6.5H2z"/>',
   branch: '<circle cx="5" cy="3.8" r="1.5"/><circle cx="5" cy="12.2" r="1.5"/><circle cx="11" cy="5.8" r="1.5"/><path d="M5 5.3v5.4M11 7.3c0 2.2-2.4 2.6-6 3.4"/>',
   commit: '<circle cx="8" cy="8" r="2.6"/><path d="M1.5 8h3.9M10.6 8h3.9"/>',
