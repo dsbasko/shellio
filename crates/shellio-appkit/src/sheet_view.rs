@@ -1,0 +1,465 @@
+//! Вид sheet: затемнение всего окна и плашка верхним слоем главного окна по раскладке
+//! [`crate::sheet::layout`]. Затемнение принимает щелчки само: до вида под ним они не доходят и
+//! sheet не закрывают.
+
+use std::cell::{Cell, RefCell};
+
+use objc2::rc::Retained;
+use objc2::runtime::NSObject;
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSTextField, NSView};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::CALayer;
+use shellio_theme::{AppTheme, Shadow};
+
+use crate::app::App;
+use crate::button::{ButtonKind, ButtonPress, PushButton, button_paint, button_width};
+use crate::chrome_bar::Frame;
+use crate::counters::{Live, counter};
+use crate::inspect::{self, InspectNode};
+use crate::layer::{self, without_actions};
+use crate::sheet::{SHEET_WIDTH, SheetSpec, layout};
+use crate::style::{self, Side};
+use crate::window::MainWindow;
+
+counter!(SHEET_OWNER, Owner, "Sheet");
+counter!(SHEET_BOX, Class, "ShellioSheetBox");
+
+/// Линия плашки и подвала.
+const BORDER: f64 = 1.0;
+
+/// Кнопка подвала.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetButton {
+    pub title: String,
+    pub kind: ButtonKind,
+    pub enabled: bool,
+}
+
+/// Состав sheet. `ck` — ключ сверки плашки и начало ключей её частей.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetContent {
+    pub ck: String,
+    pub title: String,
+    /// Ширина плашки вместе с линиями; `None` — [`SHEET_WIDTH`].
+    pub width: Option<f64>,
+    /// Высота содержимого тела без полей.
+    pub body: f64,
+    pub buttons: Vec<SheetButton>,
+}
+
+struct BoxIvars {
+    _live: Live,
+}
+
+define_class!(
+    // SAFETY: NSView не требует от подкласса ничего сверх переопределённых ниже методов, `Drop` у
+    // класса нет.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ShellioSheetBox"]
+    #[ivars = BoxIvars]
+    struct SheetBox;
+
+    impl SheetBox {
+        // SAFETY: селектор и результат — как у `isFlipped` NSView.
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        // SAFETY: селектор и результат — как у `mouseDownCanMoveWindow` NSView: затемнение над
+        // полосой заголовка окно не двигает.
+        #[unsafe(method(mouseDownCanMoveWindow))]
+        fn mouse_down_can_move_window(&self) -> bool {
+            false
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. Щелчок по затемнению и
+        // плашке остаётся здесь: по цепочке ответчиков к видам под sheet он не уходит.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {}
+    }
+);
+
+impl SheetBox {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = SheetBox::alloc(mtm).set_ivars(BoxIvars {
+            _live: SHEET_BOX.live(),
+        });
+        // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
+        let view: Retained<SheetBox> =
+            unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        view.setWantsLayer(true);
+        view
+    }
+}
+
+/// Sheet на главном потоке. Один вид на всё время окна: состав меняет [`Sheet::set_content`],
+/// показ — [`Sheet::show`] и [`Sheet::hide`].
+pub struct Sheet {
+    _live: Live,
+    /// Затемнение на всё содержимое окна.
+    root: Retained<SheetBox>,
+    casters: Vec<Retained<NSView>>,
+    shadows: Vec<Retained<CALayer>>,
+    ring: Retained<CALayer>,
+    /// Прямоугольная обрезка в кадре плашки: срезает верхнюю линию и верхние скругления кожи.
+    plate: Retained<SheetBox>,
+    /// Заливка, линия и радиус плашки; выше кадра обрезки на радиус и линию.
+    skin: Retained<SheetBox>,
+    title: Retained<NSTextField>,
+    footer: Retained<SheetBox>,
+    footer_line: Retained<SheetBox>,
+    buttons: RefCell<Vec<Retained<PushButton>>>,
+    content: RefCell<SheetContent>,
+    theme: Cell<AppTheme>,
+    shown: Cell<bool>,
+}
+
+impl Sheet {
+    pub fn new(app: &App, theme: &AppTheme) -> Self {
+        let mtm = app.mtm();
+        let root = SheetBox::new(mtm);
+        let (casters, shadows): (Vec<_>, Vec<_>) = theme
+            .shadow
+            .iter()
+            .map(|_| {
+                // Тень несёт подслой слоя-хоста, как у палитры: у слоя самого вида AppKit
+                // сбрасывает `shadowOpacity` по `NSView.shadow`.
+                let shadow = CALayer::new();
+                let host = CALayer::new();
+                host.addSublayer(&shadow);
+                let caster = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+                caster.setLayer(Some(&host));
+                caster.setWantsLayer(true);
+                root.addSubview(&caster);
+                (caster, shadow)
+            })
+            .unzip();
+        let plate = SheetBox::new(mtm);
+        root.addSubview(&plate);
+        let skin = SheetBox::new(mtm);
+        plate.addSubview(&skin);
+        let title = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        skin.addSubview(&title);
+        let footer = SheetBox::new(mtm);
+        skin.addSubview(&footer);
+        let footer_line = SheetBox::new(mtm);
+        footer.addSubview(&footer_line);
+        root.setHidden(true);
+        let sheet = Sheet {
+            _live: SHEET_OWNER.live(),
+            root,
+            casters,
+            shadows,
+            ring: CALayer::new(),
+            plate,
+            skin,
+            title,
+            footer,
+            footer_line,
+            buttons: RefCell::new(Vec::new()),
+            content: RefCell::new(SheetContent {
+                ck: String::new(),
+                title: String::new(),
+                width: None,
+                body: 0.0,
+                buttons: Vec::new(),
+            }),
+            theme: Cell::new(*theme),
+            shown: Cell::new(false),
+        };
+        sheet.apply_theme();
+        sheet
+    }
+
+    /// Показан ли sheet.
+    pub fn is_shown(&self) -> bool {
+        self.shown.get()
+    }
+
+    /// Новый состав. Кнопки подвала строятся заново только при смене их набора.
+    pub fn set_content(&self, content: SheetContent) {
+        if *self.content.borrow() == content {
+            return;
+        }
+        let mtm = MainThreadMarker::from(&*self.root);
+        self.title
+            .setStringValue(&NSString::from_str(&content.title));
+        if self.content.borrow().buttons != content.buttons {
+            let mut buttons = self.buttons.borrow_mut();
+            for button in buttons.drain(..) {
+                button.removeFromSuperview();
+            }
+            for spec in &content.buttons {
+                let button = PushButton::new(mtm, &spec.title);
+                button.setEnabled(spec.enabled);
+                self.skin.addSubview(&button);
+                buttons.push(button);
+            }
+        }
+        *self.content.borrow_mut() = content;
+        self.apply_theme();
+    }
+
+    pub fn set_theme(&self, theme: &AppTheme) {
+        self.theme.set(*theme);
+        self.apply_theme();
+    }
+
+    /// Ставит sheet верхним слоем окна `window` по размеру его содержимого.
+    pub fn show(&self, window: &MainWindow) {
+        let root = window.root_view();
+        let ours: &NSView = &self.root;
+        let on_top = root
+            .subviews()
+            .lastObject()
+            .is_some_and(|top| std::ptr::eq(&*top, ours));
+        // Повторное добавление поднимает вид над видами, поставленными после него.
+        if !on_top {
+            root.addSubview(ours);
+        }
+        self.root.setHidden(false);
+        self.shown.set(true);
+        self.place(window);
+    }
+
+    pub fn hide(&self) {
+        self.root.setHidden(true);
+        self.shown.set(false);
+    }
+
+    fn apply_theme(&self) {
+        let theme = self.theme.get();
+        let colors = &theme.colors;
+        let radius = theme.metrics.radius.float;
+        without_actions(|| {
+            if let Some(dim) = self.root.layer() {
+                layer::set_tint(&dim, theme.scrim);
+            }
+            for (shadow, token) in self.shadows.iter().zip(theme.shadow) {
+                layer::set_fill(shadow, colors.surface);
+                layer::set_corner(shadow, radius);
+                layer::set_shadow(shadow, down(token));
+            }
+            if let Some(plate) = self.plate.layer() {
+                plate.setMasksToBounds(true);
+            }
+            if let Some(skin) = self.skin.layer() {
+                layer::set_fill(&skin, colors.surface);
+                layer::set_line(&skin, Some((colors.line_2, BORDER)));
+                layer::set_radius(&skin, radius);
+            }
+            if let Some(footer) = self.footer.layer() {
+                layer::set_fill(&footer, colors.head);
+            }
+            if let Some(line) = self.footer_line.layer() {
+                layer::set_fill(&line, colors.line);
+            }
+        });
+        // SAFETY: вес шрифта — неизменяемая константа AppKit.
+        let semibold = unsafe { NSFontWeightSemibold };
+        self.title.setFont(Some(&NSFont::systemFontOfSize_weight(
+            theme.metrics.font.title,
+            semibold,
+        )));
+        self.title.setTextColor(Some(&layer::ns_color(colors.text)));
+        let content = self.content.borrow();
+        for (button, spec) in self.buttons.borrow().iter().zip(&content.buttons) {
+            button.apply(
+                &button_paint(
+                    spec.kind,
+                    ButtonPress::Rest,
+                    spec.enabled,
+                    colors.surface,
+                    colors,
+                ),
+                &theme,
+            );
+        }
+    }
+
+    fn place(&self, window: &MainWindow) {
+        let (width, height) = window.content_size();
+        let theme = self.theme.get();
+        let content = self.content.borrow();
+        let buttons = self.buttons.borrow();
+        let titles: Vec<NSSize> = buttons.iter().map(|button| button.title_size()).collect();
+        let spec = SheetSpec {
+            width: content.width.unwrap_or(SHEET_WIDTH),
+            icon: false,
+            title_line: self.title.intrinsicContentSize().height,
+            sub: None,
+            body: content.body,
+            note: false,
+            buttons: content
+                .buttons
+                .iter()
+                .zip(&titles)
+                .map(|(spec, title)| button_width(spec.kind, title.width, None))
+                .collect(),
+        };
+        let frames = layout(width, height, &spec);
+        let plate = frames.plate;
+        // Кожа выше обрезки на радиус и линию: её верхняя линия и верхние углы за кадром плашки.
+        let lift = theme.metrics.radius.float + BORDER;
+        let local = |frame: Frame| in_skin(frame, plate, lift);
+        without_actions(|| {
+            self.root
+                .setFrame(Frame::new(0.0, 0.0, width, height).rect());
+            self.plate.setFrame(plate.rect());
+            self.skin.setFrame(skin_frame(plate, lift).rect());
+            for caster in &self.casters {
+                caster.setFrame(plate.rect());
+            }
+            for shadow in &self.shadows {
+                shadow.setFrame(NSRect::new(
+                    NSPoint::ZERO,
+                    NSSize::new(plate.width, plate.height),
+                ));
+            }
+            let title = local(frames.title);
+            self.title.setFrame(
+                Frame::new(
+                    title.x - style::LABEL_INSET,
+                    title.y,
+                    title.width + 2.0 * style::LABEL_INSET,
+                    title.height,
+                )
+                .rect(),
+            );
+            let footer = local(frames.footer);
+            self.footer.setFrame(footer.rect());
+            self.footer_line
+                .setFrame(Frame::new(0.0, 0.0, footer.width, BORDER).rect());
+            for ((button, frame), title) in buttons.iter().zip(&frames.buttons).zip(&titles) {
+                button.setFrame(local(*frame).rect());
+                button.place_label(*title);
+            }
+        });
+    }
+
+    /// Узлы sheet для `ui.inspect` с ключами сверки; пусто, пока он скрыт. Кадр плашки — кадр
+    /// обрезки, её заливка, линия и радиус — кожи, линия — без верхней стороны.
+    pub fn inspect(&self) -> Vec<InspectNode> {
+        if !self.shown.get() {
+            return Vec::new();
+        }
+        let content = self.content.borrow();
+        let ck = content.ck.as_str();
+        let mut nodes = Vec::new();
+        let dim = format!("{ck}.dim");
+        nodes.push(
+            inspect::node(&dim, "SheetDim", None, &self.root, None, None).with_ck(dim.clone()),
+        );
+        let mut plate = inspect::node(ck, "Sheet", None, &self.plate, None, None)
+            .with_ck(ck)
+            .with_shadow_layers(&self.shadows, &self.ring);
+        let mut skin = style::view_style(&self.skin);
+        skin.line_sides = vec![Side::Right, Side::Bottom, Side::Left];
+        // Слои хранят сдвиг с обратным знаком (`down`): чтение отдаёт его, как в CSS.
+        skin.shadow = plate
+            .style
+            .take()
+            .map(|style| style.shadow)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut shadow| {
+                if shadow.y != 0.0 {
+                    shadow.y = -shadow.y;
+                }
+                shadow
+            })
+            .collect();
+        plate.style = Some(skin);
+        nodes.push(plate);
+        let title = format!("{ck}.title");
+        nodes.push(inspect::typeset_node(&title, "Label", ck, &self.title).with_ck(title.clone()));
+        let footer = format!("{ck}.footer");
+        nodes.push(
+            inspect::node(&footer, "SheetFooter", Some(ck), &self.footer, None, None)
+                .with_line(&self.footer_line, Side::Top)
+                .with_ck(footer.clone()),
+        );
+        for (index, button) in self.buttons.borrow().iter().enumerate() {
+            let id = format!("{ck}.action.{}", index + 1);
+            nodes.push(
+                inspect::node(
+                    &id,
+                    "Button",
+                    Some(&footer),
+                    button,
+                    Some(button.isEnabled()),
+                    None,
+                )
+                .with_ck(id.clone()),
+            );
+            let label = format!("{id}.label");
+            nodes.push(
+                inspect::typeset_node(&label, "Label", &id, button.label()).with_ck(label.clone()),
+            );
+        }
+        nodes
+    }
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        self.root.removeFromSuperview();
+    }
+}
+
+/// Сдвиг тени CSS вниз ставится с обратным знаком, как у палитры.
+fn down(token: Shadow) -> Shadow {
+    Shadow {
+        y: -token.y,
+        ..token
+    }
+}
+
+/// Кадр кожи в координатах обрезки плашки `plate`: выше её на `lift`, чтобы верхняя линия и верхние
+/// скругления остались за кадром.
+fn skin_frame(plate: Frame, lift: f64) -> Frame {
+    Frame::new(0.0, -lift, plate.width, plate.height + lift)
+}
+
+/// Кадр части `frame` из системы координат окна в системе координат кожи.
+fn in_skin(frame: Frame, plate: Frame, lift: f64) -> Frame {
+    Frame::new(
+        frame.x - plate.x,
+        frame.y - plate.y + lift,
+        frame.width,
+        frame.height,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Верхняя линия и верхние скругления кожи лежат выше кадра плашки, низ и бока совпадают с ним.
+    #[test]
+    fn skin_hides_its_top_line_and_corners_above_the_plate() {
+        let plate = Frame::new(360.0, 0.0, 460.0, 224.0);
+        let (radius, line) = (10.0, BORDER);
+        let skin = skin_frame(plate, radius + line);
+        assert!(skin.y + radius.max(line) <= 0.0);
+        assert_eq!(skin.x, 0.0);
+        assert_eq!(skin.width, plate.width);
+        assert_eq!(skin.y + skin.height, plate.height);
+    }
+
+    /// Часть, поставленная в кожу, остаётся на своём месте в окне.
+    #[test]
+    fn part_keeps_its_window_frame_inside_the_skin() {
+        let plate = Frame::new(360.5, 0.0, 459.0, 224.0);
+        let lift = 11.0;
+        let part = Frame::new(617.0, 187.0, 80.0, 26.0);
+        let local = in_skin(part, plate, lift);
+        let skin = skin_frame(plate, lift);
+        assert_eq!(plate.x + skin.x + local.x, part.x);
+        assert_eq!(plate.y + skin.y + local.y, part.y);
+        assert_eq!((local.width, local.height), (part.width, part.height));
+    }
+}
