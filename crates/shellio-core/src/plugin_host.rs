@@ -202,6 +202,43 @@ pub(crate) fn heir(state: &State, registry: &Registry, closed: PanelId) -> Vec<C
     changes
 }
 
+/// Сверка статусов singleton с каноническими панелями состояния `state` (ADR-0008,
+/// «Унаследованные дубликаты»): панель без права экземпляра получает `duplicate`, дубликат с
+/// правом проходит `init` или `migrate` по правилу статуса. Команда, которая меняет доступность
+/// рабочих областей, дописывает эти дельты в свою запись: статусы равны статусам холодного запуска.
+pub(crate) fn settle(state: &State, registry: &Registry) -> Vec<Change> {
+    let canonical = canonical_panels(state, registry);
+    let mut changes = Vec::new();
+    for panel in state.panels.values() {
+        let Some(plugin) = registry.get(&panel.plugin) else {
+            continue;
+        };
+        let duplicate = state.status_of(panel.id) == PanelStatus::Duplicate;
+        match (canonical.contains(&panel.id), duplicate) {
+            (true, true) => {
+                let (status, written) = judge(Some(plugin), true, state.panel_data.get(&panel.id));
+                if let Some(Written { version, data }) = written {
+                    changes.push(Change::PanelData {
+                        panel: panel.id,
+                        version,
+                        data,
+                    });
+                }
+                changes.push(Change::PanelStatus {
+                    panel: panel.id,
+                    status,
+                });
+            }
+            (false, false) => changes.push(Change::PanelStatus {
+                panel: panel.id,
+                status: PanelStatus::Duplicate,
+            }),
+            (true, false) | (false, true) => {}
+        }
+    }
+    changes
+}
+
 /// Новые данные панели, которые даёт правило статуса: `init` или `migrate`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Written {

@@ -15,7 +15,7 @@ use crate::panel::{
     NAVIGATOR_PLUGIN, Panel, PluginId, TERMINAL_PLUGIN, WorkbenchLayout, recovered_layout,
 };
 use crate::panel_cmd::{panel_command, panel_open};
-use crate::plugin_host::created;
+use crate::plugin_host::{created, settle};
 use crate::project_add::{folder_open, project_add, project_open, project_scan};
 use crate::project_cmd::{
     project_hide, project_order, project_rename, project_show, workspace_order,
@@ -128,17 +128,58 @@ impl Outcome {
 ///
 /// Открытый sheet окна блокирует смену активного воркспейса любой командой, кроме подтверждения
 /// самого sheet: отказ `sheet_open` (ADR-0025, «Переключение»).
+///
+/// Команда, дельты которой меняют доступность рабочих областей, той же записью пересуживает
+/// экземпляры singleton (ADR-0025, «Уточнено в P1.7», «Статусы singleton»).
 pub(crate) fn handle(
     state: &State,
     command: PreparedCommand,
     ctx: &mut Ctx<'_>,
 ) -> Result<Outcome, CoreError> {
     let (name, field) = switch_target(&command);
-    let outcome = dispatch(state, command, ctx)?;
+    let mut outcome = dispatch(state, command, ctx)?;
     if ctx.foreign_sheet().is_some() && switches_workspace(state, &outcome.changes) {
         return Err(CoreError::sheet_open(name, field));
     }
+    if outcome.changes.iter().any(shifts_reach) {
+        let mut next = state.clone();
+        next.apply_all(&outcome.changes);
+        outcome.changes.extend(settle(&next, ctx.registry));
+    }
     Ok(outcome)
+}
+
+/// Дельта меняет набор доступных рабочих областей (`State::reachable_workbench`): живость проекта
+/// или воркспейса, воркспейс проекта либо маршрут окна.
+fn shifts_reach(change: &Change) -> bool {
+    match change {
+        Change::WorkspaceDeleted { .. }
+        | Change::WorkspaceRestored { .. }
+        | Change::ProjectRemoved { .. }
+        | Change::ProjectRestored { .. }
+        | Change::ProjectForgotten { .. }
+        | Change::ProjectMoved { .. }
+        | Change::WindowSet { .. } => true,
+        Change::WorkspaceInserted { .. }
+        | Change::CausesChanged {}
+        | Change::WorkspaceRenamed { .. }
+        | Change::WorkspacePositionSet { .. }
+        | Change::WorkspaceLastWorkbenchSet { .. }
+        | Change::ProjectInserted { .. }
+        | Change::ProjectRenamed { .. }
+        | Change::ProjectPositionSet { .. }
+        | Change::ProjectOpened { .. }
+        | Change::ProjectLastWorkbenchSet { .. }
+        | Change::WorkbenchInserted { .. }
+        | Change::WorkbenchRenamed { .. }
+        | Change::PanelAdd { .. }
+        | Change::PanelRemove { .. }
+        | Change::PanelRehome { .. }
+        | Change::PanelData { .. }
+        | Change::PanelOpenedFrom { .. }
+        | Change::PanelStatus { .. }
+        | Change::LayoutSet { .. } => false,
+    }
 }
 
 /// Имя команды и её цель для отказа `sheet_open`. Активный воркспейс меняют только эти команды.

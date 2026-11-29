@@ -173,7 +173,11 @@ impl Actor {
         let mut changes = startup(&self.state, &mut ctx)?
             .map(|outcome| outcome.changes)
             .unwrap_or_default();
-        let panels = load_panels(&self.state, &self.registry);
+        // Статусы судятся по состоянию после дельт запуска: уход маршрута из области убранного
+        // проекта меняет доступные панели, а с ними канонический экземпляр.
+        let mut repaired = (*self.state).clone();
+        repaired.apply_all(&changes);
+        let panels = load_panels(&repaired, &self.registry);
         changes.extend(panels.changes);
         Arc::make_mut(&mut self.state).panel_status = panels.statuses;
 

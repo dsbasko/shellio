@@ -1583,4 +1583,105 @@ mod tests {
         assert_eq!(view.plugins[2].default_zone, Zone::Right);
         assert_eq!(view.plugins[3].cardinality, Cardinality::PerApp);
     }
+
+    // --- доступность рабочих областей и право экземпляра ---
+
+    fn status_delta(panel: PanelId, status: PanelStatus) -> Change {
+        Change::PanelStatus { panel, status }
+    }
+
+    #[test]
+    fn restoring_a_project_hands_the_instance_back_to_its_older_panel() {
+        let mut w = W::new(vec![field()]);
+        let first = w.state.workbenches[&w.a].project;
+        let (older, _) = w.open("field", w.a);
+        w.ok(Command::WorkbenchOpen { workbench: w.b });
+        w.ok(Command::ProjectRemove {
+            projects: vec![first],
+            preview: false,
+        });
+        // Экземпляр убранного проекта скрыт: открытие создаёт новую панель.
+        let (younger, outcome) = w.open("field", w.b);
+        assert_eq!(outcome, OpenOutcome::Created);
+        assert_ne!(younger, older);
+
+        let restored = w.ok(Command::ProjectRestore {
+            projects: vec![first],
+            preview: false,
+        });
+        assert!(
+            restored
+                .changes
+                .contains(&status_delta(younger, PanelStatus::Duplicate))
+        );
+        assert_eq!(w.state.status_of(older), PanelStatus::Ready);
+
+        // Обратный переход: старшая панель снова скрыта, право возвращается младшей.
+        let removed = w.ok(Command::ProjectRemove {
+            projects: vec![first],
+            preview: false,
+        });
+        assert!(
+            removed
+                .changes
+                .contains(&status_delta(younger, PanelStatus::Ready))
+        );
+    }
+
+    #[test]
+    fn leaving_the_view_of_a_removed_project_passes_the_instance_to_a_duplicate() {
+        let mut w = W::new(vec![field()]);
+        let first = w.state.workbenches[&w.a].project;
+        let (canonical, _) = w.open("field", w.a);
+        let duplicate = w.legacy(w.b, "field", 2_000);
+        w.restart();
+        assert_eq!(w.state.status_of(duplicate), PanelStatus::Duplicate);
+
+        // Текущий вид убранного проекта доступен: право остаётся у его панели.
+        let removed = w.ok(Command::ProjectRemove {
+            projects: vec![first],
+            preview: false,
+        });
+        assert!(
+            !removed
+                .changes
+                .iter()
+                .any(|change| matches!(change, Change::PanelStatus { .. }))
+        );
+
+        let left = w.ok(Command::WorkbenchOpen { workbench: w.b });
+        assert!(
+            left.changes
+                .contains(&status_delta(duplicate, PanelStatus::Ready))
+        );
+        assert!(left.changes.iter().any(
+            |change| matches!(change, Change::PanelData { panel, .. } if *panel == duplicate)
+        ));
+        assert_eq!(w.state.status_of(canonical), PanelStatus::Ready);
+    }
+
+    #[test]
+    fn moving_a_project_into_a_workspace_with_the_singleton_makes_the_younger_a_duplicate() {
+        let mut w = W::new(vec![
+            TestPlugin::new("ws")
+                .cardinality(Cardinality::PerWorkspace)
+                .actions(),
+        ]);
+        let first = w.state.workbenches[&w.a].project;
+        let (older, _) = w.open("ws", w.a);
+        let (younger, outcome) = w.open("ws", w.c);
+        assert_eq!(outcome, OpenOutcome::Created);
+
+        let moved = w.ok(Command::ProjectMove {
+            projects: vec![first],
+            workspace: w.w2,
+            preview: false,
+        });
+        assert!(
+            moved
+                .changes
+                .contains(&status_delta(younger, PanelStatus::Duplicate))
+        );
+        assert_eq!(w.state.status_of(older), PanelStatus::Ready);
+    }
 }

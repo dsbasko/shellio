@@ -13,7 +13,7 @@ use shellio_core::test_support::{
     FakeRootResolver, Faults, FaultyPersist, ManualClock, MemoryPersist, SequentialIds, TestPlugin,
     registry, registry_of,
 };
-use shellio_core::{Cause, CauseKind, CauseProvider, Change, OpenOutcome};
+use shellio_core::{Cause, CauseKind, CauseProvider, Change, OpenOutcome, PanelStatus};
 use shellio_core::{
     Command, CommandValue, Core, CoreError, CoreHandle, Entity, ErrorCode, EventsSince, IdGen,
     PanelId, Project, ProjectId, ProjectRoot, ProjectRootId, Query, ReplyValue, ResolvedRoot,
@@ -1040,6 +1040,54 @@ async fn viewport_reaches_commands_and_reads_without_revision() -> TestResult<()
         ReplyValue::Layout(view) => assert_eq!(view.frames, None),
         other => return Err(format!("ожидалась раскладка, получено {other:?}").into()),
     }
+    Ok(())
+}
+
+/// Запуск судит статусы после починки маршрута: область убранного проекта, на которую смотрело
+/// окно, после перезапуска скрыта, и право экземпляра singleton получает панель видимого проекта.
+#[tokio::test]
+async fn restart_judges_singletons_after_the_route_leaves_a_removed_project() -> TestResult<()> {
+    let field = |cardinality| {
+        registry_of(vec![
+            TestPlugin::new("field").cardinality(cardinality).actions(),
+        ])
+    };
+    let memory = MemoryPersist::new();
+    let core = start_in(&memory, FakeRootResolver::new(), field(Cardinality::Multi))?.core;
+    core.set_viewport(Some(Viewport {
+        width: 1180,
+        height: 720,
+    }));
+    let home = snapshot(&core)
+        .await?
+        .state
+        .window
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let removed = add_project(&core, home, "/src/home").await?;
+    let kept = add_project(&core, home, "/src/work").await?;
+    let removed_bench = add_workbench(&core, removed).await?;
+    let kept_bench = add_workbench(&core, kept).await?;
+    let all = TreeScope::All;
+    let (older, ..) = opened(&core, all, open("field", removed_bench)).await?;
+    let (younger, ..) = opened(&core, all, open("field", kept_bench)).await?;
+    core.request(Command::WorkbenchOpen {
+        workbench: removed_bench,
+    })
+    .await?;
+    core.request(Command::ProjectRemove {
+        projects: vec![removed],
+        preview: false,
+    })
+    .await?;
+    core.shutdown().await;
+
+    let core = start_in(&memory, FakeRootResolver::new(), field(Cardinality::PerApp))?.core;
+    let state = snapshot(&core).await?.state;
+    assert_eq!(state.window.route, Route::WorkspaceHome);
+    assert_eq!(state.status_of(younger), PanelStatus::Ready);
+    assert_eq!(state.status_of(older), PanelStatus::Ready);
+    core.shutdown().await;
     Ok(())
 }
 
