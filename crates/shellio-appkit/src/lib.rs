@@ -56,8 +56,10 @@ mod own;
 mod panel_stub;
 mod piece;
 mod plate;
+mod popover;
 mod press;
 mod runloop;
+mod sheet;
 mod split_view;
 mod status_line;
 mod style;
@@ -142,10 +144,14 @@ pub use panel_stub::{
 };
 pub use piece::{Piece, ViewWatch};
 pub use plate::{Plate, plate_spec};
+pub use popover::{
+    Anchor as PopoverAnchor, POPOVER_WIDTH, PopoverLayout, PopoverSpec, layout as popover_layout,
+};
 pub use press::Pressable;
 pub use runloop::{
     DrawMark, ITERATION_BUDGET_MS, IterationStats, LoopMonitor, LoopStats, MonitorError, now,
 };
+pub use sheet::{BUTTON_HEIGHT, SHEET_WIDTH, SheetLayout, SheetSpec, layout as sheet_layout};
 pub use split_view::{
     Insets, Pane, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, drag_end,
 };

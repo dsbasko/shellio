@@ -1,0 +1,216 @@
+//! Поповер — короткая сводка у источника по правилам `S.popover` и `.pop` прототипа: плашка
+//! верхнего слоя главного окна у своего источника, без затемнения. Здесь чистое размещение:
+//! поповер открывается туда, где больше места, и за окно не выходит — длинное тело прокручивается.
+
+use crate::chrome_bar::Frame;
+
+/// Ширина поповера без своей ширины (`spec.width || 320`).
+pub const POPOVER_WIDTH: f64 = 320.0;
+/// Поле до края окна по горизонтали и по вертикали.
+const EDGE_X: f64 = 8.0;
+const EDGE_Y: f64 = 14.0;
+/// Промежуток между источником и поповером.
+const ANCHOR_GAP: f64 = 6.0;
+/// Места снизу хватает без сравнения с местом сверху.
+const ROOM_BELOW: f64 = 360.0;
+/// Линия плашки (`.float { border: 1px }`).
+const BORDER: f64 = 1.0;
+/// Шапка (`.pop-h { padding: 10px 12px 6px }`) и нижнее поле тела (`.pop-b { padding: 0 0 8px }`).
+const HEAD_TOP: f64 = 10.0;
+const HEAD_BOTTOM: f64 = 6.0;
+const HEAD_X: f64 = 12.0;
+const BODY_BOTTOM: f64 = 8.0;
+
+/// Края источника в системе координат содержимого окна, начало сверху слева.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchor {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+/// Измеренные части поповера.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopoverSpec {
+    /// Ширина плашки вместе с линиями.
+    pub width: f64,
+    /// Высота строки заголовка; `None` — шапки нет.
+    pub title_line: Option<f64>,
+    /// Высота содержимого тела без полей.
+    pub body: f64,
+}
+
+/// Рамки частей в системе координат содержимого окна, начало сверху слева.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopoverLayout {
+    pub plate: Frame,
+    /// Поповер открыт под источником, иначе — над ним.
+    pub below: bool,
+    pub title: Option<Frame>,
+    /// Видимая область тела вместе с нижним полем.
+    pub body: Frame,
+    /// Место содержимого тела: выше видимой области — при прокрутке.
+    pub content: Frame,
+    pub scrolls: bool,
+}
+
+/// Размещение поповера в окне `width` × `height` у источника `anchor`; без источника — по
+/// середине окна под отметкой 80, как в прототипе.
+pub fn layout(
+    width: f64,
+    height: f64,
+    anchor: Option<Anchor>,
+    spec: &PopoverSpec,
+) -> PopoverLayout {
+    let anchor = anchor.unwrap_or(Anchor {
+        left: width / 2.0,
+        right: width / 2.0,
+        top: 80.0,
+        bottom: 80.0,
+    });
+    // У правого края поповер выравнивается по правому краю источника, иначе — по левому.
+    let wanted = if anchor.right - spec.width > EDGE_X && anchor.left + spec.width > width - EDGE_X
+    {
+        anchor.right - spec.width
+    } else {
+        anchor.left
+    };
+    let x = wanted.min(width - spec.width - EDGE_X).max(EDGE_X);
+    let room_below = height - anchor.bottom - EDGE_Y;
+    let room_above = anchor.top - EDGE_Y;
+    let below = room_below >= ROOM_BELOW || room_below >= room_above;
+    let limit = (if below { room_below } else { room_above })
+        .round()
+        .max(0.0);
+    let head = spec
+        .title_line
+        .map_or(0.0, |line| HEAD_TOP + line + HEAD_BOTTOM);
+    let natural = spec.body + BODY_BOTTOM;
+    let room = (limit - 2.0 * BORDER - head).max(0.0);
+    let body_height = natural.min(room);
+    let plate_height = (2.0 * BORDER + head + body_height).min(limit);
+    let y = if below {
+        anchor.bottom + ANCHOR_GAP
+    } else {
+        anchor.top - ANCHOR_GAP - plate_height
+    };
+    let inner_x = x + BORDER;
+    let inner_y = y + BORDER;
+    let inner_width = (spec.width - 2.0 * BORDER).max(0.0);
+    PopoverLayout {
+        plate: Frame::new(x, y, spec.width, plate_height),
+        below,
+        title: spec.title_line.map(|line| {
+            Frame::new(
+                inner_x + HEAD_X,
+                inner_y + HEAD_TOP,
+                (inner_width - 2.0 * HEAD_X).max(0.0),
+                line,
+            )
+        }),
+        body: Frame::new(inner_x, inner_y + head, inner_width, body_height),
+        content: Frame::new(inner_x, inner_y + head, inner_width, spec.body),
+        scrolls: natural > body_height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(body: f64) -> PopoverSpec {
+        PopoverSpec {
+            width: POPOVER_WIDTH,
+            title_line: Some(18.0),
+            body,
+        }
+    }
+
+    fn anchor(left: f64, top: f64, width: f64, height: f64) -> Option<Anchor> {
+        Some(Anchor {
+            left,
+            right: left + width,
+            top,
+            bottom: top + height,
+        })
+    }
+
+    /// Источник в заголовке окна 1180 × 720: поповер под ним на промежутке 6, по левому краю
+    /// источника, шапка 10 + 18 + 6, тело с нижним полем 8.
+    #[test]
+    fn popover_opens_below_its_anchor() {
+        let frames = layout(1180.0, 720.0, anchor(80.0, 6.0, 120.0, 24.0), &spec(200.0));
+        assert!(frames.below);
+        assert_eq!(frames.plate, Frame::new(80.0, 36.0, 320.0, 244.0));
+        assert_eq!(frames.title, Some(Frame::new(93.0, 47.0, 294.0, 18.0)));
+        assert_eq!(frames.body, Frame::new(81.0, 71.0, 318.0, 208.0));
+        assert!(!frames.scrolls);
+    }
+
+    /// У правого края окна поповер выравнивается по правому краю источника и держит поле 8.
+    #[test]
+    fn popover_at_the_right_edge_aligns_to_the_right_of_its_anchor() {
+        let frames = layout(1180.0, 720.0, anchor(1100.0, 6.0, 60.0, 24.0), &spec(100.0));
+        assert_eq!(frames.plate.x, 840.0);
+        let tight = layout(1180.0, 720.0, anchor(1150.0, 6.0, 28.0, 24.0), &spec(100.0));
+        assert_eq!(tight.plate.x, 852.0);
+        let left = layout(1180.0, 720.0, anchor(2.0, 6.0, 20.0, 24.0), &spec(100.0));
+        assert_eq!(left.plate.x, 8.0);
+    }
+
+    /// Источник у нижнего края: места снизу меньше 360 и меньше, чем сверху, — поповер
+    /// открывается вверх и нижним краем стоит на промежутке 6 над источником.
+    #[test]
+    fn popover_opens_above_when_there_is_more_room() {
+        let frames = layout(
+            1180.0,
+            720.0,
+            anchor(900.0, 694.0, 40.0, 20.0),
+            &spec(100.0),
+        );
+        assert!(!frames.below);
+        assert_eq!(frames.plate.height, 144.0);
+        assert_eq!(frames.plate.y + frames.plate.height, 688.0);
+        let middle = layout(
+            1180.0,
+            720.0,
+            anchor(900.0, 330.0, 40.0, 20.0),
+            &spec(100.0),
+        );
+        assert!(middle.below, "снизу 356, сверху 316");
+        let lower = layout(
+            1180.0,
+            720.0,
+            anchor(900.0, 400.0, 40.0, 20.0),
+            &spec(100.0),
+        );
+        assert!(!lower.below, "снизу 286, сверху 386");
+    }
+
+    /// Длинное тело прокручивается: плашка не выходит за окно с полем 14.
+    #[test]
+    fn long_body_scrolls_inside_the_window() {
+        let frames = layout(1180.0, 720.0, anchor(80.0, 6.0, 120.0, 24.0), &spec(2000.0));
+        assert!(frames.scrolls);
+        assert_eq!(frames.plate.height, 676.0);
+        assert_eq!(frames.plate.y + frames.plate.height, 712.0);
+        assert_eq!(frames.content.height, 2000.0);
+    }
+
+    /// Без источника поповер стоит по середине окна под отметкой 80.
+    #[test]
+    fn popover_without_an_anchor_hangs_from_the_middle() {
+        let frames = layout(
+            1180.0,
+            720.0,
+            None,
+            &PopoverSpec {
+                title_line: None,
+                ..spec(100.0)
+            },
+        );
+        assert_eq!(frames.plate, Frame::new(590.0, 86.0, 320.0, 110.0));
+        assert_eq!(frames.title, None);
+    }
+}

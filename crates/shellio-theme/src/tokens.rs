@@ -162,6 +162,8 @@ pub struct AppTheme {
     pub focus: Focus,
     /// Тени поднятой поверхности по порядку записи токена.
     pub shadow: [Shadow; 2],
+    /// Затемнение окна под sheet (`--scrim` с долей `--scrim-a`): зависит от темы, от контраста — нет.
+    pub scrim: Tint,
     pub metrics: Metrics,
 }
 
@@ -367,6 +369,9 @@ pub const HINT_SHADOW: Shadow = Shadow {
     tint: Tint::new(Srgb8::hex(0x000000), 0.5),
 };
 
+const DARK_SCRIM: Tint = Tint::new(Srgb8::hex(0x000000), 0.32);
+const LIGHT_SCRIM: Tint = Tint::new(Srgb8::hex(0x4A4740), 0.22);
+
 const EASING: CubicBezier = CubicBezier {
     x1: 0.2,
     y1: 0.8,
@@ -410,15 +415,16 @@ impl AppTheme {
                 },
             ),
         };
-        let shadow = match cell.appearance {
-            Appearance::Dark => DARK_SHADOW,
-            Appearance::Light => LIGHT_SHADOW,
+        let (shadow, scrim) = match cell.appearance {
+            Appearance::Dark => (DARK_SHADOW, DARK_SCRIM),
+            Appearance::Light => (LIGHT_SHADOW, LIGHT_SCRIM),
         };
         AppTheme {
             cell,
             colors,
             focus,
             shadow,
+            scrim,
             metrics: METRICS,
         }
     }
@@ -456,6 +462,7 @@ impl AppTheme {
             colors,
             focus,
             shadow,
+            scrim,
             metrics,
         } = *self;
         let Colors {
@@ -590,6 +597,8 @@ impl AppTheme {
             adr("focus.tone_alpha", Adr0027Column::Tone, Alpha(tone_alpha)),
             css("focus.underline", "--focus-h", Points(underline)),
             css("shadow", "--shadow", Value::Shadows(shadow)),
+            css("scrim.color", "--scrim", Color(scrim.color)),
+            css("scrim.alpha", "--scrim-a", Alpha(scrim.alpha)),
             css("metrics.titlebar", "--titlebar", Points(titlebar)),
             css("metrics.tabbar", "--tabbar", Points(tabbar)),
             css("metrics.row", "--row", Points(row)),
