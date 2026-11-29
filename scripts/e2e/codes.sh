@@ -62,9 +62,22 @@ case "$mode" in
       if (ref $items ne "ARRAY" || !@$items) { push @bad, "items не список пунктов" ; $items = [] }
       my (%seen, $required_failed);
       my %field = map { $_ => 1 } qw(item required status reason raw);
+      my @cells = qw(light-normal light-high dark-normal dark-high);
       for my $i (@$items) {
         if (ref $i ne "HASH") { push @bad, "пункт не объект"; next }
         my $name = $i->{item} // "?";
+        # Итоги ячеек пункта сверки: у пункта conform-<состояние> со статусом pass — pass во всех четырёх.
+        my $c = delete $i->{cells};
+        if (defined $c) {
+          if (ref $c ne "HASH") { push @bad, "$name: cells не объект"; $c = {} }
+          for my $cell (sort keys %$c) {
+            push @bad, "$name: неизвестная ячейка $cell" unless grep { $_ eq $cell } @cells;
+            push @bad, "$name: итог ячейки $cell не pass, fail или error" unless ($c->{$cell} // "") =~ /^(pass|fail|error)$/;
+          }
+        }
+        if (($r->{scenario} // "") eq "conformance" && $name =~ /^conform-/ && ($i->{status} // "") eq "pass") {
+          push @bad, "$name: pass без итога pass ячейки $_" for grep { (($c // {})->{$_} // "") ne "pass" } @cells;
+        }
         push @bad, "$name: лишнее поле $_" for grep { !$field{$_} } sort keys %$i;
         push @bad, "$name: нет поля $_" for grep { !exists $i->{$_} } sort keys %field;
         push @bad, "$name: дважды" if $seen{$name}++;

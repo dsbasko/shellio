@@ -96,9 +96,52 @@
   const ZONES = ['left', 'right', 'center', 'bottom'];
   const group = (zone) => ({ id: S.uid('g'), zone, tabs: [], active: null, w: 1 });
 
+  // Сцена с записями проектов описывает мир целиком. Сцена без них оставляет проект и рабочую
+  // область обычному миру и называет только активный воркспейс.
+  const hasRecords = (scene) => scene.world.workspaces.some((w) => (w.projects || []).length);
+
+  // Мир сцены: все её воркспейсы, проекты и рабочие области по стабильным именам, у проекта один
+  // корень `<roots>/<имя>`, время открытия — смещение от управляемых часов, сессий до P2.1 нет.
+  // Запись обычного мира с тем же именем даёт проекту репозиторий и ветки областей.
+  const loadWorld = (world) => {
+    const St = S.st;
+    const was = { workspaces: [...W.workspaces], projects: W.projects, repos: W.repos, workbenches: W.workbenches };
+    W.workspaces.length = 0; W.projects = {}; W.repos = {}; W.workbenches = {}; W.sessions = {};
+    world.workspaces.forEach((w, i) => {
+      const same = was.workspaces.find((x) => x.title === w.name);
+      const ws = { id: same ? same.id : `ws-${i + 1}`, title: w.name, position: i, deletedAt: null };
+      W.workspaces.push(ws);
+      let pos = 0;
+      (w.projects || []).forEach((p) => {
+        const base = was.projects[p.name];
+        const root = `${world.roots}/${p.name}`;
+        const repo = { ...((base && was.repos[base.repos[0]]) || { id: p.name, provider: 'github', host: 'github.com', branch: 'main', head: '0000000' }), path: root };
+        W.repos[repo.id] = repo;
+        const ids = (p.workbenches || []).map((title) => {
+          const old = Object.values(was.workbenches).find((x) => x.project === p.name && x.title === title);
+          const id = old ? old.id : `${p.name}-${title}`;
+          W.workbenches[id] = { id, title, project: p.name, repo: repo.id, branch: old ? old.branch : 'main', worktree: root };
+          return id;
+        });
+        W.projects[p.name] = W.newProject(p.name, ws.id, {
+          repos: [repo.id], roots: [root], workbenches: ids,
+          listPos: p.listed ? pos++ : null, removedAt: p.removed ? 1 : null,
+          lastOpenedAt: p.opened_ago_s == null ? 0 : Date.now() - p.opened_ago_s * 1000, lastWb: ids[0] || null,
+        });
+      });
+    });
+    const route = world.route;
+    const ws = W.workspaces.find((x) => x.title === route.workspace);
+    const wb = route.project ? W.projects[route.project].workbenches.find((id) => W.workbenches[id].title === route.workbench) : null;
+    if (wb) W.projects[route.project].lastWb = wb;
+    St.route = { ws: ws.id, wb };
+    St.lastKey = {}; St.histories = {};
+  };
+
   // Сцена заменяет стартовый мир: каталог только из сцены, сценариев нет, раскладка из сцены.
   const load = async (scene) => {
     const St = S.st;
+    const records = hasRecords(scene);
     const known = S.plugins;
     S.plugins = {};
     scene.catalog.forEach((c) => {
@@ -106,7 +149,8 @@
       const base = known[c.id] || S.sceneViews[c.id] || { view: () => '' };
       S.plugins[c.id] = { ...base, id: c.id, title: c.title, icon: c.icon, placements: c.placements, defaultZone: c.default_zone, minSize: { w: c.min_size.width, h: c.min_size.height }, cardinality: { multi: 'multi', per_workbench: 'workbench', per_project: 'project', per_workspace: 'workspace', per_app: 'app' }[c.cardinality] };
       // Подпись вкладки, точка, счётчик, нагрузка и действия демо-мира в сцену не попадают.
-      ['tabTitle', 'tabStatus', 'tabCount', 'meter', 'actions', 'inputHints', 'inputTarget', 'surfaceless'].forEach((k) => { delete S.plugins[c.id][k]; });
+      // Сцена с записями проектов действия плагинов сохраняет.
+      ['tabTitle', 'tabStatus', 'tabCount', 'meter', 'inputHints', 'inputTarget', 'surfaceless', ...(records ? [] : ['actions'])].forEach((k) => { delete S.plugins[c.id][k]; });
       // Получатель ввода есть только у плагина, которому его дала сцена. Режим клавиатуры сцена
       // не называет: он следует за фактическим получателем.
       S.plugins[c.id].inputDefault = !!(c.capabilities || {}).input;
@@ -123,8 +167,8 @@
       keymapText: null,
     };
     // Активный воркспейс сцены — воркспейс маршрута: подпись из сцены, сводок других воркспейсов нет.
-    const ws = S.ws(); ws.title = scene.world.route.workspace;
-    W.workspaces.length = 0; W.workspaces.push(ws);
+    if (records) loadWorld(scene.world);
+    else { const ws = S.ws(); ws.title = scene.world.route.workspace; W.workspaces.length = 0; W.workspaces.push(ws); }
     St.overlays = []; St.pending = [];
     S.resetLayouts();
     S.uid.reset();
@@ -306,7 +350,7 @@
   const MENU_CK = /^(picker|zone\.[a-z]+\.part\.\d+\.menu)$/;
   // Прокручиваемые списки, которые обрезают свои строки по вертикали. Вид с новым прокручиваемым
   // списком добавляет сюда его класс.
-  const CLIP_LISTS = '.pal-list, .pop-b, .sheet-b, .pick-list, .sw-list, .pl-list';
+  const CLIP_LISTS = '.pal-list, .pop-b, .sheet-b, .pick-list, .sw-list, .nav-top, .nav-bot';
 
   const facts = () => {
     const L = S.layout();

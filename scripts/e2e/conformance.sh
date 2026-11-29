@@ -81,8 +81,9 @@
 # conformance/calibration/calibration.json (make calibrate) оракул не вызывается: пункты conform-* получают
 # not_run «нет калибровки».
 #
-# Рубежи накопительные (план, «Матрица приёмки»): пункт, чья задача ещё не выполнена, получает not_run
-# «пункт задачи N» и необязателен.
+# Пункты conform-* и порядок состояний берутся из conformance/registry.toml: каждое состояние реестра —
+# обязательный пункт. Итог каждой ячейки пункта (pass, fail или error) идёт в result.json полем cells; пункт
+# без итога всех четырёх ячеек не pass, это проверяет и codes.sh check.
 #
 # Сигналы и уборка адресуют только PID, полученные через hello сокета прогона и сверенные с бинарём бандла
 # прогона. Внешние условия опрашиваются с крайним сроком, фиксированных пауз вместо условия нет.
@@ -136,20 +137,29 @@ CELLS=(
   "dark-high|dark|high|increased"
 )
 
-# Пункты матрицы по порядку плана и задача, которая делает пункт обязательным.
-ITEMS=(conform-chrome-titlebar conform-chrome-statusline cell-override fonts-bundled conform-layout-default
-  conform-layout-all-zones conform-layout-left-plate conform-layout-split-right conform-layout-split-center
-  conform-layout-split-bottom conform-layout-zoom conform-tabs-side conform-tabs-center conform-tabs-half
-  conform-tabs-wide ck-coverage conform-layout-stub conform-layout-empty-workbench conform-menu-panel
-  conform-picker-new-part conform-status-split-no-room conform-panel-filter conform-status-mode-nav
-  conform-status-input-field conform-status-wrong-axis conform-status-keymap-error voiceover-speech
-  conform-palette-groups conform-palette-tab-narrowed conform-palette-no-results conform-whichkey-leader
-  conform-whichkey-ctrlw conform-hints-full conform-hints-partial conform-cmdline)
-# Пункты палитры плана command-overlays судит снимок композиции, пункты which-key — снимок окна после префикса,
-# пункты меток — снимок окна после клавиши f и набора, пункт командной строки — снимок окна после клавиши :.
-TASK=(10 10 10 10 11 11 11 11 11 11 11 11 11 11 11 11 12 12 12 12 12 12 12 12 12 12 0 13 13 13 14 14 15 15 16)
-# Задача, до которой сценарий доведён: пункты более поздних задач не судятся.
-DONE_TASK=16
+# Состояния реестра по порядку записи.
+registry_states() {
+  awk '
+    /^\[/ { state = ($0 == "[[state]]") }
+    state && $1 == "id" { v = $3; gsub(/"/, "", v); print v }
+  ' "$registry"
+}
+# Пункты матрицы: пункты инструмента и пункт conform-<состояние> на каждое состояние реестра. Состояние реестра
+# обязательно: новое состояние получает пункт вместе с записью реестра, без правки этого списка.
+STATES=()
+while IFS= read -r state; do
+  STATES+=("$state")
+done < <(registry_states)
+((${#STATES[@]})) || { echo "conformance.sh: в реестре $registry нет состояний" >&2; exit 1; }
+ITEMS=(cell-override fonts-bundled ck-coverage)
+for state in "${STATES[@]}"; do
+  ITEMS+=("conform-$state")
+done
+ITEMS+=(voiceover-speech)
+# Необязательные пункты: речь VoiceOver автоматика не наблюдает.
+OPTIONAL=(voiceover-speech)
+# Пункты палитры судит снимок композиции, пункты which-key — снимок окна после префикса, пункты меток — снимок
+# окна после клавиши f и набора, пункт командной строки — снимок окна после клавиши :.
 # Состояния, чей шаг key — префикс со свидетелем ui.overlay (which_key), а не действие с записью ui.receipts.
 WHICH_STATES=(whichkey-leader whichkey-ctrlw)
 # Состояния, чей шаг key открывает командную строку: свидетель — ui.overlay с видом cmdline в каждой ячейке.
@@ -161,11 +171,14 @@ MONO_FAMILY="JetBrains Mono"
 REQUIRED=()
 STATUS=()
 REASON=()
+# Итоги ячеек пункта conform-<состояние>: слова «ячейка=pass|fail|error» через пробел.
+CELL_RESULTS=()
 for i in "${!ITEMS[@]}"; do
-  REQUIRED[i]=0
-  if ((TASK[i] > 0 && TASK[i] <= DONE_TASK)); then
-    REQUIRED[i]=1
-  fi
+  REQUIRED[i]=1
+  for x in "${OPTIONAL[@]}"; do
+    [[ "${ITEMS[i]}" != "$x" ]] || REQUIRED[i]=0
+  done
+  CELL_RESULTS[i]=""
   STATUS[i]=not_run
   REASON[i]="не выполнен: прогон остановлен раньше этого пункта"
 done
@@ -322,6 +335,43 @@ jv() {
   ' "$1" "$2"
 }
 
+# Итог ячейки пункта conform-<состояние>: pass, fail или error. Попадает в result.json полем cells.
+cell_result() {
+  local item="$1" cell="$2" result="$3" i
+  for i in "${!ITEMS[@]}"; do
+    if [[ "${ITEMS[i]}" == "$item" ]]; then
+      CELL_RESULTS[i]="${CELL_RESULTS[i]:+${CELL_RESULTS[i]} }$cell=$result"
+      return 0
+    fi
+  done
+  fatal "неизвестный пункт $item"
+}
+
+# Число ячеек пункта с итогом.
+cells_judged() {
+  local item="$1" i words
+  for i in "${!ITEMS[@]}"; do
+    if [[ "${ITEMS[i]}" == "$item" ]]; then
+      read -r -a words <<<"${CELL_RESULTS[i]}"
+      echo "${#words[@]}"
+      return 0
+    fi
+  done
+  echo 0
+}
+
+# Поле cells пункта: объект «ячейка: итог», пусто — поля нет.
+cells_json() {
+  local words word sep="" out=""
+  read -r -a words <<<"$1"
+  ((${#words[@]})) || return 0
+  for word in "${words[@]}"; do
+    out="$out$sep$(json_string "${word%%=*}"): $(json_string "${word#*=}")"
+    sep=", "
+  done
+  printf ', "cells": {%s}' "$out"
+}
+
 record() {
   local item="$1" status="$2" reason="$3" i
   for i in "${!ITEMS[@]}"; do
@@ -382,9 +432,9 @@ write_result() {
       if ((REQUIRED[i])); then
         required=true
       fi
-      printf '%s    {"item": %s, "required": %s, "status": %s, "reason": %s, "raw": %s}' "$sep" \
+      printf '%s    {"item": %s, "required": %s, "status": %s, "reason": %s, "raw": %s%s}' "$sep" \
         "$(json_string "${ITEMS[i]}")" "$required" "$(json_string "${STATUS[i]}")" \
-        "$(json_string "${REASON[i]}")" "$(json_string "${ITEMS[i]}")"
+        "$(json_string "${REASON[i]}")" "$(json_string "${ITEMS[i]}")" "$(cells_json "${CELL_RESULTS[i]}")"
       sep=$',\n'
     done
     printf '\n  ]\n}\n'
@@ -2439,15 +2489,19 @@ item_conform() {
       conform_snapshot "$state" "$cell" "$dir"
     fi
     case "$snap_code" in
-      0) ;;
+      0) cell_result "$item" "$cell" pass ;;
       3)
+        cell_result "$item" "$cell" fail
         if [[ -f "$dir/report.json" ]]; then
           failures+=("$cell: $(mismatches_of "$dir/report.json")")
         else
           failures+=("$cell: $snap_reason")
         fi
         ;;
-      *) broken="${broken:+$broken; }$cell: $snap_reason" ;;
+      *)
+        cell_result "$item" "$cell" error
+        broken="${broken:+$broken; }$cell: $snap_reason"
+        ;;
     esac
     if [[ -n "$HINTS_STEP" ]] && ! hints_close "$dir"; then
       if [[ "$STEP_KIND" == fail ]]; then
@@ -2486,6 +2540,10 @@ item_conform() {
       break
     fi
   done
+  # Пункт без итога всех ячеек не pass: ячейка без снимка — ошибка исполнения, а не согласие с паспортом.
+  if [[ -z "$broken" ]] && ((${#failures[@]} == 0)) && (($(cells_judged "$item") != ${#CELLS[@]})); then
+    broken="итог есть у $(cells_judged "$item") ячеек из ${#CELLS[@]}"
+  fi
   if [[ -n "$broken" ]]; then
     add_error "$item: $broken"
     record "$item" fail "ошибка исполнения пункта: $broken"
@@ -2593,13 +2651,18 @@ build_scene "$run/preconditions/setup" 1
 item_cell_override
 item_fonts_bundled
 item_ck_coverage
-# Состояния без шагов рецепта идут первыми на одной сцене, остальные получают новый профиль.
-for state in chrome-titlebar chrome-statusline layout-all-zones layout-default layout-left-plate layout-split-right \
-  layout-split-center layout-split-bottom layout-zoom tabs-side tabs-center tabs-half tabs-wide layout-stub \
-  layout-empty-workbench menu-panel picker-new-part status-split-no-room panel-filter status-mode-nav \
-  status-input-field status-wrong-axis status-keymap-error palette-groups palette-tab-narrowed palette-no-results \
-  whichkey-leader whichkey-ctrlw hints-full hints-partial cmdline; do
-  item_conform "$state"
+# Состояния реестра: без шагов рецепта — первыми на одной сцене, остальные получают новый профиль.
+for phase in stepless stepped; do
+  for state in "${STATES[@]}"; do
+    steps="$(recipe_plan count "$root/conformance/recipes/$state.json")" ||
+      fatal "рецепт состояния $state не прочитан"
+    if [[ "$phase" == stepless ]]; then
+      ((steps == 0)) || continue
+    else
+      ((steps > 0)) || continue
+    fi
+    item_conform "$state"
+  done
 done
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
@@ -2607,10 +2670,5 @@ if [[ -n "$owner_pid" ]]; then
   quit_owner "$profile" "$run/cleanup" "$owner_pid"
   owner_pid=""
 fi
-for i in "${!ITEMS[@]}"; do
-  if ((TASK[i] > DONE_TASK)); then
-    record "${ITEMS[i]}" not_run "пункт задачи ${TASK[i]}"
-  fi
-done
 record voiceover-speech not_run "речь VoiceOver автоматика не наблюдает"
 completed=1

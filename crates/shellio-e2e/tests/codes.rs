@@ -251,6 +251,44 @@ fn result_json_is_parsed_and_its_exit_matches_the_items() -> Result<()> {
     Ok(())
 }
 
+/// Пункт `conform-<состояние>` сценария сверки со статусом `pass` несёт итог `pass` всех четырёх
+/// ячеек; у других сценариев поля `cells` нет.
+#[test]
+fn conformance_pass_item_carries_four_passed_cells() -> Result<()> {
+    let item = |cells: &str| {
+        let text = format!(
+            r#"{{"item": "conform-layout-default", "required": true, "status": "pass", "reason": "ок", "raw": "conform-layout-default"{cells}}}"#
+        );
+        result_json(0, None, &text).replace("\"layout\"", "\"conformance\"")
+    };
+    let four = r#", "cells": {"light-normal": "pass", "light-high": "pass", "dark-normal": "pass", "dark-high": "pass"}"#;
+    assert_eq!(check(&item(four))?.0, 0);
+
+    let (code, stderr) = check(&item(""))?;
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("pass без итога pass ячейки light-normal"),
+        "{stderr}"
+    );
+    let (code, stderr) = check(&item(
+        &four.replace(r#""dark-high": "pass""#, r#""dark-high": "fail""#),
+    ))?;
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("pass без итога pass ячейки dark-high"),
+        "{stderr}"
+    );
+    let (code, stderr) = check(&item(&four.replace("dark-high", "sepia")))?;
+    assert_eq!(code, 1);
+    assert!(stderr.contains("неизвестная ячейка sepia"), "{stderr}");
+    let (code, stderr) = check(&item(r#", "cells": []"#))?;
+    assert_eq!(code, 1);
+    assert!(stderr.contains("cells не объект"), "{stderr}");
+    // Пункт другого сценария проходит без поля.
+    assert_eq!(check(&result_json(0, None, PASS))?.0, 0);
+    Ok(())
+}
+
 /// Каркас седьмого сценария `navigator.sh`: без бандла — ошибка исполнения с кодом 1 до первого
 /// пункта, а `result.json` со всеми пунктами матрицы записан и проходит разбор.
 #[test]
