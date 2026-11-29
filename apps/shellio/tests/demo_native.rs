@@ -15,6 +15,7 @@ use plugin_demo_native::form::Form;
 use plugin_demo_native::model::State as FieldState;
 use plugin_demo_native::view;
 use shellio::bodies::{self, Failure, LATE_DONE, Requests, SharedRequests, Ticket};
+use shellio::intents::Routed;
 use shellio::plugins;
 use shellio_appkit::late_callbacks;
 use shellio_core::test_support::{
@@ -25,7 +26,7 @@ use shellio_core::{
     ProjectId, Reply, ReplyValue, Revision, State, TreeScope, UnixMillis, WorkbenchId, WorkspaceId,
 };
 use shellio_layout::Viewport;
-use shellio_plugin_api::{Cardinality, Registry};
+use shellio_plugin_api::{Cardinality, Intent, Registry};
 use shellio_plugin_view::{PanelRequest, PanelSink};
 use tokio::runtime::Handle;
 
@@ -182,7 +183,10 @@ impl Port {
         request: PanelRequest,
     ) -> TestResult<Result<Reply, CoreError>> {
         let state = state(core).await?;
-        let command = bodies::request_command(Some(&state), self.panel, request);
+        let routed = bodies::request_command(Some(&state), self.panel, request);
+        let Ok(Routed::Core { command, .. }) = routed else {
+            return Err(format!("запрос тела не стал командой ядра: {routed:?}").into());
+        };
         Ok(core.request(command).await)
     }
 
@@ -277,6 +281,94 @@ async fn view_of_one_plugin_opens_a_panel_of_another_through_the_sink() -> TestR
 
 /// Путь `Return` тела «Демо: поле»: форма отдаёт значение, запрос уходит отправителю хоста, исход
 /// возвращается в форму.
+/// Намерение тела панели `panel` на ядре: тот же вход интерфейса с областью, что у окна.
+async fn intend(
+    core: &CoreHandle,
+    panel: PanelId,
+    intent: Intent,
+    args: serde_json::Value,
+) -> TestResult<Result<Reply, CoreError>> {
+    let state = state(core).await?;
+    let request = PanelRequest::Intent { intent, args };
+    match bodies::request_command(Some(&state), panel, request) {
+        Ok(Routed::Core { command, scope }) => Ok(core.try_request_in(scope, command)?.await?),
+        other => Err(format!("намерение не стало командой ядра: {other:?}").into()),
+    }
+}
+
+#[tokio::test]
+async fn intent_of_a_view_runs_the_handler_of_the_cli_in_the_workspace_of_its_panel()
+-> TestResult<()> {
+    let w = world(registry_of(vec![TestPlugin::new("alpha")])).await?;
+    let (panel, ..) = open(&w.core, "alpha", w.first).await?;
+    let own = state(&w.core).await?.workbenches[&w.first].project;
+    let create = Command::WorkspaceCreate {
+        title: "Личное".into(),
+    };
+    w.core.request(create).await?;
+    let other = state(&w.core)
+        .await?
+        .workspaces
+        .keys()
+        .copied()
+        .find(|workspace| *workspace != w.workspace)
+        .ok_or("нет второго воркспейса")?;
+    let add = Command::ProjectAdd {
+        workspace: other,
+        roots: vec!["/src/other".into()],
+        title: None,
+    };
+    let CommandValue::Project {
+        project: foreign, ..
+    } = value(&w.core, add).await?
+    else {
+        return Err("ожидался проект".into());
+    };
+    let rename = |project: ProjectId, title: &str| serde_json::json!({"project": project.to_string(), "title": title});
+    let cli = |project: ProjectId, title: &str| Command::ProjectRename {
+        project,
+        title: title.into(),
+    };
+    let source = TreeScope::Workspace(w.workspace);
+
+    // Свой проект: исход и событие те же, что у команды CLI в области воркспейса.
+    let before = revision(&w.core).await?;
+    intend(
+        &w.core,
+        panel,
+        Intent::ProjectRename,
+        rename(own, "из вида"),
+    )
+    .await??;
+    let state_now = state(&w.core).await?;
+    assert_eq!(state_now.projects[&own].title.as_str(), "из вида");
+    assert!(revision(&w.core).await? > before);
+    w.core.request_in(source, cli(own, "из CLI")).await?;
+
+    // Проект другого воркспейса: тот же отказ, что у CLI в области воркспейса панели.
+    let refused = intend(
+        &w.core,
+        panel,
+        Intent::ProjectRename,
+        rename(foreign, "чужой"),
+    )
+    .await?
+    .unwrap_err();
+    assert_eq!(refused.code(), ErrorCode::NotFound);
+    let from_cli = w
+        .core
+        .request_in(source, cli(foreign, "чужой"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused, from_cli);
+
+    // Перенос назначен области всех воркспейсов: свой проект уходит, чужой хост не подаёт.
+    let moved = serde_json::json!({"projects": [own.to_string()], "workspace": other.to_string()});
+    intend(&w.core, panel, Intent::ProjectMove, moved).await??;
+    assert_eq!(state(&w.core).await?.projects[&own].workspace, other);
+    Ok(())
+}
+
 fn submit(form: &Rc<RefCell<Form>>, sink: &PanelSink, text: &str) {
     let value = form.borrow_mut().submit(text);
     let form = Rc::clone(form);

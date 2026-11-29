@@ -8,6 +8,7 @@ pub mod contract;
 #[cfg(test)]
 mod fake;
 mod id;
+mod intent;
 mod manifest;
 mod model;
 mod registry;
@@ -15,6 +16,7 @@ mod search;
 
 pub use contract::{SizeVariants, VariantTable};
 pub use id::{PluginId, PluginIdError};
+pub use intent::Intent;
 pub use manifest::{Cardinality, CommandSpec, KeyDefault, Manifest, PluginInfo, ZoneSet};
 pub use model::{
     DynModel, PanelModel, Presentation, Reach, Refusal, Region, STATE_LIMIT, Step, Via,

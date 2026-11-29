@@ -1,0 +1,434 @@
+//! Намерения вида и строк поиска (ADR-0008, «Намерения `PanelSink`»): перевод намерения в команду
+//! ядра тем же разбором, что у клавиш и CLI, привязка к воркспейсу-источнику и выбор области.
+//!
+//! Область всех воркспейсов получают только перенос, переход в другой воркспейс и
+//! `workspace.order`, и только после проверки явной цели по зеркалу. Остальные намерения идут в
+//! области воркспейса панели: цель вне него ядро отвергает как несуществующую.
+
+use serde_json::Value;
+use shellio_core::{Command, PanelId, State, TreeScope, WorkspaceId};
+use shellio_plugin_api::{Intent, Refusal};
+
+use crate::key_actions::catalog_command;
+
+/// Область команды намерения.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntentScope {
+    /// Воркспейс панели в момент вызова.
+    Source,
+    /// Все воркспейсы: назначенное намерение после проверки цели.
+    All,
+}
+
+/// Намерение, которое исполняет окно, а не команда ядра.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostIntent {
+    ProjectsManage,
+    Notify,
+}
+
+impl HostIntent {
+    pub const fn name(self) -> &'static str {
+        match self {
+            HostIntent::ProjectsManage => Intent::ProjectsManage.name(),
+            HostIntent::Notify => Intent::Notify.name(),
+        }
+    }
+}
+
+/// Отказ оконного намерения, у которого ещё нет обработчика.
+pub fn unavailable(intent: HostIntent) -> Refusal {
+    Refusal::new(
+        "name",
+        "unavailable",
+        format!("Действие «{}» пока недоступно", intent.name()),
+    )
+}
+
+/// Путь намерения.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    Core(IntentScope),
+    Host(HostIntent),
+}
+
+/// Путь и область намерения. Список закрыт: новое намерение не собирается без строки здесь.
+pub const fn lane(intent: Intent) -> Lane {
+    match intent {
+        Intent::ProjectMove | Intent::WorkspaceFocus | Intent::WorkspaceOrder => {
+            Lane::Core(IntentScope::All)
+        }
+        Intent::FolderOpen
+        | Intent::ProjectAdd
+        | Intent::ProjectForget
+        | Intent::ProjectHide
+        | Intent::ProjectOpen
+        | Intent::ProjectOrder
+        | Intent::ProjectRemove
+        | Intent::ProjectRename
+        | Intent::ProjectRestore
+        | Intent::ProjectScan
+        | Intent::ProjectShow
+        | Intent::WorkbenchCreate
+        | Intent::WorkbenchOpen
+        | Intent::WorkbenchRename
+        | Intent::WorkspaceDelete
+        | Intent::WorkspaceRename => Lane::Core(IntentScope::Source),
+        Intent::ProjectsManage => Lane::Host(HostIntent::ProjectsManage),
+        Intent::Notify => Lane::Host(HostIntent::Notify),
+    }
+}
+
+/// Куда уходит запрос тела.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Routed {
+    /// Команда ядра в области `scope`.
+    Core { command: Command, scope: TreeScope },
+    /// Действие окна в воркспейсе-источнике `source`.
+    Host {
+        intent: HostIntent,
+        source: WorkspaceId,
+        args: Value,
+    },
+}
+
+impl Routed {
+    /// Команда своей панели и открытие панели: область всех воркспейсов, как у остальных команд
+    /// интерфейса.
+    pub const fn interface(command: Command) -> Self {
+        Self::Core {
+            command,
+            scope: TreeScope::All,
+        }
+    }
+}
+
+/// Воркспейс панели `panel` по зеркалу: неудалённый воркспейс её рабочей области.
+pub fn source_of(state: Option<&State>, panel: PanelId) -> Option<WorkspaceId> {
+    let state = state?;
+    let record = state.panels.get(&panel)?;
+    let workspace = state.workbench_workspace(record.workbench)?;
+    state
+        .live_workspace(workspace)
+        .map(|workspace| workspace.id)
+}
+
+/// Намерение `intent` панели `panel` с полями `args`. Без зеркала, записи панели или её воркспейса
+/// намерение не исполняется: привязать его не к чему.
+pub fn route(
+    state: Option<&State>,
+    panel: PanelId,
+    intent: Intent,
+    args: Value,
+) -> Result<Routed, Refusal> {
+    let Some((state, source)) = state.zip(source_of(state, panel)) else {
+        return Err(Refusal::new(
+            "",
+            "no_source",
+            "Панель не привязана к воркспейсу",
+        ));
+    };
+    let scope = match lane(intent) {
+        Lane::Host(intent) => {
+            return Ok(Routed::Host {
+                intent,
+                source,
+                args,
+            });
+        }
+        Lane::Core(scope) => scope,
+    };
+    let command = catalog_command(intent.name(), &args)
+        .map_err(|message| Refusal::new("args", "invalid_args", message))?;
+    let scope = match scope {
+        IntentScope::Source => TreeScope::Workspace(source),
+        IntentScope::All => {
+            check_target(state, source, &command)?;
+            TreeScope::All
+        }
+    };
+    Ok(Routed::Core { command, scope })
+}
+
+/// Явная цель назначенного намерения до области всех воркспейсов: переносимые проекты — из
+/// воркспейса-источника, воркспейс цели жив. Актор проверяет цель заново на своём снимке.
+fn check_target(state: &State, source: WorkspaceId, command: &Command) -> Result<(), Refusal> {
+    let live = |workspace: WorkspaceId| match state.live_workspace(workspace) {
+        Some(_) => Ok(()),
+        None => Err(not_found("workspace", workspace.to_string())),
+    };
+    match command {
+        Command::ProjectMove {
+            projects,
+            workspace,
+            ..
+        } => {
+            for project in projects {
+                let own = state
+                    .projects
+                    .get(project)
+                    .is_some_and(|record| record.workspace == source);
+                if !own {
+                    return Err(not_found("projects", project.to_string()));
+                }
+            }
+            live(*workspace)
+        }
+        Command::WindowFocusWorkspace { workspace } | Command::WorkspaceOrder { workspace, .. } => {
+            live(*workspace)
+        }
+        // Область всех воркспейсов назначена только трём командам выше.
+        _ => Err(Refusal::new(
+            "name",
+            "scope_not_designated",
+            "Команде не назначена область всех воркспейсов",
+        )),
+    }
+}
+
+fn not_found(field: &str, id: String) -> Refusal {
+    Refusal::new(field, "not_found", "Запись не найдена").with_detail("id", id)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use shellio_core::{ProjectId, Title, WorkbenchId};
+
+    use super::*;
+    use crate::key_actions::CATALOG_ACTIONS;
+    use crate::scene::tests::{Fixture, fixture, id};
+
+    const SOURCE: u8 = 1;
+    const OTHER: u8 = 0x51;
+    const FOREIGN_PROJECT: u8 = 0x52;
+    const DELETED: u8 = 0x53;
+
+    /// Второй воркспейс с проектом и удалённый воркспейс рядом с воркспейсом фикстуры.
+    fn world() -> Fixture {
+        let mut fixture = fixture();
+        let state = &mut fixture.state;
+        for (n, title, deleted_at) in [
+            (OTHER, "Личное", None),
+            (DELETED, "Архив", Some(shellio_core::UnixMillis(1))),
+        ] {
+            let workspace: WorkspaceId = id(n);
+            state.workspaces.insert(
+                workspace,
+                shellio_core::Workspace {
+                    id: workspace,
+                    title: Title::new(title).unwrap(),
+                    position: u32::from(n),
+                    last_workbench: None,
+                    deleted_at,
+                },
+            );
+        }
+        let project: ProjectId = id(FOREIGN_PROJECT);
+        state.projects.insert(
+            project,
+            shellio_core::Project {
+                id: project,
+                workspace: id(OTHER),
+                title: Title::new("чужой").unwrap(),
+                list_position: Some(0),
+                removed_at: None,
+                last_opened_at: None,
+                last_workbench: None,
+            },
+        );
+        fixture
+    }
+
+    fn uuid(n: u8) -> String {
+        id::<WorkspaceId>(n).to_string()
+    }
+
+    /// Поля команды каждого намерения ядра: цель — записи воркспейса-источника.
+    fn args_of(intent: Intent) -> Value {
+        let (workspace, project, workbench) = (uuid(SOURCE), uuid(2), uuid(3));
+        match intent {
+            Intent::FolderOpen => json!({"path": "/tmp/repo"}),
+            Intent::ProjectAdd => json!({"workspace": workspace, "roots": ["/tmp/repo"]}),
+            Intent::ProjectScan => json!({"workspace": workspace, "path": "/tmp"}),
+            Intent::ProjectForget
+            | Intent::ProjectHide
+            | Intent::ProjectRemove
+            | Intent::ProjectRestore
+            | Intent::ProjectShow => json!({"projects": [project]}),
+            Intent::ProjectMove => json!({"projects": [project], "workspace": uuid(OTHER)}),
+            Intent::ProjectOpen => json!({"project": project}),
+            Intent::ProjectOrder => json!({"project": project, "to": 1}),
+            Intent::ProjectRename | Intent::WorkbenchCreate => {
+                json!({"project": project, "title": "имя"})
+            }
+            Intent::WorkspaceFocus => json!({"workspace": uuid(OTHER)}),
+            Intent::WorkbenchOpen => json!({"workbench": workbench}),
+            Intent::WorkbenchRename => json!({"workbench": workbench, "title": "имя"}),
+            Intent::WorkspaceDelete => json!({"workspace": workspace}),
+            Intent::WorkspaceOrder => json!({"workspace": workspace, "to": 1}),
+            Intent::WorkspaceRename => json!({"workspace": workspace, "title": "имя"}),
+            Intent::ProjectsManage | Intent::Notify => json!({}),
+        }
+    }
+
+    /// Команда, которую из тех же имени и полей собирает сокет CLI.
+    fn wire(intent: Intent, args: &Value) -> Command {
+        let mut fields = args.as_object().unwrap().clone();
+        fields.insert("cmd".into(), json!(intent.name()));
+        serde_json::from_value(Value::Object(fields)).unwrap()
+    }
+
+    #[test]
+    fn all_scope_goes_only_to_the_designated_intents() {
+        let all: Vec<_> = Intent::ALL
+            .into_iter()
+            .filter(|intent| lane(*intent) == Lane::Core(IntentScope::All))
+            .collect();
+        assert_eq!(
+            all,
+            [
+                Intent::ProjectMove,
+                Intent::WorkspaceFocus,
+                Intent::WorkspaceOrder
+            ]
+        );
+    }
+
+    #[test]
+    fn closed_list_is_the_catalog_without_untargeted_commands() {
+        let core: Vec<_> = Intent::ALL
+            .into_iter()
+            .filter(|intent| matches!(lane(*intent), Lane::Core(_)))
+            .map(Intent::name)
+            .collect();
+        for name in &core {
+            assert!(CATALOG_ACTIONS.contains(name), "{name}");
+        }
+        let outside: Vec<_> = CATALOG_ACTIONS
+            .into_iter()
+            .filter(|name| !core.contains(name))
+            .collect();
+        // Команды без цели живут только в области всех воркспейсов, а она им не назначена.
+        assert_eq!(outside, ["workspace.create", "workspace.restore"]);
+        for intent in [Intent::ProjectsManage, Intent::Notify] {
+            assert!(matches!(lane(intent), Lane::Host(_)));
+            assert!(!CATALOG_ACTIONS.contains(&intent.name()));
+        }
+    }
+
+    #[test]
+    fn intent_becomes_the_command_of_the_cli_in_its_scope() {
+        let world = world();
+        let source: WorkspaceId = id(SOURCE);
+        for intent in Intent::ALL {
+            let Lane::Core(scope) = lane(intent) else {
+                continue;
+            };
+            let args = args_of(intent);
+            let routed = route(Some(&world.state), world.navigator, intent, args.clone());
+            let Ok(Routed::Core {
+                command,
+                scope: chosen,
+            }) = routed
+            else {
+                panic!("{}: {routed:?}", intent.name());
+            };
+            assert_eq!(command, wire(intent, &args), "{}", intent.name());
+            assert_eq!(command.name(), intent.name());
+            let expected = match scope {
+                IntentScope::Source => TreeScope::Workspace(source),
+                IntentScope::All => TreeScope::All,
+            };
+            assert_eq!(chosen, expected, "{}", intent.name());
+        }
+    }
+
+    #[test]
+    fn host_intents_stay_in_the_window_with_their_source() {
+        let world = world();
+        let routed = route(
+            Some(&world.state),
+            world.terminal,
+            Intent::ProjectsManage,
+            json!({}),
+        );
+        assert_eq!(
+            routed,
+            Ok(Routed::Host {
+                intent: HostIntent::ProjectsManage,
+                source: id(SOURCE),
+                args: json!({}),
+            })
+        );
+    }
+
+    #[test]
+    fn designated_intent_checks_its_target_before_all() {
+        let world = world();
+        let state = Some(&world.state);
+        let reason = |intent, args| {
+            route(state, world.navigator, intent, args)
+                .map_err(|refusal| (refusal.field, refusal.reason))
+        };
+        let refused = |field: &str| Err((field.to_owned(), "not_found".to_owned()));
+        // Чужой проект переносом не достать, хотя область переноса — все воркспейсы.
+        assert_eq!(
+            reason(
+                Intent::ProjectMove,
+                json!({"projects": [uuid(2), uuid(FOREIGN_PROJECT)], "workspace": uuid(OTHER)})
+            ),
+            refused("projects")
+        );
+        assert_eq!(
+            reason(
+                Intent::ProjectMove,
+                json!({"projects": [uuid(2)], "workspace": uuid(DELETED)})
+            ),
+            refused("workspace")
+        );
+        assert_eq!(
+            reason(Intent::WorkspaceFocus, json!({"workspace": uuid(DELETED)})),
+            refused("workspace")
+        );
+        assert_eq!(
+            reason(
+                Intent::WorkspaceOrder,
+                json!({"workspace": uuid(0x7f), "to": 1})
+            ),
+            refused("workspace")
+        );
+    }
+
+    #[test]
+    fn intent_without_a_source_is_refused() {
+        let mut world = world();
+        let open = || json!({"project": uuid(2)});
+        let reason = |state: Option<&State>, panel| {
+            route(state, panel, Intent::ProjectOpen, open()).map_err(|refusal| refusal.reason)
+        };
+        let no_source = Err("no_source".to_owned());
+        assert_eq!(reason(None, world.navigator), no_source);
+        assert_eq!(reason(Some(&world.state), id(0x43)), no_source);
+        let workbench: WorkbenchId = world.workbench;
+        let project = world.state.workbenches[&workbench].project;
+        world.state.projects.get_mut(&project).unwrap().workspace = id(DELETED);
+        assert_eq!(reason(Some(&world.state), world.navigator), no_source);
+    }
+
+    #[test]
+    fn wrong_fields_are_refused_before_the_core() {
+        let world = world();
+        let refused = route(
+            Some(&world.state),
+            world.navigator,
+            Intent::ProjectOpen,
+            json!({"project": uuid(2), "cmd": "workspace.create"}),
+        )
+        .unwrap_err();
+        assert_eq!(
+            (refused.field.as_str(), refused.reason.as_str()),
+            ("args", "invalid_args")
+        );
+    }
+}

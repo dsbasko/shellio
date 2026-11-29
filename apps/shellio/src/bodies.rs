@@ -7,8 +7,8 @@
 //!   активность, фокус, закрытие. Повторная доставка той же сцены вызовов не даёт.
 //! - [`Requests`] — исходы запросов тел: исход получает только живое тело своего поколения и только
 //!   за последний запрос.
-//! - [`request_command`], [`command_of`] и [`refusal`] — запрос тела в команду ядра и отказ ядра в
-//!   отказ для тела.
+//! - [`request_command`] и [`refusal`] — запрос тела в команду ядра с областью и отказ ядра в отказ
+//!   для тела.
 //!
 //! Контейнер панели создаётся, когда её рабочая область впервые показана, и живёт, пока панель есть
 //! хотя бы в одной раскладке. Уход окна к другой рабочей области контейнер паркует, тело остаётся.
@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 use shellio_core::{
-    Command, CoreError, ListAction, PanelData, PanelId, PanelStatus, PluginId, State, WorkbenchId,
+    Command, CoreError, ListAction, PanelData, PanelId, PanelStatus, PluginId, State,
 };
 use shellio_layout::{Geometry, Layout};
 use shellio_plugin_api::{Presentation, Refusal, Registry};
@@ -28,6 +28,7 @@ use shellio_plugin_view::{
     Body, Done, Handled, ListMove, PanelRequest, PanelSink, PluginView, ViewIntent,
 };
 
+use crate::intents::{self, Routed};
 use crate::scene::Bench;
 
 /// Место поздних запросов в счётчиках `ui.stats`: запрос прислало тело, которого уже нет.
@@ -203,35 +204,31 @@ pub fn refusal(failure: &Failure) -> Refusal {
     }
 }
 
-/// Команда ядра на запрос тела панели `panel` из рабочей области `workbench`: действие своей панели
-/// или открытие панели плагина в её рабочей области.
-pub fn command_of(
+/// Путь запроса тела панели `panel` по состоянию зеркала `state`. Команда своей панели и открытие
+/// панели — команды интерфейса: рабочая область открытия — та, где панель стоит сейчас, без зеркала
+/// и без записи панели её выбирает ядро. Намерение привязывается к воркспейсу панели и без него
+/// не исполняется.
+pub fn request_command(
+    state: Option<&State>,
     panel: PanelId,
-    workbench: Option<WorkbenchId>,
     request: PanelRequest,
-) -> Command {
+) -> Result<Routed, Refusal> {
     match request {
-        PanelRequest::Command { name, args } => Command::PanelCommand {
+        PanelRequest::Command { name, args } => Ok(Routed::interface(Command::PanelCommand {
             panel,
             name,
             args: Some(args),
-        },
-        PanelRequest::Open { plugin, args } => Command::PanelOpen {
+        })),
+        PanelRequest::Open { plugin, args } => Ok(Routed::interface(Command::PanelOpen {
             plugin,
-            workbench,
+            workbench: state
+                .and_then(|state| state.panels.get(&panel))
+                .map(|record| record.workbench),
             zone: None,
             args,
-        },
+        })),
+        PanelRequest::Intent { intent, args } => intents::route(state, panel, intent, args),
     }
-}
-
-/// Команда ядра на запрос тела панели `panel` по состоянию зеркала `state`: рабочая область — та,
-/// где панель стоит сейчас. Без зеркала и без записи панели рабочую область выбирает ядро.
-pub fn request_command(state: Option<&State>, panel: PanelId, request: PanelRequest) -> Command {
-    let workbench = state
-        .and_then(|state| state.panels.get(&panel))
-        .map(|record| record.workbench);
-    command_of(panel, workbench, request)
 }
 
 /// Отказ действия плагина, вызванного клавишей (ADR-0008, «Уточнено в P1.6 (планирование)»).
@@ -622,8 +619,12 @@ impl Bodies {
 mod tests {
     use serde_json::json;
     use shellio_appkit::{InspectNode, Piece, late_callbacks};
-    use shellio_core::{Panel, ProjectId, Route, Title, UnixMillis, Workbench, layout_metrics};
+    use shellio_core::{
+        Panel, ProjectId, Route, Title, TreeScope, UnixMillis, Workbench, WorkbenchId,
+        layout_metrics,
+    };
     use shellio_layout::{Hideable, Viewport, Zone};
+    use shellio_plugin_api::Intent;
     use shellio_plugin_view::ViewWork;
     use shellio_theme::{AppTheme, Appearance, Cell, Contrast};
 
@@ -1570,38 +1571,57 @@ mod tests {
     #[test]
     fn requests_of_a_body_become_commands_of_its_panel() {
         let panel: PanelId = id(0x42);
-        let workbench: WorkbenchId = id(3);
         assert_eq!(
-            command_of(
+            request_command(
+                None,
                 panel,
-                Some(workbench),
                 PanelRequest::Command {
                     name: "demo-list.select".into(),
                     args: json!({"key": "c"}),
                 }
             ),
-            Command::PanelCommand {
+            Ok(Routed::interface(Command::PanelCommand {
                 panel,
                 name: "demo-list.select".into(),
                 args: Some(json!({"key": "c"})),
-            }
+            }))
         );
         assert_eq!(
-            command_of(
+            request_command(
+                None,
                 panel,
-                Some(workbench),
                 PanelRequest::Open {
                     plugin: "demo-native".into(),
                     args: None,
                 }
             ),
-            Command::PanelOpen {
+            Ok(Routed::interface(Command::PanelOpen {
                 plugin: "demo-native".into(),
-                workbench: Some(workbench),
+                workbench: None,
                 zone: None,
                 args: None,
-            }
+            }))
         );
+    }
+
+    #[test]
+    fn intent_of_a_body_is_bound_to_the_workspace_of_its_panel() {
+        let fixture = fixture();
+        let project = fixture.state.workbenches[&fixture.workbench].project;
+        let workspace = fixture.state.projects[&project].workspace;
+        let request = PanelRequest::Intent {
+            intent: Intent::ProjectOpen,
+            args: json!({"project": project.to_string()}),
+        };
+        assert_eq!(
+            request_command(Some(&fixture.state), fixture.terminal, request.clone()),
+            Ok(Routed::Core {
+                command: Command::ProjectOpen { project },
+                scope: TreeScope::Workspace(workspace),
+            })
+        );
+        let refused = request_command(None, fixture.terminal, request).unwrap_err();
+        assert_eq!(refused.reason, "no_source");
     }
 
     #[test]
@@ -1611,8 +1631,11 @@ mod tests {
             plugin: "demo-native".into(),
             args: None,
         };
-        let workbench_of = |command| match command {
-            Command::PanelOpen { workbench, .. } => workbench,
+        let workbench_of = |routed| match routed {
+            Ok(Routed::Core {
+                command: Command::PanelOpen { workbench, .. },
+                scope: TreeScope::All,
+            }) => workbench,
             other => panic!("ожидалась panel.open, получено {other:?}"),
         };
         let state = Some(&fixture.state);

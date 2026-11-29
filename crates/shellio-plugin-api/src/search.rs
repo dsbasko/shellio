@@ -6,6 +6,8 @@ use std::fmt;
 
 use serde_json::Value;
 
+use crate::intent::Intent;
+
 /// Что провайдер видит при снимке: уже собранные проекции хоста на главном потоке.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchCtx {
@@ -84,8 +86,9 @@ pub enum SearchGroup {
 /// Действие строки: запрос, который хост переводит в команду ядра.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SearchAction {
-    /// Команда ядра: имя и `args` объектом JSON.
-    Core { name: String, args: Value },
+    /// Намерение закрытого списка: `args` — поля его команды объектом JSON. Хост переводит его
+    /// тем же путём, что намерение вида, и сам выбирает область.
+    Core { intent: Intent, args: Value },
     /// UI-команда хоста.
     Ui { name: String, args: Value },
     /// Открыть панель плагина `plugin` с контекстом `args`.

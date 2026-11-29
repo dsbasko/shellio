@@ -15,6 +15,7 @@ pub mod gallery;
 pub mod hint_targets;
 pub mod history;
 pub mod input_sink;
+pub mod intents;
 pub mod key_actions;
 pub mod key_router;
 pub mod keymap_service;

@@ -26,6 +26,7 @@ use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
 use shellio::history::{History, Jump};
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
+use shellio::intents::{self, Routed};
 use shellio::key_actions::{self, KeyAction};
 use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
@@ -65,13 +66,14 @@ use shellio_control::{
 use shellio_core::{
     AppearanceChoice, Command, CoreError, CoreHandle, Delivery, HistoryStep, ListAction, Mirror,
     MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Reply, SheetMarker, State,
-    ToggleTarget, UiCommand, WorkbenchId, WorkspaceId, open_workbench,
+    ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId, open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
     Mode, Mods, Palette, PaletteRow, StatusText, WhichKey, status_hints, which_key,
     which_key_delay,
 };
+use shellio_plugin_api::Refusal;
 use shellio_plugin_view::{Handled, PanelRequest, ViewIntent};
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
@@ -270,11 +272,12 @@ fn record_receipt(sent: Sent, ending: Ending<'_>) {
 }
 
 impl CoreLink {
-    /// Подать команду без ожидания. Отказ разбирает [`on_refused`] на главном потоке. `tag` —
-    /// запись кольца квитанций о действии, которое подало команду.
-    fn send(&self, command: Command, tag: Option<Sent>) {
+    /// Подать команду в области `scope` без ожидания: область всех воркспейсов у команд интерфейса,
+    /// воркспейс-источник у намерения вида. Отказ разбирает [`on_refused`] на главном потоке.
+    /// `tag` — запись кольца квитанций о действии, которое подало команду.
+    fn send_in(&self, scope: TreeScope, command: Command, tag: Option<Sent>) {
         let sent = command.clone();
-        match self.core.try_request(command) {
+        match self.core.try_request_in(scope, command) {
             Ok(receipt) => {
                 self.runtime.spawn(async move {
                     match receipt.await {
@@ -324,14 +327,16 @@ impl CoreLink {
         }
     }
 
-    /// Подать команду тела панели без ожидания. `done` получает исход в задаче runtime, а ранний
-    /// отказ — сразу: строка статуса его не показывает, причину показывает само тело.
+    /// Подать команду тела панели в области `scope` без ожидания. `done` получает исход в задаче
+    /// runtime, а ранний отказ — сразу: строка статуса его не показывает, причину показывает само
+    /// тело.
     fn request(
         &self,
+        scope: TreeScope,
         command: Command,
         done: impl FnOnce(Result<Reply, Failure>) + Send + 'static,
     ) {
-        match self.core.try_request(command) {
+        match self.core.try_request_in(scope, command) {
             Ok(receipt) => {
                 self.runtime.spawn(async move {
                     done(match receipt.await {
@@ -346,11 +351,12 @@ impl CoreLink {
     }
 }
 
-/// Запрос тела панели: команда своей панели или открытие панели плагина в её рабочей области.
-/// Вызывается изнутри AppKit, поэтому окно владельца не трогает: команда уходит ядру сразу, исход
-/// возвращается в очередь главного потока по номеру запроса.
+/// Запрос тела панели: команда своей панели, открытие панели плагина в её рабочей области или
+/// намерение в области, которую выбрал хост. Вызывается изнутри AppKit, поэтому окно владельца не
+/// трогает: команда уходит ядру сразу, исход возвращается в очередь главного потока по номеру
+/// запроса.
 fn send_request(ticket: Ticket, request: PanelRequest) {
-    let command = MIRROR.with(|mirror| {
+    let routed = MIRROR.with(|mirror| {
         let mirror = mirror.try_borrow().ok();
         let state = mirror
             .as_ref()
@@ -358,6 +364,15 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
             .map(|mirror| mirror.state());
         bodies::request_command(state, ticket.panel, request)
     });
+    let (command, scope) = match routed {
+        Ok(Routed::Core { command, scope }) => (command, scope),
+        // Обработчика оконного намерения ещё нет: тело получает отказ, команда не подаётся.
+        Ok(Routed::Host { intent, .. }) => {
+            let refusal = intents::unavailable(intent);
+            return defer(move |_| deliver_request(ticket, intent.name(), Err(refusal)));
+        }
+        Err(refusal) => return defer(move |_| deliver_request(ticket, "намерение", Err(refusal))),
+    };
     let name = command.name();
     // Запрос вида плагина — нажатие в теле панели.
     let opened = Sent::opened(&command, ReceiptSource::Button);
@@ -382,7 +397,7 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
             && let Some(link) = link.as_ref()
             && let Some(finish) = finish.take()
         {
-            link.request(command, finish);
+            link.request(scope, command, finish);
         }
     });
     if let Some(finish) = finish {
@@ -392,14 +407,21 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
 
 /// Исход запроса тела `ticket`: его получает тело, если оно живо и запрос у него последний.
 fn finish_request(ticket: Ticket, name: &'static str, outcome: Result<(), Failure>) {
-    let outcome = outcome.map_err(|failure| {
-        let refusal = bodies::refusal(&failure);
+    deliver_request(
+        ticket,
+        name,
+        outcome.map_err(|failure| bodies::refusal(&failure)),
+    );
+}
+
+/// Исход запроса тела `ticket` с готовым отказом: отказ ядра или отказ хоста до ядра.
+fn deliver_request(ticket: Ticket, name: &'static str, outcome: Result<(), Refusal>) {
+    if let Err(refusal) = &outcome {
         owner::say_err(format_args!(
             "shellio: {name} панели {} отклонена: {refusal}",
             ticket.panel
         ));
-        refusal
-    });
+    }
     let done = with_window(|owner| {
         owner
             .layout
@@ -2483,16 +2505,23 @@ fn run_action_with(
             .flatten();
             match request {
                 Some(Ok((panel, request))) => {
-                    let command = MIRROR.with(|mirror| {
+                    let routed = MIRROR.with(|mirror| {
                         let mirror = mirror.borrow();
                         let state = mirror.as_ref().map(Mirror::state);
                         bodies::request_command(state, panel, request)
                     });
-                    send_ui(
-                        app,
-                        command,
-                        source.map(|source| Sent::action(name, source)),
-                    );
+                    match routed {
+                        Ok(Routed::Core { command, scope }) => send_ui_in(
+                            app,
+                            scope,
+                            command,
+                            source.map(|source| Sent::action(name, source)),
+                        ),
+                        Ok(Routed::Host { intent, .. }) => {
+                            refused(&intents::unavailable(intent).message);
+                        }
+                        Err(refusal) => refused(&refusal.message),
+                    }
                 }
                 Some(Err(refusal)) => refused(&refusal.text(name)),
                 None => not_applicable(),
@@ -2781,11 +2810,16 @@ fn refresh_layout(app: &App) {
 /// Команда раскладки из интерфейса: сообщение строки статуса убирается, отказ ядра показывается в
 /// ней. Без ядра раскладка возвращается к модели. `tag` — запись кольца квитанций о действии.
 fn send_ui(app: &App, command: Command, tag: Option<Sent>) {
+    send_ui_in(app, TreeScope::All, command, tag);
+}
+
+/// [`send_ui`] в области `scope`.
+fn send_ui_in(app: &App, scope: TreeScope, command: Command, tag: Option<Sent>) {
     with_window(|owner| owner.show_status(None));
     let sent = CORE.with(|slot| {
         slot.borrow()
             .as_ref()
-            .map(|link| link.send(command, tag))
+            .map(|link| link.send_in(scope, command, tag))
             .is_some()
     });
     if !sent {
@@ -3201,7 +3235,7 @@ fn request_jump(
     done: impl FnOnce(&App, Result<Reply, Failure>) + Send + 'static,
 ) {
     CORE.with(|slot| match slot.borrow().as_ref() {
-        Some(link) => link.request(command, move |outcome| {
+        Some(link) => link.request(TreeScope::All, command, move |outcome| {
             defer(move |app| done(app, outcome));
         }),
         None => defer(move |app| done(app, Err(Failure::NoCore))),
