@@ -1091,6 +1091,85 @@ async fn restart_judges_singletons_after_the_route_leaves_a_removed_project() ->
     Ok(())
 }
 
+/// Перезапуск с тем же реестром кладёт запись запуска в буфер: статус, который сменила починка
+/// маршрута, идёт в ней дельтой, и курсор прошлого запуска не расходится со снимком.
+#[tokio::test]
+async fn restart_reports_the_singleton_status_shifted_by_the_route_repair() -> TestResult<()> {
+    let field = || {
+        registry_of(vec![
+            TestPlugin::new("field")
+                .cardinality(Cardinality::PerApp)
+                .actions(),
+        ])
+    };
+    let memory = MemoryPersist::new();
+    let core = start_in(&memory, FakeRootResolver::new(), field())?.core;
+    core.set_viewport(Some(Viewport {
+        width: 1180,
+        height: 720,
+    }));
+    let home = snapshot(&core)
+        .await?
+        .state
+        .window
+        .active_workspace
+        .ok_or("нет активного воркспейса")?;
+    let removed = add_project(&core, home, "/src/home").await?;
+    let kept = add_project(&core, home, "/src/work").await?;
+    let removed_bench = add_workbench(&core, removed).await?;
+    let kept_bench = add_workbench(&core, kept).await?;
+    let all = TreeScope::All;
+    let remove = || Command::ProjectRemove {
+        projects: vec![removed],
+        preview: false,
+    };
+    let (older, ..) = opened(&core, all, open("field", removed_bench)).await?;
+    core.request(Command::WorkbenchOpen {
+        workbench: kept_bench,
+    })
+    .await?;
+    core.request(remove()).await?;
+    let (younger, ..) = opened(&core, all, open("field", kept_bench)).await?;
+    assert_ne!(younger, older);
+    core.request(Command::ProjectRestore {
+        projects: vec![removed],
+        preview: false,
+    })
+    .await?;
+    core.request(Command::WorkbenchOpen {
+        workbench: removed_bench,
+    })
+    .await?;
+    core.request(remove()).await?;
+    let before = snapshot(&core).await?;
+    assert_eq!(before.state.status_of(older), PanelStatus::Ready);
+    assert_eq!(before.state.status_of(younger), PanelStatus::Duplicate);
+    core.shutdown().await;
+
+    let core = start_in(&memory, FakeRootResolver::new(), field())?.core;
+    let state = snapshot(&core).await?.state;
+    assert_eq!(state.window.route, Route::WorkspaceHome);
+    assert_eq!(state.status_of(younger), PanelStatus::Ready);
+    assert_eq!(state.status_of(older), PanelStatus::Ready);
+    let EventsSince::Events(events) = core.events_since(before.revision).await? else {
+        return Err("курсор прошлого запуска получил сброс".into());
+    };
+    let shifted: Vec<_> = events
+        .iter()
+        .flat_map(|event| &event.changes)
+        .filter(|change| matches!(change, Change::PanelStatus { .. }))
+        .collect();
+    assert_eq!(
+        shifted,
+        vec![&Change::PanelStatus {
+            panel: younger,
+            status: PanelStatus::Ready,
+        }]
+    );
+    core.shutdown().await;
+    Ok(())
+}
+
 fn open(plugin: &str, workbench: WorkbenchId) -> Command {
     Command::PanelOpen {
         plugin: plugin.into(),

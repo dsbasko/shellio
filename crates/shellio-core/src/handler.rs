@@ -151,7 +151,7 @@ pub(crate) fn handle(
 
 /// Дельта меняет набор доступных рабочих областей (`State::reachable_workbench`): живость проекта
 /// или воркспейса, воркспейс проекта либо маршрут окна.
-fn shifts_reach(change: &Change) -> bool {
+pub(crate) fn shifts_reach(change: &Change) -> bool {
     match change {
         Change::WorkspaceDeleted { .. }
         | Change::WorkspaceRestored { .. }

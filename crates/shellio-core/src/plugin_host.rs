@@ -301,6 +301,33 @@ pub(crate) struct LoadedPanels {
     pub(crate) changes: Vec<Change>,
 }
 
+impl LoadedPanels {
+    /// Дельты статусов панелей `panels`, которые этот разбор судит иначе, чем разбор `before`.
+    /// Статус `ready` рядом с данными уже лежит в `changes` и не повторяется.
+    pub(crate) fn shifted<'a>(
+        &self,
+        before: &Self,
+        panels: impl Iterator<Item = &'a PanelId>,
+    ) -> Vec<Change> {
+        let status = |loaded: &Self, panel: &PanelId| {
+            let found = loaded.statuses.get(panel).copied();
+            found.unwrap_or(PanelStatus::Ready)
+        };
+        let written = |panel: &PanelId| {
+            self.changes.iter().any(
+                |change| matches!(change, Change::PanelStatus { panel: other, .. } if other == panel),
+            )
+        };
+        panels
+            .filter(|&panel| status(self, panel) != status(before, panel) && !written(panel))
+            .map(|panel| Change::PanelStatus {
+                panel: *panel,
+                status: status(self, panel),
+            })
+            .collect()
+    }
+}
+
 /// Статусы загруженных панелей и данные, которые запуск дописывает (ADR-0018, «Запуск с `init` и
 /// `migrate`»).
 pub(crate) fn load_panels(state: &State, registry: &Registry) -> LoadedPanels {

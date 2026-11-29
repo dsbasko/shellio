@@ -14,7 +14,7 @@ use crate::command::{CommandScope, CommandValue, PreparedCommand};
 use crate::error::CoreError;
 use crate::events::{EVENT_BUFFER, EventLog, EventsSince, Snapshot};
 use crate::handle::StartError;
-use crate::handler::{Ctx, Outcome, handle, startup};
+use crate::handler::{Ctx, Outcome, handle, shifts_reach, startup};
 use crate::ids::IdGen;
 use crate::model::{Revision, State};
 use crate::persist::{Persist, StorageThread};
@@ -161,7 +161,8 @@ impl Actor {
 
     /// Запись запуска: окно, недостающие раскладки, `init` и `migrate` данных панелей и новый
     /// отпечаток реестра `stored` — одной транзакцией. Статусы загруженных панелей ставятся в
-    /// состояние без дельт, до первого снимка.
+    /// состояние без дельт, до первого снимка; дельтой идёт только статус, который сменила починка
+    /// маршрута.
     ///
     /// Загрузка с находками описывает базу, которую правили в обход ядра, а другой отпечаток —
     /// реестр, по которому прежний владелец считал статусы иначе: курсор прошлого запуска на
@@ -178,6 +179,12 @@ impl Actor {
         let mut repaired = (*self.state).clone();
         repaired.apply_all(&changes);
         let panels = load_panels(&repaired, &self.registry);
+        // Прежний владелец судил статусы до починки: смена статуса от неё идёт дельтой, иначе
+        // курсор прошлого запуска получит запись запуска без неё.
+        if changes.iter().any(shifts_reach) {
+            let before = load_panels(&self.state, &self.registry);
+            changes.extend(panels.shifted(&before, self.state.panels.keys()));
+        }
         changes.extend(panels.changes);
         Arc::make_mut(&mut self.state).panel_status = panels.statuses;
 
