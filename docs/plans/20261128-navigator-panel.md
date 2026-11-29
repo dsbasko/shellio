@@ -563,6 +563,29 @@
   - Затемнение — `layer::set_tint(слой, theme.scrim)`, тени — `layer::set_shadow` на подслоях видов-носителей (`which_key.rs:283`–`:298`, сдвиг вниз — `down`, `:534`).
 - Пункты 2 и 5 открыты.
 
+⚠️ Итерация 2026-11-30, 04:05–04:20, срез общей кнопки (пункт 2, остаток 1 списка выше), коммит `3dd7b4fc` и коммит этой записи:
+
+- Сделано: `crates/shellio-appkit/src/button.rs` — общая кнопка `.btn` прототипа (`prototype/css/app.css:226`–`:239`).
+  - Чистая часть: `button_paint(вариант, указатель, доступность, фон поверхности, цвета)` для обычной, главной (`primary`), опасной (`danger`) и плоской (`flat`) кнопки, `button_width(вариант, подпись, клавиша)` и `button_label` (прежняя `stub_button_label`).
+  - Вид: `PushButton` — прежняя кнопка заглушки без изменений поведения (`hitTest`, фокус клавиатуры независимо от Full Keyboard Access, подпись полем внутри), подсказку и `accessibilityHelp` задаёт владелец (`set_hint`), краску — `apply(&ButtonPaint, &AppTheme)`.
+  - Заглушка «Развернуть» (`panel_stub.rs`) берёт эту кнопку; высота 26 записана один раз (`button::BUTTON_HEIGHT`), раскладка sheet берёт её же.
+- Решения исполнителя:
+  - Класс Objective-C и счётчик экземпляров переименованы: `ShellioExpandButton` → `ShellioButton`. Имя читал только `panel_stub.rs` (поиск по репозиторию без `target/`, второе вхождение — завершённый план `layout-zones`).
+  - Идентификаторы и классы узлов заглушки в `ui.inspect` (`<id>.expand` — `ExpandButton`, `<id>.expand.label` — `Label`), формула ширины, место подписи и выравнивание кадра по пикселям не менялись: их числа держат прежние тесты `panel_stub.rs` по паспорту `layout-stub`.
+  - Нажатая плоская кнопка красится как под указателем: `.btn.flat:hover` точнее `.btn:active`. Недоступная кнопка указателя не видит и красится как в покое с долей 0,45 всей кнопки (`alphaValue`).
+- Сверено по исходникам к решению «Поверхности как окна» (код не менялся), оба вопроса первого среза о заголовке закрыты до пробного снимка:
+  - `ChromeBar` — подвид корневого вида окна (`crates/shellio-appkit/src/window.rs:157`), а не иерархии системного заголовка: слой затемнения в `root_view()` покрывает кнопку воркспейса и кнопки зон.
+  - Светофор прототипа несёт `data-ck="chrome.window.*"` (`prototype/js/core/shell.js:67`), но его `frame`, `radius` и `fill` сняты исключением ADR-0023 (`conformance/registry.toml:228`–`:235`), которое раздел «Исключения этого плана» распространяет на все новые состояния. Цвет системных кнопок окна над затемнением сверка не судит: смены решения на дочернее окно он не требует.
+  - Пробному снимку остаются тень вниз, линия без верхней стороны и маска нижних углов плашки, а также то, как сверка судит заливку узлов под затемнением (паспорт несёт собственный фон элемента, `ui.inspect` — заливку слоя; участки снимка под затемнением темнее обоих).
+- Не сделано в срезе:
+  - Вид кнопки не следит за указателем (краска `Hover` и `Pressed` считается, но не ставится) и не рисует клавишу (`.btn-k`): ширина с клавишей посчитана, плашку добавляет срез вида sheet вместе с первой кнопкой с клавишей.
+  - `make e2e` после выноса не запускался: `conform-layout-stub` и `keyboard.sh:4891` (`….stub.expand`) судят заглушку на живом владельце, прогон обязателен до закрытия задачи.
+- Тесты (`button.rs`): `plain_and_danger_take_the_surface_and_differ_by_text`, `primary_is_the_navigation_chip`, `flat_shows_its_fill_only_under_the_pointer`, `disabled_button_fades_and_ignores_the_pointer`, `width_counts_paddings_borders_and_the_key`, `label_is_centered_and_clamped`.
+- Проверки: `cargo test --locked -p shellio-appkit` (251) и unit-тесты `shellio` (`--lib --bins`: 232 и 47) — код 0 (`target/np-task3/button-appkit-1.log`, `button-shellio-1.log`); `cargo fmt --check` и `cargo clippy --all-targets --locked -- -D warnings` всего workspace — код 0 (`button-fmt-1.log`, `button-clippy-1.log`). Интеграционные тесты пакета `shellio`, `make check` и `make e2e` не запускались. Бандл не собирался, пробного снимка нет.
+- Посторонние строки: файлы с правками владельца срез не трогал.
+- Остаток пункта 2, по порядку: вид sheet и вид поповера (остаток 2 списка выше, с плашкой клавиши кнопки и краской под указателем); страница галереи, `make bundle`, пробный снимок светлой и тёмной ячейки с `ui.inspect` и окончательная запись решения (остаток 3); `make e2e` после выноса кнопки; `make check` вне сессии на итоговом дереве (пункт 5).
+- Пункты 2 и 5 открыты.
+
 **Files:**
 - Modify: `crates/shellio-plugin-api/src/registry.rs`, `crates/shellio-plugin-view/src/lib.rs`, `crates/shellio-plugin-view/src/sink.rs`, `crates/shellio-appkit/src/` (sheet, поповер), `apps/shellio/src/plugins.rs`, `apps/shellio/src/` (хост)
 
