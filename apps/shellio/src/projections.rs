@@ -3,15 +3,18 @@
 //! `query.causes` в собственные типы `shellio-plugin-api`.
 //!
 //! Дерево — тот же `TreeView`, что отдаёт `query.tree` в области воркспейса. Другие воркспейсы
-//! дают только строку сводки: имя, номер, число проектов и число причин внимания.
+//! дают только строку сводки: имя, номер, число проектов и число причин внимания. Страницу
+//! каталога вид запрашивает сам: [`page_query`] и [`page`] переводят его запрос в `query.catalog`
+//! области воркспейса и ответ — в строки вида.
 
 use shellio_core::{
-    Cause, CauseKind, CausesView, Project, Revision, Route, State, TreeProject, TreeScope,
-    TreeView, TreeWorkbench, WorkspaceId,
+    CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, Project, Query,
+    Revision, Route, State, TreeProject, TreeScope, TreeView, TreeWorkbench, WorkspaceId,
 };
 use shellio_plugin_api::{
-    CauseKindView, CauseView, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS,
-    WorkbenchNode, WorkspaceBrief,
+    CatalogLine, CatalogPage, CauseKindView, CauseView, PageOrder, PageRequest, PageSection,
+    PageTotals, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS, WorkbenchNode,
+    WorkspaceBrief,
 };
 
 /// Проекции воркспейса `workspace` по состоянию `state` ревизии `revision` и причинам `causes`
@@ -161,5 +164,58 @@ fn cause(cause: &Cause) -> CauseView {
         project: cause.project.to_string(),
         title: cause.title.clone(),
         related: cause.related.iter().map(ToString::to_string).collect(),
+    }
+}
+
+/// Чтение страницы каталога воркспейса `workspace`: тот же `query.catalog`, что шлёт CLI, в области
+/// этого воркспейса. Снимок порядка выбора вид не называет: его держит поповер выбора хоста.
+pub fn page_query(workspace: WorkspaceId, request: &PageRequest) -> Query {
+    Query::Catalog {
+        scope: TreeScope::Workspace(workspace),
+        workspace,
+        section: match request.section {
+            PageSection::All => CatalogSection::All,
+            PageSection::Listed => CatalogSection::Listed,
+            PageSection::Removed => CatalogSection::Removed,
+        },
+        order: match request.order {
+            PageOrder::Name => CatalogOrder::Name,
+            PageOrder::Opened => CatalogOrder::Opened,
+            PageOrder::List => CatalogOrder::List,
+            PageOrder::Picker => CatalogOrder::Picker,
+        },
+        search: request.query.clone(),
+        snapshot: None,
+        offset: request.offset,
+        limit: request.limit,
+    }
+}
+
+/// Страница для вида по ответу `query.catalog` ревизии `revision` на запрос `request`.
+pub fn page(revision: Revision, request: PageRequest, view: &CatalogView) -> CatalogPage {
+    CatalogPage {
+        revision: revision.0,
+        workspace: view.workspace.to_string(),
+        request,
+        rows: view
+            .rows
+            .iter()
+            .map(|row| CatalogLine {
+                id: row.id.to_string(),
+                title: row.title.as_str().to_owned(),
+                roots: row.roots.clone(),
+                listed: row.listed,
+                position: row.position,
+                removed: row.removed,
+                last_opened_at: row.last_opened_at.map(|at| at.0),
+                workbenches: row.workbenches,
+            })
+            .collect(),
+        totals: PageTotals {
+            listed: view.totals.listed,
+            registered: view.totals.registered,
+            removed: view.totals.removed,
+            found: view.totals.found,
+        },
     }
 }

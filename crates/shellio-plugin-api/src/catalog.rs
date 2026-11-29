@@ -1,0 +1,91 @@
+//! Страница каталога проектов для вида плагина (ADR-0008, «Уточнено в P1.7 (планирование):
+//! навигатор», «Проекции `ViewCtx`»). В отличие от дерева и сводки хост её в вид не вталкивает:
+//! вид запрашивает страницу сам с разделом, порядком, запросом и смещением, воркспейс подставляет
+//! хост. Раздел, порядок и ранжирование запроса применяет ядро ко всей выборке, вид получает
+//! готовые строки.
+//!
+//! Типы собственные: `shellio-plugin-api` от ядра не зависит, id идут строкой проводной формы.
+
+use std::path::PathBuf;
+
+/// Наибольший размер страницы: предел `query.catalog`.
+pub const PAGE_LIMIT: u32 = 100;
+
+/// Раздел каталога.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PageSection {
+    /// Все зарегистрированные, без убранных.
+    All,
+    /// Участники списка.
+    Listed,
+    /// Убранные.
+    Removed,
+}
+
+/// Порядок каталога.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PageOrder {
+    /// По имени.
+    Name,
+    /// По последнему открытию, затем по имени.
+    Opened,
+    /// Как навигатор: участники списка по позиции, затем остальные по имени.
+    List,
+    /// Как выбор проектов: участники списка, затем открывавшиеся, затем остальные по имени.
+    Picker,
+}
+
+/// Какую страницу каталога своего воркспейса просит вид.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PageRequest {
+    pub section: PageSection,
+    pub order: PageOrder,
+    /// Запрос поиска: с ним ядро ранжирует выборку по совпадению.
+    pub query: Option<String>,
+    pub offset: u32,
+    /// Размер страницы, `1..=PAGE_LIMIT`.
+    pub limit: u32,
+}
+
+/// Страница каталога на ревизии ядра.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogPage {
+    /// Ревизия ядра, на которой прочитана страница.
+    pub revision: u64,
+    /// Воркспейс страницы: его подставил хост.
+    pub workspace: String,
+    /// Запрос, на который отвечает страница: вид отличает по нему ответ на прежний запрос.
+    pub request: PageRequest,
+    pub rows: Vec<CatalogLine>,
+    pub totals: PageTotals,
+}
+
+/// Строка каталога.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogLine {
+    pub id: String,
+    pub title: String,
+    /// Пути корней по порядку `query.catalog`.
+    pub roots: Vec<PathBuf>,
+    /// Живой участник списка.
+    pub listed: bool,
+    /// Позиция в списке; убранный её сохраняет.
+    pub position: Option<u32>,
+    pub removed: bool,
+    /// Время последнего открытия в миллисекундах эпохи Unix.
+    pub last_opened_at: Option<i64>,
+    /// Число рабочих областей.
+    pub workbenches: u32,
+}
+
+/// Итоги каталога воркспейса: счётчики разделов и размер выборки.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageTotals {
+    /// Живые участники списка.
+    pub listed: u32,
+    /// Зарегистрированные, без убранных.
+    pub registered: u32,
+    pub removed: u32,
+    /// Совпавшие с разделом и запросом до страницы.
+    pub found: u32,
+}

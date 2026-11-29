@@ -1,6 +1,7 @@
 //! Проекции воркспейса на ядре в памяти (ADR-0008, «Уточнено в P1.7 (планирование): навигатор»,
 //! «Проекции `ViewCtx`»): зеркало ведут события ядра, проекция собирается по зеркалу и ответу
-//! `query.causes`, дерево равно `query.tree` в области воркспейса.
+//! `query.causes`, дерево равно `query.tree` в области воркспейса, страница каталога — ответу
+//! `query.catalog` CLI.
 
 // allow-unwrap-in-tests не распространяется на вспомогательные функции интеграционного теста.
 #![allow(clippy::unwrap_used)]
@@ -17,7 +18,9 @@ use shellio_core::{
     Event, Mirror, MirrorStep, ProjectId, Query, ReplyValue, Revision, TreeScope, TreeView,
     UnixMillis, WorkbenchId, WorkspaceId,
 };
-use shellio_plugin_api::{CauseKindView, Projections, RouteView};
+use shellio_plugin_api::{
+    CauseKindView, PageOrder, PageRequest, PageSection, Projections, RouteView,
+};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast::Receiver;
 
@@ -462,5 +465,157 @@ async fn attention_follows_a_move_without_a_new_read() -> TestResult<()> {
     assert_eq!(counts, [(home, 1)]);
     let fresh = w.projections(&after, home).unwrap();
     assert!(fresh.same_data(&stale));
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_page_is_the_query_catalog_of_the_cli() -> TestResult<()> {
+    let World {
+        link: mut w,
+        home,
+        project,
+        ..
+    } = World::start().await?;
+    let second = w.add(home, "/src/second").await?;
+    let third = w.add(home, "/src/third").await?;
+    let fourth = w.add(home, "/src/fourth").await?;
+    w.run(Command::ProjectHide {
+        projects: vec![second],
+    })
+    .await?;
+    w.run(Command::ProjectRemove {
+        projects: vec![third],
+        preview: false,
+    })
+    .await?;
+    let other = w.workspace("Личное").await?;
+    let foreign = w.add(other, "/src/foreign").await?.to_string();
+
+    let sections = [
+        (PageSection::All, "all"),
+        (PageSection::Listed, "listed"),
+        (PageSection::Removed, "removed"),
+    ];
+    let orders = [
+        (PageOrder::Name, "name"),
+        (PageOrder::Opened, "opened"),
+        (PageOrder::List, "list"),
+        (PageOrder::Picker, "picker"),
+    ];
+    let windows = [(None, 0, 100), (None, 1, 2), (Some("sec"), 0, 100)];
+    let mut seen = Vec::new();
+    for (section, section_name) in sections {
+        for (order, order_name) in orders {
+            for (search, offset, limit) in windows {
+                let request = PageRequest {
+                    section,
+                    order,
+                    query: search.map(str::to_owned),
+                    offset,
+                    limit,
+                };
+                // Проводная форма `shellioctl catalog` в области воркспейса.
+                let mut wire = serde_json::json!({
+                    "query": "catalog",
+                    "scope": {"workspace": home},
+                    "workspace": home,
+                    "section": section_name,
+                    "order": order_name,
+                    "offset": offset,
+                    "limit": limit,
+                });
+                if let Some(search) = search {
+                    wire["search"] = search.into();
+                }
+                let cli: Query = serde_json::from_value(wire)?;
+                assert_eq!(projections::page_query(home, &request), cli);
+
+                let reply = w.core.query(cli).await?;
+                let ReplyValue::Catalog(view) = reply.value else {
+                    return Err("ожидался каталог".into());
+                };
+                let page = projections::page(reply.revision, request.clone(), &view);
+                assert_eq!(page.revision, reply.revision.0);
+                assert_eq!(page.workspace, home.to_string());
+                assert_eq!(page.request, request);
+                let rows: Vec<_> = page
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        (
+                            row.id.clone(),
+                            row.title.clone(),
+                            row.roots.clone(),
+                            (row.listed, row.position, row.removed),
+                            row.last_opened_at,
+                            row.workbenches,
+                        )
+                    })
+                    .collect();
+                let cli_rows: Vec<_> = view
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        (
+                            row.id.to_string(),
+                            row.title.as_str().to_owned(),
+                            row.roots.clone(),
+                            (row.listed, row.position, row.removed),
+                            row.last_opened_at.map(|at| at.0),
+                            row.workbenches,
+                        )
+                    })
+                    .collect();
+                assert_eq!(rows, cli_rows);
+                assert_eq!(
+                    (
+                        page.totals.listed,
+                        page.totals.registered,
+                        page.totals.removed,
+                        page.totals.found
+                    ),
+                    (
+                        view.totals.listed,
+                        view.totals.registered,
+                        view.totals.removed,
+                        view.totals.found
+                    )
+                );
+                // Проект другого воркспейса в страницу не входит.
+                assert!(page.rows.iter().all(|row| row.id != foreign));
+                if order == PageOrder::Name {
+                    let ids: Vec<_> = page.rows.iter().map(|row| row.id.clone()).collect();
+                    seen.push(((section, search, offset), ids, page.totals.found));
+                }
+            }
+        }
+    }
+
+    // Раздел, запрос и страница применены ко всей выборке на стороне ядра.
+    let of = |key| {
+        seen.iter()
+            .find(|(seen, ..)| *seen == key)
+            .map(|(_, ids, found)| (ids.clone(), *found))
+            .unwrap()
+    };
+    let id = |project: ProjectId| project.to_string();
+    assert_eq!(
+        of((PageSection::All, None, 0)),
+        (vec![id(fourth), id(project), id(second)], 3)
+    );
+    assert_eq!(
+        of((PageSection::All, None, 1)),
+        (vec![id(project), id(second)], 3)
+    );
+    assert_eq!(
+        of((PageSection::Listed, None, 0)),
+        (vec![id(fourth), id(project)], 2)
+    );
+    assert_eq!(of((PageSection::Removed, None, 0)), (vec![id(third)], 1));
+    assert_eq!(
+        of((PageSection::All, Some("sec"), 0)),
+        (vec![id(second)], 1)
+    );
+    assert_eq!(of((PageSection::Removed, Some("sec"), 0)), (Vec::new(), 0));
     Ok(())
 }
