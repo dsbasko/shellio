@@ -58,6 +58,7 @@ mod panel_stub;
 mod piece;
 mod plate;
 mod popover;
+mod popover_view;
 mod press;
 mod runloop;
 mod sheet;
@@ -153,6 +154,7 @@ pub use popover::{
     Anchor as PopoverAnchor, POPOVER_WIDTH, PopoverFocus, PopoverIntent, PopoverKey, PopoverLayout,
     PopoverSpec, key_intent as popover_key_intent, layout as popover_layout,
 };
+pub use popover_view::{Popover, PopoverContent};
 pub use press::Pressable;
 pub use runloop::{
     DrawMark, ITERATION_BUDGET_MS, IterationStats, LoopMonitor, LoopStats, MonitorError, now,

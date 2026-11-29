@@ -55,6 +55,13 @@ pub struct PopoverLayout {
     pub scrolls: bool,
 }
 
+impl PopoverLayout {
+    /// Наибольшая прокрутка тела: содержимое с нижним полем минус видимая область.
+    pub fn max_scroll(&self) -> f64 {
+        (self.content.height + BODY_BOTTOM - self.body.height).max(0.0)
+    }
+}
+
 /// Размещение поповера в окне `width` × `height` у источника `anchor`; без источника — по
 /// середине окна под отметкой 80, как в прототипе.
 pub fn layout(
@@ -273,6 +280,28 @@ mod tests {
             &spec(100.0),
         );
         assert!(!lower.below, "снизу 286, сверху 386");
+    }
+
+    /// Тело, которое помещается, не прокручивается; длинное прокручивается до своего нижнего поля.
+    #[test]
+    fn scroll_ends_at_the_bottom_padding_of_the_body() {
+        let anchor = Anchor {
+            left: 20.0,
+            right: 120.0,
+            top: 10.0,
+            bottom: 36.0,
+        };
+        let short = layout(1180.0, 720.0, Some(anchor), &spec(100.0));
+        assert!(!short.scrolls);
+        assert_eq!(short.max_scroll(), 0.0);
+        let long = layout(1180.0, 720.0, Some(anchor), &spec(2000.0));
+        assert!(long.scrolls);
+        assert_eq!(long.max_scroll(), 2000.0 + BODY_BOTTOM - long.body.height);
+        // При наибольшей прокрутке низ содержимого с полем совпадает с низом видимой области.
+        assert_eq!(
+            long.content.y - long.max_scroll() + long.content.height + BODY_BOTTOM,
+            long.body.y + long.body.height
+        );
     }
 
     /// Длинное тело прокручивается: плашка не выходит за окно с полем 14.
