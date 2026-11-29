@@ -369,6 +369,56 @@ async fn own_scope_and_all_scope_pass() {
     }
 }
 
+/// Вход интерфейса с областью: та же проверка цели, что у сокета, а без области — все воркспейсы.
+#[tokio::test]
+async fn interface_entry_in_a_scope_checks_the_target() {
+    let w = world().await.unwrap();
+    let home = TreeScope::Workspace(w.home);
+    let open = |workbench| Command::WorkbenchOpen { workbench };
+    let before = snapshot(&w.core).await.unwrap();
+
+    let foreign = w
+        .core
+        .try_request_in(home, open(w.work_workbench))
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        foreign,
+        CoreError::not_found(Entity::Workbench, w.work_workbench.to_string())
+    );
+    let direct = w.core.try_request_in(
+        home,
+        Command::WorkspaceRename {
+            workspace: w.work,
+            title: "Чужой".into(),
+        },
+    );
+    assert!(
+        direct.is_err(),
+        "прямой воркспейс вне области отвергнут сразу"
+    );
+    assert_eq!(snapshot(&w.core).await.unwrap(), before);
+
+    let own = w
+        .core
+        .try_request_in(home, open(w.home_workbench))
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(own.revision, before.revision.next());
+    let all = w
+        .core
+        .try_request(open(w.work_workbench))
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(all.revision, own.revision.next());
+}
+
 #[tokio::test]
 async fn request_is_request_in_all() {
     let w = world().await.unwrap();

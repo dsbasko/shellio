@@ -263,7 +263,18 @@ impl CoreHandle {
     ///
     /// Вход команды — интерфейс окна: перенос текущего проекта уводит окно за ним.
     pub fn try_request(&self, command: Command) -> Result<ReplyReceipt, CoreError> {
-        self.try_request_as(Entry::INTERFACE, command)
+        self.try_request_as(Entry::INTERFACE, TreeScope::All, command)
+    }
+
+    /// [`Self::try_request`] в области `scope`: вход интерфейса для намерения вида, которое хост
+    /// привязал к воркспейсу-источнику (ADR-0008, «Намерения `PanelSink`»). Область проверяется как
+    /// у [`Self::request_in`]: цель вне области — `not_found`.
+    pub fn try_request_in(
+        &self,
+        scope: TreeScope,
+        command: Command,
+    ) -> Result<ReplyReceipt, CoreError> {
+        self.try_request_as(Entry::INTERFACE, scope, command)
     }
 
     /// Подать подтверждение открытого sheet с маркером `marker` без ожидания, как
@@ -273,16 +284,21 @@ impl CoreHandle {
         marker: SheetMarker,
         command: Command,
     ) -> Result<ReplyReceipt, CoreError> {
-        self.try_request_as(Entry::sheet(marker), command)
+        self.try_request_as(Entry::sheet(marker), TreeScope::All, command)
     }
 
-    fn try_request_as(&self, entry: Entry, command: Command) -> Result<ReplyReceipt, CoreError> {
+    fn try_request_as(
+        &self,
+        entry: Entry,
+        scope: TreeScope,
+        command: Command,
+    ) -> Result<ReplyReceipt, CoreError> {
         let (reply, receipt) = oneshot::channel();
-        let scope = command.in_scope(TreeScope::All);
+        let scope = command.in_scope(scope);
         if command.needs_io() {
             let shared = Arc::clone(&self.shared);
             self.shared.runtime.spawn(async move {
-                let prepared = match shared.refuse_if_closing() {
+                let prepared = match shared.refuse_if_closing().and_then(|()| scope.precheck()) {
                     Ok(()) => shared.prepare(scope, command, Cancel::new()).await,
                     Err(error) => Err(error),
                 };
@@ -302,6 +318,7 @@ impl CoreHandle {
             return Ok(receipt);
         }
         self.shared.refuse_if_closing()?;
+        scope.precheck()?;
         let command = command.prepare(&Io::new(&*self.shared.resolver, &Cancel::new()))?;
         self.shared.try_reserve()?.send(Request::Command {
             scope,
