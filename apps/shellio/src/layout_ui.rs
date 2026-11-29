@@ -701,22 +701,19 @@ impl LayoutUi {
         }
     }
 
-    /// Показывает зеркало ядра `world` — состояние и его ревизию (`None` — снимка ещё нет) — при
-    /// размере содержимого `viewport`; `visible` — окно видимо: тела скрытого окна неактивны.
+    /// Показывает зеркало ядра `world` — состояние и его ревизию (`None` — снимка ещё нет) — и
+    /// причины окна `causes` при размере содержимого `viewport`; `visible` — окно видимо: тела
+    /// скрытого окна неактивны.
     pub fn render(
         &mut self,
         app: &App,
         world: Option<(&State, Revision)>,
+        causes: &CausesView,
         viewport: Viewport,
         visible: bool,
     ) {
         let empty = State::default();
         let (state, revision) = world.unwrap_or((&empty, Revision::default()));
-        // Ответа `query.causes` у окна ещё нет: проекции тел идут без причин.
-        let causes = CausesView {
-            causes: Vec::new(),
-            attention: Vec::new(),
-        };
         let next = Scene::of(state, &self.registry, viewport, layout_metrics());
         let before = self.scene.as_ref().and_then(|scene| scene.bench.as_ref());
         let ops = scene::diff(before, next.bench.as_ref());
@@ -779,7 +776,7 @@ impl LayoutUi {
             &bodies::Frame {
                 state,
                 revision,
-                causes: &causes,
+                causes,
                 registry: &self.registry,
                 bench: next.bench.as_ref(),
                 visible,

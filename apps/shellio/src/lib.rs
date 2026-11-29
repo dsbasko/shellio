@@ -4,12 +4,14 @@
 //! окна — [`scene`], [`bodies`] и [`receipts`], служба таблицы клавиш — [`keymap_service`], чистая часть
 //! маршрутизатора клавиш — [`key_router`], перевод действий таблицы в исполнение — [`key_actions`],
 //! правило точек истории переходов — [`history`], поставщик причин из фикстуры профиля —
-//! [`causes_fixture`], проекции воркспейса для видов и провайдеров поиска — [`projections`].
+//! [`causes_fixture`], причины окна — [`causes_cache`], проекции воркспейса для видов и провайдеров
+//! поиска — [`projections`].
 
 #![forbid(unsafe_code)]
 
 pub mod bodies;
 pub mod calibration;
+pub mod causes_cache;
 pub mod causes_fixture;
 pub mod gallery;
 pub mod hint_targets;

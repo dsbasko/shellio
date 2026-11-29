@@ -22,6 +22,7 @@ use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 use shellio::bodies::{self, Failure, Ticket};
+use shellio::causes_cache::{self, CausesCache};
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
 use shellio::history::{History, Jump};
@@ -65,8 +66,8 @@ use shellio_control::{
 };
 use shellio_core::{
     AppearanceChoice, Command, CoreError, CoreHandle, Delivery, HistoryStep, ListAction, Mirror,
-    MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Reply, SheetMarker, State,
-    ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId, open_workbench,
+    MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Query, Reply, ReplyValue, SheetMarker,
+    State, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId, open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
@@ -91,6 +92,8 @@ thread_local! {
     static MIRROR: RefCell<Option<Mirror>> = const { RefCell::new(None) };
     /// Ручка ядра: размер окна и команды раскладки из интерфейса. Ставится до публикации сокета.
     static CORE: RefCell<Option<CoreLink>> = const { RefCell::new(None) };
+    /// Причины окна: последний ответ `query.causes`.
+    static CAUSES: RefCell<CausesCache> = RefCell::new(CausesCache::default());
     /// Маршрутизатор клавиш: режимы панелей, набранный префикс и автомат аккорда выхода. Ячейка
     /// своя, а не поле окна: решение о клавише принимается и тогда, когда окно уже занято.
     static ROUTER: RefCell<KeyRouter<ModeReceiver, Pressed>> = RefCell::new(KeyRouter::default());
@@ -842,7 +845,9 @@ impl OwnerWindow {
             let world = mirror
                 .as_ref()
                 .map(|mirror| (mirror.state(), mirror.revision()));
-            layout.render(app, world, viewport, visible);
+            CAUSES.with(|causes| {
+                layout.render(app, world, causes.borrow().view(), viewport, visible);
+            });
             let shown = (
                 state.and_then(|state| state.window.active_workspace),
                 state.and_then(open_workbench),
@@ -2660,6 +2665,7 @@ pub fn reopen(app: &App) {
 
 /// Применить доставку к зеркалу. Применённая доставка обновляет проекции окна и раскладку.
 pub fn deliver(app: &App, delivery: Delivery) -> MirrorStep {
+    let reread = causes_cache::rereads(&delivery);
     let (step, projection) = MIRROR.with(|slot| {
         let mut mirror = slot.borrow_mut();
         let step = Mirror::deliver_to(&mut mirror, delivery);
@@ -2676,8 +2682,43 @@ pub fn deliver(app: &App, delivery: Delivery) -> MirrorStep {
             owner.project(projection);
             owner.render_layout(app);
         });
+        if reread {
+            read_causes();
+        }
     }
     step
+}
+
+/// Читает `query.causes` области всех воркспейсов вне главного потока. Ответ новее кэша окна
+/// показывает раскладку заново: проекции тел получают причины. Без ядра ничего не делается: первое
+/// чтение начинает [`attach_core`].
+fn read_causes() {
+    let link = CORE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|link| (link.core.clone(), link.runtime.clone()))
+    });
+    let Some((core, runtime)) = link else {
+        return;
+    };
+    runtime.spawn(async move {
+        let query = Query::Causes {
+            scope: TreeScope::All,
+        };
+        match core.query(query).await {
+            Ok(Reply {
+                revision,
+                value: ReplyValue::Causes(view),
+            }) => defer(move |app| {
+                let changed = CAUSES.with(|causes| causes.borrow_mut().accept(revision, view));
+                if changed {
+                    with_window(|owner| owner.render_layout(app));
+                }
+            }),
+            Ok(_) => {}
+            Err(error) => owner::say_err(format_args!("shellio: query.causes отклонено: {error}")),
+        }
+    });
 }
 
 /// Ядро загружено, сокет ещё не опубликован: главный поток получает ручку ядра, обычное окно
@@ -2704,6 +2745,7 @@ pub fn attach_core(_app: &App, core: CoreHandle, runtime: tokio::runtime::Handle
             sheet: RefCell::new(None),
         });
     });
+    read_causes();
 }
 
 /// Порт службы keymap: ставится до первого снимка таблицы.

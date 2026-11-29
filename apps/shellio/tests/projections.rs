@@ -416,3 +416,51 @@ async fn other_workspaces_give_only_a_brief_line() -> TestResult<()> {
     assert_eq!(w.projections(&causes, empty), None);
     Ok(())
 }
+
+#[tokio::test]
+async fn attention_follows_a_move_without_a_new_read() -> TestResult<()> {
+    let World {
+        link: mut w, home, ..
+    } = World::start().await?;
+    let other = w.workspace("Личное").await?;
+    let foreign = w.add(other, "/src/foreign").await?;
+    w.core
+        .set_causes(
+            CauseProvider::Fixture,
+            vec![cause("a1", CauseKind::AgentWaiting, foreign, Vec::new())],
+        )
+        .await?;
+    let before = w.causes().await?;
+    let attention = |projections: &Projections| -> Vec<u32> {
+        projections
+            .workspaces
+            .iter()
+            .map(|line| line.attention)
+            .collect()
+    };
+    assert_eq!(attention(&w.projections(&before, home).unwrap()), [0, 1]);
+
+    // Перенос дельты `causes_changed` не даёт: окно причины не перечитывает, а число внимания
+    // уходит за проектом по состоянию зеркала.
+    w.run(Command::ProjectMove {
+        projects: vec![foreign],
+        workspace: home,
+        preview: false,
+    })
+    .await?;
+    let stale = w.projections(&before, home).unwrap();
+    assert_eq!(attention(&stale), [1, 0]);
+    assert_eq!(stale.causes.len(), 1);
+
+    // То же даёт новое чтение `query.causes`: агрегат ядра равен счёту проекции.
+    let after = w.causes().await?;
+    let counts: Vec<_> = after
+        .attention
+        .iter()
+        .map(|count| (count.workspace, count.count))
+        .collect();
+    assert_eq!(counts, [(home, 1)]);
+    let fresh = w.projections(&after, home).unwrap();
+    assert!(fresh.same_data(&stale));
+    Ok(())
+}

@@ -52,12 +52,16 @@ pub fn build(
         .map(|(project, _)| project)
         .filter(|project| project.is_removed())
         .map(|project| removed_node(state, project));
+    // Число внимания считается по причинам и состоянию зеркала, а не берётся из агрегата ответа:
+    // перенос проекта дельты `causes_changed` не даёт, и агрегат прежнего ответа отстал бы.
     let attention = |id: WorkspaceId| {
-        causes
-            .attention
-            .iter()
-            .find(|count| count.workspace == id)
-            .map_or(0, |count| count.count)
+        count(causes.causes.iter().filter(|cause| {
+            cause.kind.is_attention()
+                && state
+                    .projects
+                    .get(&cause.project)
+                    .is_some_and(|project| project.workspace == id)
+        }))
     };
     let workspaces = state
         .workspaces_in_order()
