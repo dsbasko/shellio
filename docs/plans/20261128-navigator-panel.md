@@ -276,6 +276,8 @@
 
 ### Task 2: Сцена `p17`, шаги рецепта, съёмщик и каркас `navigator.sh`
 
+⚠️ Передача задачи 1, до правок задачи: `apps/shellio/tests/mode_race.rs` падает в четырёх прогонах из четырёх, включая отдельный `cargo test --locked -p shellio --test mode_race` (`target/np-task1/mode-race-alone.log`), запись «Рубеж задачи» задачи 1. Первый шаг — выяснить, связан ли отказ с незакоммиченными правками владельца в `apps/shellio/src` и `crates/shellio-appkit/src`. Рабочее дерево владельца при этом не откладывается и не сбрасывается. Рубеж `make check` задачи закрывается только зелёным прогоном.
+
 **Files:**
 - Create: `conformance/scenes/p17.json`, `scripts/e2e/navigator.sh`
 - Modify: `crates/shellio-conformance/src/scene.rs`, `recipe.rs`, `prototype/js/conformance.js`, `conformance/scenes/p15.json`, `scripts/e2e/conformance.sh`, `Makefile`, `scripts/e2e/codes.sh`
