@@ -151,7 +151,10 @@ pub use press::Pressable;
 pub use runloop::{
     DrawMark, ITERATION_BUDGET_MS, IterationStats, LoopMonitor, LoopStats, MonitorError, now,
 };
-pub use sheet::{BUTTON_HEIGHT, SHEET_WIDTH, SheetLayout, SheetSpec, layout as sheet_layout};
+pub use sheet::{
+    BUTTON_HEIGHT, SHEET_WIDTH, SheetAction, SheetFocus, SheetIntent, SheetKey, SheetLayout,
+    SheetSpec, key_intent as sheet_key_intent, layout as sheet_layout,
+};
 pub use split_view::{
     Insets, Pane, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, drag_end,
 };

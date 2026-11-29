@@ -140,6 +140,102 @@ pub fn layout(width: f64, height: f64, spec: &SheetSpec) -> SheetLayout {
     }
 }
 
+/// Клавиша открытого sheet. Остальные приходят записью keymap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SheetKey {
+    Escape,
+    Tab,
+    BackTab,
+    Enter,
+    CmdEnter,
+    Space,
+    Other(String),
+}
+
+/// Что держит фокус внутри sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetFocus {
+    /// Сама плашка: ни поле, ни контрол.
+    Plate,
+    /// Поле ввода; в многострочном `Enter` остаётся переводом строки.
+    Field { multiline: bool },
+    /// Кнопка подвала по номеру действия.
+    Action(usize),
+    /// Другой нажимаемый контрол тела.
+    Control,
+}
+
+/// Действие подвала в порядке кнопок.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetAction {
+    /// Клавиша действия записью keymap.
+    pub key: Option<String>,
+    pub primary: bool,
+    pub enabled: bool,
+    /// Скрытое действие кнопки не имеет и клавишей не вызывается.
+    pub hidden: bool,
+}
+
+/// Исход клавиши открытого sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetIntent {
+    /// Закрыть без действия.
+    Cancel,
+    FocusNext,
+    FocusPrevious,
+    /// Исполнить действие с этим номером.
+    Run(usize),
+    /// Нажать контрол тела под фокусом.
+    Press,
+    /// Клавишу получает поле ввода.
+    Field,
+    /// Клавиша проглочена: до вида под sheet она не доходит.
+    Swallow,
+}
+
+/// Исход клавиши по правилам `S.sheet` прототипа: `Esc` закрывает, `Tab` идёт по кругу, `Enter` и
+/// `Space` нажимают контрол под фокусом, `Cmd-Enter` и `Enter` вне многострочного поля исполняют
+/// главное действие, остальное в поле достаётся полю, вне поля — действию со своей клавишей.
+/// Недоступное действие не исполняется, но клавишу забирает: sheet не пропускает клавиш дальше.
+pub fn key_intent(actions: &[SheetAction], focus: SheetFocus, key: &SheetKey) -> SheetIntent {
+    let run = |index: usize| match actions.get(index) {
+        Some(action) if action.enabled && !action.hidden => SheetIntent::Run(index),
+        Some(_) | None => SheetIntent::Swallow,
+    };
+    let primary = actions
+        .iter()
+        .position(|action| action.primary && !action.hidden);
+    match key {
+        SheetKey::Escape => return SheetIntent::Cancel,
+        SheetKey::Tab => return SheetIntent::FocusNext,
+        SheetKey::BackTab => return SheetIntent::FocusPrevious,
+        SheetKey::Enter | SheetKey::Space => match focus {
+            SheetFocus::Action(index) => return run(index),
+            SheetFocus::Control => return SheetIntent::Press,
+            SheetFocus::Plate | SheetFocus::Field { .. } => {}
+        },
+        SheetKey::CmdEnter | SheetKey::Other(_) => {}
+    }
+    let multiline = matches!(focus, SheetFocus::Field { multiline: true });
+    match (key, primary) {
+        (SheetKey::CmdEnter, Some(index)) => return run(index),
+        (SheetKey::Enter, Some(index)) if !multiline => return run(index),
+        _ => {}
+    }
+    if matches!(focus, SheetFocus::Field { .. }) {
+        return SheetIntent::Field;
+    }
+    let SheetKey::Other(chord) = key else {
+        return SheetIntent::Swallow;
+    };
+    actions
+        .iter()
+        .position(|action| {
+            action.enabled && !action.hidden && action.key.as_deref() == Some(chord.as_str())
+        })
+        .map_or(SheetIntent::Swallow, SheetIntent::Run)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +341,157 @@ mod tests {
         );
         assert_eq!(frames.plate.x, 220.0);
         assert_eq!(frames.plate.width, 560.0);
+    }
+
+    fn action(key: Option<&str>, primary: bool, enabled: bool) -> SheetAction {
+        SheetAction {
+            key: key.map(str::to_owned),
+            primary,
+            enabled,
+            hidden: false,
+        }
+    }
+
+    fn actions() -> Vec<SheetAction> {
+        vec![action(Some("Esc"), false, true), action(None, true, true)]
+    }
+
+    fn other(chord: &str) -> SheetKey {
+        SheetKey::Other(chord.to_owned())
+    }
+
+    /// `Esc` закрывает, `Tab` и `Shift-Tab` идут по кругу при любом фокусе.
+    #[test]
+    fn escape_cancels_and_tab_cycles_from_any_focus() {
+        for focus in [
+            SheetFocus::Plate,
+            SheetFocus::Field { multiline: true },
+            SheetFocus::Action(0),
+            SheetFocus::Control,
+        ] {
+            assert_eq!(
+                key_intent(&actions(), focus, &SheetKey::Escape),
+                SheetIntent::Cancel
+            );
+            assert_eq!(
+                key_intent(&actions(), focus, &SheetKey::Tab),
+                SheetIntent::FocusNext
+            );
+            assert_eq!(
+                key_intent(&actions(), focus, &SheetKey::BackTab),
+                SheetIntent::FocusPrevious
+            );
+        }
+    }
+
+    /// `Enter` исполняет главное действие с плашки и из однострочного поля, в многострочном
+    /// остаётся у поля; `Cmd-Enter` исполняет его и оттуда.
+    #[test]
+    fn enter_runs_the_primary_action_outside_a_multiline_field() {
+        let line = SheetFocus::Field { multiline: false };
+        let area = SheetFocus::Field { multiline: true };
+        for focus in [SheetFocus::Plate, line] {
+            assert_eq!(
+                key_intent(&actions(), focus, &SheetKey::Enter),
+                SheetIntent::Run(1)
+            );
+        }
+        assert_eq!(
+            key_intent(&actions(), area, &SheetKey::Enter),
+            SheetIntent::Field
+        );
+        assert_eq!(
+            key_intent(&actions(), area, &SheetKey::CmdEnter),
+            SheetIntent::Run(1)
+        );
+    }
+
+    /// `Enter` и `Space` нажимают то, что под фокусом: кнопку подвала или контрол тела, а не
+    /// главное действие.
+    #[test]
+    fn enter_and_space_press_what_is_focused() {
+        for key in [SheetKey::Enter, SheetKey::Space] {
+            assert_eq!(
+                key_intent(&actions(), SheetFocus::Action(0), &key),
+                SheetIntent::Run(0)
+            );
+            assert_eq!(
+                key_intent(&actions(), SheetFocus::Control, &key),
+                SheetIntent::Press
+            );
+        }
+        assert_eq!(
+            key_intent(&actions(), SheetFocus::Plate, &SheetKey::Space),
+            SheetIntent::Swallow
+        );
+        assert_eq!(
+            key_intent(
+                &actions(),
+                SheetFocus::Field { multiline: false },
+                &SheetKey::Space
+            ),
+            SheetIntent::Field
+        );
+    }
+
+    /// Недоступное и скрытое главное действие клавишу забирает, но не исполняется.
+    #[test]
+    fn disabled_or_hidden_primary_action_swallows_the_key() {
+        let disabled = vec![action(None, true, false)];
+        let hidden = vec![SheetAction {
+            hidden: true,
+            ..action(Some("y"), true, true)
+        }];
+        for key in [SheetKey::Enter, SheetKey::CmdEnter] {
+            assert_eq!(
+                key_intent(&disabled, SheetFocus::Plate, &key),
+                SheetIntent::Swallow
+            );
+            assert_eq!(
+                key_intent(&hidden, SheetFocus::Plate, &key),
+                SheetIntent::Swallow
+            );
+        }
+        assert_eq!(
+            key_intent(&hidden, SheetFocus::Plate, &other("y")),
+            SheetIntent::Swallow
+        );
+        assert_eq!(
+            key_intent(&disabled, SheetFocus::Action(0), &SheetKey::Enter),
+            SheetIntent::Swallow
+        );
+    }
+
+    /// Клавиша действия исполняет его вне поля, в поле она — ввод; чужая клавиша проглочена.
+    #[test]
+    fn action_key_runs_its_action_outside_fields() {
+        let actions = vec![
+            action(Some("y"), false, true),
+            action(Some("n"), false, false),
+        ];
+        assert_eq!(
+            key_intent(&actions, SheetFocus::Plate, &other("y")),
+            SheetIntent::Run(0)
+        );
+        assert_eq!(
+            key_intent(&actions, SheetFocus::Control, &other("y")),
+            SheetIntent::Run(0)
+        );
+        assert_eq!(
+            key_intent(&actions, SheetFocus::Plate, &other("n")),
+            SheetIntent::Swallow
+        );
+        assert_eq!(
+            key_intent(&actions, SheetFocus::Plate, &other("q")),
+            SheetIntent::Swallow
+        );
+        assert_eq!(
+            key_intent(
+                &actions,
+                SheetFocus::Field { multiline: false },
+                &other("y")
+            ),
+            SheetIntent::Field
+        );
     }
 }
