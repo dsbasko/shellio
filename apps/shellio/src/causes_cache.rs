@@ -59,7 +59,9 @@ impl CausesCache {
 
 #[cfg(test)]
 mod tests {
-    use shellio_core::{Cause, CauseKind, Event, ProjectId};
+    use std::sync::Arc;
+
+    use shellio_core::{Cause, CauseKind, Event, ProjectId, Snapshot, State};
 
     use super::*;
 
@@ -88,6 +90,10 @@ mod tests {
         assert!(rereads(&event(vec![Change::CausesChanged {}])));
         assert!(!rereads(&event(Vec::new())));
         assert!(!rereads(&Delivery::Reset));
+        assert!(rereads(&Delivery::Snapshot(Snapshot {
+            revision: Revision(1),
+            state: Arc::new(State::default()),
+        })));
     }
 
     #[test]
