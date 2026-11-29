@@ -145,7 +145,8 @@ pub use panel_stub::{
 pub use piece::{Piece, ViewWatch};
 pub use plate::{Plate, plate_spec};
 pub use popover::{
-    Anchor as PopoverAnchor, POPOVER_WIDTH, PopoverLayout, PopoverSpec, layout as popover_layout,
+    Anchor as PopoverAnchor, POPOVER_WIDTH, PopoverFocus, PopoverIntent, PopoverKey, PopoverLayout,
+    PopoverSpec, key_intent as popover_key_intent, layout as popover_layout,
 };
 pub use press::Pressable;
 pub use runloop::{

@@ -69,7 +69,7 @@ pub struct SheetLayout {
 /// Раскладка sheet в окне `width` × `height`. Плашка не выходит за `height - 40`: лишнее забирает
 /// прокрутка тела.
 pub fn layout(width: f64, height: f64, spec: &SheetSpec) -> SheetLayout {
-    let x = ((width - spec.width) / 2.0).round();
+    let x = (width - spec.width) / 2.0;
     let inner_x = x + BORDER;
     let inner_width = (spec.width - 2.0 * BORDER).max(0.0);
     let row = if spec.icon {
