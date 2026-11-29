@@ -9,6 +9,9 @@ use crate::contract::VariantTable;
 use crate::id::{PluginId, PluginIdError};
 use crate::manifest::{Manifest, PluginInfo, ZoneSet};
 use crate::model::{DynModel, PanelModel};
+use crate::search::{
+    self, GroupSpec, HostSearch, KnownGroup, Registered, SearchCtx, SearchProvider, SearchResults,
+};
 
 /// Пространства имён команд, чтений и действий хоста: первый сегмент имени до точки. Имя действия
 /// плагина начинается с его id, поэтому действие плагина с таким id совпало бы с командой хоста,
@@ -38,11 +41,12 @@ pub const HOST_NAMESPACES: &[&str] = &[
 /// Наибольшая длина названия плагина в символах: правило названия панели в ядре.
 pub const TITLE_MAX_CHARS: usize = 200;
 
-/// Чистая запись регистрации: модель плагина с манифестом и таблица вариантов представления.
-#[derive(Debug)]
+/// Чистая запись регистрации: модель плагина с манифестом, таблица вариантов представления и
+/// провайдер поиска плагина, если он есть.
 pub struct Entry {
     model: DynModel,
     variants: VariantTable,
+    search: Option<Box<dyn SearchProvider>>,
 }
 
 impl Entry {
@@ -50,7 +54,25 @@ impl Entry {
         Self {
             model: DynModel::new(model),
             variants,
+            search: None,
         }
+    }
+
+    /// Провайдер поиска плагина: его id — id плагина.
+    #[must_use]
+    pub fn with_search(mut self, provider: impl SearchProvider) -> Self {
+        self.search = Some(Box::new(provider));
+        self
+    }
+}
+
+impl fmt::Debug for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Entry")
+            .field("model", &self.model)
+            .field("variants", &self.variants)
+            .field("search", &self.search.is_some())
+            .finish()
     }
 }
 
@@ -149,6 +171,26 @@ pub enum RegistryError {
         plugin: String,
         action: String,
     },
+    /// Имя провайдера поиска хоста не годится как id.
+    ProviderId {
+        provider: String,
+        error: PluginIdError,
+    },
+    /// Провайдер поиска с таким id уже есть: плагин или другой провайдер хоста.
+    DuplicateProvider {
+        provider: String,
+    },
+    /// Id новой группы не годится как id, совпал с известной группой или объявлен провайдером
+    /// дважды.
+    SearchGroupId {
+        provider: String,
+        group: String,
+    },
+    /// Подпись новой группы пустая или расходится с подписью той же группы другого провайдера.
+    SearchGroupTitle {
+        provider: String,
+        group: String,
+    },
 }
 
 impl fmt::Display for RegistryError {
@@ -197,6 +239,22 @@ impl fmt::Display for RegistryError {
                 f,
                 "плагин «{plugin}»: keymap ссылается на неизвестное действие «{action}»"
             ),
+            Self::ProviderId { provider, error } => {
+                write!(f, "провайдер поиска «{provider}»: {error}")
+            }
+            Self::DuplicateProvider { provider } => {
+                write!(f, "провайдер поиска «{provider}» зарегистрирован дважды")
+            }
+            Self::SearchGroupId { provider, group } => write!(
+                f,
+                "провайдер поиска «{provider}»: id группы «{group}» не годится, занят известной \
+                 группой или объявлен дважды"
+            ),
+            Self::SearchGroupTitle { provider, group } => write!(
+                f,
+                "провайдер поиска «{provider}»: подпись группы «{group}» пустая или расходится с \
+                 уже объявленной"
+            ),
         }
     }
 }
@@ -208,13 +266,33 @@ impl std::error::Error for RegistryError {}
 pub struct Registry {
     plugins: Vec<Plugin>,
     index: BTreeMap<PluginId, usize>,
+    /// Провайдеры поиска: сначала хоста, затем плагинов, в порядке регистрации.
+    providers: Vec<Registered>,
 }
 
 impl Registry {
     /// Проверяет манифесты записей и собирает реестр. Первая найденная ошибка — отказ.
     pub fn build(entries: Vec<Entry>) -> Result<Self, RegistryError> {
+        Self::build_with(entries, Vec::new())
+    }
+
+    /// То же вместе с провайдерами поиска хоста: они регистрируются тем же способом, что
+    /// провайдеры плагинов, и стоят в выдаче группы первыми.
+    pub fn build_with(entries: Vec<Entry>, host: Vec<HostSearch>) -> Result<Self, RegistryError> {
         let mut registry = Self::default();
-        for Entry { model, variants } in entries {
+        for HostSearch { id, provider } in host {
+            PluginId::new(id).map_err(|error| RegistryError::ProviderId {
+                provider: id.to_owned(),
+                error,
+            })?;
+            registry.add_provider(id, provider)?;
+        }
+        for Entry {
+            model,
+            variants,
+            search,
+        } in entries
+        {
             let manifest = model.manifest();
             let plugin = || manifest.id.to_owned();
             let id = PluginId::new(manifest.id).map_err(|error| RegistryError::InvalidId {
@@ -225,6 +303,9 @@ impl Registry {
                 return Err(RegistryError::DuplicateId { plugin: plugin() });
             }
             check_manifest(manifest)?;
+            if let Some(provider) = search {
+                registry.add_provider(manifest.id, provider)?;
+            }
             registry.index.insert(id.clone(), registry.plugins.len());
             registry.plugins.push(Plugin {
                 id,
@@ -259,6 +340,65 @@ impl Registry {
     #[must_use]
     pub fn infos(&self) -> Vec<PluginInfo> {
         self.plugins.iter().map(Plugin::info).collect()
+    }
+
+    /// Id провайдеров поиска в порядке выдачи: провайдеры хоста, затем плагинов.
+    pub fn providers(&self) -> impl Iterator<Item = &str> {
+        self.providers
+            .iter()
+            .map(|registered| registered.id.as_str())
+    }
+
+    /// Новые группы провайдеров в порядке первой регистрации.
+    #[must_use]
+    pub fn search_groups(&self) -> Vec<GroupSpec> {
+        search::new_groups(&self.providers)
+    }
+
+    /// Выдача всех провайдеров по группам. Зовётся на главном потоке.
+    #[must_use]
+    pub fn search(&self, ctx: &SearchCtx) -> SearchResults {
+        search::collect(&self.providers, ctx)
+    }
+
+    fn add_provider(
+        &mut self,
+        id: &str,
+        provider: Box<dyn SearchProvider>,
+    ) -> Result<(), RegistryError> {
+        let name = || id.to_owned();
+        if self.providers.iter().any(|registered| registered.id == id) {
+            return Err(RegistryError::DuplicateProvider { provider: name() });
+        }
+        let declared = self.search_groups();
+        let mut own = BTreeSet::new();
+        for spec in provider.groups() {
+            let group = || spec.id.to_owned();
+            if PluginId::new(spec.id).is_err()
+                || KnownGroup::ALL.iter().any(|known| known.id() == spec.id)
+                || !own.insert(spec.id)
+            {
+                return Err(RegistryError::SearchGroupId {
+                    provider: name(),
+                    group: group(),
+                });
+            }
+            let title = spec.title.trim();
+            let differs = declared
+                .iter()
+                .any(|known| known.id == spec.id && known.title != spec.title);
+            if title.is_empty() || title != spec.title || differs {
+                return Err(RegistryError::SearchGroupTitle {
+                    provider: name(),
+                    group: group(),
+                });
+            }
+        }
+        self.providers.push(Registered {
+            id: name(),
+            provider,
+        });
+        Ok(())
     }
 }
 
