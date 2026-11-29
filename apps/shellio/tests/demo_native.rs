@@ -362,6 +362,17 @@ async fn intent_of_a_view_runs_the_handler_of_the_cli_in_the_workspace_of_its_pa
         .unwrap_err();
     assert_eq!(refused, from_cli);
 
+    // Набор проектов проверяет обработчик: чужой проект в наборе — тот же отказ.
+    let hidden = intend(
+        &w.core,
+        panel,
+        Intent::ProjectHide,
+        serde_json::json!({"projects": [foreign.to_string()]}),
+    )
+    .await?
+    .unwrap_err();
+    assert_eq!(hidden.code(), ErrorCode::NotFound);
+
     // Перенос назначен области всех воркспейсов: свой проект уходит, чужой хост не подаёт.
     let moved = serde_json::json!({"projects": [own.to_string()], "workspace": other.to_string()});
     intend(&w.core, panel, Intent::ProjectMove, moved).await??;
