@@ -34,6 +34,7 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 mod app;
+mod button;
 mod calibration;
 mod chrome_bar;
 mod command_line;
@@ -69,6 +70,9 @@ mod which_key;
 mod window;
 
 pub use app::{App, Delegate, MainThread, Reopened, RunError, Transfer};
+pub use button::{
+    BUTTON_HEIGHT, ButtonKind, ButtonPaint, ButtonPress, button_label, button_paint, button_width,
+};
 pub use calibration::{
     CalibrationFigure, CalibrationIcon, CalibrationOp, CalibrationShape, CalibrationSheet,
     CalibrationSpec, CalibrationText,
@@ -153,8 +157,8 @@ pub use runloop::{
     DrawMark, ITERATION_BUDGET_MS, IterationStats, LoopMonitor, LoopStats, MonitorError, now,
 };
 pub use sheet::{
-    BUTTON_HEIGHT, SHEET_WIDTH, SheetAction, SheetFocus, SheetIntent, SheetKey, SheetLayout,
-    SheetSpec, key_intent as sheet_key_intent, layout as sheet_layout,
+    SHEET_WIDTH, SheetAction, SheetFocus, SheetIntent, SheetKey, SheetLayout, SheetSpec,
+    key_intent as sheet_key_intent, layout as sheet_layout,
 };
 pub use split_view::{
     Insets, Pane, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, drag_end,

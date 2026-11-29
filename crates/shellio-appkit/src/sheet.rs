@@ -3,6 +3,7 @@
 //! скруглений, над затемнением всего окна. Здесь чистая раскладка: шапка со значком и заголовком,
 //! пояснение, тело с прокруткой и подвал с примечанием и кнопками.
 
+use crate::button::BUTTON_HEIGHT;
 use crate::chrome_bar::Frame;
 
 /// Ширина sheet без своей ширины (`spec.width || 460`).
@@ -22,13 +23,11 @@ const SUB_BOTTOM: f64 = 8.0;
 /// Тело (`.sheet-b { padding: 4px 18px 12px }`).
 const BODY_TOP: f64 = 4.0;
 const BODY_BOTTOM: f64 = 12.0;
-/// Подвал (`.sheet-f { gap: 8px; padding: 10px 14px; border-top: 1px }`) и кнопка высотой 26.
+/// Подвал (`.sheet-f { gap: 8px; padding: 10px 14px; border-top: 1px }`) с кнопками [`BUTTON_HEIGHT`].
 const FOOT_Y: f64 = 10.0;
 const FOOT_X: f64 = 14.0;
 const FOOT_GAP: f64 = 8.0;
 const FOOT_LINE: f64 = 1.0;
-/// Высота кнопки (`.btn { height: 26px }`).
-pub const BUTTON_HEIGHT: f64 = 26.0;
 
 /// Измеренные части sheet.
 #[derive(Clone, Debug, PartialEq)]

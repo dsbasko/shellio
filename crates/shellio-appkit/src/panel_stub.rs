@@ -12,7 +12,7 @@ use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityGroupRole, NSApplication, NSAutoresizingMaskOptions,
-    NSBaselineOffsetAttributeName, NSButton, NSColor, NSControl, NSEvent, NSEventType, NSFont,
+    NSBaselineOffsetAttributeName, NSColor, NSControl, NSEvent, NSEventType, NSFont,
     NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName,
     NSLayoutManager, NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
     NSResponder, NSText, NSTextAlignment, NSTextField, NSView, NSViewLayerContentsRedrawPolicy,
@@ -24,6 +24,9 @@ use objc2_foundation::{
 use shellio_theme::AppTheme;
 
 use crate::app::App;
+use crate::button::{
+    BUTTON_HEIGHT, ButtonKind, ButtonPress, PushButton, button_paint, button_width,
+};
 use crate::chrome_bar::Frame;
 use crate::components::tab_strip::model::{self as strip, StripButton};
 use crate::counters::{Live, counter};
@@ -40,7 +43,6 @@ counter!(CARD_OWNER, Owner, "NeutralCard");
 counter!(CARD_VIEW, Class, "ShellioNeutralCard");
 counter!(STUB_OWNER, Owner, "ExpandStub");
 counter!(STUB_VIEW, Class, "ShellioExpandStub");
-counter!(STUB_BUTTON, Class, "ShellioExpandButton");
 counter!(NOTE_OWNER, Owner, "EmptyNote");
 counter!(NOTE_VIEW, Class, "ShellioEmptyNote");
 
@@ -579,11 +581,6 @@ pub const EXPAND_TITLE: &str = "Развернуть";
 const STUB_PAD: f64 = 12.0;
 /// Промежуток между текстом и кнопкой заглушки (`.stub` прототипа).
 const STUB_GAP: f64 = 8.0;
-/// Высота, поля и рамка кнопки заглушки (`.btn { height: 26px; padding: 0 11px; border: 1px }`
-/// прототипа).
-const BUTTON_HEIGHT: f64 = 26.0;
-const BUTTON_PAD: f64 = 11.0;
-const BUTTON_BORDER: f64 = 1.0;
 
 /// Что показывает заглушка на месте тела.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -652,7 +649,7 @@ pub fn stub_layout(
         BUTTON_HEIGHT
     };
     let top = ((height - column) / 2.0).max(0.0).floor();
-    let button_width = (title_width + 2.0 * (BUTTON_PAD + BUTTON_BORDER)).min(inner);
+    let button_width = button_width(ButtonKind::Plain, title_width, None).min(inner);
     StubFrames {
         text: text.then(|| Frame::new(STUB_PAD, top, inner, text_height)),
         button: expandable.then(|| {
@@ -668,19 +665,6 @@ pub fn stub_layout(
             )
         }),
     }
-}
-
-/// Место набора подписи высотой `title_height` в кнопке заглушки шириной `width`: по центру, не
-/// шире кнопки без полей и рамки.
-pub fn stub_button_label(width: f64, title_width: f64, title_height: f64) -> Frame {
-    let room = (width - 2.0 * (BUTTON_PAD + BUTTON_BORDER)).max(0.0);
-    let label = title_width.clamp(0.0, room);
-    Frame::new(
-        (width - label) / 2.0,
-        (BUTTON_HEIGHT - title_height) / 2.0,
-        label,
-        title_height,
-    )
 }
 
 /// На сколько поднять набор в строке высотой `line` над её низом, чтобы строка шрифта высотой
@@ -769,7 +753,11 @@ impl ExpandStub {
     /// Клавиша `layout.zoom` из действующей таблицы keymap у кнопки «Развернуть»: подсказка и
     /// `accessibilityHelp`; `None` — «Клавиша не назначена».
     pub fn set_key(&self, key: Option<&str>) {
-        self.view.view().ivars().button.set_key(key);
+        self.view
+            .view()
+            .ivars()
+            .button
+            .set_hint(&strip::hint(StripButton::Zoom, key), &strip::help(key));
     }
 
     /// Плоская заглушка красится фоном окна, обычная — фоном панели.
@@ -842,7 +830,7 @@ impl ExpandStub {
                 &format!("{id}.expand.label"),
                 "Label",
                 &format!("{id}.expand"),
-                &button.ivars().label,
+                button.label(),
             ));
         }
         nodes
@@ -879,9 +867,6 @@ impl ExpandStub {
         let parts = view.ivars();
         self.set_text();
         let button = &parts.button;
-        let title = &button.ivars().label;
-        title.setFont(Some(&font(theme.metrics.font.tab, false)));
-        title.setTextColor(Some(&layer::ns_color(theme.colors.text)));
         // Кнопка берёт фон своей поверхности (`.btn` прототипа): в плитке — фон панели, в плоской
         // колонке — фон поля.
         let button_fill = if self.view.rust().flat.get() {
@@ -889,13 +874,16 @@ impl ExpandStub {
         } else {
             theme.colors.panel
         };
-        if let Some(fill) = button.layer() {
-            without_actions(|| {
-                layer::set_fill(&fill, button_fill);
-                layer::set_line(&fill, Some((theme.colors.line_2, theme.metrics.line)));
-                layer::set_radius(&fill, theme.metrics.radius.control);
-            });
-        }
+        button.apply(
+            &button_paint(
+                ButtonKind::Plain,
+                ButtonPress::Rest,
+                true,
+                button_fill,
+                &theme.colors,
+            ),
+            &theme,
+        );
         view.place();
         view.setNeedsDisplay(true);
     }
@@ -905,7 +893,7 @@ struct StubIvars {
     _live: Live,
     owner: Callback<StubModel>,
     text: Retained<NSTextField>,
-    button: Retained<StubButton>,
+    button: Retained<PushButton>,
 }
 
 define_class!(
@@ -986,7 +974,7 @@ impl StubView {
             _live: STUB_VIEW.live(),
             owner,
             text,
-            button: StubButton::new(mtm),
+            button: expand_button(mtm),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<StubView> = unsafe {
@@ -1034,107 +1022,12 @@ impl StubView {
     }
 }
 
-struct StubButtonIvars {
-    _live: Live,
-    /// Подпись кнопки: поле внутри неё, ячейка кнопки подписи не рисует.
-    label: Retained<NSTextField>,
-}
-
-define_class!(
-    // SAFETY: NSButton не требует от подкласса ничего сверх переопределённых ниже методов, `Drop` у
-    // класса нет.
-    #[unsafe(super(NSButton, NSControl, NSView, NSResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "ShellioExpandButton"]
-    #[ivars = StubButtonIvars]
-    struct StubButton;
-
-    impl StubButton {
-        // SAFETY: селектор и результат — как у `acceptsFirstResponder` NSResponder: кнопка
-        // получает фокус клавиатуры независимо от Full Keyboard Access.
-        #[unsafe(method(acceptsFirstResponder))]
-        fn accepts_first_responder(&self) -> bool {
-            self.isEnabled()
-        }
-
-        // SAFETY: селектор и результат — как у `canBecomeKeyView` NSView.
-        #[unsafe(method(canBecomeKeyView))]
-        fn can_become_key_view(&self) -> bool {
-            self.isEnabled() && !self.isHiddenOrHasHiddenAncestor()
-        }
-
-        // SAFETY: селектор и результат — как у `mouseDownCanMoveWindow` NSView.
-        #[unsafe(method(mouseDownCanMoveWindow))]
-        fn mouse_down_can_move_window(&self) -> bool {
-            false
-        }
-
-        // SAFETY: селектор, аргумент и результат — как у `hitTest:` NSView. Подпись внутри кнопки
-        // нажатий не получает: адресат — вся кнопка.
-        #[unsafe(method(hitTest:))]
-        fn hit_test(&self, point: NSPoint) -> *mut NSView {
-            let frame = self.frame();
-            let inside = point.x >= frame.origin.x
-                && point.x < frame.origin.x + frame.size.width
-                && point.y >= frame.origin.y
-                && point.y < frame.origin.y + frame.size.height;
-            if inside && !self.isHidden() {
-                let view: &NSView = self;
-                std::ptr::from_ref(view).cast_mut()
-            } else {
-                std::ptr::null_mut()
-            }
-        }
-    }
-);
-
-impl StubButton {
-    /// Кнопка «Развернуть»: подпись и AX-имя — действие, подсказка и `accessibilityHelp` — клавиша
-    /// `layout.zoom`, без неё «Клавиша не назначена» (ADR-0032).
-    fn new(mtm: MainThreadMarker) -> Retained<StubButton> {
-        let title = NSString::from_str(EXPAND_TITLE);
-        let label = label(mtm);
-        label.setStringValue(&title);
-        let this = StubButton::alloc(mtm).set_ivars(StubButtonIvars {
-            _live: STUB_BUTTON.live(),
-            label,
-        });
-        // SAFETY: назначенный инициализатор NSButton (через NSControl), ivars уже заданы.
-        let button: Retained<StubButton> =
-            unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
-        button.setBordered(false);
-        button.setWantsLayer(true);
-        button.setTitle(&NSString::from_str(""));
-        button.addSubview(&button.ivars().label);
-        button.setAccessibilityLabel(Some(&title));
-        button.set_key(None);
-        button
-    }
-
-    fn set_key(&self, key: Option<&str>) {
-        self.setToolTip(Some(&NSString::from_str(&strip::hint(
-            StripButton::Zoom,
-            key,
-        ))));
-        self.setAccessibilityHelp(Some(&NSString::from_str(&strip::help(key))));
-    }
-
-    /// Размер набора подписи её шрифтом: ширина без полей ячейки, высота строки поля.
-    fn title_size(&self) -> NSSize {
-        let label = &self.ivars().label;
-        let width = label.font().map_or(0.0, |font| {
-            style::typeset_width(&label.stringValue().to_string(), &font)
-        });
-        NSSize::new(width, label.intrinsicContentSize().height)
-    }
-
-    /// Ставит поле подписи по [`stub_button_label`] для текущей ширины кнопки.
-    fn place_label(&self, title: NSSize) {
-        let frame = stub_button_label(self.bounds().size.width, title.width, title.height);
-        self.ivars()
-            .label
-            .setFrame(style::label_field_rect(self, frame));
-    }
+/// Кнопка «Развернуть»: подпись и AX-имя — действие, подсказка и `accessibilityHelp` — клавиша
+/// `layout.zoom`, без неё «Клавиша не назначена» (ADR-0032).
+fn expand_button(mtm: MainThreadMarker) -> Retained<PushButton> {
+    let button = PushButton::new(mtm, EXPAND_TITLE);
+    button.set_hint(&strip::hint(StripButton::Zoom, None), &strip::help(None));
+    button
 }
 
 struct NoteModel {
@@ -1308,6 +1201,7 @@ fn layered(view: &NSView) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::button::{BUTTON_BORDER, BUTTON_PAD, button_label};
 
     #[test]
     fn meta_line_names_plugin_place_and_size() {
@@ -1366,10 +1260,10 @@ mod tests {
         assert_eq!(button, Frame::new(20.53125, 191.0, 93.9375, BUTTON_HEIGHT));
         assert_eq!(button.y, text.y + text.height + STUB_GAP);
         assert_eq!(button.width, title + 24.0);
-        let label = stub_button_label(button.width, title, LINE);
+        let label = button_label(button.width, title, LINE);
         assert_eq!(label, Frame::new(12.0, 4.0, title, LINE));
         assert_eq!(
-            stub_button_label(button.width, title, 15.0).y,
+            button_label(button.width, title, 15.0).y,
             5.5,
             "строка шрифта по середине кнопки"
         );
@@ -1410,7 +1304,7 @@ mod tests {
         let narrow = stub_layout(80.0, 400.0, LINE, 60.0, true).button.unwrap();
         assert_eq!(narrow.width, 80.0 - 2.0 * STUB_PAD, "кнопка не шире тела");
         assert_eq!(narrow.x, STUB_PAD);
-        let label = stub_button_label(narrow.width, 60.0, 15.0);
+        let label = button_label(narrow.width, 60.0, 15.0);
         assert_eq!(
             label.width,
             narrow.width - 2.0 * (BUTTON_PAD + BUTTON_BORDER),
