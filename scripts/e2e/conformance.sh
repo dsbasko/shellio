@@ -1095,6 +1095,245 @@ scene_plan() {
   ' "$1" "$scene" "$2"
 }
 
+# План мира сцены с записями проектов. records <сцена> — 1, если мир называет проекты, маршрут на проект или
+# больше одного воркспейса; dirs — строки «base <каталог сцены>» и «repo <папка>» корней и фикстур; fixture
+# <сцена> - <имя> — каталог фикстуры; sql — правки last_opened_at по смещениям сцены от текущего времени.
+# Режимы с чтением tree --all: start — «rename <id> <название>» первого воркспейса профиля и «new <название>»
+# остальных; add — вызовы project add по воркспейсам; shape — project hide, project remove и workbench new;
+# route — строки «ws <id>», «project <id>», «wb <id>» маршрута; id <сцена> <tree> project|workspace <имя> — id
+# записи; verify — расхождения tree с миром по одному на строку. Поля строк делит табуляция. Отказ — «error: …».
+world_plan() {
+  /usr/bin/perl -Mutf8 -MJSON::PP -e '
+    my ($mode, $scene_file, $tree_file, @rest) = @ARGV;
+    sub load { open my $fh, "<", $_[0] or die "$_[0]: $!\n"; local $/; JSON::PP->new->utf8->decode(<$fh>) }
+    binmode STDOUT, ":utf8";
+    utf8::decode($_) for @rest;
+    my $world = load($scene_file)->{world} // {};
+    my @spaces = @{ $world->{workspaces} // [] };
+    if ($mode eq "records") {
+      my $records = grep { @{ $_->{projects} // [] } } @spaces;
+      print(($records || @spaces > 1 || defined $world->{route}{project}) ? "1\n" : "0\n");
+      exit 0;
+    }
+    sub fail { print "error: $_[0]\n"; exit 0 }
+    my $roots = $world->{roots} // "";
+    (my $base = $roots) =~ s{/[^/]+$}{};
+    # Каталог сцены стирается перед сборкой: годится только свой каталог в /private/tmp.
+    fail("каталог сцены «$base» не лежит в /private/tmp/shellio-conformance-*")
+      unless $base =~ m{^/private/tmp/shellio-conformance-[A-Za-z0-9_-]+$} && $roots =~ m{^\Q$base\E/[A-Za-z0-9_-]+$};
+    if ($mode eq "dirs") {
+      print "base\t$base\n";
+      for my $w (@spaces) { print "repo\t$roots/$_->{name}\n" for @{ $w->{projects} // [] } }
+      for my $f (@{ $world->{fixtures} // [] }) {
+        print "repo\t$base/$f->{name}/" . sprintf("%s-%03d", $f->{prefix}, $_) . "\n" for 1 .. $f->{count};
+      }
+      exit 0;
+    }
+    if ($mode eq "fixture") {
+      my ($f) = grep { $_->{name} eq $rest[0] } @{ $world->{fixtures} // [] };
+      fail("в сцене нет фикстуры $rest[0]") unless $f;
+      print "$base/$f->{name}\n";
+      exit 0;
+    }
+    if ($mode eq "sql") {
+      my $now = time * 1000;
+      for my $w (@spaces) {
+        for my $p (@{ $w->{projects} // [] }) {
+          my ($ws, $name) = map { (my $v = $_) =~ s/\x27/\x27\x27/g; $v } $w->{name}, $p->{name};
+          my $at = defined $p->{opened_ago_s} ? $now - 1000 * $p->{opened_ago_s} : "NULL";
+          print "UPDATE projects SET last_opened_at = $at WHERE title = \x27$name\x27 " .
+            "AND workspace_id IN (SELECT id FROM workspaces WHERE title = \x27$ws\x27);\n";
+        }
+      }
+      exit 0;
+    }
+    my $tree = load($tree_file)->{ok}{value};
+    my @have = @{ $tree->{workspaces} // [] };
+    if ($mode eq "start") {
+      fail("в новом профиле воркспейсов " . scalar(@have) . ", а не один") unless @have == 1;
+      print "rename\t$have[0]{id}\t$spaces[0]{name}\n";
+      print "new\t$spaces[$_]{name}\n" for 1 .. $#spaces;
+      exit 0;
+    }
+    my %ws = map { $_->{title} => $_ } @have;
+    # Проект воркспейса tree по корню сцены: названия областей и проектов разных воркспейсов могут совпадать.
+    sub project_of {
+      my ($space, $name) = @_;
+      my ($p) = grep { grep { $_->{path} eq "$roots/$name" } @{ $_->{roots} // [] } } @{ $space->{projects} // [] };
+      return $p;
+    }
+    if ($mode eq "id") {
+      my ($kind, $name) = @rest;
+      if ($kind eq "workspace") {
+        fail("в tree нет воркспейса «$name»") unless $ws{$name};
+        print "$ws{$name}{id}\n";
+        exit 0;
+      }
+      for my $space (@have) {
+        my ($p) = grep { $_->{title} eq $name } @{ $space->{projects} // [] };
+        if ($p) { print "$p->{id}\n"; exit 0 }
+      }
+      fail("в tree нет проекта «$name»");
+    }
+    my @out;
+    for my $w (@spaces) {
+      my $space = $ws{ $w->{name} } or fail("в tree нет воркспейса «$w->{name}»");
+      my @projects = @{ $w->{projects} // [] };
+      if ($mode eq "add") {
+        push @out, join("\t", "project", "add", (map { "$roots/$_->{name}" } @projects), "--workspace", $space->{id})
+          if @projects;
+        next;
+      }
+      my (@hide, @remove);
+      for my $p (@projects) {
+        my $got = project_of($space, $p->{name});
+        if ($mode eq "shape") {
+          fail("в tree нет проекта $p->{name} воркспейса «$w->{name}»") unless $got;
+          if ($p->{removed}) { push @remove, $got->{id} }
+          elsif (!$p->{listed}) { push @hide, $got->{id} }
+          push @out, join("\t", "workbench", "new", "--target", $got->{id}, $_, "--workspace", $space->{id})
+            for @{ $p->{workbenches} // [] };
+        } elsif ($mode eq "route") {
+          my $r = $world->{route};
+          next unless $r->{workspace} eq $w->{name} && defined $r->{project} && $r->{project} eq $p->{name};
+          fail("в tree нет проекта маршрута $p->{name}") unless $got;
+          my ($b) = grep { $_->{title} eq $r->{workbench} } @{ $got->{workbenches} // [] };
+          fail("в tree нет рабочей области маршрута $r->{workbench}") unless $b;
+          push @out, "project\t$got->{id}", "wb\t$b->{id}";
+        } elsif ($mode eq "verify") {
+          # Убранный проект tree может не показывать: судится только то, что его нет в списке.
+          if (!$got) { push @out, "нет проекта $p->{name} воркспейса «$w->{name}»" unless $p->{removed}; next }
+          push @out, "проект $p->{name} назван «$got->{title}»" if $got->{title} ne $p->{name};
+          my $listed = defined $got->{list_position} ? 1 : 0;
+          push @out, "проект $p->{name}: в списке — $listed, в сцене — " . ($p->{listed} ? 1 : 0)
+            if $listed != ($p->{listed} && !$p->{removed} ? 1 : 0);
+          my $is = join(", ", map { $_->{title} } @{ $got->{workbenches} // [] });
+          my $exp = join(", ", @{ $p->{workbenches} // [] });
+          push @out, "области проекта $p->{name} — $is, в сцене — $exp" if $is ne $exp;
+          my $at = $got->{last_opened_at};
+          if (defined $p->{opened_ago_s}) {
+            my $want = time * 1000 - 1000 * $p->{opened_ago_s};
+            push @out, "время открытия проекта $p->{name} — " . ($at // "null") . ", в сцене — около $want"
+              unless defined $at && abs($at - $want) < 600_000;
+          } elsif (defined $at) {
+            push @out, "проект $p->{name} открывался ($at), в сцене — нет";
+          }
+        }
+      }
+      if ($mode eq "shape") {
+        push @out, join("\t", "project", "hide", @hide, "--workspace", $space->{id}) if @hide;
+        push @out, join("\t", "project", "remove", @remove, "--workspace", $space->{id}) if @remove;
+      } elsif ($mode eq "route") {
+        unshift @out, "ws\t$space->{id}" if $world->{route}{workspace} eq $w->{name};
+      } elsif ($mode eq "verify") {
+        my @order = map { $_->{title} }
+          sort { $a->{list_position} <=> $b->{list_position} } grep { defined $_->{list_position} } @{ $space->{projects} // [] };
+        my @want = map { $_->{name} } grep { $_->{listed} && !$_->{removed} } @projects;
+        push @out, "список воркспейса «$w->{name}» — @order, в сцене — @want" if "@order" ne "@want";
+        my $extra = grep { !$_->{removed} } @projects;
+        my $live = grep { !defined $_->{removed_at} } @{ $space->{projects} // [] };
+        push @out, "проектов воркспейса «$w->{name}» в tree больше, чем в сцене: $live против $extra"
+          if $live > @projects;
+      }
+    }
+    if ($mode eq "verify") {
+      my $is = join(", ", map { $_->{title} } @have);
+      my $exp = join(", ", map { $_->{name} } @spaces);
+      push @out, "воркспейсы — $is, в сцене — $exp" if $is ne $exp;
+      my $active = $ws{ $world->{route}{workspace} };
+      push @out, "активный воркспейс не «$world->{route}{workspace}»"
+        unless $active && ($tree->{active_workspace} // "") eq $active->{id};
+    }
+    print "$_\n" for @out;
+  ' "$@"
+}
+
+# Вызовы плана мира по одному на строку (поля делит табуляция) штатным CLI; чтения — <dir>/<имя>-<n>.
+world_calls() {
+  local dir="$1" name="$2" plan="$3" n=0 line
+  local -a args
+  while IFS= read -r line; do
+    [[ "$line" != error:* ]] || fatal "подготовка: мир сцены: ${line#error: }"
+    n=$((n + 1))
+    IFS=$'\t' read -r -a args <<<"$line"
+    core_cmd "$profile" "$dir/$name-$n" "${args[@]}" || fatal "подготовка: $WHY"
+  done <"$plan"
+}
+
+# Мир сцены с записями проектов штатным CLI: каталог корней и фикстур, воркспейсы, проекты, список, убранные,
+# рабочие области и маршрут. Воркспейс и рабочая область маршрута — в ws и wb, без области маршрута wb пуст.
+build_world() {
+  local dir="$1" kind path line verb id title
+  [[ -x /usr/bin/sqlite3 ]] || fatal "нет /usr/bin/sqlite3"
+  world_plan dirs "$scene" - >"$dir/world.dirs" || fatal "подготовка: план каталога сцены не построен"
+  while IFS=$'\t' read -r kind path; do
+    [[ "$kind" != error:* ]] || fatal "подготовка: мир сцены: ${kind#error: }"
+    case "$kind" in
+      base)
+        [[ "$path" == /private/tmp/shellio-conformance-* && "$path" != *..* ]] ||
+          fatal "подготовка: каталог сцены $path не стирается"
+        rm -rf "$path"
+        mkdir -p "$path"
+        ;;
+      repo)
+        git init -q "$path" >>"$dir/world.git.log" 2>&1 || fatal "подготовка: git init $path: $(oneline "$dir/world.git.log")"
+        ;;
+    esac
+  done <"$dir/world.dirs"
+  ctl "$profile" "$dir/tree-start" --json tree --all || fatal "подготовка: tree не прочитан"
+  world_plan start "$scene" "$dir/tree-start.stdout" >"$dir/world.start" || fatal "подготовка: план воркспейсов не построен"
+  while IFS=$'\t' read -r verb id title; do
+    [[ "$verb" != error:* ]] || fatal "подготовка: мир сцены: ${verb#error: }"
+    if [[ "$verb" == rename ]]; then
+      core_cmd "$profile" "$dir/ws-rename" workspace rename --target "$id" "$title" --all || fatal "подготовка: $WHY"
+    else
+      core_cmd "$profile" "$dir/ws-new-$id" workspace new "$id" --all || fatal "подготовка: $WHY"
+    fi
+  done <"$dir/world.start"
+  ctl "$profile" "$dir/tree-ws" --json tree --all || fatal "подготовка: tree не прочитан"
+  world_plan add "$scene" "$dir/tree-ws.stdout" >"$dir/world.add" || fatal "подготовка: план проектов не построен"
+  world_calls "$dir" world-add "$dir/world.add"
+  ctl "$profile" "$dir/tree-add" --json tree --all || fatal "подготовка: tree не прочитан"
+  world_plan shape "$scene" "$dir/tree-add.stdout" >"$dir/world.shape" || fatal "подготовка: план списка не построен"
+  world_calls "$dir" world-shape "$dir/world.shape"
+  ctl "$profile" "$dir/tree-shape" --json tree --all || fatal "подготовка: tree не прочитан"
+  world_plan route "$scene" "$dir/tree-shape.stdout" >"$dir/world.route" || fatal "подготовка: маршрут не построен"
+  ws=""
+  wb=""
+  while IFS=$'\t' read -r kind id; do
+    [[ "$kind" != error:* ]] || fatal "подготовка: мир сцены: ${kind#error: }"
+    case "$kind" in
+      ws) ws="$id" ;;
+      wb) wb="$id" ;;
+    esac
+  done <"$dir/world.route"
+  [[ -n "$ws" ]] || fatal "подготовка: воркспейс маршрута сцены не найден в tree"
+  if [[ -n "$wb" ]]; then
+    core_cmd "$profile" "$dir/open" workbench open --target "$wb" --workspace "$ws" || fatal "подготовка: $WHY"
+  else
+    core_cmd "$profile" "$dir/open" workspace focus --target "$ws" --all || fatal "подготовка: $WHY"
+  fi
+}
+
+# Время открытия проектов мира: смещения сцены пишутся в state.db остановленного владельца, тот же профиль
+# запускается снова, мир сверяется с tree --all.
+stamp_world() {
+  local dir="$1"
+  quit_owner "$profile" "$dir/stamp" "$owner_pid"
+  owner_pid=""
+  world_plan sql "$scene" - >"$dir/world.sql" || fatal "подготовка: правки времени открытия не построены"
+  /usr/bin/sqlite3 "$profile/state.db" <"$dir/world.sql" >"$dir/world.sqlite.log" 2>&1 ||
+    fatal "подготовка: sqlite3 не записал время открытия: $(oneline "$dir/world.sqlite.log")"
+  launch_normal "$profile" "$dir/stamp"
+  owner_pid="$OWNER_PID"
+  if [[ -n "$wb" ]]; then
+    settle_layout "$profile" "$dir/stamp" "$wb" 0 || fatal "подготовка: $WHY"
+  fi
+  ctl "$profile" "$dir/tree-world" --json tree --all || fatal "подготовка: tree не прочитан"
+  world_plan verify "$scene" "$dir/tree-world.stdout" >"$dir/world.verify" || fatal "подготовка: мир сцены не сверен"
+  [[ ! -s "$dir/world.verify" ]] || fatal "подготовка: мир расходится со сценой: $(oneline "$dir/world.verify")"
+}
+
 prepare() {
   local left
   app="${bundle_arg:-$root/target/bundle/shellio.app}"
@@ -1142,7 +1381,7 @@ preconditions() {
 # Новый профиль и владелец со сценой, собранной штатным CLI по файлу сцены. С probe=1 — ещё пробы Automation,
 # Accessibility и снимка на окне владельца.
 build_scene() {
-  local dir="$1" probe="${2:-0}" project dir1 title zone plugin verb panel n=0 name number
+  local dir="$1" probe="${2:-0}" project dir1 title zone plugin verb panel n=0 name number records
   mkdir -p "$dir"
   log "== профиль по сцене $scene"
   new_profile
@@ -1159,37 +1398,48 @@ build_scene() {
     >"$dir/accessibility.stdout" 2>"$dir/accessibility.stderr" ||
     fatal "предусловие: System Events не прочитал окна pid $owner_pid (нет Accessibility у терминала-предка): $(oneline "$dir/accessibility.stderr")"
   fi
-  dir1="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)"
-  profiles+=("$dir1")
-  title="$(jv "$scene" world.route.workspace)" || fatal "подготовка: в сцене нет названия воркспейса"
-  core_cmd "$profile" "$dir/ws" workspace new "$title" --all || fatal "подготовка: $WHY"
-  ws="$(tree_id "$dir" ws "$title")" || fatal "подготовка: воркспейс «$title» не найден в tree"
-  core_cmd "$profile" "$dir/project" project add "$dir1" --title "conformance-p" --workspace "$ws" ||
-    fatal "подготовка: $WHY"
-  project="$(tree_id "$dir" project "conformance-p")" || fatal "подготовка: проект не найден в tree"
-  core_cmd "$profile" "$dir/wb" workbench new --target "$project" "conformance-wb" --workspace "$ws" ||
-    fatal "подготовка: $WHY"
-  wb="$(tree_id "$dir" wb "conformance-wb")" || fatal "подготовка: рабочая область не найдена в tree"
-  core_cmd "$profile" "$dir/open" workbench open --target "$wb" --workspace "$ws" || fatal "подготовка: $WHY"
-  settle_layout "$profile" "$dir/settle" "$wb" "$REV" || fatal "подготовка: $WHY"
-  scene_plan opens "$dir/settle.layout.stdout" >"$dir/opens" || fatal "подготовка: план сцены не построен"
-  while IFS=' ' read -r zone plugin; do
-    [[ "$zone" != error: ]] || fatal "подготовка: сцена не продолжает раскладку по умолчанию: $plugin"
-    n=$((n + 1))
-    core_cmd "$profile" "$dir/open-$n" panel open "$plugin" --workbench "$wb" --zone "$zone" --all ||
+  records="$(world_plan records "$scene")" || fatal "подготовка: сцена $scene не прочитана"
+  if [[ "$records" == 1 ]]; then
+    build_world "$dir"
+  else
+    dir1="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)"
+    profiles+=("$dir1")
+    title="$(jv "$scene" world.route.workspace)" || fatal "подготовка: в сцене нет названия воркспейса"
+    core_cmd "$profile" "$dir/ws" workspace new "$title" --all || fatal "подготовка: $WHY"
+    ws="$(tree_id "$dir" ws "$title")" || fatal "подготовка: воркспейс «$title» не найден в tree"
+    core_cmd "$profile" "$dir/project" project add "$dir1" --title "conformance-p" --workspace "$ws" ||
       fatal "подготовка: $WHY"
-  done <"$dir/opens"
-  layout_get "$profile" "$dir/opened" "$wb" || fatal "подготовка: query.layout не прочитан: $(oneline "$dir/opened.stderr")"
-  scene_plan check "$dir/opened.stdout" >"$dir/selects" || fatal "подготовка: план сцены не построен"
-  n=0
-  while IFS=' ' read -r verb panel; do
-    [[ "$verb" != error: ]] || fatal "подготовка: раскладка не собрана по сцене: $panel"
-    n=$((n + 1))
-    core_cmd "$profile" "$dir/$verb-$n" panel "$verb" "$panel" --all || fatal "подготовка: $WHY"
-  done <"$dir/selects"
-  settle_layout "$profile" "$dir/scene" "$wb" "$REV" || fatal "подготовка: $WHY"
-  scene_plan verify "$dir/scene.layout.stdout" >"$dir/verify" || fatal "подготовка: сцена не сверена"
-  [[ ! -s "$dir/verify" ]] || fatal "подготовка: раскладка расходится со сценой: $(oneline "$dir/verify")"
+    project="$(tree_id "$dir" project "conformance-p")" || fatal "подготовка: проект не найден в tree"
+    core_cmd "$profile" "$dir/wb" workbench new --target "$project" "conformance-wb" --workspace "$ws" ||
+      fatal "подготовка: $WHY"
+    wb="$(tree_id "$dir" wb "conformance-wb")" || fatal "подготовка: рабочая область не найдена в tree"
+    core_cmd "$profile" "$dir/open" workbench open --target "$wb" --workspace "$ws" || fatal "подготовка: $WHY"
+  fi
+  # Маршрут без рабочей области (Home) раскладки не собирает.
+  if [[ -n "$wb" ]]; then
+    settle_layout "$profile" "$dir/settle" "$wb" "$REV" || fatal "подготовка: $WHY"
+    scene_plan opens "$dir/settle.layout.stdout" >"$dir/opens" || fatal "подготовка: план сцены не построен"
+    while IFS=' ' read -r zone plugin; do
+      [[ "$zone" != error: ]] || fatal "подготовка: сцена не продолжает раскладку по умолчанию: $plugin"
+      n=$((n + 1))
+      core_cmd "$profile" "$dir/open-$n" panel open "$plugin" --workbench "$wb" --zone "$zone" --all ||
+        fatal "подготовка: $WHY"
+    done <"$dir/opens"
+    layout_get "$profile" "$dir/opened" "$wb" || fatal "подготовка: query.layout не прочитан: $(oneline "$dir/opened.stderr")"
+    scene_plan check "$dir/opened.stdout" >"$dir/selects" || fatal "подготовка: план сцены не построен"
+    n=0
+    while IFS=' ' read -r verb panel; do
+      [[ "$verb" != error: ]] || fatal "подготовка: раскладка не собрана по сцене: $panel"
+      n=$((n + 1))
+      core_cmd "$profile" "$dir/$verb-$n" panel "$verb" "$panel" --all || fatal "подготовка: $WHY"
+    done <"$dir/selects"
+    settle_layout "$profile" "$dir/scene" "$wb" "$REV" || fatal "подготовка: $WHY"
+    scene_plan verify "$dir/scene.layout.stdout" >"$dir/verify" || fatal "подготовка: сцена не сверена"
+    [[ ! -s "$dir/verify" ]] || fatal "подготовка: раскладка расходится со сценой: $(oneline "$dir/verify")"
+  fi
+  if [[ "$records" == 1 ]]; then
+    stamp_world "$dir"
+  fi
   front_ok "$owner_pid" "$dir" || fatal "подготовка: $WHY"
   if ((probe)); then
     number="$(jv "$dir/scene.window.stdout" ok.ui.window.window_number)" || fatal "подготовка: в ui.window нет window_number"
@@ -1236,6 +1486,13 @@ recipe_plan() {
       my $s = $steps[ $rest[0] - 1 ] or die "в рецепте нет шага $rest[0]\n";
       defined $s->{text} or die "у шага $rest[0] нет текста\n";
       print $s->{text};
+      exit 0;
+    }
+    # Поле шага N по имени: названия записей мира с пробелами и кириллицей в строку плана не идут.
+    if ($mode eq "field") {
+      my $s = $steps[ $rest[0] - 1 ] or die "в рецепте нет шага $rest[0]\n";
+      defined $s->{ $rest[1] } or die "у шага $rest[0] нет поля $rest[1]\n";
+      print $s->{ $rest[1] };
       exit 0;
     }
     # Виртуальные коды клавиш раскладки ANSI и модификаторы System Events.
@@ -1334,6 +1591,10 @@ recipe_plan() {
         }
         exit 0;
       }
+      # Шаги мира идут один раз до ячеек: перенос проекта из CLI и регистрация проектов фикстуры.
+      if ($op eq "move_project_cli") { print "!world move\n"; exit 0 }
+      if ($op eq "register_projects") { print "!world register\n"; exit 0 }
+      fail("шаг $op сценарий пока не выполняет") if $op eq "press_control" || $op eq "set_field" || $op eq "set_cause";
       my @parts = parts($zone, 0);
       my $part = $parts[ $s->{part} - 1 ] or fail("в зоне $zone нет части $s->{part}");
       my $active = $part->{tabs}[ $part->{active} ];
@@ -2276,6 +2537,62 @@ palette_snapshot() {
   done
 }
 
+# Шаг мира рецепта штатным CLI: move — перенос проекта шага в воркспейс шага (project move), register — поиск в
+# каталоге фикстуры шага (project scan) в воркспейсе маршрута. Записи названы именами сцены. Отказ — причина в WHY
+# и род в STEP_KIND: fail — продукт отказал в команде, broken — ошибка исполнения.
+world_step() {
+  local kind="$1" recipe="$2" n="$3" prefix="$4" name to project target folder
+  STEP_KIND=broken
+  WHY=""
+  REV=""
+  case "$kind" in
+    move)
+      name="$(recipe_plan field "$recipe" "$n" project 2>"$prefix.stderr")" &&
+        to="$(recipe_plan field "$recipe" "$n" to 2>>"$prefix.stderr")" || {
+        WHY="поля шага переноса не прочитаны: $(oneline "$prefix.stderr")"
+        return 1
+      }
+      ctl "$profile" "$prefix.tree" --json tree --all || {
+        WHY="tree не прочитан: $(oneline "$prefix.tree.stderr")"
+        return 1
+      }
+      project="$(world_plan id "$scene" "$prefix.tree.stdout" project "$name")" &&
+        target="$(world_plan id "$scene" "$prefix.tree.stdout" workspace "$to")" || {
+        WHY="записи шага переноса не найдены в tree"
+        return 1
+      }
+      if [[ "$project" == error:* || "$target" == error:* ]]; then
+        WHY="${project#error: } ${target#error: }"
+        return 1
+      fi
+      core_cmd "$profile" "$prefix" project move "$project" --to "$target" --all || {
+        [[ "$(jv "$prefix.stdout" err.code 2>/dev/null || true)" == "" ]] || STEP_KIND=fail
+        return 1
+      }
+      ;;
+    register)
+      name="$(recipe_plan field "$recipe" "$n" fixture 2>"$prefix.stderr")" &&
+        folder="$(world_plan fixture "$scene" - "$name")" || {
+        WHY="фикстура шага не прочитана: $(oneline "$prefix.stderr")"
+        return 1
+      }
+      if [[ "$folder" == error:* || ! -d "$folder" ]]; then
+        WHY="каталог фикстуры $name не подготовлен: ${folder#error: }"
+        return 1
+      fi
+      core_cmd "$profile" "$prefix" project scan "$folder" --workspace "$ws" || {
+        [[ "$(jv "$prefix.stdout" err.code 2>/dev/null || true)" == "" ]] || STEP_KIND=fail
+        return 1
+      }
+      ;;
+    *)
+      WHY="шаг мира $kind не разобран"
+      return 1
+      ;;
+  esac
+  STEP_KIND=""
+}
+
 # Состояние рецепта на чистой сцене: размер окна рецепта, шаги штатным CLI, постусловия по query.layout. Размер
 # окна — в STATE_W и STATE_H, нажатие последнего шага — в PRESS_OP, PRESS_STRIP и PRESS_MENU_CK. Отказ — причина
 # в WHY и род в STEP_KIND: fail — продукт отказал в шаге или постусловие не выполнено, broken — ошибка исполнения.
@@ -2296,11 +2613,6 @@ prepare_state() {
     WHY="нет сцены рецепта $recipe"
     return 1
   }
-  # Мир с записями проектов (воркспейсы, проекты, список, маршрут) сценарий пока не собирает.
-  if [[ "$(jv "$scene" 'world.workspaces[#]' 2>/dev/null || echo 0)" != 1 || -n "$(jv "$scene" world.route.project 2>/dev/null || true)" ]]; then
-    WHY="сцену $(basename "$scene") с записями мира сценарий не собирает"
-    return 1
-  fi
   count="$(recipe_plan count "$recipe")" && size="$(recipe_plan window "$recipe" "$WINDOW_W" "$WINDOW_H")" || {
     WHY="рецепт $recipe не прочитан"
     return 1
@@ -2367,6 +2679,14 @@ prepare_state() {
       # Метки открываются в каждой ячейке после её осей, как префикс which-key.
       if [[ "$line" == '!hints'* ]]; then
         HINTS_STEP="$line"
+        continue
+      fi
+      if [[ "$line" == '!world '* ]]; then
+        if ! world_step "${line#!world }" "$recipe" "$n" "$dir/step-$n-$m"; then
+          WHY="шаг $n рецепта: $WHY"
+          return 1
+        fi
+        rev="$REV"
         continue
       fi
       if [[ "$line" == '!'* ]]; then
