@@ -6,7 +6,7 @@ use shellio_plugin_api::Projections;
 use shellio_theme::AppTheme;
 
 use crate::work::ViewWork;
-use crate::{PanelSink, PluginView, ViewCtx, ViewFactory};
+use crate::{PageReader, PanelSink, PluginView, ViewCtx, ViewFactory};
 
 /// Построенное тело панели. Закрытие — [`Body::close`] или освобождение — отменяет работу вида,
 /// затем зовёт `close_view` и освобождает вид; владение делает это ровно один раз.
@@ -22,6 +22,7 @@ impl Body {
         app: &App,
         theme: &AppTheme,
         sink: PanelSink,
+        pages: PageReader,
         projections: &Projections,
         state: &Value,
     ) -> Self {
@@ -30,6 +31,7 @@ impl Body {
             app,
             theme,
             sink,
+            pages,
             work: work.clone(),
             projections,
         };

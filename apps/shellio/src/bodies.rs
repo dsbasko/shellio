@@ -20,13 +20,14 @@ use std::rc::Rc;
 
 use serde_json::Value;
 use shellio_core::{
-    CausesView, Command, CoreError, ListAction, PanelData, PanelId, PanelStatus, PluginId,
+    CausesView, Command, CoreError, ListAction, PanelData, PanelId, PanelStatus, PluginId, Query,
     Revision, State, WorkspaceId,
 };
 use shellio_layout::{Geometry, Layout};
-use shellio_plugin_api::{Presentation, Projections, Refusal, Registry};
+use shellio_plugin_api::{PAGE_LIMIT, PageRequest, Presentation, Projections, Refusal, Registry};
 use shellio_plugin_view::{
-    Body, Done, Handled, ListMove, PanelRequest, PanelSink, PluginView, ViewIntent,
+    Body, Done, Handled, ListMove, PageDone, PageReader, PanelRequest, PanelSink, PluginView,
+    ViewIntent,
 };
 
 use crate::intents::{self, Routed};
@@ -180,6 +181,128 @@ pub fn sink(
     })
 }
 
+/// Чтение страницы в пути: владелец читателя и номер чтения.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Read<K> {
+    pub owner: K,
+    pub seq: u64,
+}
+
+/// Исходы чтений страниц живых владельцев. В отличие от [`Requests`] исход получает каждое чтение,
+/// а не только последнее: вид читает несколько страниц подряд, и ни один ответ не теряется молча.
+/// `K` — владелец читателя, `D` — обратный вызов исхода.
+pub struct Reads<K, D> {
+    owners: BTreeMap<K, BTreeMap<u64, D>>,
+    seq: u64,
+}
+
+impl<K, D> Default for Reads<K, D> {
+    fn default() -> Self {
+        Self {
+            owners: BTreeMap::new(),
+            seq: 0,
+        }
+    }
+}
+
+impl<K: Ord + Copy, D> Reads<K, D> {
+    /// Владелец `owner` построен: его чтения получают исходы.
+    pub fn open(&mut self, owner: K) {
+        self.owners.insert(owner, BTreeMap::new());
+    }
+
+    /// Владелец закрыт: его чтения в пути исхода не получат. Возвращает неотданные исходы.
+    pub fn close(&mut self, owner: K) -> Vec<D> {
+        self.owners
+            .remove(&owner)
+            .map(|pending| pending.into_values().collect())
+            .unwrap_or_default()
+    }
+
+    /// Чтение владельца `owner`. `Err` возвращает исход: такого владельца уже нет.
+    pub fn begin(&mut self, owner: K, done: D) -> Result<Read<K>, D> {
+        match self.owners.get_mut(&owner) {
+            Some(pending) => {
+                self.seq += 1;
+                pending.insert(self.seq, done);
+                Ok(Read {
+                    owner,
+                    seq: self.seq,
+                })
+            }
+            None => Err(done),
+        }
+    }
+
+    /// Ответ на чтение `read` пришёл: его исход, если владелец ещё жив.
+    pub fn settle(&mut self, read: Read<K>) -> Option<D> {
+        self.owners.get_mut(&read.owner)?.remove(&read.seq)
+    }
+}
+
+/// Владелец читателя страниц — тело панели: панель и поколение тела.
+pub type BodyKey = (PanelId, u64);
+/// Чтение страницы тела панели в пути.
+pub type PageTicket = Read<BodyKey>;
+/// Чтения страниц тел окна: общие для читателей тел и адаптера.
+pub type SharedPages = Rc<RefCell<Reads<BodyKey, PageDone>>>;
+
+/// Читатель страниц тела `owner`: чтение получает номер и уходит в `on_page`, исход ждёт в
+/// `pages`. Чтение тела, которого уже нет, не уходит: исход отброшен, поздний вызов посчитан.
+pub fn page_reader(
+    owner: BodyKey,
+    pages: SharedPages,
+    on_page: impl Fn(PageTicket, PageRequest) + 'static,
+) -> PageReader {
+    PageReader::new(move |request, done| {
+        let begun = pages.borrow_mut().begin(owner, done);
+        let ticket = begun
+            .map_err(|_done| shellio_appkit::late_callback(LATE_REQUEST))
+            .ok();
+        if let Some(ticket) = ticket {
+            on_page(ticket, request);
+        }
+    })
+}
+
+/// Исход чтения `ticket`, если тело его ещё ждёт. Ответ закрытому телу — поздний вызов: он
+/// посчитан и отброшен.
+pub fn settle_page(
+    pages: &RefCell<Reads<BodyKey, PageDone>>,
+    ticket: PageTicket,
+) -> Option<PageDone> {
+    let done = pages.borrow_mut().settle(ticket);
+    if done.is_none() {
+        shellio_appkit::late_callback(LATE_DONE);
+    }
+    done
+}
+
+/// Чтение страницы каталога для тела панели `panel` по состоянию зеркала `state`: `query.catalog`
+/// воркспейса панели в момент вызова, того же, к которому хост привязывает её намерения. Без
+/// воркспейса чтение не исполняется, размер страницы вне `1..=PAGE_LIMIT` отвергается до ядра.
+pub fn page_route(
+    state: Option<&State>,
+    panel: PanelId,
+    request: &PageRequest,
+) -> Result<Query, Refusal> {
+    let Some(workspace) = intents::source_of(state, panel) else {
+        return Err(Refusal::new(
+            "",
+            "no_source",
+            "Панель не привязана к воркспейсу",
+        ));
+    };
+    if request.limit == 0 || request.limit > PAGE_LIMIT {
+        return Err(Refusal::new(
+            "limit",
+            "invalid_args",
+            format!("Размер страницы вне границ 1..={PAGE_LIMIT}"),
+        ));
+    }
+    Ok(projections::page_query(workspace, request))
+}
+
 /// Почему запрос тела не выполнен.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -312,6 +435,8 @@ pub struct Frame<'a> {
 
 struct Live {
     body: Body,
+    /// Поколение тела: владелец его чтений страниц.
+    generation: u64,
     /// Данные панели, которые тело уже получило.
     data: String,
     /// Проекции воркспейса, которые тело уже получило.
@@ -334,11 +459,18 @@ struct Hosted {
 }
 
 impl Hosted {
-    fn close(&mut self, panel: PanelId, requests: &RefCell<Requests<Done>>) {
+    fn close(
+        &mut self,
+        panel: PanelId,
+        requests: &RefCell<Requests<Done>>,
+        pages: &RefCell<Reads<BodyKey, PageDone>>,
+    ) {
         if let Some(live) = self.live.take() {
             // Запрос, который тело шлёт из `close_view`, исхода уже не получит.
             let dropped = requests.borrow_mut().close(panel);
             drop(dropped);
+            let unread = pages.borrow_mut().close((panel, live.generation));
+            drop(unread);
             live.body.close();
         }
     }
@@ -404,6 +536,7 @@ pub struct Bodies {
     projected: Projected,
     generation: u64,
     requests: SharedRequests,
+    pages: SharedPages,
 }
 
 fn raw(state: &State, panel: PanelId) -> &str {
@@ -429,6 +562,11 @@ impl Bodies {
         Rc::clone(&self.requests)
     }
 
+    /// Чтения страниц тел: их делят читатели, которые хост даёт телам.
+    pub fn pages(&self) -> SharedPages {
+        Rc::clone(&self.pages)
+    }
+
     /// Приводит контейнеры и тела к сцене `frame`. Порядок вызовов тела: построение, новые данные,
     /// новые проекции воркспейса, представление, затем переходы активности и фокуса — сначала уходящие у всех панелей, потом
     /// приходящие, последним `focus_preferred` панели, получившей ввод, если ввод ещё не в её
@@ -445,7 +583,7 @@ impl Bodies {
             .collect();
         for panel in gone {
             if let Some(mut hosted) = self.panels.remove(&panel) {
-                hosted.close(panel, &self.requests);
+                hosted.close(panel, &self.requests, &self.pages);
                 shell.release(panel);
             }
         }
@@ -468,7 +606,7 @@ impl Bodies {
                 None => {}
             }
             if state.status_of(panel) != PanelStatus::Ready {
-                hosted.close(panel, &self.requests);
+                hosted.close(panel, &self.requests, &self.pages);
                 continue;
             }
             let Some(plugin) = state.panels.get(&panel).map(|record| &record.plugin) else {
@@ -483,6 +621,7 @@ impl Bodies {
                 let generation = self.generation;
                 // Тело может прислать запрос уже из фабрики.
                 self.requests.borrow_mut().open(panel, generation);
+                self.pages.borrow_mut().open((panel, generation));
                 let projections = self.projected.of(frame, panel);
                 let built = shell.build(Build {
                     panel,
@@ -496,6 +635,7 @@ impl Bodies {
                         hosted.built += 1;
                         hosted.live = Some(Live {
                             body,
+                            generation,
                             data: data.to_owned(),
                             projections,
                             geometry: None,
@@ -506,7 +646,10 @@ impl Bodies {
                             input: false,
                         });
                     }
-                    None => drop(self.requests.borrow_mut().close(panel)),
+                    None => {
+                        drop(self.requests.borrow_mut().close(panel));
+                        drop(self.pages.borrow_mut().close((panel, generation)));
+                    }
                 }
             }
             let Some(live) = hosted.live.as_mut() else {
@@ -693,7 +836,7 @@ mod tests {
         layout_metrics,
     };
     use shellio_layout::{Hideable, Viewport, Zone};
-    use shellio_plugin_api::Intent;
+    use shellio_plugin_api::{CatalogPage, Intent, PageOrder, PageSection, PageTotals};
     use shellio_plugin_view::ViewWork;
     use shellio_theme::{AppTheme, Appearance, Cell, Contrast};
 
@@ -1672,6 +1815,113 @@ mod tests {
             called.borrow().is_empty(),
             "закрытое тело исхода не получает"
         );
+    }
+
+    fn page_request(offset: u32) -> PageRequest {
+        PageRequest {
+            section: PageSection::All,
+            order: PageOrder::Name,
+            query: None,
+            offset,
+            limit: PAGE_LIMIT,
+        }
+    }
+
+    #[test]
+    fn every_page_read_of_a_living_body_gets_its_own_answer() {
+        let mut host = Host::new();
+        let panel = host.open_list(list("a", false));
+        host.sync();
+        let owner = host.shell.generations.last().copied().unwrap();
+        assert_eq!(owner.0, panel);
+        let pages = host.bodies.pages();
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let reader = page_reader(owner, Rc::clone(&pages), {
+            let sent = Rc::clone(&sent);
+            move |ticket, request| sent.borrow_mut().push((ticket, request))
+        });
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let done = |answers: &Rc<RefCell<Vec<u32>>>| -> PageDone {
+            let answers = Rc::clone(answers);
+            Box::new(move |outcome| {
+                answers
+                    .borrow_mut()
+                    .push(outcome.map_or(u32::MAX, |page| page.request.offset));
+            })
+        };
+
+        // Два чтения в пути: исход получает каждое, а не только последнее, в порядке ответов.
+        reader.read(page_request(0), done(&answers));
+        reader.clone().read(page_request(100), done(&answers));
+        assert!(answers.borrow().is_empty(), "чтение не ждёт ответа");
+        let flying = sent.borrow_mut().drain(..).collect::<Vec<_>>();
+        assert_eq!(flying.len(), 2);
+        for (ticket, request) in flying.into_iter().rev() {
+            let answer = settle_page(&pages, ticket).unwrap();
+            answer(Ok(CatalogPage {
+                revision: 1,
+                workspace: String::new(),
+                request,
+                rows: Vec::new(),
+                totals: PageTotals::default(),
+            }));
+            assert!(pages.borrow_mut().settle(ticket).is_none(), "исход один");
+        }
+        assert_eq!(*answers.borrow(), [100, 0]);
+
+        // Тело закрыто с чтением в пути: ответ ему не достаётся, поздний вызов посчитан.
+        reader.read(page_request(0), done(&answers));
+        let (ticket, _) = sent.borrow_mut().pop().unwrap();
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::MigrateFailed);
+        host.sync();
+        let done_before = late(LATE_DONE);
+        assert!(settle_page(&pages, ticket).is_none());
+        assert!(late(LATE_DONE) > done_before);
+
+        // Читатель закрытого тела ничего не шлёт, новое тело той же панели его чтений не получает.
+        let requests_before = late(LATE_REQUEST);
+        reader.read(page_request(0), done(&answers));
+        assert!(sent.borrow().is_empty());
+        assert!(late(LATE_REQUEST) > requests_before);
+        host.fixture.state.panel_status.remove(&panel);
+        host.sync();
+        let reborn = host.shell.generations.last().copied().unwrap();
+        assert_ne!(reborn, owner);
+        reader.read(page_request(0), done(&answers));
+        assert!(sent.borrow().is_empty());
+        assert_eq!(*answers.borrow(), [100, 0]);
+    }
+
+    #[test]
+    fn page_read_is_bound_to_the_workspace_of_its_panel() {
+        let fixture = fixture();
+        let project = fixture.state.workbenches[&fixture.workbench].project;
+        let workspace = fixture.state.projects[&project].workspace;
+        let request = page_request(100);
+        assert_eq!(
+            page_route(Some(&fixture.state), fixture.terminal, &request),
+            Ok(projections::page_query(workspace, &request))
+        );
+        let reason = |state: Option<&State>, panel, request: &PageRequest| {
+            page_route(state, panel, request).map_err(|refusal| refusal.reason)
+        };
+        // Без зеркала и без записи панели воркспейс за вид никто не выбирает.
+        let no_source = Err("no_source".to_owned());
+        assert_eq!(reason(None, fixture.terminal, &request), no_source);
+        assert_eq!(reason(Some(&fixture.state), id(0x7e), &request), no_source);
+        for limit in [0, PAGE_LIMIT + 1] {
+            let wide = PageRequest {
+                limit,
+                ..request.clone()
+            };
+            assert_eq!(
+                reason(Some(&fixture.state), fixture.terminal, &wide),
+                Err("invalid_args".to_owned())
+            );
+        }
     }
 
     #[test]

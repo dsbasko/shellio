@@ -10,6 +10,7 @@
 mod body;
 mod intent;
 mod neutral;
+mod pages;
 mod sink;
 mod work;
 
@@ -22,6 +23,7 @@ use shellio_theme::AppTheme;
 pub use body::Body;
 pub use intent::{Handled, IntentRefusal, ListMove, ViewIntent, check_intents};
 pub use neutral::{NeutralFactory, neutral_card};
+pub use pages::{PageDone, PageReader};
 pub use sink::{Done, PanelRequest, PanelSink};
 pub use work::{ViewWork, WorkToken};
 
@@ -72,6 +74,9 @@ pub struct ViewCtx<'a> {
     pub theme: &'a AppTheme,
     /// Отправитель запросов, привязанный хостом к панели тела.
     pub sink: PanelSink,
+    /// Читатель страниц каталога воркспейса вида: страницу, в отличие от проекций, вид запрашивает
+    /// сам и читает заново, когда она устарела по [`Projections::catalog`].
+    pub pages: PageReader,
     /// Токены работы этого тела.
     pub work: ViewWork,
     /// Проекции воркспейса панели на момент построения; следующие приходят в

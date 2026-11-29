@@ -21,7 +21,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
-use shellio::bodies::{self, Failure, Ticket};
+use shellio::bodies::{self, Failure, PageTicket, Ticket};
 use shellio::causes_cache::{self, CausesCache};
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
@@ -36,6 +36,7 @@ use shellio::owner;
 use shellio::palette_latency::{self, Change, PaletteLatency, Sample, Shown};
 use shellio::palette_source::{self, Facts};
 use shellio::plugins;
+use shellio::projections;
 use shellio::receipts::{Ending, Ring, Sent};
 use shellio::scene::{self, SplitId, ViewportGate};
 use shellio::which_titles;
@@ -74,7 +75,7 @@ use shellio_keymap::{
     Mode, Mods, Palette, PaletteRow, StatusText, WhichKey, status_hints, which_key,
     which_key_delay,
 };
-use shellio_plugin_api::Refusal;
+use shellio_plugin_api::{CatalogPage, PageRequest, Refusal};
 use shellio_plugin_view::{Handled, PanelRequest, ViewIntent};
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
@@ -405,6 +406,67 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
     });
     if let Some(finish) = finish {
         finish(Err(Failure::NoCore));
+    }
+}
+
+/// Чтение страницы каталога телом панели: `query.catalog` воркспейса панели вне главного потока.
+/// Вызывается изнутри AppKit и изнутри вызовов тела, поэтому исход никогда не отдаётся отсюда:
+/// и страница, и отказ до ядра возвращаются в очередь главного потока по номеру чтения.
+fn send_page(ticket: PageTicket, request: PageRequest) {
+    let (panel, _) = ticket.owner;
+    let routed = MIRROR.with(|mirror| {
+        let mirror = mirror.try_borrow().ok();
+        let state = mirror
+            .as_ref()
+            .and_then(|mirror| mirror.as_ref())
+            .map(|mirror| mirror.state());
+        bodies::page_route(state, panel, &request)
+    });
+    let query = match routed {
+        Ok(query) => query,
+        Err(refusal) => return defer(move |_| deliver_page(ticket, Err(refusal))),
+    };
+    let link = CORE.with(|slot| {
+        slot.try_borrow().ok().and_then(|link| {
+            link.as_ref()
+                .map(|link| (link.core.clone(), link.runtime.clone()))
+        })
+    });
+    let Some((core, runtime)) = link else {
+        let refusal = bodies::refusal(&Failure::NoCore);
+        return defer(move |_| deliver_page(ticket, Err(refusal)));
+    };
+    runtime.spawn(async move {
+        let outcome = match core.query(query).await {
+            Ok(Reply {
+                revision,
+                value: ReplyValue::Catalog(view),
+            }) => Ok(projections::page(revision, request, &view)),
+            Ok(_) => Err(bodies::refusal(&Failure::NoReply)),
+            Err(error) => Err(bodies::refusal(&Failure::Core(error))),
+        };
+        defer(move |_| deliver_page(ticket, outcome));
+    });
+}
+
+/// Исход чтения страницы `ticket`: его получает тело, если оно ещё живо.
+fn deliver_page(ticket: PageTicket, outcome: Result<CatalogPage, Refusal>) {
+    if let Err(refusal) = &outcome {
+        owner::say_err(format_args!(
+            "shellio: query.catalog панели {} отклонено: {refusal}",
+            ticket.owner.0
+        ));
+    }
+    let done = with_window(|owner| {
+        owner
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.take_page(ticket))
+    })
+    .flatten();
+    // Вне окна владельца: тело вправе ответить на страницу новым чтением.
+    if let Some(done) = done {
+        done(outcome);
     }
 }
 
@@ -1818,6 +1880,7 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
             |split, drag| defer(move |app| on_drag(app, split, drag)),
             |action| defer(move |app| on_panel(app, action)),
             send_request,
+            send_page,
             |panel, intent| defer(move |_| on_filter_row(panel, intent)),
         )),
         WindowMode::Gallery => None,

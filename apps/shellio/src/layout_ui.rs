@@ -19,7 +19,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use serde_json::Value;
-use shellio::bodies::{self, Bodies, Build, KeyRefusal, SharedRequests, Shell, Ticket};
+use shellio::bodies::{
+    self, Bodies, Build, KeyRefusal, PageTicket, SharedPages, SharedRequests, Shell, Ticket,
+};
 use shellio::key_router::PanelFocus;
 use shellio::plugins::{self, Factories};
 use shellio::scene::{
@@ -35,8 +37,8 @@ use shellio_appkit::{
 use shellio_control::{ComponentState, ComponentView, ModeReceiver, PanelNodeView, PartNodeView};
 use shellio_core::{CausesView, Command, PanelId, PluginId, Revision, State, layout_metrics};
 use shellio_layout::{Point, Rect, Viewport, Zone, ZoneMap};
-use shellio_plugin_api::Registry;
-use shellio_plugin_view::{Body, Done, Handled, PanelRequest, PluginView, ViewIntent};
+use shellio_plugin_api::{PageRequest, Registry};
+use shellio_plugin_view::{Body, Done, Handled, PageDone, PanelRequest, PluginView, ViewIntent};
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
 use crate::window_ui;
@@ -84,6 +86,7 @@ pub enum PanelAction {
 
 /// Запрос тела панели хосту: номер запроса, по которому вернётся исход, и сам запрос.
 type OnRequest = Rc<dyn Fn(Ticket, PanelRequest)>;
+type OnPage = Rc<dyn Fn(PageTicket, PageRequest)>;
 
 /// Намерение строки фильтра панели: ввод, `Enter` или `Esc`.
 type OnFilter = Rc<dyn Fn(PanelId, TextFieldIntent)>;
@@ -187,6 +190,7 @@ pub struct LayoutUi {
     motion: Motion,
     on_panel: Rc<dyn Fn(PanelAction)>,
     on_request: OnRequest,
+    on_page: OnPage,
     on_filter: OnFilter,
     /// Реестр плагинов процесса: `min_size` панелей сцены, модели и значки плагинов.
     registry: Arc<Registry>,
@@ -211,6 +215,7 @@ impl LayoutUi {
         on_drag: impl Fn(SplitId, SplitDrag) + 'static,
         on_panel: impl Fn(PanelAction) + 'static,
         on_request: impl Fn(Ticket, PanelRequest) + 'static,
+        on_page: impl Fn(PageTicket, PageRequest) + 'static,
         on_filter: impl Fn(PanelId, TextFieldIntent) + 'static,
     ) -> LayoutUi {
         let selection = window.selection();
@@ -280,6 +285,7 @@ impl LayoutUi {
             motion: selection.motion,
             on_panel,
             on_request: Rc::new(on_request),
+            on_page: Rc::new(on_page),
             on_filter: Rc::new(on_filter),
             registry,
             factories,
@@ -292,6 +298,11 @@ impl LayoutUi {
     /// Обратный вызов исхода запроса `ticket`, если тело его ещё ждёт.
     pub fn take_done(&self, ticket: Ticket) -> Option<Done> {
         bodies::settle_request(&self.bodies.requests(), ticket)
+    }
+
+    /// Обратный вызов исхода чтения страницы `ticket`, если тело его ещё ждёт.
+    pub fn take_page(&self, ticket: PageTicket) -> Option<PageDone> {
+        bodies::settle_page(&self.bodies.pages(), ticket)
     }
 
     /// Сколько тел построено в контейнере каждой панели: живые и припаркованные контейнеры.
@@ -771,6 +782,8 @@ impl LayoutUi {
             parking: &self.container,
             requests: self.bodies.requests(),
             on_request: &self.on_request,
+            pages: self.bodies.pages(),
+            on_page: &self.on_page,
         };
         self.bodies.sync(
             &bodies::Frame {
@@ -1761,6 +1774,8 @@ struct Hosts<'a> {
     parking: &'a Pane,
     requests: SharedRequests,
     on_request: &'a OnRequest,
+    pages: SharedPages,
+    on_page: &'a OnPage,
 }
 
 impl Shell for Hosts<'_> {
@@ -1774,11 +1789,18 @@ impl Shell for Hosts<'_> {
             Rc::clone(&self.requests),
             move |ticket, request| on_request(ticket, request),
         );
+        let on_page = Rc::clone(self.on_page);
+        let pages = bodies::page_reader(
+            (order.panel, order.generation),
+            Rc::clone(&self.pages),
+            move |ticket, request| on_page(ticket, request),
+        );
         let body = Body::build(
             factory,
             self.app,
             self.theme,
             sink,
+            pages,
             order.projections,
             order.data,
         );
