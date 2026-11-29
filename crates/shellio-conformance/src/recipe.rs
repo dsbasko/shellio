@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::keys::check_key;
 use crate::passport::{Cell, Contrast, Theme};
 use crate::scene::{Composition, Scene};
 use crate::{Error, Zone};
@@ -133,6 +134,31 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         typed: String,
     },
+    /// Нажать контрол по ключу сверки. Нажатие открывает поверхность и повторяется в каждой
+    /// ячейке после её осей.
+    PressControl {
+        ck: String,
+    },
+    /// Ввести текст в поле по ключу сверки.
+    SetField {
+        ck: String,
+        text: String,
+    },
+    /// Перенос проекта в другой воркспейс из CLI. Проект и воркспейс названы стабильными именами
+    /// записей сцены, не id.
+    MoveProjectCli {
+        project: String,
+        to: String,
+    },
+    /// Регистрация проектов подготовленного каталога: имя каталога фикстуры в каталоге сцены.
+    RegisterProjects {
+        fixture: String,
+    },
+    /// Поставить (`on`) или снять причину сцены по её стабильному имени.
+    SetCause {
+        cause: String,
+        on: bool,
+    },
 }
 
 impl Step {
@@ -155,14 +181,45 @@ impl Step {
             Step::Filter { .. } => "filter",
             Step::Query { .. } => "query",
             Step::Hints { .. } => "hints",
+            Step::PressControl { .. } => "press_control",
+            Step::SetField { .. } => "set_field",
+            Step::MoveProjectCli { .. } => "move_project_cli",
+            Step::RegisterProjects { .. } => "register_projects",
+            Step::SetCause { .. } => "set_cause",
         }
     }
 
+    /// Шаг меняет мир сцены один раз до ячеек, а не повторяется в каждой ячейке после её осей.
+    pub fn changes_world(&self) -> bool {
+        matches!(
+            self,
+            Step::MoveProjectCli { .. } | Step::RegisterProjects { .. } | Step::SetCause { .. }
+        )
+    }
+
     /// Внутренние правила шага: клавиши и клавиши команд прототипа названы, сообщение шага keymap
-    /// не пусто.
+    /// не пусто, ключ контрола есть в таблице шаблонов, имена записей сцены и фикстуры названы.
     fn check(&self) -> Result<(), String> {
         let chords = |keys: &str| !keys.is_empty() && keys.split(' ').all(|c| !c.is_empty());
+        let named = |name: &str| !name.is_empty() && name.trim() == name;
+        let op = self.op();
         match self {
+            Step::PressControl { ck } | Step::SetField { ck, .. } => {
+                check_key(ck).map_err(|reason| format!("шаг {op}: {reason}"))
+            }
+            Step::MoveProjectCli { project, to } if !named(project) || !named(to) => Err(format!(
+                "шаг {op}: проект «{project}» или воркспейс «{to}» не назван"
+            )),
+            Step::RegisterProjects { fixture }
+                if !named(fixture) || fixture.contains('/') || fixture.starts_with('.') =>
+            {
+                Err(format!(
+                    "шаг {op}: фикстура «{fixture}» не имя каталога без пути"
+                ))
+            }
+            Step::SetCause { cause, .. } if !named(cause) => {
+                Err(format!("шаг {op}: причина «{cause}» не названа"))
+            }
             Step::Key { keys } if !chords(keys) => {
                 Err(format!("шаг key: клавиши «{keys}» не разобраны"))
             }

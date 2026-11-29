@@ -916,6 +916,132 @@ fn recipe_rejects_malformed_keyboard_steps() {
     }
 }
 
+#[test]
+fn recipe_surface_and_world_steps_parse() {
+    let recipe = Recipe::parse(
+        "r.json",
+        r#"{"scene": "p17", "steps": [
+            {"op": "register_projects", "fixture": "scan-300"},
+            {"op": "move_project_cli", "project": "billing-core", "to": "Личное"},
+            {"op": "set_cause", "cause": "agent-waiting", "on": true},
+            {"op": "set_cause", "cause": "agent-waiting", "on": false},
+            {"op": "press_control", "ck": "chrome.workspace"},
+            {"op": "set_field", "ck": "palette.query", "text": "два слова"},
+            {"op": "set_field", "ck": "palette.query", "text": ""}],
+           "post": {"parts": {"center": 1}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        recipe.steps,
+        vec![
+            Step::RegisterProjects {
+                fixture: "scan-300".to_owned(),
+            },
+            Step::MoveProjectCli {
+                project: "billing-core".to_owned(),
+                to: "Личное".to_owned(),
+            },
+            Step::SetCause {
+                cause: "agent-waiting".to_owned(),
+                on: true,
+            },
+            Step::SetCause {
+                cause: "agent-waiting".to_owned(),
+                on: false,
+            },
+            Step::PressControl {
+                ck: "chrome.workspace".to_owned(),
+            },
+            Step::SetField {
+                ck: "palette.query".to_owned(),
+                text: "два слова".to_owned(),
+            },
+            Step::SetField {
+                ck: "palette.query".to_owned(),
+                text: String::new(),
+            },
+        ]
+    );
+    let ops: Vec<_> = recipe.steps.iter().map(Step::op).collect();
+    assert_eq!(
+        ops,
+        [
+            "register_projects",
+            "move_project_cli",
+            "set_cause",
+            "set_cause",
+            "press_control",
+            "set_field",
+            "set_field"
+        ]
+    );
+    // Изменения мира идут один раз до ячеек, нажатие и ввод повторяются в каждой ячейке.
+    let world: Vec<_> = recipe.steps.iter().map(Step::changes_world).collect();
+    assert_eq!(world, [true, true, true, true, false, false, false]);
+    for step in &recipe.steps {
+        let wire = serde_json::to_value(step).unwrap();
+        assert_eq!(wire["op"], step.op());
+        assert_eq!(&serde_json::from_value::<Step>(wire).unwrap(), step);
+    }
+}
+
+#[test]
+fn recipe_rejects_malformed_surface_and_world_steps() {
+    let parse = |step: &str| {
+        Recipe::parse(
+            "r.json",
+            &format!(r#"{{"scene": "p17", "steps": [{step}], "post": {{"parts": {{}}}}}}"#),
+        )
+    };
+    for (step, word) in [
+        (r#"{"op": "press_control"}"#, "ck"),
+        (r#"{"op": "press_control", "ck": ""}"#, "press_control"),
+        (
+            r#"{"op": "press_control", "ck": "нет.такого.ключа"}"#,
+            "таблице шаблонов",
+        ),
+        (
+            r#"{"op": "press_control", "ck": "chrome.workspace", "text": "x"}"#,
+            "text",
+        ),
+        (r#"{"op": "set_field", "ck": "palette.query"}"#, "text"),
+        (
+            r#"{"op": "set_field", "ck": "palette input", "text": "x"}"#,
+            "set_field",
+        ),
+        (r#"{"op": "move_project_cli", "project": "a"}"#, "to"),
+        (
+            r#"{"op": "move_project_cli", "project": "", "to": "Личное"}"#,
+            "move_project_cli",
+        ),
+        (
+            r#"{"op": "move_project_cli", "project": "a", "to": " Личное"}"#,
+            "move_project_cli",
+        ),
+        (r#"{"op": "register_projects"}"#, "fixture"),
+        (
+            r#"{"op": "register_projects", "fixture": "a/b"}"#,
+            "register_projects",
+        ),
+        (
+            r#"{"op": "register_projects", "fixture": ".."}"#,
+            "register_projects",
+        ),
+        (r#"{"op": "set_cause", "cause": "agent-waiting"}"#, "on"),
+        (
+            r#"{"op": "set_cause", "cause": "", "on": true}"#,
+            "set_cause",
+        ),
+        (
+            r#"{"op": "set_cause", "cause": "x", "on": "да"}"#,
+            "boolean",
+        ),
+    ] {
+        let reason = parse(step).unwrap_err().reason;
+        assert!(reason.contains(word), "{step}: {reason}");
+    }
+}
+
 const P15: &str = include_str!("../../../conformance/scenes/p15.json");
 
 #[test]
