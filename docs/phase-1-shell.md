@@ -2,7 +2,7 @@
 
 Обзор фазы: что в ней реализуется, что система даёт по её итогу и что входит в каждый шаг. Состав и порядок шагов задаёт [дорожная карта](roadmap.md), решения — [ADR](adr/README.md), поведение — [ux.md](ux.md), подробности выполненных шагов — планы в [plans/completed/](plans/completed/). Статусы приведены на 2026-11-24, актуальный статус шага — колонка «Готов» дорожной карты.
 
-Фаза в работе. Шаги P1.1–P1.4 выполнены и описаны фактическим итогом. P1.5 исполняется по плану [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md). P1.6 выполнен двумя планами: [plans/completed/20261126-navigation-keymap.md](plans/completed/20261126-navigation-keymap.md) и [plans/completed/20261126-command-overlays.md](plans/completed/20261126-command-overlays.md). У P1.7 два плана: первый, [plans/20261128-project-catalog.md](plans/20261128-project-catalog.md), выполнен, второй, [plans/20261128-navigator-panel.md](plans/20261128-navigator-panel.md), не начат. У P1.8 плана ещё нет: его состав собран из дорожной карты, ADR, `ux.md`, прототипа и передач выполненных шагов и уточняется при планировании ([ADR-0036](adr/0036-autonomous-execution.md)).
+Фаза в работе. Шаги P1.1–P1.4 выполнены и описаны фактическим итогом. P1.5 исполняется по плану [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md). P1.6 выполнен двумя планами: [plans/completed/20261126-navigation-keymap.md](plans/completed/20261126-navigation-keymap.md) и [plans/completed/20261126-command-overlays.md](plans/completed/20261126-command-overlays.md). У P1.7 два плана: первый, [plans/completed/20261128-project-catalog.md](plans/completed/20261128-project-catalog.md), выполнен, второй, [plans/20261128-navigator-panel.md](plans/20261128-navigator-panel.md), не начат. У P1.8 плана ещё нет: его состав собран из дорожной карты, ADR, `ux.md`, прототипа и передач выполненных шагов и уточняется при планировании ([ADR-0036](adr/0036-autonomous-execution.md)).
 
 ## Цель фазы
 
@@ -718,7 +718,7 @@ P1.5 добавляет `panel open|command|get`, `plugin list` и `ui receipts`
 | Зависит от | P1.6 |
 | Готово, когда | Навигация и восстановление работают, новые провайдеры добавляются вместе с плагинами |
 | Решения | [ADR-0025](adr/0025-workspaces-and-project-catalog.md), [ADR-0026](adr/0026-titlebar-workspace-only.md), [ADR-0001](adr/0001-vocabulary.md), [ADR-0006](adr/0006-single-instance.md), [ADR-0007](adr/0007-control-api.md), [ADR-0008](adr/0008-plugin-system.md), [ADR-0010](adr/0010-input-and-navigation.md), [ADR-0024](adr/0024-main-screen-design.md) |
-| План | [plans/20261128-project-catalog.md](plans/20261128-project-catalog.md), затем [plans/20261128-navigator-panel.md](plans/20261128-navigator-panel.md) |
+| План | [plans/completed/20261128-project-catalog.md](plans/completed/20261128-project-catalog.md), затем [plans/20261128-navigator-panel.md](plans/20261128-navigator-panel.md) |
 
 ### Зачем этот шаг
 

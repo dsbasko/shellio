@@ -301,7 +301,7 @@ Liquid Glass это системный материал `NSGlassEffectView` дл
 
 ## Уточнено в P1.7
 
-Итог перенятого пункта `palette-latency` в плане [`project-catalog`](../plans/20261128-project-catalog.md), первом из двух планов шага P1.7 [дорожной карты](../roadmap.md), и решение владельца 2026-11-29.
+Итог перенятого пункта `palette-latency` в плане [`project-catalog`](../plans/completed/20261128-project-catalog.md), первом из двух планов шага P1.7 [дорожной карты](../roadmap.md), и решение владельца 2026-11-29.
 Решение не меняется, статус остаётся `Accepted`, бюджет реакции 16 мс и протокол замера прежние.
 Раздел говорит только о `palette-latency`: остальной итог плана записан в [ADR-0025](0025-workspaces-and-project-catalog.md), «Уточнено в P1.7».
 
