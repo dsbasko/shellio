@@ -30,6 +30,10 @@ pub struct Projections {
     pub workspaces: Vec<WorkspaceBrief>,
     /// Причины проектов этого воркспейса. Связанные проекты — только id.
     pub causes: Vec<CauseView>,
+    /// Ревизия каталога: ревизия ядра, на которой данные `query.catalog` этого воркспейса менялись
+    /// последний раз, включая убранные проекты и время открытия, которых в дереве нет. Страница
+    /// каталога старее неё устарела ([`crate::CatalogPage::is_stale`]): вид читает её заново.
+    pub catalog: u64,
 }
 
 impl Projections {
@@ -45,6 +49,7 @@ impl Projections {
             removed_current,
             workspaces,
             causes,
+            catalog,
         } = self;
         *workspace == other.workspace
             && *route == other.route
@@ -52,6 +57,7 @@ impl Projections {
             && *removed_current == other.removed_current
             && *workspaces == other.workspaces
             && *causes == other.causes
+            && *catalog == other.catalog
     }
 
     /// Проект по id среди проектов дерева и текущего убранного.

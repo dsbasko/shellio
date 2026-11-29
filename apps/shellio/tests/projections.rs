@@ -6,6 +6,7 @@
 // allow-unwrap-in-tests не распространяется на вспомогательные функции интеграционного теста.
 #![allow(clippy::unwrap_used)]
 
+use std::cell::RefCell;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -19,7 +20,7 @@ use shellio_core::{
     UnixMillis, WorkbenchId, WorkspaceId,
 };
 use shellio_plugin_api::{
-    CauseKindView, PageOrder, PageRequest, PageSection, Projections, RouteView,
+    CatalogPage, CauseKindView, PageOrder, PageRequest, PageSection, Projections, RouteView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::broadcast::Receiver;
@@ -33,6 +34,8 @@ struct Link {
     core: CoreHandle,
     mirror: Mirror,
     events: Receiver<Event>,
+    /// Ревизии каталогов, как их держит окно между событиями.
+    catalogs: RefCell<projections::CatalogStamps>,
 }
 
 /// Воркспейс запуска с проектом и рабочей областью.
@@ -64,6 +67,7 @@ impl World {
             core,
             mirror,
             events,
+            catalogs: RefCell::default(),
         };
         let project = link.add(home, "/src/home").await?;
         let create = Command::WorkbenchCreate {
@@ -156,11 +160,17 @@ impl Link {
     }
 
     fn projections(&self, causes: &CausesView, workspace: WorkspaceId) -> Option<Projections> {
+        let catalog = self.catalogs.borrow_mut().stamp(
+            self.mirror.state(),
+            self.mirror.revision(),
+            workspace,
+        );
         projections::build(
             self.mirror.state(),
             self.mirror.revision(),
             causes,
             workspace,
+            catalog,
         )
     }
 
@@ -617,5 +627,149 @@ async fn catalog_page_is_the_query_catalog_of_the_cli() -> TestResult<()> {
         (vec![id(second)], 1)
     );
     assert_eq!(of((PageSection::Removed, Some("sec"), 0)), (Vec::new(), 0));
+    Ok(())
+}
+
+/// Страницы трёх разделов каталога воркспейса без ревизии: то, что вид показал бы после чтения.
+async fn pages(link: &Link, workspace: WorkspaceId) -> TestResult<Vec<CatalogPage>> {
+    let mut pages = Vec::new();
+    for section in [PageSection::All, PageSection::Listed, PageSection::Removed] {
+        let request = PageRequest {
+            section,
+            order: PageOrder::Opened,
+            query: None,
+            offset: 0,
+            limit: 100,
+        };
+        let reply = link
+            .core
+            .query(projections::page_query(workspace, &request))
+            .await?;
+        let ReplyValue::Catalog(view) = reply.value else {
+            return Err("ожидался каталог".into());
+        };
+        pages.push(projections::page(Revision(0), request, &view));
+    }
+    Ok(pages)
+}
+
+#[tokio::test]
+async fn catalog_revision_moves_with_every_change_of_a_page() -> TestResult<()> {
+    let World {
+        link: mut w,
+        home,
+        project,
+        ..
+    } = World::start().await?;
+    let unlisted = w.add(home, "/src/unlisted").await?;
+    let gone = w.add(home, "/src/gone").await?;
+    w.run(Command::ProjectHide {
+        projects: vec![unlisted],
+    })
+    .await?;
+    w.run(Command::ProjectRemove {
+        projects: vec![gone],
+        preview: false,
+    })
+    .await?;
+    let other = w.workspace("Личное").await?;
+    let foreign = w.add(other, "/src/foreign").await?;
+
+    let mut held = w.quiet(home);
+    let mut shown = pages(&w, home).await?;
+
+    // Изменения каталога своего воркспейса. Забытый убранный проект и время открытия проекта вне
+    // списка дерево проекций не меняют: о них вид узнаёт только по ревизии каталога.
+    let changes = [
+        (
+            "project.rename",
+            Command::ProjectRename {
+                project,
+                title: "другое".into(),
+            },
+        ),
+        (
+            "workbench.create",
+            Command::WorkbenchCreate {
+                project,
+                title: "вторая".into(),
+            },
+        ),
+        ("project.open", Command::ProjectOpen { project: unlisted }),
+        (
+            "project.forget",
+            Command::ProjectForget {
+                projects: vec![gone],
+                preview: false,
+            },
+        ),
+    ];
+    for (name, command) in changes {
+        w.run(command).await?;
+        let next = w.quiet(home);
+        let fresh = pages(&w, home).await?;
+        assert_ne!(fresh, shown, "{name} меняет страницу каталога");
+        assert!(
+            next.catalog > held.catalog,
+            "{name} двигает ревизию каталога"
+        );
+        assert_eq!(next.catalog, next.revision, "{name}");
+        assert!(!held.same_data(&next), "{name} будит вид");
+        // Страница, показанная до изменения, устарела; прочитанная после — нет.
+        let read_at = held.revision;
+        assert!(
+            CatalogPage {
+                revision: read_at,
+                ..shown[0].clone()
+            }
+            .is_stale(next.catalog),
+            "{name}"
+        );
+        assert!(
+            !CatalogPage {
+                revision: next.revision,
+                ..fresh[0].clone()
+            }
+            .is_stale(next.catalog),
+            "{name}"
+        );
+        held = next;
+        shown = fresh;
+    }
+    // Забытый проект и до команды не входил в дерево.
+    assert!(held.project(&gone.to_string()).is_none());
+
+    // Изменения чужого воркспейса страницы не меняют и ревизию каталога не двигают.
+    let quiet = [
+        Command::ProjectRename {
+            project: foreign,
+            title: "чужое".into(),
+        },
+        Command::WorkbenchCreate {
+            project: foreign,
+            title: "main".into(),
+        },
+    ];
+    for command in quiet {
+        let name = command.name();
+        w.run(command).await?;
+        let next = w.quiet(home);
+        assert_eq!(pages(&w, home).await?, shown, "{name}");
+        assert!(next.revision > held.revision, "{name}");
+        assert_eq!(next.catalog, held.catalog, "{name}");
+        assert!(held.same_data(&next), "{name} вид не будит");
+        held = next;
+    }
+
+    // Перенос в воркспейс меняет его каталог.
+    w.run(Command::ProjectMove {
+        projects: vec![foreign],
+        workspace: home,
+        preview: false,
+    })
+    .await?;
+    let moved = w.quiet(home);
+    assert_ne!(pages(&w, home).await?, shown);
+    assert!(moved.catalog > held.catalog);
     Ok(())
 }

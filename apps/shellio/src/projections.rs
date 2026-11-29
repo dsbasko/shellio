@@ -7,9 +7,12 @@
 //! каталога вид запрашивает сам: [`page_query`] и [`page`] переводят его запрос в `query.catalog`
 //! области воркспейса и ответ — в строки вида.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use shellio_core::{
-    CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, Project, Query,
-    Revision, Route, State, TreeProject, TreeScope, TreeView, TreeWorkbench, WorkspaceId,
+    CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, Project, ProjectId,
+    Query, Revision, Route, State, TreeProject, TreeScope, TreeView, TreeWorkbench, WorkspaceId,
 };
 use shellio_plugin_api::{
     CatalogLine, CatalogPage, CauseKindView, CauseView, PageOrder, PageRequest, PageSection,
@@ -17,13 +20,76 @@ use shellio_plugin_api::{
     WorkspaceBrief,
 };
 
+/// Данные, от которых зависит `query.catalog` воркспейса: записи его проектов вместе с убранными,
+/// пути их корней и число рабочих областей каждого. Ключ шире ответа ядра: лишнее перечитывание
+/// страницы безвредно, пропущенное — нет.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogKey(Vec<(Project, Vec<PathBuf>, u32)>);
+
+/// Ключ каталога воркспейса `workspace` по состоянию `state`.
+pub fn catalog_key(state: &State, workspace: WorkspaceId) -> CatalogKey {
+    let mut rows: BTreeMap<ProjectId, (Project, Vec<PathBuf>, u32)> = state
+        .projects
+        .values()
+        .filter(|project| project.workspace == workspace)
+        .map(|project| (project.id, (project.clone(), Vec::new(), 0)))
+        .collect();
+    for root in state.roots.values() {
+        if let Some((_, roots, _)) = rows.get_mut(&root.project) {
+            roots.push(root.path.clone());
+        }
+    }
+    for workbench in state.workbenches.values() {
+        if let Some((_, _, count)) = rows.get_mut(&workbench.project) {
+            *count += 1;
+        }
+    }
+    CatalogKey(
+        rows.into_values()
+            .map(|(project, mut roots, count)| {
+                roots.sort();
+                (project, roots, count)
+            })
+            .collect(),
+    )
+}
+
+/// Ревизии каталогов воркспейсов: ревизия ядра, на которой ключ каталога воркспейса менялся
+/// последний раз. Дерево проекций не видит изменений раздела «Убранные» и времени открытия, а
+/// страница каталога от них зависит: по этой ревизии вид узнаёт, что страницу пора читать заново.
+#[derive(Debug, Default)]
+pub struct CatalogStamps {
+    held: BTreeMap<WorkspaceId, (CatalogKey, Revision)>,
+}
+
+impl CatalogStamps {
+    /// Ревизия каталога воркспейса `workspace` по состоянию `state` ревизии `revision`. Первый
+    /// вызов для воркспейса и каждый вызов с изменившимся ключом дают `revision`.
+    pub fn stamp(&mut self, state: &State, revision: Revision, workspace: WorkspaceId) -> Revision {
+        let key = catalog_key(state, workspace);
+        match self.held.get_mut(&workspace) {
+            Some((held, at)) if *held == key => *at,
+            Some(slot) => {
+                *slot = (key, revision);
+                revision
+            }
+            None => {
+                self.held.insert(workspace, (key, revision));
+                revision
+            }
+        }
+    }
+}
+
 /// Проекции воркспейса `workspace` по состоянию `state` ревизии `revision` и причинам `causes`
-/// области всех воркспейсов. `None` — воркспейса нет или он удалён.
+/// области всех воркспейсов; `catalog` — ревизия его каталога из [`CatalogStamps`]. `None` —
+/// воркспейса нет или он удалён.
 pub fn build(
     state: &State,
     revision: Revision,
     causes: &CausesView,
     workspace: WorkspaceId,
+    catalog: Revision,
 ) -> Option<Projections> {
     let tree = TreeView::build(state, TreeScope::Workspace(workspace)).ok()?;
     let projects = tree
@@ -100,6 +166,7 @@ pub fn build(
         removed_current,
         workspaces,
         causes: causes.causes.iter().filter(own).map(cause).collect(),
+        catalog: catalog.0,
     })
 }
 

@@ -30,7 +30,7 @@ use shellio_plugin_view::{
 };
 
 use crate::intents::{self, Routed};
-use crate::projections;
+use crate::projections::{self, CatalogStamps};
 use crate::scene::Bench;
 
 /// Место поздних запросов в счётчиках `ui.stats`: запрос прислало тело, которого уже нет.
@@ -358,6 +358,8 @@ struct Want {
 struct Projected {
     stamp: Option<(Revision, CausesView)>,
     built: BTreeMap<WorkspaceId, Rc<Projections>>,
+    /// Ревизии каталогов воркспейсов: живут дольше одной ревизии зеркала.
+    catalogs: CatalogStamps,
     /// Проекции панели без воркспейса: привязать её не к чему.
     empty: Rc<Projections>,
 }
@@ -381,8 +383,15 @@ impl Projected {
         if let Some(built) = self.built.get(&workspace) {
             return Rc::clone(built);
         }
-        let built = projections::build(frame.state, frame.revision, frame.causes, workspace)
-            .map_or_else(|| Rc::clone(&self.empty), Rc::new);
+        let catalog = self.catalogs.stamp(frame.state, frame.revision, workspace);
+        let built = projections::build(
+            frame.state,
+            frame.revision,
+            frame.causes,
+            workspace,
+            catalog,
+        )
+        .map_or_else(|| Rc::clone(&self.empty), Rc::new);
         self.built.insert(workspace, Rc::clone(&built));
         built
     }

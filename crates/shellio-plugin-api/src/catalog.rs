@@ -60,6 +60,23 @@ pub struct CatalogPage {
     pub totals: PageTotals,
 }
 
+impl CatalogPage {
+    /// Страница устарела: каталог воркспейса менялся после её чтения. `catalog` — ревизия каталога
+    /// проекций ([`crate::Projections::catalog`]). Страница, прочитанная на этой ревизии или позже,
+    /// изменение уже видела.
+    #[must_use]
+    pub fn is_stale(&self, catalog: u64) -> bool {
+        self.revision < catalog
+    }
+
+    /// Ответ `other` на тот же запрос новее этой страницы. Чтения идут вне главного потока, и
+    /// ответ раннего может прийти после ответа позднего: вид оставляет страницу большей ревизии.
+    #[must_use]
+    pub fn older_than(&self, other: &Self) -> bool {
+        self.revision < other.revision
+    }
+}
+
 /// Строка каталога.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogLine {
@@ -88,4 +105,40 @@ pub struct PageTotals {
     pub removed: u32,
     /// Совпавшие с разделом и запросом до страницы.
     pub found: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(revision: u64) -> CatalogPage {
+        CatalogPage {
+            revision,
+            workspace: "w".to_owned(),
+            request: PageRequest {
+                section: PageSection::All,
+                order: PageOrder::Name,
+                query: None,
+                offset: 0,
+                limit: PAGE_LIMIT,
+            },
+            rows: Vec::new(),
+            totals: PageTotals::default(),
+        }
+    }
+
+    #[test]
+    fn page_read_before_the_catalog_revision_is_stale() {
+        assert!(page(4).is_stale(5));
+        // Чтение на ревизии изменения или позже его уже видело.
+        assert!(!page(5).is_stale(5));
+        assert!(!page(7).is_stale(5));
+    }
+
+    #[test]
+    fn answer_of_an_earlier_read_does_not_replace_a_later_one() {
+        assert!(page(4).older_than(&page(5)));
+        assert!(!page(5).older_than(&page(4)));
+        assert!(!page(5).older_than(&page(5)));
+    }
 }
