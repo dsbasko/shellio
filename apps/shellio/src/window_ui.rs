@@ -1117,6 +1117,7 @@ impl OwnerWindow {
                 }
             }
             Effect::Reset => {
+                gallery.close_sheet();
                 // Сброс со страницы «Калибровка» возвращает сцену компонентов новым деревом.
                 if gallery.built_page() != Some(gallery.model().state().page) {
                     gallery.rebuild(app, &self.window, generation);
@@ -1138,6 +1139,7 @@ impl OwnerWindow {
             Effect::Tree => gallery.show_tree(),
             Effect::Page => {}
             Effect::InputReset => INPUT_SINK.with(|sink| sink.borrow_mut().reset()),
+            Effect::Sheet => gallery.open_sheet(app, &self.window),
         }
         self.sync_theme();
         self.publish();

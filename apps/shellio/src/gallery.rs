@@ -57,6 +57,8 @@ pub mod ids {
     pub const LIST: &str = "gallery.list";
     pub const TREE: &str = "gallery.tree";
     pub const CALIBRATION: &str = "gallery.calibration";
+    /// Ключ пробного sheet: его узлы — `gallery.sheet`, `gallery.sheet.dim` и части плашки.
+    pub const SHEET: &str = "gallery.sheet";
     /// Подложка приёмника ввода и сам приёмник.
     pub const INPUT_PLATE: &str = "gallery.input.plate";
     pub const INPUT: &str = "gallery.input";
@@ -665,6 +667,8 @@ pub enum Effect {
     Page,
     /// Очистить журнал приёмника ввода.
     InputReset,
+    /// Открыть пробный sheet поверх построенной страницы.
+    Sheet,
 }
 
 /// Часть вида, которую намерение изменило.
@@ -788,6 +792,8 @@ impl Gallery {
             }
             GalleryCommand::ListScroll { row } => Effect::ListScroll(row),
             GalleryCommand::InputReset => Effect::InputReset,
+            // Sheet живёт в виде, а не в состоянии: его закрывают сброс, пересборка и новое окно.
+            GalleryCommand::Sheet => Effect::Sheet,
             GalleryCommand::ListTicks { enabled } => {
                 self.state.list_ticks = enabled;
                 Effect::ListTicks
@@ -1074,6 +1080,7 @@ mod tests {
                 op: TreeMutation::Insert,
             },
             GalleryCommand::InputReset,
+            GalleryCommand::Sheet,
             GalleryCommand::Calibration,
         ]
     }
@@ -1119,6 +1126,26 @@ mod tests {
         // Сброс сцены компонентов дерево не трогает.
         gallery.apply(GalleryCommand::Reset, &mut generation);
         assert_eq!(gallery.tree(), 5);
+    }
+
+    #[test]
+    fn sheet_opens_over_the_page_without_touching_its_state() {
+        let mut gallery = Gallery::new();
+        let mut generation = Generation::default();
+        let before = gallery.clone();
+        assert_eq!(
+            gallery.apply(GalleryCommand::Sheet, &mut generation),
+            Effect::Sheet
+        );
+        // Sheet — слой вида: страница, дерево и окно прежние, поколение растёт, как у любой команды.
+        assert_eq!(gallery, before);
+        assert_eq!(generation.get(), 1);
+        gallery.apply(GalleryCommand::Calibration, &mut generation);
+        assert_eq!(
+            gallery.apply(GalleryCommand::Sheet, &mut generation),
+            Effect::Sheet
+        );
+        assert_eq!(gallery.state().page, Page::Calibration);
     }
 
     #[test]
@@ -1182,6 +1209,7 @@ mod tests {
                 Effect::Focus(GalleryFocus::Tree),
                 Effect::Tree,
                 Effect::InputReset,
+                Effect::Sheet,
                 Effect::Rebuild,
             ]
         );

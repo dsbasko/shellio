@@ -13,12 +13,12 @@ use shellio::gallery::{
     StripZone, TabAction, TreeAction, TreeFixture, ids,
 };
 use shellio_appkit::{
-    App, CalibrationSheet, FocusLayer, Frame, GenerationMarker, InspectNode, KeySink, KeySinkEvent,
-    ListIntent, ListKey, ListState, LoopMonitor, MainWindow, MenuButton, MenuEntry, MenuIntent,
-    MenuItem, MenuKey, Piece, Presentation, Row, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
-    Tab, TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent, TextFieldState,
-    Transition, TreeList, TreeListIntent, TreeListState, TreeNode, ViewWatch, VirtualList,
-    ZoneSide, text_field_height,
+    App, ButtonKind, CalibrationSheet, FocusLayer, Frame, GenerationMarker, InspectNode, KeySink,
+    KeySinkEvent, ListIntent, ListKey, ListState, LoopMonitor, MainWindow, MenuButton, MenuEntry,
+    MenuIntent, MenuItem, MenuKey, Piece, Presentation, Row, Sheet, SheetButton, SheetContent,
+    Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, Tab, TabIntent, TabStatus, TabStrip,
+    TabStripState, TextField, TextFieldIntent, TextFieldState, Transition, TreeList,
+    TreeListIntent, TreeListState, TreeNode, ViewWatch, VirtualList, ZoneSide, text_field_height,
 };
 use shellio_control::{
     ClassAliveView, GalleryFocus, GalleryStrip, GalleryTreeView, KeyLatencyView, KeyPressView,
@@ -84,6 +84,9 @@ pub struct GalleryUi {
     tree: Option<Tree>,
     /// Дерево страницы «Калибровка»: построено либо оно, либо `tree`.
     calibration: Option<Calibration>,
+    /// Пробный sheet `gallery.sheet` поверх построенной страницы. Он привязан к корневому виду
+    /// окна, поэтому уходит вместе с деревом и не переживает окно.
+    sheet: Option<Sheet>,
     retired: VecDeque<Retired>,
     on_intent: Rc<dyn Fn(Intent)>,
     input: InputHooks,
@@ -107,6 +110,7 @@ impl GalleryUi {
             model: Gallery::new(),
             tree: None,
             calibration: None,
+            sheet: None,
             retired: VecDeque::new(),
             on_intent: Rc::new(on_intent),
             input,
@@ -372,7 +376,22 @@ impl GalleryUi {
         self.retire(window, true);
     }
 
+    /// Открывает пробный sheet верхним слоем окна; повтор раскладывает его заново.
+    pub fn open_sheet(&mut self, app: &App, window: &MainWindow) {
+        let theme = window.selection().theme();
+        let sheet = self.sheet.get_or_insert_with(|| Sheet::new(app, &theme));
+        sheet.set_theme(&theme);
+        sheet.set_content(sheet_fixture());
+        sheet.show(window);
+    }
+
+    /// Закрывает и освобождает пробный sheet.
+    pub fn close_sheet(&mut self) {
+        self.sheet = None;
+    }
+
     fn retire(&mut self, window: &MainWindow, with_window: bool) {
+        self.sheet = None;
         // Ввод в поле заканчивается до того, как поле уходит из окна: вид поля, снятый посреди ввода,
         // оставляет клип-вид field editor живым после окна (`window-cycle` (в), P1.3).
         window.clear_focus();
@@ -398,6 +417,9 @@ impl GalleryUi {
 
     /// Компоненты получают ячейку и движение. Возвращает смены полос для журнала анимаций.
     pub fn set_theme(&self, theme: &AppTheme, motion: Motion) -> Vec<(&'static str, Transition)> {
+        if let Some(sheet) = &self.sheet {
+            sheet.set_theme(theme);
+        }
         if let Some(page) = &self.calibration {
             page.sheet.set_theme(theme);
             page.content.set_theme(theme);
@@ -691,8 +713,16 @@ impl GalleryUi {
         transitions
     }
 
-    /// Узлы галереи для `ui.inspect`.
+    /// Узлы галереи для `ui.inspect`: страница, над ней пробный sheet.
     pub fn inspect(&self) -> Vec<InspectNode> {
+        let mut nodes = self.page_inspect();
+        if let Some(sheet) = &self.sheet {
+            nodes.extend(sheet.inspect());
+        }
+        nodes
+    }
+
+    fn page_inspect(&self) -> Vec<InspectNode> {
         if let Some(page) = &self.calibration {
             let mut nodes = page.marker.inspect(ids::MARKER, None);
             nodes.extend(page.sheet.inspect(ids::CALIBRATION, None));
@@ -751,6 +781,26 @@ impl GalleryUi {
                     .collect(),
             })
             .collect()
+    }
+}
+
+/// Состав пробного sheet: заголовок, тело и по кнопке каждого вида подвала.
+fn sheet_fixture() -> SheetContent {
+    let button = |title: &str, kind, enabled| SheetButton {
+        title: title.to_owned(),
+        kind,
+        enabled,
+    };
+    SheetContent {
+        ck: ids::SHEET.to_owned(),
+        title: "Перенести проект".to_owned(),
+        width: None,
+        body: 96.0,
+        buttons: vec![
+            button("Убрать", ButtonKind::Danger, false),
+            button("Отменить", ButtonKind::Plain, true),
+            button("Перенести", ButtonKind::Primary, true),
+        ],
     }
 }
 

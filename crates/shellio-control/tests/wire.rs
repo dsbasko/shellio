@@ -300,6 +300,7 @@ fn request_golden_static(request: &Request) -> &'static str {
             GalleryCommand::ListTicks { .. } => "request.ui.gallery_list_ticks",
             GalleryCommand::TreeMutate { .. } => "request.ui.gallery_tree_mutate",
             GalleryCommand::Calibration => "request.ui.gallery_calibration",
+            GalleryCommand::Sheet => "request.ui.gallery_sheet",
             GalleryCommand::InputReset => "request.ui.gallery_input_reset",
         },
     }
@@ -655,6 +656,11 @@ fn requests() -> Vec<Request> {
         request(
             44,
             RequestBody::Ui(UiRequest::Gallery(GalleryCommand::Calibration)),
+        ),
+        // P1.7, план `navigator-panel`, задача 3: пробный sheet галереи.
+        request(
+            68,
+            RequestBody::Ui(UiRequest::Gallery(GalleryCommand::Sheet)),
         ),
         // P1.6, задача 3: запросы службы keymap.
         request(45, RequestBody::Keymap(KeymapRequest::Query)),
@@ -2384,7 +2390,7 @@ fn assert_malformed(line: &str, id: Option<u64>, reason: &str) {
     assert_rejected(line, ControlErrorCode::MalformedRequest, id, reason);
 }
 
-const HELLO: &str = r#"{"protocol":7,"client":"test"}"#;
+const HELLO: &str = r#"{"protocol":8,"client":"test"}"#;
 const ID: &str = "00000000-0000-0000-0000-000000000001";
 
 #[test]
@@ -2395,7 +2401,7 @@ fn extra_field_is_malformed_and_keeps_id() {
         "unknown field `extra`",
     );
     assert_malformed(
-        r#"{"id":1,"hello":{"protocol":7,"client":"test","extra":1}}"#,
+        r#"{"id":1,"hello":{"protocol":8,"client":"test","extra":1}}"#,
         Some(1),
         "unknown field `extra`",
     );
@@ -3113,7 +3119,7 @@ fn assert_response_rejected(line: &str, reason: &str) {
     }
 }
 
-const HELLO_REPLY: &str = r#"{"protocol":7,"server":"0.1.0","pid":1,"owner":"ready"}"#;
+const HELLO_REPLY: &str = r#"{"protocol":8,"server":"0.1.0","pid":1,"owner":"ready"}"#;
 const LEAVING: &str = r#"{"code":"owner_leaving","message":"","retryable":true,"details":{}}"#;
 
 #[test]
@@ -3148,8 +3154,8 @@ fn ok_value_is_strict() {
     for ok in [
         r#"{"status":{}}"#.to_owned(),
         format!(r#"{{"hello":{HELLO_REPLY},"extra":1}}"#),
-        r#"{"hello":{"protocol":7,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#.to_owned(),
-        r#"{"hello":{"protocol":7,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
+        r#"{"hello":{"protocol":8,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#.to_owned(),
+        r#"{"hello":{"protocol":8,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
         r#"{"launch":{"activation":"requested","refused":[{"arg":"x","reason":"busy"}]}}"#
             .to_owned(),
         r#"{"launch":{"activation":"done","refused":[]}}"#.to_owned(),

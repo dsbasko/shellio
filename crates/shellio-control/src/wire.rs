@@ -26,8 +26,10 @@ use crate::ui::{UiReply, UiRequest};
 /// P1.6 (планирование): наложения»), версия 7 — каталог проектов: видимость, порядок и имя
 /// проектов, порядок воркспейсов и их дельты, чтения `query.catalog` и `query.causes`, запросы
 /// `catalog` и `causes` (ADR-0007, «Уточнено в P1.7 (планирование)»):
+/// версия 8 — поверхности каталога: служебная `gallery.sheet` и следующие запросы плана
+/// `navigator-panel` (ADR-0007, «Уточнено в P1.7 (планирование): навигатор», «Протокол»):
 /// смешанные версии расходятся на `hello`.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// Номер запроса. Ответ несёт номер своего запроса, кадры подписки — номер `subscribe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

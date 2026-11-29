@@ -206,6 +206,9 @@ pub enum GalleryCommand {
     /// `gallery.calibration`: показать страницу «Калибровка» вместо сцены компонентов;
     /// `gallery.reset` возвращает сцену.
     Calibration,
+    /// `gallery.sheet`: открыть пробный sheet поверх страницы галереи; `gallery.reset`, пересборка
+    /// дерева и новое окно его закрывают.
+    Sheet,
     /// `gallery.input.reset`: очистить журнал приёмника ввода; приёмник и его поколение прежние.
     InputReset,
 }
@@ -228,6 +231,7 @@ impl GalleryCommand {
             Self::ListTicks { .. } => "gallery.list.ticks",
             Self::TreeMutate { .. } => "gallery.tree.mutate",
             Self::Calibration => "gallery.calibration",
+            Self::Sheet => "gallery.sheet",
             Self::InputReset => "gallery.input.reset",
         }
     }
@@ -656,6 +660,8 @@ enum WireUiRequest {
     GalleryTreeMutate(TreeMutateArgs),
     #[serde(rename = "gallery.calibration")]
     GalleryCalibration(NoArgs),
+    #[serde(rename = "gallery.sheet")]
+    GallerySheet(NoArgs),
     #[serde(rename = "gallery.input.journal")]
     GalleryInputJournal(NoArgs),
     #[serde(rename = "gallery.input.reset")]
@@ -799,6 +805,7 @@ impl From<WireUiRequest> for UiRequest {
             WireUiRequest::GalleryCalibration(NoArgs {}) => {
                 Self::Gallery(GalleryCommand::Calibration)
             }
+            WireUiRequest::GallerySheet(NoArgs {}) => Self::Gallery(GalleryCommand::Sheet),
             WireUiRequest::GalleryInputJournal(NoArgs {}) => Self::InputJournal,
             WireUiRequest::GalleryInputReset(NoArgs {}) => {
                 Self::Gallery(GalleryCommand::InputReset)
@@ -906,6 +913,7 @@ impl From<UiRequest> for WireUiRequest {
                 }
                 GalleryCommand::TreeMutate { op } => Self::GalleryTreeMutate(TreeMutateArgs { op }),
                 GalleryCommand::Calibration => Self::GalleryCalibration(NoArgs {}),
+                GalleryCommand::Sheet => Self::GallerySheet(NoArgs {}),
                 GalleryCommand::InputReset => Self::GalleryInputReset(NoArgs {}),
             },
         }
@@ -2519,6 +2527,11 @@ mod tests {
                 "gallery.calibration",
                 true,
             ),
+            (
+                UiRequest::Gallery(GalleryCommand::Sheet),
+                "gallery.sheet",
+                true,
+            ),
         ];
         // Номер варианта без `_`: новый вариант не соберётся, пока его нет здесь, а проверка ниже
         // требует его строки в таблице.
@@ -2538,6 +2551,7 @@ mod tests {
             GalleryCommand::ListTicks { .. } => 12,
             GalleryCommand::Calibration => 13,
             GalleryCommand::InputReset => 14,
+            GalleryCommand::Sheet => 15,
         };
         let covered: std::collections::BTreeSet<usize> = cases
             .iter()
@@ -2546,7 +2560,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(covered, (0..15).collect());
+        assert_eq!(covered, (0..16).collect());
         for (request, name, mutation) in cases {
             assert_eq!(request.name(), name);
             assert_eq!(request.is_mutation(), mutation, "{name}");
@@ -2622,6 +2636,8 @@ mod tests {
             json!({"gallery.reset": {"seed": 1}}),
             json!({"gallery.calibration": {"page": 1}}),
             json!({"gallery.calibration": null}),
+            json!({"gallery.sheet": {"open": true}}),
+            json!({"gallery.sheet": null}),
             json!({"gallery.tabs.select": {"strip": "top", "tab": 0}}),
             json!({"gallery.tabs.select": {"strip": "side", "tab": -1}}),
             json!({"gallery.tabs.select": {"strip": "side"}}),
