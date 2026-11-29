@@ -69,7 +69,7 @@
         k: pr.id, on: !!cur && cur.id === pr.id, dim: !!pr.removedAt, do: 'row', arg: pr.id,
         cells: [K.check(!!p.state.sel[pr.id], { do: 'sel', arg: pr.id }), titleCell(p, pr), ...(wide ? [`<span class="mono">${esc(pr.roots[0] || '')}</span>`, String(pr.workbenches.length)] : []), live(pr) ? String(live(pr)) : '', ...(wide ? [whenOpened(pr)] : []), `${listBtn(pr)}${K.iconBtn('more', { do: 'more', arg: pr.id, tip: 'Действия' })}`],
       })),
-    }))}`;
+    }), 'cat-list')}`;
   }
 
   function detail(p, pr, back) {
@@ -90,7 +90,7 @@
       k: pr.id, icon: 'folder', on: !!cur && cur.id === pr.id, dim: !!pr.removedAt, title: p.state.renaming === pr.id ? titleCell(p, pr) : esc(pr.title), sub: pr.roots[0] || '', do: 'row', arg: pr.id,
       lead: K.check(!!p.state.sel[pr.id], { do: 'sel', arg: pr.id }),
       trail: `${live(pr) ? `<span class="meta">${live(pr)}</span>` : ''}${listBtn(pr)}${K.iconBtn('more', { do: 'more', arg: pr.id, tip: 'Действия' })}`,
-    })).join(''))}`;
+    })).join(''), 'cat-list')}`;
   };
 
   const side = (p) => { const pr = p.state.area === 'detail' ? cursor(p) : null; return pr ? detail(p, pr, true) : list(p, { compact: true }); };

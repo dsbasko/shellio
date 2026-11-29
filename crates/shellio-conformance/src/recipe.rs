@@ -150,7 +150,7 @@ pub enum Step {
         project: String,
         to: String,
     },
-    /// Регистрация проектов подготовленного каталога: имя каталога фикстуры в каталоге сцены.
+    /// Регистрация проектов подготовленного каталога: имя фикстуры мира сцены.
     RegisterProjects {
         fixture: String,
     },
@@ -217,8 +217,8 @@ impl Step {
             Step::SetCause { cause, .. } if scene.world.cause(cause).is_none() => {
                 Err(format!("шаг {op}: причины «{cause}» в сцене нет"))
             }
-            Step::RegisterProjects { .. } if scene.world.roots.is_none() => {
-                Err(format!("шаг {op}: у сцены нет каталога корней"))
+            Step::RegisterProjects { fixture } if scene.world.fixture(fixture).is_none() => {
+                Err(format!("шаг {op}: фикстуры «{fixture}» в сцене нет"))
             }
             _ => Ok(()),
         }

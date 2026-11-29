@@ -163,6 +163,7 @@
       capabilities: Object.fromEntries(scene.catalog.map((c) => [c.id, { input: false, list_keys: false, filter: false, hints: [], ...(c.capabilities || {}) }])),
       commandsAbsent: scene.commands_absent || [],
       capabilitiesAbsent: scene.capabilities_absent || [],
+      causes: Object.fromEntries((scene.world.causes || []).map((c) => [c.name, { project: c.project, kind: c.kind, on: !!c.on }])),
       right: { load: (scene.status || {}).load || null },
       keymapText: null,
     };
@@ -301,6 +302,33 @@
       el.focus(); el.value = s.text;
       el.dispatchEvent(new Event('input', { bubbles: true }));
     },
+    // Перенос проекта в другой воркспейс командой CLI: воркспейс окна за проектом не уходит.
+    move_project_cli: (s) => {
+      const to = W.workspaces.find((w) => w.title === s.to);
+      if (!W.projects[s.project] || !to) throw new Error(`проекта ${s.project} или воркспейса ${s.to} в мире нет`);
+      S.projMoveDo([s.project], to.id, { cli: true });
+      if (W.projects[s.project].ws !== to.id) throw new Error(`проект ${s.project} не перенесён в ${s.to}`);
+    },
+    // Регистрация проектов фикстуры сцены: итог поиска в подготовленном каталоге без показа в списке.
+    register_projects: (s) => {
+      const world = S.st.scene.world;
+      const fixture = (world.fixtures || []).find((f) => f.name === s.fixture);
+      if (!fixture) throw new Error(`фикстуры ${s.fixture} в сцене нет`);
+      const dir = `${world.roots.replace(/\/[^/]*$/, '')}/${fixture.name}`;
+      for (let i = 1; i <= fixture.count; i += 1) {
+        const id = `${fixture.prefix}-${String(i).padStart(3, '0')}`;
+        if (W.projects[id]) throw new Error(`проект ${id} уже есть в мире`);
+        W.repos[id] = { id, provider: 'github', host: 'github.com', path: `${dir}/${id}`, branch: 'main', head: '0000000' };
+        W.projects[id] = W.newProject(id, S.st.route.ws, { repos: [id], roots: [`${dir}/${id}`] });
+      }
+      S.notify({ title: `Добавлено ${fixture.count} проектов`, text: 'Опроса и наблюдения за ними нет, пока они не открыты.', tone: 'ok' });
+    },
+    // Причина сцены по имени: вход сцены, который читают виды препятствий и внимания.
+    set_cause: (s) => {
+      const cause = S.st.sceneInputs.causes[s.cause];
+      if (!cause) throw new Error(`причины ${s.cause} в сцене нет`);
+      cause.on = s.on;
+    },
     // Текст запроса открытой палитры: выбор возвращается к первой строке.
     query: (s) => {
       const o = S.ov.has('palette'); if (!o) throw new Error('палитра не открыта');
@@ -350,7 +378,7 @@
   const MENU_CK = /^(picker|zone\.[a-z]+\.part\.\d+\.menu)$/;
   // Прокручиваемые списки, которые обрезают свои строки по вертикали. Вид с новым прокручиваемым
   // списком добавляет сюда его класс.
-  const CLIP_LISTS = '.pal-list, .pop-b, .sheet-b, .pick-list, .sw-list, .nav-top, .nav-bot';
+  const CLIP_LISTS = '.pal-list, .pop-b, .sheet-b, .pick-list, .sw-list, .nav-top, .nav-bot, .cat-list';
 
   const facts = () => {
     const L = S.layout();

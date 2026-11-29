@@ -1138,7 +1138,8 @@ const WORLD_SCENE: &str = r#"{
       {"name": "Песочница"}],
     "route": {"workspace": "Работа", "project": "orbit", "workbench": "feature-sso"},
     "roots": "/private/tmp/shellio-conformance-t/src",
-    "causes": [{"name": "agent-waiting", "project": "dotfiles", "kind": "agent_waiting"}]
+    "causes": [{"name": "agent-waiting", "project": "dotfiles", "kind": "agent_waiting"}],
+    "fixtures": [{"name": "scan-300", "prefix": "service", "count": 300}]
   },
   "catalog": [
     {"id": "terminal", "title": "Терминал", "icon": "terminal", "cardinality": "multi",
@@ -1234,6 +1235,13 @@ fn scene_world_rejects_inconsistent_records() {
         ),
         (r#"["clone", "worktree"]"#, r#"["clone", "clone"]"#, "clone"),
         (r#""name": "billing-core""#, r#""name": "a/b""#, "a/b"),
+        (r#""name": "scan-300""#, r#""name": "a/b""#, "a/b"),
+        (r#""count": 300"#, r#""count": 0"#, "1…999"),
+        (
+            r#""name": "billing-core""#,
+            r#""name": "service-007""#,
+            "service-007",
+        ),
     ] {
         assert!(WORLD_SCENE.contains(from), "{from}");
         let reason = Scene::parse("w.json", &WORLD_SCENE.replace(from, to))
@@ -1282,6 +1290,10 @@ fn recipe_world_steps_name_records_of_the_scene() {
             r#"{"op": "set_cause", "cause": "run-failed", "on": true}"#,
             "run-failed",
         ),
+        (
+            r#"{"op": "register_projects", "fixture": "scan-9"}"#,
+            "scan-9",
+        ),
     ] {
         let reason = expected(step).unwrap_err();
         assert!(reason.contains(word), "{step}: {reason}");
@@ -1295,7 +1307,7 @@ fn recipe_world_steps_name_records_of_the_scene() {
     .unwrap()
     .expected(&p15)
     .unwrap_err();
-    assert!(no_roots.contains("каталога корней"), "{no_roots}");
+    assert!(no_roots.contains("scan-300"), "{no_roots}");
 }
 
 #[test]
@@ -1337,6 +1349,10 @@ fn p17_world_matches_the_plan() {
         scene.world.roots.as_deref(),
         Some("/private/tmp/shellio-conformance-p17/src")
     );
+    let services = scene.world.fixture("services").unwrap();
+    assert_eq!(services.projects().count(), 300);
+    assert_eq!(services.projects().next().as_deref(), Some("service-001"));
+    assert_eq!(services.projects().last().as_deref(), Some("service-300"));
     assert_eq!(
         scene.capabilities_absent,
         [

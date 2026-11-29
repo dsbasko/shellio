@@ -95,6 +95,7 @@ set -Eeuo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 cargo="${CARGO:-$HOME/.cargo/bin/cargo}"
+# Сцена предусловий и пунктов инструмента. Сцену состояния называет его рецепт (state_scene).
 scene="$root/conformance/scenes/p15.json"
 registry="$root/conformance/registry.toml"
 calibration="$root/conformance/calibration/calibration.json"
@@ -143,6 +144,26 @@ registry_states() {
     /^\[/ { state = ($0 == "[[state]]") }
     state && $1 == "id" { v = $3; gsub(/"/, "", v); print v }
   ' "$registry"
+}
+# Поле записи состояния реестра: registry_field <состояние> <поле>.
+registry_field() {
+  awk -v want="$1" -v field="$2" '
+    /^\[/ { state = ($0 == "[[state]]"); id = "" }
+    state && $1 == "id" { id = $3; gsub(/"/, "", id) }
+    state && id == want && $1 == field { v = $3; gsub(/"/, "", v); print v; exit }
+  ' "$registry"
+}
+# Рецепт состояния — поле recipe его записи реестра, сцена состояния — поле scene рецепта.
+state_recipe() {
+  local name
+  name="$(registry_field "$1" recipe)"
+  [[ -n "$name" ]] || return 1
+  printf '%s\n' "$root/conformance/recipes/$name.json"
+}
+state_scene() {
+  local recipe name
+  recipe="$(state_recipe "$1")" && name="$(jv "$recipe" scene)" && [[ -n "$name" ]] || return 1
+  printf '%s\n' "$root/conformance/scenes/$name.json"
 }
 # Пункты матрицы: пункты инструмента и пункт conform-<состояние> на каждое состояние реестра. Состояние реестра
 # обязательно: новое состояние получает пункт вместе с записью реестра, без правки этого списка.
@@ -239,6 +260,8 @@ ws=""
 wb=""
 # Сцена владельца не менялась шагами рецепта и размером окна.
 scene_clean=0
+# Сцена, по которой собран живой владелец.
+built_scene=""
 # Размер окна состояния и род отказа подготовки состояния: fail — отказ продукта или постусловие, broken — ошибка
 # исполнения.
 STATE_W=""
@@ -1174,12 +1197,15 @@ build_scene() {
       fatal "предусловие: screencapture -l $number отказал (нет Screen Recording): $(oneline "$dir/probe.log")"
   fi
   scene_clean=1
+  built_scene="$scene"
   log "воркспейс $ws, рабочая область $wb: сцена собрана и сверена с query.layout"
 }
 
 # Чистая сцена: владелец с изменённой сценой завершается, сцена собирается в новом профиле.
 fresh_scene() {
   local dir="$1"
+  # Владелец другой сцены чистой сценой состояния не служит.
+  [[ "$built_scene" == "$scene" ]] || scene_clean=0
   ((!scene_clean)) || return 0
   mkdir -p "$dir"
   if [[ -n "$owner_pid" ]]; then
@@ -2254,7 +2280,7 @@ palette_snapshot() {
 # окна — в STATE_W и STATE_H, нажатие последнего шага — в PRESS_OP, PRESS_STRIP и PRESS_MENU_CK. Отказ — причина
 # в WHY и род в STEP_KIND: fail — продукт отказал в шаге или постусловие не выполнено, broken — ошибка исполнения.
 prepare_state() {
-  local state="$1" dir="$2" recipe="$root/conformance/recipes/$1.json" count size n m line rev=0 op zone part index
+  local state="$1" dir="$2" recipe count size n m line rev=0 op zone part index
   local plates
   STEP_KIND=broken
   WHY=""
@@ -2262,10 +2288,19 @@ prepare_state() {
   PRESS_STRIP=""
   PRESS_MENU_CK=""
   mkdir -p "$dir"
-  [[ -f "$recipe" ]] || {
-    WHY="нет рецепта $recipe"
+  recipe="$(state_recipe "$state")" && [[ -f "$recipe" ]] || {
+    WHY="нет рецепта состояния $state"
     return 1
   }
+  scene="$(state_scene "$state")" && [[ -f "$scene" ]] || {
+    WHY="нет сцены рецепта $recipe"
+    return 1
+  }
+  # Мир с записями проектов (воркспейсы, проекты, список, маршрут) сценарий пока не собирает.
+  if [[ "$(jv "$scene" 'world.workspaces[#]' 2>/dev/null || echo 0)" != 1 || -n "$(jv "$scene" world.route.project 2>/dev/null || true)" ]]; then
+    WHY="сцену $(basename "$scene") с записями мира сценарий не собирает"
+    return 1
+  fi
   count="$(recipe_plan count "$recipe")" && size="$(recipe_plan window "$recipe" "$WINDOW_W" "$WINDOW_H")" || {
     WHY="рецепт $recipe не прочитан"
     return 1
@@ -2429,7 +2464,7 @@ item_conform() {
     fi
     if [[ "$STATE_SURFACE" == palette ]]; then
       # Окно без открытой палитры — не состояние рецепта: остальные ячейки не судятся.
-      if ! palette_base "$state" "$cell" "$dir" || ! palette_open "$dir" "$root/conformance/recipes/$state.json" \
+      if ! palette_base "$state" "$cell" "$dir" || ! palette_open "$dir" "$(state_recipe "$state")" \
         "$PALETTE_STEPS"; then
         if [[ "$STEP_KIND" == fail ]]; then
           failures+=("$cell: $WHY")
@@ -2442,7 +2477,7 @@ item_conform() {
       [[ -z "$CONTROLS_FAIL" ]] || failures+=("$cell: $CONTROLS_FAIL")
     elif [[ -n "$HINTS_STEP" ]]; then
       # Окно без открытых меток с набором рецепта — не состояние рецепта: остальные ячейки не судятся.
-      if ! hints_open "$dir" "$root/conformance/recipes/$state.json" "$passports/$state/$cell.json"; then
+      if ! hints_open "$dir" "$(state_recipe "$state")" "$passports/$state/$cell.json"; then
         if [[ "$STEP_KIND" == fail ]]; then
           failures+=("$cell: $WHY")
         else
@@ -2654,7 +2689,7 @@ item_ck_coverage
 # Состояния реестра: без шагов рецепта — первыми на одной сцене, остальные получают новый профиль.
 for phase in stepless stepped; do
   for state in "${STATES[@]}"; do
-    steps="$(recipe_plan count "$root/conformance/recipes/$state.json")" ||
+    recipe="$(state_recipe "$state")" && steps="$(recipe_plan count "$recipe")" ||
       fatal "рецепт состояния $state не прочитан"
     if [[ "$phase" == stepless ]]; then
       ((steps == 0)) || continue

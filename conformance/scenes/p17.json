@@ -201,7 +201,14 @@
       "project": "orbit",
       "workbench": "feature-sso"
     },
-    "roots": "/private/tmp/shellio-conformance-p17/src"
+    "roots": "/private/tmp/shellio-conformance-p17/src",
+    "fixtures": [
+      {
+        "name": "services",
+        "prefix": "service",
+        "count": 300
+      }
+    ]
   },
   "catalog": [
     {

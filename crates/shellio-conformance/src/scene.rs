@@ -225,6 +225,23 @@ pub struct SceneCause {
     pub on: bool,
 }
 
+/// Подготовленный каталог шага `register_projects`: `count` папок с `.git` под именами
+/// `<prefix>-001`… в каталоге `<каталог сцены>/<name>`, где каталог сцены — родитель `roots`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneFixture {
+    pub name: String,
+    pub prefix: String,
+    pub count: usize,
+}
+
+impl SceneFixture {
+    /// Имена проектов фикстуры по порядку.
+    pub fn projects(&self) -> impl Iterator<Item = String> + '_ {
+        (1..=self.count).map(|n| format!("{}-{n:03}", self.prefix))
+    }
+}
+
 /// Маршрут сцены: активный воркспейс и открытая рабочая область проекта. Без проекта — Home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -249,6 +266,8 @@ pub struct World {
     pub roots: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<SceneCause>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixtures: Vec<SceneFixture>,
 }
 
 fn named(name: &str) -> bool {
@@ -269,6 +288,10 @@ impl World {
 
     pub fn cause(&self, name: &str) -> Option<&SceneCause> {
         self.causes.iter().find(|c| c.name == name)
+    }
+
+    pub fn fixture(&self, name: &str) -> Option<&SceneFixture> {
+        self.fixtures.iter().find(|f| f.name == name)
     }
 
     /// Правила мира: имена воркспейсов, проектов и причин названы и не повторяются, убранный
@@ -349,6 +372,34 @@ impl World {
                 return Err(format!(
                     "причина «{}»: проекта «{}» нет",
                     cause.name, cause.project
+                ));
+            }
+        }
+        let mut fixtures = BTreeSet::new();
+        for fixture in &self.fixtures {
+            let plain = |name: &str| named(name) && !name.contains('/') && !name.starts_with('.');
+            if !plain(&fixture.name) || !plain(&fixture.prefix) || !fixtures.insert(&fixture.name) {
+                return Err(format!(
+                    "фикстура «{}» не названа именем каталога или повторяется",
+                    fixture.name
+                ));
+            }
+            if fixture.count == 0 || fixture.count > 999 {
+                return Err(format!(
+                    "фикстура «{}»: число папок вне 1…999",
+                    fixture.name
+                ));
+            }
+            if self.roots.is_none() {
+                return Err(format!(
+                    "фикстура «{}»: у мира нет каталога корней",
+                    fixture.name
+                ));
+            }
+            if let Some(taken) = fixture.projects().find(|p| projects.contains(p.as_str())) {
+                return Err(format!(
+                    "фикстура «{}»: проект «{taken}» уже есть в мире",
+                    fixture.name
                 ));
             }
         }
