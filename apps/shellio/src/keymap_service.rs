@@ -420,15 +420,10 @@ impl KeymapService {
         let path = config_dir.join(KEYMAP_FILE);
         let actions = Arc::new(actions);
         let (jobs, queue) = mpsc::unbounded_channel();
-        // Наблюдение ставится раньше первого чтения: правка между ними не теряется, а попадает в
-        // очередь и перечитывается первым заданием.
-        let stop = if observe {
-            let (stop, installed) = observe_dir(config_dir, jobs.downgrade());
-            let _ = spawn_blocking(move || installed.recv()).await;
-            Some(stop)
-        } else {
-            None
-        };
+        // Постановку наблюдения старт не ждёт: регистрация FSEvents — запрос к fseventsd, под
+        // нагрузкой он длится десятки секунд. Правку между первым чтением и постановкой не теряет
+        // задание, которое поток наблюдения ставит в очередь сразу после постановки.
+        let stop = observe.then(|| observe_dir(config_dir, jobs.downgrade()));
         let first = {
             let (path, actions) = (path.clone(), Arc::clone(&actions));
             spawn_blocking(move || {
@@ -498,14 +493,13 @@ fn existing(dir: &Path) -> Option<&Path> {
 }
 
 /// Наблюдение FSEvents за каталогом конфигурации в своём потоке. Пока каталога нет, наблюдается
-/// ближайший существующий предок, и появление каталога переносит наблюдение на него. Второй канал
-/// закрывается, когда первое наблюдение поставлено или не состоялось.
+/// ближайший существующий предок, и появление каталога переносит наблюдение на него. После первой
+/// постановки поток ставит в очередь перечитывание: файл мог измениться, пока наблюдения не было.
 fn observe_dir(
     config_dir: PathBuf,
     jobs: mpsc::WeakUnboundedSender<Reload>,
-) -> (std_mpsc::Sender<Signal>, std_mpsc::Receiver<()>) {
+) -> std_mpsc::Sender<Signal> {
     let (signal, signals) = std_mpsc::channel();
-    let (installed, wait_installed) = std_mpsc::channel::<()>();
     let from_watcher = signal.clone();
     let names = relevant_names(&config_dir);
     let spawned = thread::Builder::new()
@@ -519,7 +513,19 @@ fn observe_dir(
             // Без наблюдения таблица применяется командой `keymap.reload`.
             let Ok(mut watcher) = made else { return };
             let mut watched = retarget(&mut watcher, None, &config_dir);
-            drop(installed);
+            // Каталог мог появиться, пока ставилось наблюдение за предком: о нём события не будет.
+            loop {
+                let next = retarget(&mut watcher, watched.clone(), &config_dir);
+                if next == watched {
+                    break;
+                }
+                watched = next;
+            }
+            let Some(first) = jobs.upgrade() else { return };
+            if first.send(Reload(None)).is_err() {
+                return;
+            }
+            drop(first);
             while let Ok(Signal::Changed) = signals.recv() {
                 loop {
                     match signals.recv_timeout(WATCH_DEBOUNCE) {
@@ -536,7 +542,7 @@ fn observe_dir(
             }
         });
     drop(spawned);
-    (signal, wait_installed)
+    signal
 }
 
 /// Имена, изменение которых касается таблицы: сам файл и каталоги пути к нему. Пока каталога
