@@ -1090,6 +1090,44 @@ AX `AXSize` не делает окно шире экрана: на встрое�
 
 Передачи: поверхности над `query.catalog`, `query.causes` и событиями, провайдеры палитры и `:go`, клавиши строки проекта: план `navigator-panel`; клонирование по URL: P3.1.
 
+## Уточнено в P1.7
+
+Вывод плана [`project-catalog`](../plans/20261128-project-catalog.md) по `make check`, итоговому `make e2e` 2026-11-28 и приёмочному проходу исполнителя.
+Слой команд и транспорт не меняются, статус остаётся `Proposed` до P2.3.
+Правила домена и общий итог рубежа записаны в [ADR-0025](0025-workspaces-and-project-catalog.md), квитанция запуска в [ADR-0006](0006-single-instance.md), разделы «Уточнено в P1.7».
+
+Подтверждено:
+
+- тестами `make check` (`target/task11/check.log`): новые команды, `query.catalog` и `query.causes` через настоящий сокет с матрицей области, `scope_requires_all` у `project.move` с `preview`, эталоны провода новых команд, ответов и изменений, протокол 7 с `protocol_mismatch`, `shellioctl project|workspace|folder|causes` отдельным процессом (`apps/shellioctl/tests/cli.rs`), служебные `causes.*`, `catalog.snapshot_*`, `ui.move_lock` и `ui.drop` и их отказ без явного `SHELLIO_STATE_DIR`;
+- сверкой таблицы действий: 22 имени keymap — 21 имя `CATALOG_ACTIONS` и `workspace.focus.index` в `apps/shellio/src/key_actions.rs` (тест `catalog_actions_are_the_host_names_of_core_commands`), подкоманды `shellioctl project add|scan|rename|show|hide|order|move|remove|restore|forget|open|list`, `workspace new|rename|order|delete|restore|focus`, `folder open` и `causes`;
+- настоящим владельцем: шесть обязательных пунктов P1.7 сценария `keyboard.sh` итогового `make e2e` — `pass` (`target/e2e/keyboard/20261128-193607-33558/`). Их судят `ui.receipts`, `shellioctl tree --all`, `query.catalog`, `ui.window` и дельта `events --since`. В сценарии 48 обязательных пунктов из 49 `pass`, `fail` — перенятый `palette-latency` ([ADR-0002](0002-ui-stack-appkit.md), «Уточнено в P1.7»).
+
+### Форма, которую раздел планирования не задавал
+
+- Протокол 7 поднят вместе с первыми командами плана (`project.show`, `project.hide`, порядок, переименование). Поле `last_workbench` проекта и изменение `project_last_workbench_set` вошли в тот же номер. Команды следующих задач номер не меняли.
+- Порядок. `to` у `project.order` и `workspace.order` на проводе и в CLI — место с единицы, как `tab.select` и номера `Cmd-<n>`. Место вне списка — `invalid_argument` с причиной `place_out_of_range` и деталью `places`, порядок проекта вне списка — `not_listed`, пустой набор — `projects_empty`, набор из разных воркспейсов — `workspaces_mixed`.
+- Видимость. Элемент `restore` у `project.show` совпадает с элементом ответа `project.hide`: `{project, workspace, position}`, где `position` — позиция в списке до скрытия. Ответ `show` — `{shown: […]}` с новыми позициями, `hide` — `{hidden: […]}`.
+- Изменения: `project_position_set {project, workspace, from, to}`, `workspace_position_set {workspace, from, to}`, `project_renamed {project, title}`, `project_removed {project, workspace, at}`, `project_restored {project, workspace}`, `project_forgotten {project, workspace}`, `workspace_deleted {workspace, at}`, `workspace_restored {workspace}`, `project_moved {project, from, to, position}` и `causes_changed {}`. Каждая запись, чья позиция изменилась, в том числе сдвинутая уплотнением, получает своё изменение с прежней позицией.
+- Происхождение — поле `origin` события (`interface` или `socket`), одно на событие, а не поле каждого изменения. У записи без команды (запуск, пересчёт причин) поля нет. Текстовый вывод события называет происхождение: «ревизия N (сокет): …». «Поле перехода» пункта `cli-move-current` — `to` изменения `project_moved` в событии с `origin: socket`.
+- `query.catalog`. Поле запроса на проводе называется `search`: имя `query` занято тегом чтения. Снимок читается только с порядком `picker`. Неизвестный или чужой снимок, снимок другого воркспейса и `limit` вне `1..=100` — `invalid_argument` с причинами `snapshot_not_found`, `snapshot_workspace_mismatch`, `snapshot_needs_picker` и `limit_out_of_range`.
+- Снимки порядка выбора: `catalog.snapshot_open {scope, workspace}` и `catalog.snapshot_close {snapshot}` — отдельный вид запроса `catalog`. Владелец снимка — соединение, сервер освобождает его снимки в конце соединения.
+- Причины: `causes.set {causes}` и `causes.clear {id}` — отдельный вид запроса `causes`, а не `ui`: работа не главного потока. Сервер принимает их только с явным `SHELLIO_STATE_DIR`, иначе `isolated_profile_only`, как `ui.cell`. Файл `causes set <файл>` читает и проверяет сам `shellioctl`. Отсутствующая причина у `causes.clear` — `cause_not_found`.
+- Массовые команды. Ответ `preview` у `project.remove` и `project.restore` — `{ready, refused}`, у `project.forget` — `{free, blocked: [{project, causes}], refused}`. Исполнение — `{removed}`, `{restored}` и `{forgotten, kept}`. Не проходящий участник — `{project, state}`.
+- Перенос. Ответ исполнения — `{moved, from, to}`, `preview` — `{moving, obstacles, conflicts}`: `conflicts` — проекты, чьё имя занято в цели. CLI `project move` требует `--all` сам, как `workspace order`.
+- Замок. `ui.move_lock {projects, on}` — запрос вида `ui`. `set` ставит sheet с набором вместо прежнего, `clear` снимает проекты с замка, sheet без проектов закрывается. Ответ уходит после постановки запроса замка в очередь ядра; занятая очередь — `ui_timeout`, повторяемый. `ui.window` получил поле `sheet {projects}`, без sheet ключа нет.
+- Добавление. `project.add` на проводе — `{workspace, roots: [путь], title?}` вместо `path`. Ответ одной папки прежний, `{project, root, restored?}`, нескольких — `{added: […]}` по порядку с исходом или ошибкой каждой папки. `--title` с несколькими папками — `title_needs_one_root`, пустой набор — `roots_empty`.
+- Поиск в папке. Ответ `project.scan` — `{registered, taken, failed, truncated}`: `taken` — отказы `root_taken`, `failed` — прочие отказы разрешения корня. Конец соединения сервер видит, не забирая непрочитанные строки, и ставит флаг отмены; подготовка, увидевшая отмену до отправки в актор, отвечает `invalid_argument` с причиной `cancelled` без записи.
+- Открытие. `folder.open` на проводе — `{path, workspace?}`. Ответы `project.open` и `folder.open` — одна форма `{project, workbench?, outcome}` и одно перечисление исходов: `opened`, `new_workbench`, `folder_missing`, `created`, `found`, `restored`, `other_workspace`, `choice_required`, `workspace_deleted`. Два варианта ответа без тега с одинаковыми ключами были бы неоднозначны.
+- Перетаскивание. `ui.drop {path}` кладёт путь файловым URL в собственный pasteboard и проходит тот же разбор и тот же обработчик, что настоящее перетаскивание. Каждая папка оставляет запись `ui.receipts` `folder.open` с источником `drop`. Путь не к папке — отказ `invalid_argument` с причиной `not_a_directory` и строка статуса «Перетащите папку».
+- Имена keymap. Имя действия каталога совпадает с именем команды ядра, `args` привязки — поля этой команды без `cmd`. Лишнее или недостающее поле — диагностика `bad_args` загрузчика. Привязка без `args` принимается и при нажатии называет в строке статуса недостающие аргументы: цель даёт вид панели плана `navigator-panel`.
+
+### Отрицательные выводы
+
+- У действий каталога есть имена keymap, но, кроме `Cmd-1`…`Cmd-9`, нет ни клавиш по умолчанию, ни пунктов меню, ни строк палитры: их цель — строка проекта или воркспейс — появляется с поверхностями второго плана. Правило «меню, клавиша, палитра и CLI зовут один обработчик» проверено для клавиши и CLI.
+- Сценарий `keyboard.sh` сначала читал причину отказа `move_sheet_open` по пути `error.details.reason`; вывод `shellioctl --json` кладёт её в `core_error.details.reason`. Отказ ядра был верным, исправлен сценарий.
+
+Передачи: поверхности над `query.catalog`, `query.causes` и событиями с `origin`, клавиши строки проекта, пункты меню и строки палитры действий каталога, провайдеры палитры и `:go`: план [`navigator-panel`](../plans/20261128-navigator-panel.md); клонирование по URL: P3.1.
+
 ## Условие пересмотра
 
 Потребность в управлении с другой машины.
