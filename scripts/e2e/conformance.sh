@@ -275,6 +275,10 @@ PRESS_MENU_CK=""
 # Поверхность состояния по реестру и отложенные шаги открытия палитры (номер шага и строка плана по одной на строку).
 STATE_SURFACE=""
 PALETTE_STEPS=""
+# Шаги press_control и set_field состояния: «номер шага<TAB>press|field».
+SURFACE_STEPS=""
+# Шаги set_cause сцены владельца по порядку: «имя=0|1».
+CAUSE_SET=()
 bg_job=""
 STATUS_TEXT=""
 
@@ -1156,6 +1160,19 @@ world_plan() {
       exit 0;
     }
     my %ws = map { $_->{title} => $_ } @have;
+    # Файл causes set: причины сцены, стоящие с начала или поставленные шагом; «имя=0|1» — шаги по порядку.
+    if ($mode eq "causes") {
+      my %set = map { /^(.*)=([01])$/ ? ($1 => $2) : () } @rest;
+      my @out;
+      for my $c (@{ $world->{causes} // [] }) {
+        next unless $set{ $c->{name} } // ($c->{on} ? 1 : 0);
+        my ($p) = map { grep { $_->{title} eq $c->{project} } @{ $_->{projects} // [] } } @have;
+        fail("в tree нет проекта «$c->{project}» причины «$c->{name}»") unless $p;
+        push @out, { id => $c->{name}, kind => $c->{kind}, project => $p->{id}, title => $c->{name} };
+      }
+      print JSON::PP->new->canonical->encode({ causes => \@out }), "\n";
+      exit 0;
+    }
     # Проект воркспейса tree по корню сцены: названия областей и проектов разных воркспейсов могут совпадать.
     sub project_of {
       my ($space, $name) = @_;
@@ -1319,6 +1336,7 @@ build_world() {
 # запускается снова, мир сверяется с tree --all.
 stamp_world() {
   local dir="$1"
+  mkdir -p "$dir/stamp"
   quit_owner "$profile" "$dir/stamp" "$owner_pid"
   owner_pid=""
   world_plan sql "$scene" - >"$dir/world.sql" || fatal "подготовка: правки времени открытия не построены"
@@ -1389,6 +1407,7 @@ build_scene() {
   launch_normal "$profile" "$dir"
   owner_pid="$OWNER_PID"
   scene_clean=0
+  CAUSE_SET=()
   if ((probe)); then
   name="$(osascript -e "tell application \"System Events\" to get name of (first process whose unix id is $owner_pid)" \
     2>"$dir/system-events.stderr" || true)"
@@ -1591,10 +1610,13 @@ recipe_plan() {
         }
         exit 0;
       }
-      # Шаги мира идут один раз до ячеек: перенос проекта из CLI и регистрация проектов фикстуры.
+      # Шаги мира идут один раз до ячеек: перенос проекта из CLI, регистрация проектов фикстуры и причина.
       if ($op eq "move_project_cli") { print "!world move\n"; exit 0 }
       if ($op eq "register_projects") { print "!world register\n"; exit 0 }
-      fail("шаг $op сценарий пока не выполняет") if $op eq "press_control" || $op eq "set_field" || $op eq "set_cause";
+      if ($op eq "set_cause") { print "!world cause\n"; exit 0 }
+      # Нажатие контрола и ввод в поле повторяются в каждой ячейке после её осей.
+      if ($op eq "press_control") { print "!surface press\n"; exit 0 }
+      if ($op eq "set_field") { print "!surface field\n"; exit 0 }
       my @parts = parts($zone, 0);
       my $part = $parts[ $s->{part} - 1 ] or fail("в зоне $zone нет части $s->{part}");
       my $active = $part->{tabs}[ $part->{active} ];
@@ -1987,6 +2009,260 @@ release_state() {
       wait_menu "$dir/menu-closed" "$PICKER_NODE" false
       ;;
   esac
+}
+
+# --- шаги поверхности: нажатие контрола и ввод в поле по ключу сверки ---
+
+# Элемент AX окон владельца, накрывающий середину кадра x y w h (точки CG, начало сверху слева главного экрана):
+# наименьший по площади с нужным действием — кадр кнопки AX бывает шире кадра узла ui.inspect. press — AXPress
+# (указатель не двигается, наведения в снимке нет), focus — фокус текстовому полю.
+AX_CK_JS='function run(argv) {
+  const [pid, x, y, w, h, action] = argv;
+  const cx = Number(x) + Number(w) / 2, cy = Number(y) + Number(h) / 2;
+  const se = Application("System Events");
+  const proc = se.processes.whose({unixId: Number(pid)})[0];
+  const prop = (f) => { try { const v = f(); return v === undefined ? null : v; } catch (e) { return null; } };
+  const fits = (e) => action === "focus" ? /^AX(TextField|TextArea|SearchField|ComboBox)$/.test(prop(() => e.role()) || "")
+    : prop(() => e.actions.byName("AXPress").name()) !== null;
+  let found = null, area = Infinity;
+  function walk(e, depth) {
+    const p = prop(() => e.position()), s = prop(() => e.size());
+    if (p && s && p[0] <= cx && cx <= p[0] + s[0] && p[1] <= cy && cy <= p[1] + s[1] && s[0] * s[1] <= area && fits(e)) {
+      found = e;
+      area = s[0] * s[1];
+    }
+    if (depth >= 16) return;
+    let kids = [];
+    try { kids = e.uiElements(); } catch (x) {}
+    for (const k of kids) walk(k, depth + 1);
+  }
+  for (const win of proc.windows()) walk(win, 0);
+  if (!found) throw new Error("в дереве AX окон владельца нет элемента с действием " + action + " в точке " + cx + " " + cy);
+  if (action === "focus") found.focused = true; else found.actions.byName("AXPress").perform();
+  return action + " " + (prop(() => found.role()) || "?") + " " + (prop(() => found.description()) || "");
+}'
+
+# Подпись чтения ui.inspect: ids — состав видимых узлов, full — ещё их доступность, выбор, раскрытие, фокус и
+# состояние.
+inspect_sig() {
+  /usr/bin/perl -MJSON::PP -MDigest::MD5=md5_hex -e '
+    my ($file, $mode) = @ARGV;
+    open my $fh, "<", $file or die "$file: $!\n";
+    local $/;
+    my @c = grep { $_->{visible} } @{ JSON::PP->new->utf8->decode(<$fh>)->{ok}{ui}{inspect}{components} // [] };
+    my $j = JSON::PP->new->canonical->allow_nonref;
+    my $sig = join "\n", map {
+      my $c = $_;
+      $mode eq "ids" ? $c->{id} : $j->encode([ map { $c->{$_} } qw(id enabled selected expanded first_responder state) ])
+    } sort { $a->{id} cmp $b->{id} } @c;
+    utf8::encode($sig);
+    print md5_hex($sig), "\n";
+  ' "$1" "$2"
+}
+
+# Кадр видимого узла ui.inspect с ключом ck в точках CG — в CK_FRAME («x y w h»): кадры ui.inspect — в точках окна
+# с началом снизу слева, кадр окна — в точках экрана с началом снизу слева главного экрана. Чтения — <prefix>.window
+# и <prefix>.inspect. Иначе WHY и STEP_KIND.
+CK_FRAME=""
+ck_frame() {
+  local prefix="$1" ck="$2" node wx wy h rx ry rw rh
+  node="ok.ui.inspect.components[ck=$ck]"
+  if ! ui_read "$profile" "$prefix.window" window || ! ui_read "$profile" "$prefix.inspect" inspect; then
+    WHY="ui.window или ui.inspect не прочитан"
+    return 1
+  fi
+  if [[ "$(jv "$prefix.inspect.stdout" "$node.visible" 2>/dev/null || echo ?)" != true ]]; then
+    STEP_KIND=fail
+    WHY="в ui.inspect нет видимого узла с ключом $ck"
+    return 1
+  fi
+  wx="$(jv "$prefix.window.stdout" ok.ui.window.frame.x || true)"
+  wy="$(jv "$prefix.window.stdout" ok.ui.window.frame.y || true)"
+  h="$(jv "$prefix.window.stdout" 'ok.ui.window.screens[0].frame.height' || true)"
+  rx="$(jv "$prefix.inspect.stdout" "$node.frame.x" || true)"
+  ry="$(jv "$prefix.inspect.stdout" "$node.frame.y" || true)"
+  rw="$(jv "$prefix.inspect.stdout" "$node.frame.width" || true)"
+  rh="$(jv "$prefix.inspect.stdout" "$node.frame.height" || true)"
+  if [[ -z "$wx" || -z "$wy" || -z "$h" || -z "$rx" || -z "$ry" || -z "$rw" || -z "$rh" ]]; then
+    WHY="в ui.window или ui.inspect нет кадра окна, экрана или узла $ck"
+    return 1
+  fi
+  CK_FRAME="$(awk -v wx="$wx" -v wy="$wy" -v h="$h" -v rx="$rx" -v ry="$ry" -v rw="$rw" -v rh="$rh" \
+    'BEGIN { printf "%.1f %.1f %.1f %.1f", wx + rx, h - (wy + ry + rh), rw, rh }')"
+}
+
+# Шаг поверхности N рецепта в окне владельца: press — AXPress контрола с ключом шага, свидетель — изменившееся
+# чтение ui.inspect; field — фокус полю с ключом шага, стирание и набор текста шага, свидетель — значение поля в
+# ui.inspect. Отказ — причина в WHY и род в STEP_KIND: fail — продукт шаг не исполнил, broken — ошибка исполнения.
+surface_step() {
+  local kind="$1" recipe="$2" n="$3" prefix="$4" ck text node before deadline job old
+  STEP_KIND=broken
+  WHY=""
+  ck="$(recipe_plan field "$recipe" "$n" ck 2>"$prefix.stderr")" || {
+    WHY="ключ шага $n не прочитан: $(oneline "$prefix.stderr")"
+    return 1
+  }
+  node="ok.ui.inspect.components[ck=$ck]"
+  ck_frame "$prefix" "$ck" || return 1
+  case "$kind" in
+    press)
+      if [[ "$(jv "$prefix.inspect.stdout" "$node.enabled" 2>/dev/null || echo null)" == false ]]; then
+        STEP_KIND=fail
+        WHY="контрол $ck недоступен"
+        return 1
+      fi
+      before="$(inspect_sig "$prefix.inspect.stdout" full)" || {
+        WHY="подпись ui.inspect не построена"
+        return 1
+      }
+      # AXPress идёт в фоне: нажатие, открывшее меню, не возвращается до его закрытия.
+      # shellcheck disable=SC2086
+      osascript -l JavaScript -e "$AX_CK_JS" "$owner_pid" $CK_FRAME press >"$prefix.press.stdout" \
+        2>"$prefix.press.stderr" &
+      job=$!
+      bg_jobs+=("$job")
+      deadline=$(($(now_ms) + MIRROR_MS + MENU_OSA_S * 1000))
+      until ui_read "$profile" "$prefix.after" inspect &&
+        [[ "$(inspect_sig "$prefix.after.stdout" full || echo "$before")" != "$before" ]]; do
+        # Вышедший с ошибкой AXPress — отказ AX, а не продукта.
+        if ! alive "$job" && ! wait "$job"; then
+          WHY="AXPress контрола $ck не выполнен: $(oneline "$prefix.press.stderr")"
+          return 1
+        fi
+        if (($(now_ms) >= deadline)); then
+          STEP_KIND=fail
+          WHY="после нажатия $ck чтение ui.inspect не изменилось"
+          return 1
+        fi
+        sleep "$POLL"
+      done
+      ;;
+    field)
+      text="$(recipe_plan text "$recipe" "$n" 2>"$prefix.stderr")" || {
+        WHY="текст шага $n не прочитан: $(oneline "$prefix.stderr")"
+        return 1
+      }
+      # keystroke набирает по раскладке: латинский источник ввода — предусловие сценария, другой текст он не наберёт.
+      if [[ ! "$text" =~ ^[\ -~]*$ ]]; then
+        WHY="текст поля $ck шага $n — не печатные знаки ASCII: System Events его не наберёт"
+        return 1
+      fi
+      if [[ "$(jv "$prefix.inspect.stdout" "$node.state.text_field.editable" 2>/dev/null || echo ?)" != true ]]; then
+        STEP_KIND=fail
+        WHY="узел $ck — не редактируемое поле"
+        return 1
+      fi
+      # shellcheck disable=SC2086
+      osascript -l JavaScript -e "$AX_CK_JS" "$owner_pid" $CK_FRAME focus >"$prefix.focus.stdout" \
+        2>"$prefix.focus.stderr" || {
+        WHY="фокус полю $ck не отдан: $(oneline "$prefix.focus.stderr")"
+        return 1
+      }
+      deadline=$(($(now_ms) + MIRROR_MS))
+      until ui_read "$profile" "$prefix.focused" inspect &&
+        [[ "$(jv "$prefix.focused.stdout" "$node.first_responder" 2>/dev/null || echo ?)" == true ]]; do
+        if (($(now_ms) >= deadline)); then
+          STEP_KIND=fail
+          WHY="за $MIRROR_MS мс поле $ck не стало первым ответчиком по ui.inspect"
+          return 1
+        fi
+        sleep "$POLL"
+      done
+      # Прежний текст поля стирает Delete по числу его знаков: поле, получившее фокус, выделено целиком или держит
+      # курсор в конце, а «Выделить всё» у владельца нет. Свидетель — пустое значение в ui.inspect.
+      old="$(jv "$prefix.focused.stdout" "$node.state.text_field.value" 2>/dev/null || true)"
+      if [[ -n "$old" ]]; then
+        printf '%s key code 51 × %s\n' "$(now_ms)" "${#old}" >>"$prefix.keys.log"
+        osascript -e "tell application \"System Events\" to repeat ${#old} times" -e "key code 51" -e "end repeat" \
+          >>"$prefix.keys.log" 2>&1 || {
+          WHY="Delete не отправлен: $(oneline "$prefix.keys.log")"
+          return 1
+        }
+        deadline=$(($(now_ms) + MIRROR_MS))
+        until ui_read "$profile" "$prefix.cleared" inspect &&
+          [[ "$(jv "$prefix.cleared.stdout" "$node.state.text_field.value" 2>/dev/null || echo ?)" == "" ]]; do
+          if (($(now_ms) >= deadline)); then
+            STEP_KIND=fail
+            WHY="за $MIRROR_MS мс поле $ck не очищено: «$(jv "$prefix.cleared.stdout" "$node.state.text_field.value" 2>/dev/null || echo "не читается")»"
+            return 1
+          fi
+          sleep "$POLL"
+        done
+      fi
+      if [[ -n "$text" ]]; then
+        printf '%s keystroke %s\n' "$(now_ms)" "$text" >>"$prefix.keys.log"
+        osascript -e 'on run argv' -e 'tell application "System Events" to keystroke (item 1 of argv)' -e 'end run' \
+          "$text" >>"$prefix.keys.log" 2>&1 || {
+          WHY="текст поля $ck не набран: $(oneline "$prefix.keys.log")"
+          return 1
+        }
+      fi
+      deadline=$(($(now_ms) + MIRROR_MS))
+      until ui_read "$profile" "$prefix.after" inspect &&
+        [[ "$(jv "$prefix.after.stdout" "$node.state.text_field.value" 2>/dev/null || echo)" == "$text" ]]; do
+        if (($(now_ms) >= deadline)); then
+          STEP_KIND=fail
+          WHY="за $MIRROR_MS мс значение поля $ck — «$(jv "$prefix.after.stdout" "$node.state.text_field.value" 2>/dev/null || echo "не читается")», а не «${text}»"
+          return 1
+        fi
+        sleep "$POLL"
+      done
+      ;;
+    *)
+      WHY="шаг поверхности $kind не разобран"
+      return 1
+      ;;
+  esac
+  STEP_KIND=""
+}
+
+# Шаги поверхности состояния в ячейке после её осей, по порядку рецепта. Состав видимых узлов до шагов — в
+# SURFACE_BASE: по нему surface_close судит, что поверхность снята.
+SURFACE_BASE=""
+surface_open() {
+  local dir="$1" recipe="$2" steps="$3" n kind
+  STEP_KIND=broken
+  WHY=""
+  SURFACE_BASE=""
+  front_ok "$owner_pid" "$dir" || return 1
+  if ! ui_read "$profile" "$dir/surface-base" inspect ||
+    ! SURFACE_BASE="$(inspect_sig "$dir/surface-base.stdout" ids)"; then
+    WHY="ui.inspect до шагов поверхности не прочитан"
+    return 1
+  fi
+  while IFS=$'\t' read -r n kind <&4; do
+    if ! surface_step "$kind" "$recipe" "$n" "$dir/surface-$n"; then
+      WHY="шаг $n рецепта: $WHY"
+      return 1
+    fi
+  done 4<"$steps"
+  STEP_KIND=""
+}
+
+# Поверхность, открытую шагами ячейки, закрывает Escape: состав видимых узлов возвращается к составу до шагов.
+# Состав, который шаги не меняли, Escape не получает. Иначе WHY.
+surface_close() {
+  local dir="$1" deadline
+  WHY=""
+  [[ -n "$SURFACE_BASE" ]] || return 0
+  ui_read "$profile" "$dir/surface-left" inspect || {
+    WHY="ui.inspect после снимка не прочитан"
+    return 1
+  }
+  [[ "$(inspect_sig "$dir/surface-left.stdout" ids || true)" != "$SURFACE_BASE" ]] || return 0
+  se_key "$KEY_ESC" "$dir/keys.log" || {
+    WHY="Escape не отправлен: $(oneline "$dir/keys.log")"
+    return 1
+  }
+  deadline=$(($(now_ms) + MIRROR_MS))
+  until ui_read "$profile" "$dir/surface-closed" inspect &&
+    [[ "$(inspect_sig "$dir/surface-closed.stdout" ids || true)" == "$SURFACE_BASE" ]]; do
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс после Escape состав окна не вернулся к составу до шагов поверхности"
+      return 1
+    fi
+    sleep "$POLL"
+  done
 }
 
 # --- снимок композиции палитры ---
@@ -2538,7 +2814,8 @@ palette_snapshot() {
 }
 
 # Шаг мира рецепта штатным CLI: move — перенос проекта шага в воркспейс шага (project move), register — поиск в
-# каталоге фикстуры шага (project scan) в воркспейсе маршрута. Записи названы именами сцены. Отказ — причина в WHY
+# каталоге фикстуры шага (project scan) в воркспейсе маршрута, cause — причина сцены ставится или снимается
+# служебной causes set. Записи названы именами сцены. Отказ — причина в WHY
 # и род в STEP_KIND: fail — продукт отказал в команде, broken — ошибка исполнения.
 world_step() {
   local kind="$1" recipe="$2" n="$3" prefix="$4" name to project target folder
@@ -2585,6 +2862,33 @@ world_step() {
         return 1
       }
       ;;
+    cause)
+      name="$(recipe_plan field "$recipe" "$n" cause 2>"$prefix.stderr")" &&
+        to="$(recipe_plan field "$recipe" "$n" on 2>>"$prefix.stderr")" || {
+        WHY="поля шага причины не прочитаны: $(oneline "$prefix.stderr")"
+        return 1
+      }
+      ctl "$profile" "$prefix.tree" --json tree --all || {
+        WHY="tree не прочитан: $(oneline "$prefix.tree.stderr")"
+        return 1
+      }
+      CAUSE_SET+=("$name=$to")
+      world_plan causes "$scene" "$prefix.tree.stdout" "${CAUSE_SET[@]}" >"$prefix.causes.json" || {
+        WHY="файл причин не построен"
+        return 1
+      }
+      if [[ "$(head -c 6 "$prefix.causes.json")" == error: ]]; then
+        WHY="$(oneline "$prefix.causes.json")"
+        return 1
+      fi
+      # causes set заменяет весь набор фикстуры: файл несёт все стоящие причины сцены.
+      ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" causes set "$prefix.causes.json" || {
+        [[ "$(jv "$prefix.stdout" err.code 2>/dev/null || true)" == "" ]] || STEP_KIND=fail
+        WHY="causes set: $(oneline "$prefix.stdout") $(oneline "$prefix.stderr")"
+        return 1
+      }
+      REV="$(jv "$prefix.stdout" ok.revision 2>/dev/null || true)"
+      ;;
     *)
       WHY="шаг мира $kind не разобран"
       return 1
@@ -2627,6 +2931,8 @@ prepare_state() {
   HINTS_STEP=""
   CMDLINE_STEPS="$dir/cmdline.steps"
   : >"$CMDLINE_STEPS"
+  SURFACE_STEPS="$dir/surface.steps"
+  : >"$SURFACE_STEPS"
   STATE_WHICH=0
   if [[ " ${WHICH_STATES[*]} " == *" $state "* ]]; then
     STATE_WHICH=1
@@ -2686,7 +2992,12 @@ prepare_state() {
           WHY="шаг $n рецепта: $WHY"
           return 1
         fi
-        rev="$REV"
+        [[ -z "$REV" ]] || rev="$REV"
+        continue
+      fi
+      # Нажатие контрола и ввод в поле идут в каждой ячейке после её осей (правило «Рецепты поверхностей»).
+      if [[ "$line" == '!surface '* ]]; then
+        printf '%s\t%s\n' "$n" "${line#!surface }" >>"$SURFACE_STEPS"
         continue
       fi
       if [[ "$line" == '!'* ]]; then
@@ -2782,6 +3093,15 @@ item_conform() {
       fi
       break
     fi
+    if [[ -s "$SURFACE_STEPS" ]] && ! surface_open "$dir" "$(state_recipe "$state")" "$SURFACE_STEPS"; then
+      # Окно без нажатого контрола и набранного поля — не состояние рецепта: остальные ячейки не судятся.
+      if [[ "$STEP_KIND" == fail ]]; then
+        failures+=("$cell: $WHY")
+      else
+        broken="${broken:+$broken; }$cell: $WHY"
+      fi
+      break
+    fi
     if [[ "$STATE_SURFACE" == palette ]]; then
       # Окно без открытой палитры — не состояние рецепта: остальные ячейки не судятся.
       if ! palette_base "$state" "$cell" "$dir" || ! palette_open "$dir" "$(state_recipe "$state")" \
@@ -2858,6 +3178,10 @@ item_conform() {
         broken="${broken:+$broken; }$cell: $snap_reason"
         ;;
     esac
+    if [[ -s "$SURFACE_STEPS" ]] && ! surface_close "$dir"; then
+      broken="${broken:+$broken; }$cell: $WHY"
+      break
+    fi
     if [[ -n "$HINTS_STEP" ]] && ! hints_close "$dir"; then
       if [[ "$STEP_KIND" == fail ]]; then
         failures+=("$cell: $WHY")
