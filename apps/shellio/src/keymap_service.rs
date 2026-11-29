@@ -597,8 +597,10 @@ mod tests {
     use super::*;
     use crate::plugins;
 
-    /// Крайний срок ожидания наблюдения: ограничивает зависание, а не синхронизирует.
-    const WATCH_GUARD: Duration = Duration::from_secs(30);
+    /// Крайний срок ожидания наблюдения: ограничивает зависание, а не синхронизирует. Первая
+    /// правка ждёт постановку FSEvents, а её запросы к `fseventsd` на занятой машине идут дольше
+    /// 30 с.
+    const WATCH_GUARD: Duration = Duration::from_secs(300);
 
     fn actions() -> Actions {
         Actions::of(Arc::new(plugins::registry().unwrap()))
