@@ -4,7 +4,7 @@
 //! окна — [`scene`], [`bodies`] и [`receipts`], служба таблицы клавиш — [`keymap_service`], чистая часть
 //! маршрутизатора клавиш — [`key_router`], перевод действий таблицы в исполнение — [`key_actions`],
 //! правило точек истории переходов — [`history`], поставщик причин из фикстуры профиля —
-//! [`causes_fixture`].
+//! [`causes_fixture`], проекции воркспейса для видов и провайдеров поиска — [`projections`].
 
 #![forbid(unsafe_code)]
 
@@ -24,6 +24,7 @@ pub mod owner;
 pub mod palette_latency;
 pub mod palette_source;
 pub mod plugins;
+pub mod projections;
 pub mod receipts;
 pub mod scene;
 pub mod which_titles;

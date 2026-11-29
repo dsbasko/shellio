@@ -1,0 +1,418 @@
+//! Проекции воркспейса на ядре в памяти (ADR-0008, «Уточнено в P1.7 (планирование): навигатор»,
+//! «Проекции `ViewCtx`»): зеркало ведут события ядра, проекция собирается по зеркалу и ответу
+//! `query.causes`, дерево равно `query.tree` в области воркспейса.
+
+// allow-unwrap-in-tests не распространяется на вспомогательные функции интеграционного теста.
+#![allow(clippy::unwrap_used)]
+
+use std::error::Error;
+use std::sync::Arc;
+
+use shellio::projections;
+use shellio_core::test_support::{
+    FakeRootResolver, ManualClock, MemoryPersist, SequentialIds, registry_of,
+};
+use shellio_core::{
+    Cause, CauseKind, CauseProvider, CausesView, Command, CommandValue, Core, CoreHandle, Delivery,
+    Event, Mirror, MirrorStep, ProjectId, Query, ReplyValue, Revision, TreeScope, TreeView,
+    UnixMillis, WorkbenchId, WorkspaceId,
+};
+use shellio_plugin_api::{CauseKindView, Projections, RouteView};
+use tokio::runtime::Handle;
+use tokio::sync::broadcast::Receiver;
+
+type TestResult<T> = Result<T, Box<dyn Error>>;
+
+const NOW: UnixMillis = UnixMillis(1_795_000_000_000);
+
+/// Ядро в памяти и зеркало, которое ведут его события, как у окна владельца.
+struct Link {
+    core: CoreHandle,
+    mirror: Mirror,
+    events: Receiver<Event>,
+}
+
+/// Воркспейс запуска с проектом и рабочей областью.
+struct World {
+    link: Link,
+    home: WorkspaceId,
+    project: ProjectId,
+    workbench: WorkbenchId,
+}
+
+impl World {
+    async fn start() -> TestResult<World> {
+        let core = Core::start(
+            &Handle::current(),
+            Box::new(MemoryPersist::new()),
+            Box::new(ManualClock::new(NOW)),
+            Box::new(SequentialIds::new()),
+            Arc::new(FakeRootResolver::new()),
+            registry_of(Vec::new()),
+        )?;
+        let (snapshot, events) = core.subscribe().await?;
+        let mirror = Mirror::from_snapshot(snapshot);
+        let home = mirror
+            .state()
+            .window
+            .active_workspace
+            .ok_or("нет активного воркспейса")?;
+        let mut link = Link {
+            core,
+            mirror,
+            events,
+        };
+        let project = link.add(home, "/src/home").await?;
+        let create = Command::WorkbenchCreate {
+            project,
+            title: "main".into(),
+        };
+        let CommandValue::Workbench { workbench } = link.run(create).await? else {
+            return Err("ожидалась рабочая область".into());
+        };
+        Ok(World {
+            link,
+            home,
+            project,
+            workbench,
+        })
+    }
+}
+
+impl Link {
+    /// Доводит зеркало до ревизии `to` событиями подписки.
+    async fn catch_up(&mut self, to: Revision) -> TestResult<()> {
+        while self.mirror.revision() < to {
+            let event = self.events.recv().await?;
+            let step = self.mirror.apply(Delivery::Event(event));
+            assert_eq!(step, MirrorStep::Applied);
+        }
+        Ok(())
+    }
+
+    /// Команда CLI в области всех воркспейсов; зеркало догоняет её ревизию.
+    async fn run(&mut self, command: Command) -> TestResult<CommandValue> {
+        let reply = self.core.request(command).await?;
+        self.catch_up(reply.revision).await?;
+        match reply.value {
+            ReplyValue::Command(value) => Ok(value),
+            other => Err(format!("ожидался ответ команды, получено {other:?}").into()),
+        }
+    }
+
+    async fn add(&mut self, workspace: WorkspaceId, root: &str) -> TestResult<ProjectId> {
+        let add = Command::ProjectAdd {
+            workspace,
+            roots: vec![root.into()],
+            title: None,
+        };
+        match self.run(add).await? {
+            CommandValue::Project { project, .. } => Ok(project),
+            other => Err(format!("ожидался проект, получено {other:?}").into()),
+        }
+    }
+
+    async fn workspace(&mut self, title: &str) -> TestResult<WorkspaceId> {
+        let before: Vec<WorkspaceId> = self.mirror.state().workspaces.keys().copied().collect();
+        self.run(Command::WorkspaceCreate {
+            title: title.into(),
+        })
+        .await?;
+        self.mirror
+            .state()
+            .workspaces
+            .keys()
+            .copied()
+            .find(|workspace| !before.contains(workspace))
+            .ok_or_else(|| "воркспейс не создан".into())
+    }
+
+    /// `query.causes` области всех воркспейсов; зеркало догоняет ревизию ответа.
+    async fn causes(&mut self) -> TestResult<CausesView> {
+        let reply = self
+            .core
+            .query(Query::Causes {
+                scope: TreeScope::All,
+            })
+            .await?;
+        self.catch_up(reply.revision).await?;
+        match reply.value {
+            ReplyValue::Causes(causes) => Ok(causes),
+            other => Err(format!("ожидались причины, получено {other:?}").into()),
+        }
+    }
+
+    async fn tree(&mut self, workspace: WorkspaceId) -> TestResult<TreeView> {
+        let scope = TreeScope::Workspace(workspace);
+        let reply = self.core.query(Query::Tree { scope }).await?;
+        self.catch_up(reply.revision).await?;
+        match reply.value {
+            ReplyValue::Tree(tree) => Ok(tree),
+            other => Err(format!("ожидалось дерево, получено {other:?}").into()),
+        }
+    }
+
+    fn projections(&self, causes: &CausesView, workspace: WorkspaceId) -> Option<Projections> {
+        projections::build(
+            self.mirror.state(),
+            self.mirror.revision(),
+            causes,
+            workspace,
+        )
+    }
+
+    fn quiet(&self, workspace: WorkspaceId) -> Projections {
+        self.projections(&no_causes(), workspace).unwrap()
+    }
+}
+
+fn no_causes() -> CausesView {
+    CausesView {
+        causes: Vec::new(),
+        attention: Vec::new(),
+    }
+}
+
+fn cause(id: &str, kind: CauseKind, project: ProjectId, related: Vec<ProjectId>) -> Cause {
+    Cause {
+        id: id.into(),
+        kind,
+        project,
+        title: format!("причина {id}"),
+        related,
+    }
+}
+
+#[tokio::test]
+async fn tree_is_the_query_tree_of_the_workspace() -> TestResult<()> {
+    let World {
+        link: mut w, home, ..
+    } = World::start().await?;
+    let second = w.add(home, "/src/second").await?;
+    let third = w.add(home, "/src/third").await?;
+    w.run(Command::ProjectHide {
+        projects: vec![second],
+    })
+    .await?;
+    let other = w.workspace("Личное").await?;
+    let foreign = w.add(other, "/src/foreign").await?;
+
+    let tree = w.tree(home).await?;
+    let projections = w.quiet(home);
+    assert_eq!(projections.workspace, home.to_string());
+    let expected: Vec<_> = tree.workspaces[0]
+        .projects
+        .iter()
+        .map(|project| {
+            (
+                project.id.to_string(),
+                project.title.as_str().to_owned(),
+                project.list_position,
+                project.last_opened_at.map(|at| at.0),
+                project
+                    .roots
+                    .iter()
+                    .map(|root| root.path.clone())
+                    .collect::<Vec<_>>(),
+                project
+                    .workbenches
+                    .iter()
+                    .map(|workbench| {
+                        (
+                            workbench.id.to_string(),
+                            workbench.title.as_str().to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let got: Vec<_> = projections
+        .projects
+        .iter()
+        .map(|project| {
+            (
+                project.id.clone(),
+                project.title.clone(),
+                project.list_position,
+                project.last_opened_at,
+                project.roots.clone(),
+                project
+                    .workbenches
+                    .iter()
+                    .map(|workbench| (workbench.id.clone(), workbench.title.clone()))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(got, expected);
+    assert_eq!(got.len(), 3);
+    // Скрытый проект остаётся в дереве вне списка, проект другого воркспейса в него не входит.
+    let hidden = projections.project(&second.to_string()).unwrap();
+    assert_eq!(hidden.list_position, None);
+    assert!(projections.project(&third.to_string()).is_some());
+    assert!(projections.project(&foreign.to_string()).is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn projections_follow_the_events_of_the_core() -> TestResult<()> {
+    let World {
+        link: mut w,
+        home,
+        project,
+        ..
+    } = World::start().await?;
+    let before = w.quiet(home);
+    assert_eq!(before.revision, w.mirror.revision().0);
+
+    // Событие команды CLI доходит до зеркала, и проекция новой ревизии несёт новое имя.
+    w.run(Command::ProjectRename {
+        project,
+        title: "переименован".into(),
+    })
+    .await?;
+    let after = w.quiet(home);
+    assert!(after.revision > before.revision);
+    assert_ne!(after, before);
+    let title = |projections: &Projections| {
+        projections
+            .project(&project.to_string())
+            .map(|project| project.title.clone())
+    };
+    assert_eq!(title(&after).as_deref(), Some("переименован"));
+    assert_ne!(title(&before), title(&after));
+
+    // Причины в состояние не входят: их несёт новое чтение `query.causes` после дельты
+    // `causes_changed`.
+    let quiet = w.causes().await?;
+    assert_eq!(w.projections(&quiet, home), Some(w.quiet(home)));
+    w.core
+        .set_causes(
+            CauseProvider::Fixture,
+            vec![cause("a1", CauseKind::AgentWaiting, project, Vec::new())],
+        )
+        .await?;
+    let waiting = w.causes().await?;
+    let signalled = w.projections(&waiting, home).unwrap();
+    assert_eq!(signalled.causes.len(), 1);
+    assert_eq!(signalled.causes[0].kind, CauseKindView::AgentWaiting);
+    assert_eq!(signalled.workspaces[0].attention, 1);
+    assert_ne!(signalled, w.quiet(home));
+    Ok(())
+}
+
+#[tokio::test]
+async fn hidden_and_removed_current_project_stay_described() -> TestResult<()> {
+    let World {
+        link: mut w,
+        home,
+        project,
+        workbench,
+    } = World::start().await?;
+    w.run(Command::WorkbenchOpen { workbench }).await?;
+    let route = RouteView::Workbench {
+        project: project.to_string(),
+        workbench: workbench.to_string(),
+    };
+    let id = project.to_string();
+
+    // «Вне списка»: скрытый текущий проект остаётся в дереве без позиции.
+    w.run(Command::ProjectHide {
+        projects: vec![project],
+    })
+    .await?;
+    let hidden = w.quiet(home);
+    assert_eq!(hidden.route.as_ref(), Some(&route));
+    assert_eq!(hidden.removed_current, None);
+    let current = hidden.current().ok_or("нет текущего проекта")?;
+    assert_eq!(
+        (current.id.as_str(), current.list_position),
+        (id.as_str(), None)
+    );
+
+    // «Убран»: дерево проект не отдаёт, его описывает отдельное поле, пока область открыта.
+    w.run(Command::ProjectRemove {
+        projects: vec![project],
+        preview: false,
+    })
+    .await?;
+    let tree = w.tree(home).await?;
+    assert!(tree.workspaces[0].projects.is_empty());
+    let removed = w.quiet(home);
+    assert!(removed.projects.is_empty());
+    assert_eq!(removed.route.as_ref(), Some(&route));
+    let described = removed.removed_current.as_ref().ok_or("нет убранного")?;
+    assert_eq!(described.id, id);
+    assert_eq!(described.workbenches.len(), 1);
+    assert_eq!(described.workbenches[0].id, workbench.to_string());
+    assert_eq!(described.roots, [std::path::PathBuf::from("/src/home")]);
+    assert_eq!(removed.current(), Some(described));
+    assert_eq!(removed.workspaces[0].projects, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn other_workspaces_give_only_a_brief_line() -> TestResult<()> {
+    let World {
+        link: mut w,
+        home,
+        project,
+        ..
+    } = World::start().await?;
+    let other = w.workspace("Личное").await?;
+    let foreign = w.add(other, "/src/foreign").await?;
+    w.add(other, "/src/foreign-two").await?;
+    w.core
+        .set_causes(
+            CauseProvider::Fixture,
+            vec![
+                cause("a1", CauseKind::AgentWaiting, foreign, Vec::new()),
+                cause("s1", CauseKind::Assignment, project, vec![foreign]),
+            ],
+        )
+        .await?;
+    let causes = w.causes().await?;
+
+    let own = w.projections(&causes, home).unwrap();
+    let lines: Vec<_> = own
+        .workspaces
+        .iter()
+        .map(|line| {
+            (
+                line.id.clone(),
+                line.number,
+                line.projects,
+                line.attention,
+                line.active,
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (home.to_string(), Some(1), 1, 0, true),
+            (other.to_string(), Some(2), 2, 1, false),
+        ]
+    );
+    assert_eq!(own.workspaces[1].title, "Личное");
+    // Причина чужого проекта видна только числом, связанный чужой проект — только id.
+    assert_eq!(own.causes.len(), 1);
+    assert_eq!(own.causes[0].id, "s1");
+    assert_eq!(own.causes[0].related, [foreign.to_string()]);
+    assert!(own.project(&foreign.to_string()).is_none());
+
+    // Окно в другом воркспейсе: маршрута у проекции нет.
+    let away = w.projections(&causes, other).unwrap();
+    assert_eq!(away.route, None);
+    assert_eq!(away.projects.len(), 2);
+    assert_eq!(away.causes.len(), 1);
+    assert_eq!(away.causes[0].id, "a1");
+    assert_eq!(own.route, Some(RouteView::Home));
+
+    // Удалённый воркспейс проекций не даёт.
+    let empty = w.workspace("Пустой").await?;
+    w.run(Command::WorkspaceDelete { workspace: empty }).await?;
+    assert_eq!(w.projections(&causes, empty), None);
+    Ok(())
+}

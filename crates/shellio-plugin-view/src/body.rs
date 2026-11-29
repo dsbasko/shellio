@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use shellio_appkit::App;
+use shellio_plugin_api::Projections;
 use shellio_theme::AppTheme;
 
 use crate::work::ViewWork;
@@ -21,6 +22,7 @@ impl Body {
         app: &App,
         theme: &AppTheme,
         sink: PanelSink,
+        projections: &Projections,
         state: &Value,
     ) -> Self {
         let work = ViewWork::new();
@@ -29,6 +31,7 @@ impl Body {
             theme,
             sink,
             work: work.clone(),
+            projections,
         };
         Self::new(factory.build(ctx, state), work)
     }

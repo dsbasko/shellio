@@ -236,6 +236,84 @@ mod tests {
         }
     }
 
+    /// Новый плагин приносит провайдер поиска вместе со своей записью: продуктовая сборка реестра
+    /// хоста его принимает без правки, а снимок провайдера читает проекции хоста.
+    #[test]
+    fn test_plugin_adds_its_search_provider_with_its_registration() {
+        use shellio_core::test_support::TestPlugin;
+        use shellio_plugin_api::{
+            KnownGroup, ProjectNode, Projections, SearchAction, SearchCtx, SearchGroup, SearchItem,
+            SearchProvider,
+        };
+
+        struct Projects;
+
+        impl SearchProvider for Projects {
+            fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem> {
+                ctx.projections
+                    .projects
+                    .iter()
+                    .map(|project| SearchItem {
+                        group: SearchGroup::Known(KnownGroup::Projects),
+                        id: project.id.clone(),
+                        title: project.title.clone(),
+                        detail: format!("r{}", ctx.projections.revision),
+                        icon: "folder".to_owned(),
+                        action: SearchAction::OpenPanel {
+                            plugin: "alpha".to_owned(),
+                            args: None,
+                        },
+                    })
+                    .collect()
+            }
+        }
+
+        let product = || registrations().into_iter().map(|r| r.entry);
+        let projections = Projections {
+            revision: 3,
+            projects: vec![ProjectNode {
+                id: "p1".to_owned(),
+                title: "shellio".to_owned(),
+                list_position: Some(0),
+                last_opened_at: None,
+                roots: Vec::new(),
+                workbenches: Vec::new(),
+            }],
+            ..Projections::default()
+        };
+        let ctx = SearchCtx {
+            projections: &projections,
+        };
+        let before = product_registry(product().collect()).unwrap().search(&ctx);
+
+        let with_plugin = product()
+            .chain([TestPlugin::new("alpha").entry().with_search(Projects)])
+            .collect();
+        let registry = product_registry(with_plugin).unwrap();
+        let after = registry.search(&ctx);
+        let rows = |results: &shellio_plugin_api::SearchResults| -> Vec<(String, String, String)> {
+            results
+                .sections
+                .iter()
+                .flat_map(|section| &section.rows)
+                .filter(|row| row.provider == "alpha")
+                .map(|row| (row.id.clone(), row.title.clone(), row.detail.clone()))
+                .collect()
+        };
+        assert!(rows(&before).is_empty());
+        assert_eq!(
+            rows(&after),
+            [("alpha:p1".to_owned(), "shellio".to_owned(), "r3".to_owned())]
+        );
+        assert!(after.rejected.is_empty());
+        let section = after
+            .sections
+            .iter()
+            .find(|section| section.rows.iter().any(|row| row.provider == "alpha"))
+            .unwrap();
+        assert_eq!(section.title, "Проекты");
+    }
+
     #[test]
     fn registration_names_the_same_plugin_in_entry_and_factory() {
         for registration in registrations() {

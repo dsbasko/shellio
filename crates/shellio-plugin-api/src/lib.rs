@@ -11,6 +11,7 @@ mod id;
 mod intent;
 mod manifest;
 mod model;
+mod projection;
 mod registry;
 mod search;
 
@@ -20,6 +21,10 @@ pub use intent::Intent;
 pub use manifest::{Cardinality, CommandSpec, KeyDefault, Manifest, PluginInfo, ZoneSet};
 pub use model::{
     DynModel, PanelModel, Presentation, Reach, Refusal, Region, STATE_LIMIT, Step, Via,
+};
+pub use projection::{
+    CauseKindView, CauseView, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS,
+    WorkbenchNode, WorkspaceBrief,
 };
 pub use registry::{Entry, HOST_NAMESPACES, Plugin, Registry, RegistryError, TITLE_MAX_CHARS};
 pub use search::{

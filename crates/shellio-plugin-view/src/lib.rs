@@ -1,8 +1,9 @@
 //! Контракт вида плагина на главном потоке (ADR-0008, «Уточнено в P1.5 (планирование)»): фабрика
 //! [`ViewFactory`] строит тело [`PluginView`] из безопасных компонентов `shellio-appkit`. Тело
-//! получает неизменяемую проекцию данных панели, шлёт запросы хосту через [`PanelSink`] и привязывает
-//! свою работу к токенам [`ViewWork`]. Хост держит тело в [`Body`]: закрытие отменяет работу вида и
-//! зовёт `close_view` ровно один раз. От ядра и от `shellio-control` crate не зависит.
+//! получает неизменяемую проекцию данных панели и проекции её воркспейса, шлёт запросы хосту через
+//! [`PanelSink`] и привязывает свою работу к токенам [`ViewWork`]. Хост держит тело в [`Body`]:
+//! закрытие отменяет работу вида и зовёт `close_view` ровно один раз. От ядра и от
+//! `shellio-control` crate не зависит.
 
 #![forbid(unsafe_code)]
 
@@ -15,7 +16,7 @@ mod work;
 use serde_json::Value;
 use shellio_appkit::{App, InspectNode, Piece};
 use shellio_layout::Geometry;
-use shellio_plugin_api::Presentation;
+use shellio_plugin_api::{Presentation, Projections};
 use shellio_theme::AppTheme;
 
 pub use body::Body;
@@ -40,6 +41,9 @@ pub trait PluginView {
     fn adapt(&mut self, geometry: &Geometry, presentation: &Presentation);
     /// Новая проекция данных панели.
     fn update(&mut self, state: &Value);
+    /// Новые проекции воркспейса панели: дерево, маршрут, сводка воркспейсов и причины. Хост зовёт
+    /// метод, когда их содержимое изменилось с событием ядра. Вид без проекций метод не определяет.
+    fn project(&mut self, _projections: &Projections) {}
     fn set_theme(&mut self, theme: &AppTheme);
     fn set_active(&mut self, active: bool);
     fn set_focused(&mut self, focused: bool);
@@ -70,4 +74,7 @@ pub struct ViewCtx<'a> {
     pub sink: PanelSink,
     /// Токены работы этого тела.
     pub work: ViewWork,
+    /// Проекции воркспейса панели на момент построения; следующие приходят в
+    /// [`PluginView::project`].
+    pub projections: &'a Projections,
 }

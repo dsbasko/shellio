@@ -7,12 +7,13 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::intent::Intent;
+use crate::projection::Projections;
 
-/// Что провайдер видит при снимке: уже собранные проекции хоста на главном потоке.
+/// Что провайдер видит при снимке: уже собранные проекции активного воркспейса на главном потоке.
+/// Ревизия ядра — `projections.revision`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SearchCtx {
-    /// Ревизия ядра, по которой собраны проекции.
-    pub revision: u64,
+pub struct SearchCtx<'a> {
+    pub projections: &'a Projections,
 }
 
 /// Известная группа выдачи в порядке прототипа.
@@ -114,7 +115,7 @@ pub trait SearchProvider: Send + Sync + 'static {
         &[]
     }
 
-    fn snapshot(&self, ctx: &SearchCtx) -> Vec<SearchItem>;
+    fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem>;
 }
 
 /// Провайдер хоста: регистрируется в реестре вместе с записями плагинов под собственным id.
@@ -230,7 +231,7 @@ pub(crate) fn new_groups(providers: &[Registered]) -> Vec<GroupSpec> {
     groups
 }
 
-pub(crate) fn collect(providers: &[Registered], ctx: &SearchCtx) -> SearchResults {
+pub(crate) fn collect(providers: &[Registered], ctx: &SearchCtx<'_>) -> SearchResults {
     let known = KnownGroup::ALL.len();
     let new = new_groups(providers);
     let mut sections = KnownGroup::ALL
@@ -301,7 +302,16 @@ mod tests {
     use crate::id::PluginIdError;
     use crate::registry::{Entry, Registry, RegistryError};
 
-    const CTX: SearchCtx = SearchCtx { revision: 7 };
+    /// Выдача реестра по проекциям ревизии 7.
+    fn search(registry: &Registry) -> SearchResults {
+        let projections = Projections {
+            revision: 7,
+            ..Projections::default()
+        };
+        registry.search(&SearchCtx {
+            projections: &projections,
+        })
+    }
 
     const DEMO: GroupSpec = GroupSpec {
         id: "demo",
@@ -318,13 +328,13 @@ mod tests {
             self.groups
         }
 
-        fn snapshot(&self, ctx: &SearchCtx) -> Vec<SearchItem> {
+        fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem> {
             self.rows
                 .iter()
                 .map(|&(group, id)| SearchItem {
                     group,
                     id: id.to_owned(),
-                    title: format!("{id} r{}", ctx.revision),
+                    title: format!("{id} r{}", ctx.projections.revision),
                     detail: String::new(),
                     icon: "cmd".to_owned(),
                     action: SearchAction::OpenPanel {
@@ -405,7 +415,7 @@ mod tests {
         assert_eq!(registry.providers().collect::<Vec<_>>(), ["notes"]);
         assert_eq!(registry.search_groups(), [DEMO]);
 
-        let results = registry.search(&CTX);
+        let results = search(&registry);
         assert!(results.rejected.is_empty());
         assert_eq!(results.sections.len(), 1);
         let demo = results.section("demo").unwrap();
@@ -424,7 +434,7 @@ mod tests {
 
         let none = Registry::build(vec![plugin("terminal")]).unwrap();
         assert_eq!(none.providers().count(), 0);
-        assert_eq!(none.search(&CTX), SearchResults::default());
+        assert_eq!(search(&none), SearchResults::default());
     }
 
     #[test]
@@ -461,7 +471,7 @@ mod tests {
             ["project", "panel", "notes", "tasks"]
         );
 
-        let results = registry.search(&CTX);
+        let results = search(&registry);
         assert!(results.rejected.is_empty());
         let order: Vec<&str> = results.sections.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
@@ -499,7 +509,7 @@ mod tests {
             plugin("tasks").with_search(rows(&[], &[(SearchGroup::New("demo"), "foreign")])),
         ])
         .unwrap();
-        let results = registry.search(&CTX);
+        let results = search(&registry);
         assert_eq!(ids(&results.sections[0]), ["notes:p"]);
         assert_eq!(results.sections.len(), 1);
         let rejected = |provider: &str, id: &str, reason| Rejected {

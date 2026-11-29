@@ -839,7 +839,10 @@ impl OwnerWindow {
         let open = MIRROR.with(|mirror| {
             let mirror = mirror.borrow();
             let state = mirror.as_ref().map(Mirror::state);
-            layout.render(app, state, viewport, visible);
+            let world = mirror
+                .as_ref()
+                .map(|mirror| (mirror.state(), mirror.revision()));
+            layout.render(app, world, viewport, visible);
             let shown = (
                 state.and_then(|state| state.window.active_workspace),
                 state.and_then(open_workbench),

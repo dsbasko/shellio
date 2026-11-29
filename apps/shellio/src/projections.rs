@@ -1,0 +1,161 @@
+//! Проекции воркспейса для видов плагинов и провайдеров поиска (ADR-0008, «Уточнено в P1.7
+//! (планирование): навигатор», «Проекции `ViewCtx`»): чистый перевод зеркала ядра и ответа
+//! `query.causes` в собственные типы `shellio-plugin-api`.
+//!
+//! Дерево — тот же `TreeView`, что отдаёт `query.tree` в области воркспейса. Другие воркспейсы
+//! дают только строку сводки: имя, номер, число проектов и число причин внимания.
+
+use shellio_core::{
+    Cause, CauseKind, CausesView, Project, Revision, Route, State, TreeProject, TreeScope,
+    TreeView, TreeWorkbench, WorkspaceId,
+};
+use shellio_plugin_api::{
+    CauseKindView, CauseView, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS,
+    WorkbenchNode, WorkspaceBrief,
+};
+
+/// Проекции воркспейса `workspace` по состоянию `state` ревизии `revision` и причинам `causes`
+/// области всех воркспейсов. `None` — воркспейса нет или он удалён.
+pub fn build(
+    state: &State,
+    revision: Revision,
+    causes: &CausesView,
+    workspace: WorkspaceId,
+) -> Option<Projections> {
+    let tree = TreeView::build(state, TreeScope::Workspace(workspace)).ok()?;
+    let projects = tree
+        .workspaces
+        .into_iter()
+        .flat_map(|workspace| workspace.projects)
+        .map(node)
+        .collect();
+    // Маршрут в область чужого воркспейса или в запись, которой нет, читается как Home: так же
+    // его разбирает заголовок окна.
+    let current = |route: Route| match route {
+        Route::WorkspaceHome => None,
+        Route::Workbench(workbench) => {
+            let record = state.workbenches.get(&workbench)?;
+            let project = state.projects.get(&record.project)?;
+            (project.workspace == workspace).then_some((project, workbench))
+        }
+    };
+    let place = tree.route.map(current);
+    let route = place.map(|place| match place {
+        Some((project, workbench)) => RouteView::Workbench {
+            project: project.id.to_string(),
+            workbench: workbench.to_string(),
+        },
+        None => RouteView::Home,
+    });
+    let removed_current = place
+        .flatten()
+        .map(|(project, _)| project)
+        .filter(|project| project.is_removed())
+        .map(|project| removed_node(state, project));
+    let attention = |id: WorkspaceId| {
+        causes
+            .attention
+            .iter()
+            .find(|count| count.workspace == id)
+            .map_or(0, |count| count.count)
+    };
+    let workspaces = state
+        .workspaces_in_order()
+        .into_iter()
+        .enumerate()
+        .map(|(place, record)| WorkspaceBrief {
+            id: record.id.to_string(),
+            title: record.title.as_str().to_owned(),
+            number: (place < WORKSPACE_NUMBERS)
+                .then(|| u8::try_from(place + 1).ok())
+                .flatten(),
+            projects: count(
+                state
+                    .projects
+                    .values()
+                    .filter(|project| project.workspace == record.id && !project.is_removed()),
+            ),
+            attention: attention(record.id),
+            active: state.window.active_workspace == Some(record.id),
+        })
+        .collect();
+    let own = |cause: &&Cause| {
+        state
+            .projects
+            .get(&cause.project)
+            .is_some_and(|project| project.workspace == workspace)
+    };
+    Some(Projections {
+        revision: revision.0,
+        workspace: workspace.to_string(),
+        route,
+        projects,
+        removed_current,
+        workspaces,
+        causes: causes.causes.iter().filter(own).map(cause).collect(),
+    })
+}
+
+fn count<T>(items: impl Iterator<Item = T>) -> u32 {
+    u32::try_from(items.count()).unwrap_or(u32::MAX)
+}
+
+fn node(project: TreeProject) -> ProjectNode {
+    ProjectNode {
+        id: project.id.to_string(),
+        title: project.title.as_str().to_owned(),
+        list_position: project.list_position,
+        last_opened_at: project.last_opened_at.map(|at| at.0),
+        roots: project.roots.into_iter().map(|root| root.path).collect(),
+        workbenches: project.workbenches.into_iter().map(workbench).collect(),
+    }
+}
+
+fn workbench(workbench: TreeWorkbench) -> WorkbenchNode {
+    WorkbenchNode {
+        id: workbench.id.to_string(),
+        title: workbench.title.as_str().to_owned(),
+    }
+}
+
+/// Убранный проект в форме строки дерева: `query.tree` его не отдаёт. Корни и области — в порядке
+/// `query.tree`.
+fn removed_node(state: &State, project: &Project) -> ProjectNode {
+    let mut roots: Vec<_> = state
+        .roots
+        .values()
+        .filter(|root| root.project == project.id)
+        .collect();
+    roots.sort_by(|a, b| (&a.path, a.id).cmp(&(&b.path, b.id)));
+    ProjectNode {
+        id: project.id.to_string(),
+        title: project.title.as_str().to_owned(),
+        list_position: project.list_position,
+        last_opened_at: project.last_opened_at.map(|at| at.0),
+        roots: roots.into_iter().map(|root| root.path.clone()).collect(),
+        workbenches: state
+            .workbenches_in_order(project.id)
+            .into_iter()
+            .map(|workbench| WorkbenchNode {
+                id: workbench.id.to_string(),
+                title: workbench.title.as_str().to_owned(),
+            })
+            .collect(),
+    }
+}
+
+fn cause(cause: &Cause) -> CauseView {
+    CauseView {
+        id: cause.id.clone(),
+        kind: match cause.kind {
+            CauseKind::Assignment => CauseKindView::Assignment,
+            CauseKind::ExternalWrite => CauseKindView::ExternalWrite,
+            CauseKind::AgentWaiting => CauseKindView::AgentWaiting,
+            CauseKind::RunFailed => CauseKindView::RunFailed,
+            CauseKind::LiveSession => CauseKindView::LiveSession,
+        },
+        project: cause.project.to_string(),
+        title: cause.title.clone(),
+        related: cause.related.iter().map(ToString::to_string).collect(),
+    }
+}

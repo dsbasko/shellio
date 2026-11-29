@@ -357,7 +357,7 @@ impl Registry {
 
     /// Выдача всех провайдеров по группам. Зовётся на главном потоке.
     #[must_use]
-    pub fn search(&self, ctx: &SearchCtx) -> SearchResults {
+    pub fn search(&self, ctx: &SearchCtx<'_>) -> SearchResults {
         search::collect(&self.providers, ctx)
     }
 

@@ -20,15 +20,17 @@ use std::rc::Rc;
 
 use serde_json::Value;
 use shellio_core::{
-    Command, CoreError, ListAction, PanelData, PanelId, PanelStatus, PluginId, State,
+    CausesView, Command, CoreError, ListAction, PanelData, PanelId, PanelStatus, PluginId,
+    Revision, State, WorkspaceId,
 };
 use shellio_layout::{Geometry, Layout};
-use shellio_plugin_api::{Presentation, Refusal, Registry};
+use shellio_plugin_api::{Presentation, Projections, Refusal, Registry};
 use shellio_plugin_view::{
     Body, Done, Handled, ListMove, PanelRequest, PanelSink, PluginView, ViewIntent,
 };
 
 use crate::intents::{self, Routed};
+use crate::projections;
 use crate::scene::Bench;
 
 /// Место поздних запросов в счётчиках `ui.stats`: запрос прислало тело, которого уже нет.
@@ -273,6 +275,8 @@ pub struct Build<'a> {
     /// Поколение тела: с ним хост привязывает отправитель запросов.
     pub generation: u64,
     pub data: &'a Value,
+    /// Проекции воркспейса панели на ревизии сцены.
+    pub projections: &'a Projections,
 }
 
 /// Сторона AppKit: контейнеры панелей и фабрики тел.
@@ -293,6 +297,10 @@ pub trait Shell {
 #[derive(Clone, Copy)]
 pub struct Frame<'a> {
     pub state: &'a State,
+    /// Ревизия зеркала, с которой взято `state`.
+    pub revision: Revision,
+    /// Последний ответ `query.causes` области всех воркспейсов: причины в состояние не входят.
+    pub causes: &'a CausesView,
     pub registry: &'a Registry,
     /// Открытая рабочая область сцены.
     pub bench: Option<&'a Bench>,
@@ -306,6 +314,8 @@ struct Live {
     body: Body,
     /// Данные панели, которые тело уже получило.
     data: String,
+    /// Проекции воркспейса, которые тело уже получило.
+    projections: Rc<Projections>,
     geometry: Option<Geometry>,
     presentation: Option<Presentation>,
     /// Данные изменились после последнего расчёта представления.
@@ -342,10 +352,47 @@ struct Want {
     input: bool,
 }
 
+/// Проекции воркспейсов одной ревизии и одного ответа `query.causes`: проекция строится один раз
+/// на воркспейс, а не на панель, и живёт до следующей ревизии или новых причин.
+#[derive(Default)]
+struct Projected {
+    stamp: Option<(Revision, CausesView)>,
+    built: BTreeMap<WorkspaceId, Rc<Projections>>,
+    /// Проекции панели без воркспейса: привязать её не к чему.
+    empty: Rc<Projections>,
+}
+
+impl Projected {
+    fn refresh(&mut self, frame: &Frame<'_>) {
+        let fresh = self.stamp.as_ref().is_some_and(|(revision, causes)| {
+            *revision == frame.revision && causes == frame.causes
+        });
+        if !fresh {
+            self.built.clear();
+            self.stamp = Some((frame.revision, frame.causes.clone()));
+        }
+    }
+
+    /// Проекции воркспейса панели `panel`: того же, к которому хост привязывает её намерения.
+    fn of(&mut self, frame: &Frame<'_>, panel: PanelId) -> Rc<Projections> {
+        let Some(workspace) = intents::source_of(Some(frame.state), panel) else {
+            return Rc::clone(&self.empty);
+        };
+        if let Some(built) = self.built.get(&workspace) {
+            return Rc::clone(built);
+        }
+        let built = projections::build(frame.state, frame.revision, frame.causes, workspace)
+            .map_or_else(|| Rc::clone(&self.empty), Rc::new);
+        self.built.insert(workspace, Rc::clone(&built));
+        built
+    }
+}
+
 /// Тела панелей окна.
 #[derive(Default)]
 pub struct Bodies {
     panels: BTreeMap<PanelId, Hosted>,
+    projected: Projected,
     generation: u64,
     requests: SharedRequests,
 }
@@ -374,11 +421,12 @@ impl Bodies {
     }
 
     /// Приводит контейнеры и тела к сцене `frame`. Порядок вызовов тела: построение, новые данные,
-    /// представление, затем переходы активности и фокуса — сначала уходящие у всех панелей, потом
+    /// новые проекции воркспейса, представление, затем переходы активности и фокуса — сначала уходящие у всех панелей, потом
     /// приходящие, последним `focus_preferred` панели, получившей ввод, если ввод ещё не в её
     /// контейнере.
     pub fn sync(&mut self, frame: &Frame<'_>, shell: &mut dyn Shell) {
         let state = frame.state;
+        self.projected.refresh(frame);
         let placed = placed(state);
         let gone: Vec<PanelId> = self
             .panels
@@ -426,11 +474,13 @@ impl Bodies {
                 let generation = self.generation;
                 // Тело может прислать запрос уже из фабрики.
                 self.requests.borrow_mut().open(panel, generation);
+                let projections = self.projected.of(frame, panel);
                 let built = shell.build(Build {
                     panel,
                     plugin,
                     generation,
                     data: &value,
+                    projections: &projections,
                 });
                 match built {
                     Some(body) => {
@@ -438,6 +488,7 @@ impl Bodies {
                         hosted.live = Some(Live {
                             body,
                             data: data.to_owned(),
+                            projections,
                             geometry: None,
                             presentation: None,
                             stale: true,
@@ -458,6 +509,15 @@ impl Bodies {
                 data.clone_into(&mut live.data);
                 live.stale = true;
                 live.body.view_mut().update(&value);
+            }
+            let projections = self.projected.of(frame, panel);
+            if !Rc::ptr_eq(&live.projections, &projections) {
+                // Событие, которое проекций не коснулось, вид не будит: меняется только ревизия.
+                let changed = !live.projections.same_data(&projections);
+                live.projections = projections;
+                if changed {
+                    live.body.view_mut().project(&live.projections);
+                }
             }
             let shown = slot.is_some_and(|slot| slot.shown());
             if shown
@@ -638,6 +698,8 @@ mod tests {
     struct FakeView {
         panel: PanelId,
         log: Log,
+        /// Тест проекций пишет их в журнал, остальным тестам они не нужны.
+        projecting: bool,
     }
 
     impl FakeView {
@@ -660,6 +722,11 @@ mod tests {
         }
         fn update(&mut self, state: &Value) {
             self.say(format!("update {state}"));
+        }
+        fn project(&mut self, projections: &Projections) {
+            if self.projecting {
+                self.say(projected(projections));
+            }
         }
         fn set_theme(&mut self, _theme: &AppTheme) {
             self.say("theme".to_owned());
@@ -688,6 +755,21 @@ mod tests {
         }
     }
 
+    /// Запись журнала о проекциях: ревизия, имена проектов дерева и число причин.
+    fn projected(projections: &Projections) -> String {
+        let titles: Vec<&str> = projections
+            .projects
+            .iter()
+            .map(|project| project.title.as_str())
+            .collect();
+        format!(
+            "project r{} [{}] causes {}",
+            projections.revision,
+            titles.join(", "),
+            projections.causes.len()
+        )
+    }
+
     /// Последний байт идентификатора панели: записи журнала читаемы.
     fn tag(panel: PanelId) -> String {
         let text = panel.to_string();
@@ -704,6 +786,8 @@ mod tests {
         generations: Vec<(PanelId, u64)>,
         /// Панель, контейнер которой держит ввод после перестановки.
         holding: Option<PanelId>,
+        /// Журнал получает проекции фабрики и вида.
+        projecting: bool,
     }
 
     impl Shell for FakeShell {
@@ -719,7 +803,11 @@ mod tests {
             let view = FakeView {
                 panel: order.panel,
                 log: Rc::clone(&self.log),
+                projecting: self.projecting,
             };
+            if self.projecting {
+                view.say(format!("built with {}", projected(order.projections)));
+            }
             Some(Body::new(Box::new(view), ViewWork::new()))
         }
         fn resign(&mut self, panel: PanelId) {
@@ -747,6 +835,8 @@ mod tests {
         viewport: Viewport,
         /// Панель, контейнер которой держал ввод до доставки.
         held: Option<PanelId>,
+        revision: Revision,
+        causes: CausesView,
     }
 
     const LIST: u8 = 0x20;
@@ -761,6 +851,11 @@ mod tests {
                 visible: true,
                 viewport: SMALL,
                 held: None,
+                revision: Revision(1),
+                causes: CausesView {
+                    causes: Vec::new(),
+                    attention: Vec::new(),
+                },
             }
         }
 
@@ -812,6 +907,8 @@ mod tests {
             self.bodies.sync(
                 &Frame {
                     state: &self.fixture.state,
+                    revision: self.revision,
+                    causes: &self.causes,
                     registry: &self.registry,
                     bench: scene.bench.as_ref(),
                     visible: self.visible,
@@ -1670,5 +1767,74 @@ mod tests {
         assert_eq!((busy.field.as_str(), busy.reason.as_str()), ("", "busy"));
         assert_eq!(refusal(&Failure::NoReply).reason, "no_reply");
         assert_eq!(refusal(&Failure::NoCore).reason, "no_core");
+    }
+
+    /// Зеркало ядра ведут события; тело получает проекции воркспейса своей панели при построении
+    /// и новые — с событием, которое их изменило.
+    #[test]
+    fn projections_reach_bodies_with_the_events_of_the_core() {
+        use std::sync::Arc;
+
+        use shellio_core::{
+            AttentionCount, Cause, CauseKind, Change, Delivery, Event, Mirror, MirrorStep, Snapshot,
+        };
+
+        let mut host = Host::new();
+        host.shell.projecting = true;
+        let list = host.open_list(json!({}));
+        let project: ProjectId = id(2);
+        let title = host.fixture.state.projects[&project]
+            .title
+            .as_str()
+            .to_owned();
+        let mut mirror = Mirror::from_snapshot(Snapshot {
+            revision: Revision(1),
+            state: Arc::new(host.fixture.state.clone()),
+        });
+        let built = host.of(list);
+        assert_eq!(
+            built[1],
+            format!("built with project r1 [{title}] causes 0")
+        );
+
+        let mut deliver = |host: &mut Host, revision: u64, changes: Vec<Change>| {
+            let step = mirror.apply(Delivery::Event(Event {
+                revision: Revision(revision),
+                changes,
+                origin: None,
+            }));
+            assert_eq!(step, MirrorStep::Applied);
+            host.fixture.state = mirror.state().clone();
+            host.revision = mirror.revision();
+            host.of(list)
+        };
+
+        // Событие ядра меняет дерево: вид получает проекции новой ревизии.
+        let renamed = Change::ProjectRenamed {
+            project,
+            title: Title::new("переименован").unwrap(),
+        };
+        assert_eq!(
+            deliver(&mut host, 2, vec![renamed]),
+            ["project r2 [переименован] causes 0"]
+        );
+        // Событие, которое проекций не коснулось, вид не будит.
+        assert!(deliver(&mut host, 3, Vec::new()).is_empty());
+        // Причины в состояние не входят: их несёт новый ответ `query.causes` на той же ревизии.
+        host.causes = CausesView {
+            causes: vec![Cause {
+                id: "a1".into(),
+                kind: CauseKind::AgentWaiting,
+                project,
+                title: "Агент ждёт ответа".into(),
+                related: Vec::new(),
+            }],
+            attention: vec![AttentionCount {
+                workspace: id(1),
+                count: 1,
+            }],
+        };
+        assert_eq!(host.of(list), ["project r3 [переименован] causes 1"]);
+        assert!(host.of(list).is_empty());
     }
 }
