@@ -829,6 +829,15 @@ mod tests {
             RefuseReason::of_core(&CoreError::sheet_open("folder.open", "path")),
             RefuseReason::SheetOpen
         );
+        let title = shellio_core::Title::new("api").unwrap();
+        assert_eq!(
+            RefuseReason::of_core(&CoreError::name_taken(
+                shellio_core::Entity::Project,
+                &title,
+                "p-1"
+            )),
+            RefuseReason::NameTaken
+        );
         assert_eq!(
             RefuseReason::of_core(&CoreError::busy()),
             RefuseReason::OpenFailed

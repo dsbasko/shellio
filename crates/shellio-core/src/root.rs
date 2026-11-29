@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,9 @@ use crate::scan::{Cancel, Cancelled, Finds, find_repos};
 
 /// Имя первой рабочей области, когда HEAD не называет ветку и не отсоединён.
 pub const DEFAULT_BRANCH: &str = "main";
+
+/// Наибольший размер файла HEAD в байтах: длиннее — не имя ветки и не OID.
+const HEAD_LIMIT: u64 = 4096;
 
 /// Вид корня проекта.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -229,14 +232,29 @@ impl RootResolver for FsRootResolver {
 
 /// Имя ветки из HEAD каталога `dir`: `ref: refs/heads/<имя>` — `<имя>`, отсоединённый HEAD с
 /// валидным OID — его первые 7 знаков, иначе [`DEFAULT_BRANCH`]. HEAD связанной worktree читается
-/// из её собственного административного каталога, а не из общего. Любой отказ чтения —
-/// [`DEFAULT_BRANCH`].
+/// из её собственного административного каталога, а не из общего. Любой отказ чтения, HEAD не
+/// обычным файлом и HEAD длиннее [`HEAD_LIMIT`] — [`DEFAULT_BRANCH`].
 pub fn head_name(dir: &Path) -> String {
     own_git_dir(dir)
-        .and_then(|git_dir| fs::read(git_dir.join("HEAD")).ok())
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|git_dir| read_head(&git_dir.join("HEAD")))
         .and_then(|text| parse_head(&text))
         .unwrap_or_else(|| DEFAULT_BRANCH.to_owned())
+}
+
+/// Текст HEAD. Читается только обычный файл и не дальше [`HEAD_LIMIT`]: очередь FIFO или
+/// устройство на месте HEAD не держат поток пробы и не растят память.
+fn read_head(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > HEAD_LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(HEAD_LIMIT)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// Административный каталог git корня `dir`: `.git` каталогом или цель `gitdir:` файла `.git`.
@@ -571,6 +589,24 @@ mod tests {
         );
         assert_eq!(
             head_of(|dir| git_head(dir, b"ref: refs/heads/\xff\n")),
+            DEFAULT_BRANCH
+        );
+        // HEAD длиннее предела.
+        let long = format!("ref: refs/heads/{}\n", "a".repeat(HEAD_LIMIT as usize));
+        assert_eq!(
+            head_of(|dir| git_head(dir, long.as_bytes())),
+            DEFAULT_BRANCH
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn head_that_is_a_device_is_not_read() {
+        assert_eq!(
+            head_of(|dir| {
+                fs::create_dir_all(dir.join(".git")).unwrap();
+                std::os::unix::fs::symlink("/dev/zero", dir.join(".git/HEAD")).unwrap();
+            }),
             DEFAULT_BRANCH
         );
     }

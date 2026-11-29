@@ -219,6 +219,24 @@ async fn refusals_become_stable_codes() -> TestResult {
     let _ = call.answer.send(Err(UiRefusal::GalleryOnly));
     let response = request.await??;
     assert_eq!(control_code(&response), Some(ControlErrorCode::GalleryOnly));
+    fixture.stop().await?;
+
+    let (ui, mut calls) = fake();
+    let fixture = Fixture::start(ui).await?;
+    let mut session = fixture.session().await?;
+    let request = tokio::spawn(async move {
+        session
+            .request(shellio_control::RequestBody::Ui(UiRequest::Inspect))
+            .await
+    });
+    let call = calls.recv().await.ok_or("порт не вызван")?;
+    let _ = call.answer.send(Err(UiRefusal::CoreBusy));
+    let response = request.await??;
+    assert_eq!(control_code(&response), Some(ControlErrorCode::UiTimeout));
+    let Response::Error { error, .. } = response else {
+        unreachable!()
+    };
+    assert!(error.retryable());
     fixture.stop().await
 }
 
