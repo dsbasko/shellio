@@ -19,7 +19,7 @@ use shellio_plugin_view::{
 use shellio_theme::AppTheme;
 
 use crate::ask::{Ask, row_action};
-use crate::face::bottom_height;
+use crate::face::{FILTER_GAP, bottom_height};
 use crate::fetch::{Answer, Reader, TallyReader};
 use crate::lists::Lists;
 use crate::model::MANIFEST;
@@ -97,6 +97,14 @@ fn parts(body: f64, bottom: Option<f64>) -> (f64, f64) {
     (body - bottom, bottom)
 }
 
+/// Место под строку фильтра хоста и высота строк верхней части высотой `top`. Открытая строка
+/// лежит над началом верхней части: строки начинаются ниже неё (`.nav-gap`). Часть ниже места
+/// отдаёт под него всю высоту.
+fn gapped(top: f64, typing: bool) -> (f64, f64) {
+    let gap = if typing { FILTER_GAP.min(top) } else { 0.0 };
+    (gap, top - gap)
+}
+
 /// Часть тела, которую делят вид и обработчик нажатий дерева.
 struct Shared {
     lists: Rc<RefCell<Lists>>,
@@ -108,8 +116,8 @@ struct Shared {
     bottom: TreeList,
     /// Ширина и высота тела.
     size: Cell<(f64, f64)>,
-    /// Поставленные кадры: ширина и высоты частей.
-    placed: Cell<Option<(f64, f64, f64)>>,
+    /// Поставленные кадры: ширина, место под строку фильтра и высоты частей.
+    placed: Cell<Option<(f64, f64, f64, f64)>>,
     sink: PanelSink,
     pages: PageReader,
     /// Чтение выдачи фильтра страницами каталога.
@@ -205,27 +213,32 @@ impl Shared {
         }
     }
 
-    /// Высоты частей тела по показанным строкам.
-    fn parts(&self) -> (f64, f64) {
+    /// Место под строку фильтра хоста и высоты строк верхней части и нижней части тела по
+    /// показанным строкам.
+    fn parts(&self) -> (f64, f64, f64) {
         let screen = self.screen.borrow();
         let bottom = screen.bottom();
         let content = (!bottom.roots.is_empty()).then(|| content_height(bottom));
-        parts(self.size.get().1, content)
+        let (top, bottom) = parts(self.size.get().1, content);
+        let (gap, top) = gapped(top, screen.typing());
+        (gap, top, bottom)
     }
 
-    /// Верхняя часть занимает тело до нижней, нижняя стоит у нижнего края. Без нижней части её
-    /// дерево получает пустой кадр. Деревья ставятся заново только с новыми кадрами: постановка
-    /// переставляет вид в иерархии, а смена строк кадры обычно не меняет.
+    /// Верхняя часть занимает тело до нижней, нижняя стоит у нижнего края; под открытой строкой
+    /// фильтра хоста верхняя часть начинается ниже неё. Без нижней части её дерево получает
+    /// пустой кадр. Деревья ставятся заново только с новыми кадрами: постановка переставляет вид
+    /// в иерархии, а смена строк кадры обычно не меняет.
     fn layout(&self) {
         let (width, _) = self.size.get();
-        let (top, bottom) = self.parts();
-        if self.placed.replace(Some((width, top, bottom))) == Some((width, top, bottom)) {
+        let (gap, top, bottom) = self.parts();
+        let placed = (width, gap, top, bottom);
+        if self.placed.replace(Some(placed)) == Some(placed) {
             return;
         }
         self.root
-            .place(&self.tree, Frame::new(0.0, 0.0, width, top));
+            .place(&self.tree, Frame::new(0.0, gap, width, top));
         self.root
-            .place(&self.bottom, Frame::new(0.0, top, width, bottom));
+            .place(&self.bottom, Frame::new(0.0, gap + top, width, bottom));
     }
 
     /// Намерение уходит хосту. Исход экран узнаёт из новых проекций.
@@ -324,7 +337,7 @@ impl TreeView {
             ..TreeRowInput::default()
         };
         page(
-            self.shared.parts().0,
+            self.shared.parts().1,
             tree_row_height(&TreeLook::default(), &input, &[]),
         )
     }
@@ -411,6 +424,23 @@ impl PluginView for TreeView {
         }
     }
 
+    /// Открытая строка фильтра хоста показывает запрос сама: плашки запроса нет, строки верхней
+    /// части начинаются ниже строки.
+    fn set_filter_open(&mut self, open: bool) {
+        self.shared
+            .screen
+            .borrow_mut()
+            .set_typing(&mut self.shared.lists.borrow_mut(), open);
+        self.shared.show();
+    }
+
+    /// Фильтр списка воркспейса снимает плашка запроса и меняет тело другой области: строка
+    /// фильтра хоста открывается с его текстом.
+    fn filter_text(&self) -> Option<String> {
+        let screen = self.shared.screen.borrow();
+        Some(screen.query(&mut self.shared.lists.borrow_mut()))
+    }
+
     /// Действие строки под курсором: намерение уходит хосту ответом, а не через `PanelSink`, —
     /// квитанцию клавиши хост пишет под именем действия.
     fn key(&self, action: &str) -> Option<KeyAnswer> {
@@ -493,6 +523,18 @@ mod tests {
         assert_eq!(parts(640.0, None), (640.0, 0.0));
         assert_eq!(parts(0.0, Some(38.0)), (0.0, 0.0));
         assert_eq!(parts(-1.0, Some(38.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn open_filter_row_takes_its_place_from_the_top_part() {
+        assert_eq!(gapped(602.0, false), (0.0, 602.0));
+        assert_eq!(gapped(602.0, true), (FILTER_GAP, 602.0 - FILTER_GAP));
+        // Нижняя часть места не отдаёт: её доля считается от всего тела.
+        let (top, bottom) = parts(640.0, Some(400.0));
+        assert_eq!((gapped(top, true), bottom), ((32.0, 352.0), 256.0));
+        // Верхняя часть ниже места отдаёт под него всю высоту.
+        assert_eq!(gapped(20.0, true), (20.0, 0.0));
+        assert_eq!(gapped(0.0, true), (0.0, 0.0));
     }
 
     #[test]

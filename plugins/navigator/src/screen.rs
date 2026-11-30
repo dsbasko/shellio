@@ -245,6 +245,18 @@ impl Screen {
         self.refresh(lists);
     }
 
+    /// Строка фильтра хоста над этим телом открыта.
+    #[must_use]
+    pub fn typing(&self) -> bool {
+        self.typing
+    }
+
+    /// Текст фильтра списка воркспейса: его делят тела всех областей воркспейса.
+    #[must_use]
+    pub fn query(&self, lists: &mut Lists) -> String {
+        lists.of(&self.projections).query().to_owned()
+    }
+
     /// Клавиша строки под курсором.
     pub fn key(&mut self, lists: &mut Lists, key: RowKeyAction) -> Option<Ask> {
         self.refresh(lists);
@@ -1189,9 +1201,13 @@ mod tests {
 
         // Пока открыта строка фильтра хоста, запрос показывает она.
         screen.set_typing(&mut lists, true);
+        assert!(screen.typing());
         assert_eq!(root_ids(screen.tree()), ["p:b", "s:outside", "p:z"]);
         screen.set_typing(&mut lists, false);
+        assert!(!screen.typing());
         assert_eq!(root_ids(screen.tree())[0], QUERY_ID);
+        // Строка фильтра хоста открывается с текстом фильтра воркспейса.
+        assert_eq!(screen.query(&mut lists), "b");
 
         // Тело другой области воркспейса показывает ту же плашку: фильтр живёт по воркспейсу.
         let other = Screen::new(&mut lists, world());
@@ -1213,6 +1229,9 @@ mod tests {
         };
         assert_eq!(screen.press(&mut lists, &clear), None);
         assert_eq!(screen.wanted(&mut lists), None);
+        // Закрытая строка фильтра хоста откроется пустой, и в теле другой области тоже.
+        assert_eq!(screen.query(&mut lists), "");
+        assert_eq!(other.query(&mut lists), "");
         assert_eq!(
             ids(&screen),
             [

@@ -1,12 +1,15 @@
-//! Модель без данных: одна панель на рабочую область, действий нет, представление — один регион на всё тело.
+//! Модель без данных: одна панель на рабочую область, представление — один регион на всё тело.
+//! Действия строки проекта модель разбирает и не исполняет: их цель знает только вид.
 
-use serde::de::{Deserialize, Deserializer, Error};
+use serde::Deserialize;
 use serde_json::Value;
 use shellio_layout::{Geometry, MinSize, Rect, Zone};
 use shellio_plugin_api::{
-    Cardinality, Manifest, PanelModel, Presentation, Refusal, Region, SizeVariants, VariantTable,
-    ZoneSet,
+    Cardinality, CommandSpec, KeyDefault, Manifest, PanelModel, Presentation, Refusal, Region,
+    SizeVariants, VariantTable, ZoneSet,
 };
+
+use crate::ask::ROW_KEYS;
 
 pub const MANIFEST: Manifest = Manifest {
     id: "navigator",
@@ -54,13 +57,57 @@ pub const VARIANTS: VariantTable = VariantTable {
 #[serde(deny_unknown_fields)]
 pub struct Args {}
 
-/// Действий у заполнителя нет.
-pub enum Command {}
-
-impl<'de> Deserialize<'de> for Command {
-    fn deserialize<D: Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
-        Err(D::Error::custom("у плагина нет действий"))
+/// Действия строки проекта для манифеста, в порядке [`ROW_KEYS`]. Аргументов у них нет: цель —
+/// строка под курсором вида.
+pub const COMMANDS: [CommandSpec; ROW_KEYS.len()] = {
+    let mut specs = [CommandSpec {
+        name: "",
+        args: "{}",
+        title: "",
+    }; ROW_KEYS.len()];
+    let mut index = 0;
+    while index < specs.len() {
+        specs[index].name = ROW_KEYS[index].1;
+        index += 1;
     }
+    specs
+};
+
+/// Клавиши действий строки проекта по умолчанию, в порядке [`ROW_KEYS`].
+pub const KEYMAP: [KeyDefault; ROW_KEYS.len()] = {
+    let mut keys = [KeyDefault {
+        action: "",
+        key: "",
+    }; ROW_KEYS.len()];
+    let mut index = 0;
+    while index < keys.len() {
+        keys[index].key = ROW_KEYS[index].0;
+        keys[index].action = ROW_KEYS[index].1;
+        index += 1;
+    }
+    keys
+};
+
+/// Причина отказа: действие исполняет вид панели, данным панели оно не адресовано.
+pub const VIEW_ACTION: &str = "view_action";
+
+/// Действия строки проекта ([`ROW_KEYS`]). Модель курсора не знает: командой `panel.command`
+/// они не исполняются.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "name", content = "args", deny_unknown_fields)]
+pub enum Command {
+    #[serde(rename = "navigator.hide")]
+    Hide {},
+    #[serde(rename = "navigator.rename")]
+    Rename {},
+    #[serde(rename = "navigator.remove")]
+    Remove {},
+    #[serde(rename = "navigator.list_down")]
+    ListDown {},
+    #[serde(rename = "navigator.list_up")]
+    ListUp {},
+    #[serde(rename = "navigator.restore")]
+    Restore {},
 }
 
 pub struct Model;
@@ -83,7 +130,18 @@ impl PanelModel for Model {
     }
 
     fn apply(&self, _state: &(), command: Command) -> Result<(), Refusal> {
-        match command {}
+        match command {
+            Command::Hide {}
+            | Command::Rename {}
+            | Command::Remove {}
+            | Command::ListDown {}
+            | Command::ListUp {}
+            | Command::Restore {} => Err(Refusal::new(
+                "name",
+                VIEW_ACTION,
+                "действие исполняет вид панели",
+            )),
+        }
     }
 
     fn migrate(&self, from: u32, _data: Value) -> Result<(), Refusal> {
@@ -120,12 +178,100 @@ impl PanelModel for Model {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use shellio_plugin_api::{DynModel, Step};
+    use shellio_plugin_api::{DynModel, Entry, Registry, Step};
 
     use super::*;
 
     fn model() -> DynModel {
         DynModel::new(Model)
+    }
+
+    /// Манифест с действиями строки, клавишами и признаками вида с деревом: таким он станет с
+    /// включением вида.
+    const KEYED: Manifest = Manifest {
+        commands: &COMMANDS,
+        keymap: &KEYMAP,
+        list_keys: true,
+        filter: true,
+        ..MANIFEST
+    };
+
+    /// Модель навигатора под манифестом [`KEYED`].
+    struct Keyed;
+
+    impl PanelModel for Keyed {
+        type State = ();
+        type Args = Args;
+        type Command = Command;
+
+        fn manifest(&self) -> &'static Manifest {
+            &KEYED
+        }
+
+        fn init(&self, args: Option<Args>) -> Result<(), Refusal> {
+            Model.init(args)
+        }
+
+        fn reopen(&self, state: &(), args: Option<Args>) -> Result<(), Refusal> {
+            Model.reopen(state, args)
+        }
+
+        fn apply(&self, state: &(), command: Command) -> Result<(), Refusal> {
+            Model.apply(state, command)
+        }
+
+        fn migrate(&self, from: u32, data: Value) -> Result<(), Refusal> {
+            Model.migrate(from, data)
+        }
+
+        fn adapt(&self, geometry: &Geometry, state: &()) -> Presentation {
+            Model.adapt(geometry, state)
+        }
+    }
+
+    #[test]
+    fn row_actions_and_their_keys_follow_the_table_of_row_keys() {
+        let names: Vec<&str> = COMMANDS.iter().map(|spec| spec.name).collect();
+        let expected: Vec<&str> = ROW_KEYS.iter().map(|(_, name, _)| *name).collect();
+        assert_eq!(names, expected);
+        for spec in COMMANDS {
+            assert_eq!((spec.args, spec.title), ("{}", ""), "{}", spec.name);
+        }
+        let keys: Vec<(&str, &str)> = KEYMAP.iter().map(|key| (key.key, key.action)).collect();
+        let expected: Vec<(&str, &str)> = ROW_KEYS
+            .iter()
+            .map(|(key, name, _)| (*key, *name))
+            .collect();
+        assert_eq!(keys, expected);
+        // В манифест действия ещё не входят: вид с деревом не включён.
+        let shipped = Model.manifest();
+        assert_eq!((shipped.commands.len(), shipped.keymap.len()), (0, 0));
+        assert_eq!((shipped.list_keys, shipped.filter), (false, false));
+    }
+
+    #[test]
+    fn manifest_with_row_actions_registers_and_parses_every_example() {
+        Registry::build(vec![Entry::new(Keyed, VARIANTS)]).unwrap();
+        DynModel::new(Keyed).check_examples().unwrap();
+    }
+
+    #[test]
+    fn row_action_sent_to_the_panel_data_is_refused_with_a_reason() {
+        let model = DynModel::new(Keyed);
+        for spec in COMMANDS {
+            for args in [None, Some(json!({}))] {
+                let refusal = model.command("null", spec.name, args).unwrap_err();
+                assert_eq!(refusal.reason, VIEW_ACTION, "{}", spec.name);
+                assert_eq!(refusal.message, "действие исполняет вид панели");
+            }
+            // Аргументов у действия нет.
+            let refusal = model
+                .command("null", spec.name, Some(json!({"project": "a"})))
+                .unwrap_err();
+            assert_eq!(refusal.reason, Refusal::ARGS_INVALID, "{}", spec.name);
+        }
+        let refusal = model.command("null", "navigator.open", None).unwrap_err();
+        assert_eq!(refusal.reason, Refusal::COMMAND_UNKNOWN);
     }
 
     #[test]

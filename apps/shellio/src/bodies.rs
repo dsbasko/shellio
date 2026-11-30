@@ -463,6 +463,8 @@ struct Live {
     focused: bool,
     /// Панель в фокусе, и её тело показано: ввод её.
     input: bool,
+    /// Тело знает, что строка фильтра хоста над ним открыта.
+    filter_open: bool,
 }
 
 #[derive(Default)]
@@ -658,6 +660,7 @@ impl Bodies {
                             active: false,
                             focused: false,
                             input: false,
+                            filter_open: false,
                         });
                     }
                     None => {
@@ -771,6 +774,21 @@ impl Bodies {
     pub fn intent(&mut self, panel: PanelId, intent: &ViewIntent) -> Option<Handled> {
         let live = self.panels.get_mut(&panel)?.live.as_mut()?;
         live.active.then(|| live.body.view_mut().intent(intent))
+    }
+
+    /// Строка фильтра хоста над телом панели открыта или закрыта. Вид узнаёт о смене один раз;
+    /// тело, построенное при открытой строке, узнаёт о ней первым же вызовом.
+    pub fn set_filter_open(&mut self, panel: PanelId, open: bool) {
+        let live = self
+            .panels
+            .get_mut(&panel)
+            .and_then(|hosted| hosted.live.as_mut());
+        if let Some(live) = live
+            && live.filter_open != open
+        {
+            live.filter_open = open;
+            live.body.view_mut().set_filter_open(open);
+        }
     }
 
     /// Исход действия `name` плагина панели `panel`, вызванного клавишей. `args` привязки идут
@@ -916,6 +934,9 @@ mod tests {
         fn intent(&mut self, intent: &ViewIntent) -> Handled {
             self.say(format!("intent {intent:?}"));
             Handled::Yes
+        }
+        fn set_filter_open(&mut self, open: bool) {
+            self.say(format!("filter_open {open}"));
         }
         fn resolve_args(&self, action: &str) -> Option<Value> {
             (action == "demo-list.back").then(|| json!({}))
@@ -1302,6 +1323,43 @@ mod tests {
 
         let missing = id(250);
         assert_eq!(host.bodies.intent(missing, &down), None);
+    }
+
+    #[test]
+    fn filter_row_state_reaches_the_view_once_and_a_rebuilt_body_learns_it_again() {
+        let mut host = Host::new();
+        let panel = host.open_list(list("a", false));
+        host.sync();
+        // Закрытая строка — исходное состояние тела: вызова нет.
+        host.bodies.set_filter_open(panel, false);
+        assert_eq!(host.of(panel), Vec::<String>::new());
+        host.bodies.set_filter_open(panel, true);
+        host.bodies.set_filter_open(panel, true);
+        assert_eq!(host.of(panel), ["filter_open true"]);
+        host.bodies.set_filter_open(panel, false);
+        assert_eq!(host.of(panel), ["filter_open false"]);
+
+        // Строка осталась открытой, а тело построено заново: новое тело о ней ещё не знает.
+        host.bodies.set_filter_open(panel, true);
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::StateNewer);
+        assert_eq!(host.of(panel), ["filter_open true", "close"]);
+        host.bodies.set_filter_open(panel, true);
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::Ready);
+        host.sync();
+        host.bodies.set_filter_open(panel, true);
+        assert_eq!(
+            host.of(panel).last().map(String::as_str),
+            Some("filter_open true")
+        );
+
+        // Панели без тела вызов не достаётся.
+        host.bodies.set_filter_open(id(250), true);
     }
 
     #[test]

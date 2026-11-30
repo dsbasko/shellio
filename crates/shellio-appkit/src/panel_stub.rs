@@ -29,11 +29,12 @@ use crate::button::{
 };
 use crate::chrome_bar::Frame;
 use crate::components::tab_strip::model::{self as strip, StripButton};
+use crate::components::text_field::TextField;
 use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
-use crate::piece::{Piece, ns_rect};
+use crate::piece::{self, Piece, ns_rect};
 use crate::runloop;
 use crate::style;
 
@@ -143,6 +144,32 @@ impl PanelView {
         body.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+    }
+
+    /// Ставит строку фильтра `field` с кадром `frame` в точках контейнера над телом: у колонки
+    /// навигатора плитки нет (`.side .pfilter` прототипа). Строка тянется вместе с шириной
+    /// контейнера и держится его верхнего края. Строка, которая уже стоит здесь верхней, только
+    /// получает кадр: ввод в ней не прерывается.
+    pub fn place_over(&self, field: &TextField, frame: Frame) {
+        let view = field.ns_view();
+        let host: &NSView = self.view.view();
+        // SAFETY: `superview` у живого вида только читается.
+        let parent = unsafe { view.superview() };
+        let here = parent.is_some_and(|parent| std::ptr::eq(&*parent, host));
+        let subviews = host.subviews();
+        let count = subviews.count();
+        let top = count >= 1 && std::ptr::eq(&*subviews.objectAtIndex(count - 1), view);
+        if here && top {
+            let rect = ns_rect(frame);
+            if view.frame() != rect {
+                view.setFrame(rect);
+            }
+        } else {
+            piece::place(host, view, frame, None);
+        }
+        view.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMaxYMargin,
         );
     }
 

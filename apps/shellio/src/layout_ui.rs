@@ -124,6 +124,29 @@ fn filter_step(intent: TextFieldIntent) -> FilterStep {
     }
 }
 
+/// Текст, который получает строка фильтра при открытии. `explicit` — текст действия: он встаёт в
+/// строку всегда. Без него строку поправляет текст фильтра вида `view`, если он разошёлся с её
+/// текстом `current`: фильтр снимает плашка тела, а фильтр, общий для нескольких панелей, меняет
+/// другая панель. `None` — строка открывается с прежним текстом.
+fn opening_text(explicit: Option<&str>, view: Option<String>, current: &str) -> Option<String> {
+    match explicit {
+        Some(text) => Some(text.to_owned()),
+        None => view.filter(|text| text != current),
+    }
+}
+
+/// Кадр строки фильтра колонки навигатора в точках контейнера её панели: контейнер занимает тело
+/// `body`, плитки у колонки нет.
+fn column_filter_frame(body: Rect, size: (f64, f64)) -> Rect {
+    scene::relative(scene::filter_rect(Host::Navigator, body, size), body)
+}
+
+/// Место строки фильтра: плитка части или контейнер панели колонки навигатора.
+enum FilterPlace<'a> {
+    Plate(&'a Plate),
+    Column(&'a PanelView),
+}
+
 fn filter_state(text: &str) -> TextFieldState {
     TextFieldState {
         value: text.to_owned(),
@@ -553,17 +576,17 @@ impl LayoutUi {
 
     /// Действие `panel.filter` для панели с фокусом: открывает строку фильтра над её телом и
     /// ставит в неё ввод. `text` — текст фильтра: он уходит виду намерением и встаёт в строку;
-    /// без него строка открывается с прежним текстом. `None` — действовать не на что: рабочая
-    /// область не открыта, тело панели не показано, её плагин фильтр не объявил или панель стоит
-    /// в колонке навигатора, где плитки нет.
+    /// без него строка открывается с прежним текстом или с текстом фильтра вида, если вид его
+    /// называет ([`opening_text`]). `None` — действовать не на что: рабочая область не открыта,
+    /// тело панели не показано или её плагин фильтр не объявил. В колонке навигатора строка
+    /// стоит над телом её панели, вид узнаёт о ней и оставляет под неё место.
     pub fn open_filter(&mut self, app: &App, text: Option<&str>) -> Option<Handled> {
         let scene = self.scene.as_ref()?;
         let probe = ViewIntent::Filter {
             text: String::new(),
         };
         let panel = scene::intent_target(scene, &self.registry, &probe)?;
-        let host = scene.bench.as_ref()?.views.get(&panel)?.host;
-        if host == Host::Navigator || !self.bodies.active(panel) {
+        if !self.bodies.active(panel) {
             return None;
         }
         if let Some(text) = text {
@@ -583,10 +606,12 @@ impl LayoutUi {
                 open: false,
             }
         });
-        if let Some(text) = text {
-            row.field.set_state(filter_state(text));
+        let held = self.bodies.view(panel).and_then(|view| view.filter_text());
+        if let Some(text) = opening_text(text, held, &row.field.state().value) {
+            row.field.set_state(filter_state(&text));
         }
         row.open = true;
+        self.bodies.set_filter_open(panel, true);
         self.place_filters(Some(panel));
         Some(Handled::Yes)
     }
@@ -613,6 +638,7 @@ impl LayoutUi {
             }
             row.field.set_hidden(true);
         }
+        self.bodies.set_filter_open(panel, false);
         if clear {
             let intent = ViewIntent::Filter {
                 text: String::new(),
@@ -634,7 +660,8 @@ impl LayoutUi {
     }
 
     /// Строки фильтра по последней сцене: открытая строка панели с показанным телом стоит у
-    /// правого верхнего угла её плитки поверх строки вкладок, остальные скрыты. `typing` — панель, строка которой держит ввод: перестановка
+    /// правого верхнего угла её плитки поверх строки вкладок, в колонке навигатора — у верхнего
+    /// края контейнера панели во всю его ширину, остальные скрыты. `typing` — панель, строка которой держит ввод: перестановка
     /// плитки его сбрасывает, строка получает его обратно, пока фокус на её панели. Фокус, ушедший
     /// с панели, ввод строке не возвращает: иначе ввод в поле панели без фокуса вернул бы фокус к ней.
     fn place_filters(&mut self, typing: Option<PanelId>) {
@@ -646,9 +673,13 @@ impl LayoutUi {
                 .filter(|_| row.open && self.bodies.active(*panel))
                 .and_then(|bench| {
                     let slot = bench.views.get(panel)?;
-                    slot.body?;
+                    let body = slot.body?;
                     let (plate, part) = match slot.host {
-                        Host::Navigator => return None,
+                        Host::Navigator => {
+                            let view = self.views.get(panel)?;
+                            let rect = column_filter_frame(body, size);
+                            return Some((FilterPlace::Column(view), frame(rect)));
+                        }
                         Host::Part(key) => (
                             self.plates.get(&key)?,
                             bench.plates.get(&key)?.frame.as_ref()?,
@@ -657,11 +688,17 @@ impl LayoutUi {
                     };
                     let inner = scene::plate_inner(part.tab_strip, part.body);
                     let rect = scene::filter_rect(slot.host, inner, size);
-                    Some((plate, frame(scene::relative(rect, part.frame))))
+                    Some((
+                        FilterPlace::Plate(plate),
+                        frame(scene::relative(rect, part.frame)),
+                    ))
                 });
             match place {
-                Some((plate, frame)) => {
-                    plate.place_over(&row.field, frame);
+                Some((place, frame)) => {
+                    match place {
+                        FilterPlace::Plate(plate) => plate.place_over(&row.field, frame),
+                        FilterPlace::Column(view) => view.place_over(&row.field, frame),
+                    }
                     row.field.set_hidden(false);
                     if typing == Some(*panel) && !row.field.is_editing() {
                         row.field.focus();
@@ -821,6 +858,10 @@ impl LayoutUi {
         // Строка фильтра уходит вместе с контейнером своей панели.
         self.filters
             .retain(|panel, _| self.views.contains_key(panel));
+        // Тело, построенное при открытой строке, о ней ещё не знает.
+        for (&panel, row) in &self.filters {
+            self.bodies.set_filter_open(panel, row.open);
+        }
         self.place_filters(typing);
     }
 
@@ -1922,6 +1963,55 @@ mod tests {
 
     /// Оба закрытия строки фильтра — `Enter` и `Esc` — отдают шаг закрытия: по нему окно
     /// согласует режим панели. Ввод строку не закрывает.
+    #[test]
+    fn opening_filter_row_takes_the_text_of_the_action_or_the_filter_of_the_view() {
+        // Текст действия встаёт в строку всегда.
+        assert_eq!(
+            opening_text(Some("ета"), Some("другое".into()), "ета"),
+            Some("ета".to_owned())
+        );
+        assert_eq!(opening_text(Some(""), None, "ета"), Some(String::new()));
+        // Плашка тела сняла фильтр: закрытая строка открывается пустой.
+        assert_eq!(
+            opening_text(None, Some(String::new()), "ета"),
+            Some(String::new())
+        );
+        // Фильтр, общий для панелей, сменила другая панель.
+        assert_eq!(
+            opening_text(None, Some("альфа".into()), ""),
+            Some("альфа".to_owned())
+        );
+        // Вид текста не называет или текст тот же: строка открывается с прежним.
+        assert_eq!(opening_text(None, None, "ета"), None);
+        assert_eq!(opening_text(None, Some("ета".into()), "ета"), None);
+    }
+
+    #[test]
+    fn filter_row_of_the_navigator_column_spans_the_container_of_its_panel() {
+        let body = Rect {
+            x: 8.0,
+            y: 44.0,
+            width: 222.0,
+            height: 640.0,
+        };
+        let row = column_filter_frame(body, (205.0, 26.0));
+        assert_eq!(
+            (row.x, row.y, row.width, row.height),
+            (
+                scene::FILTER_COLUMN_SIDE,
+                0.0,
+                222.0 - 2.0 * scene::FILTER_COLUMN_SIDE,
+                26.0
+            )
+        );
+        // Контейнер ниже строки сжимает её до своей высоты.
+        let short = Rect {
+            height: 20.0,
+            ..body
+        };
+        assert_eq!(column_filter_frame(short, (205.0, 26.0)).height, 20.0);
+    }
+
     #[test]
     fn enter_and_esc_close_the_filter_row_and_typing_keeps_it() {
         assert_eq!(
