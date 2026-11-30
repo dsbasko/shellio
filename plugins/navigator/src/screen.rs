@@ -1026,6 +1026,96 @@ mod tests {
         assert_eq!(asked(&mut screen, &mut lists, RowKeyAction::Remove), None);
     }
 
+    /// Контракт намерений вида (ADR-0008, «Уточнено в P1.6 (планирование)»): в каждой зоне экран
+    /// принимает каждое намерение объявленных признаков манифеста с исходом в своём состоянии, а
+    /// каждое действие строки манифеста исполнимо на какой-то строке. Вид с деревом отдаёт
+    /// намерения хоста и действия строки экрану как есть и отвечает `Handled::Yes`.
+    #[test]
+    fn screen_accepts_every_declared_intent_in_every_zone() {
+        use std::collections::BTreeSet;
+
+        use shellio_layout::{Geometry, Zone};
+        use shellio_plugin_api::PanelModel;
+        use shellio_plugin_view::{Handled, check_intents};
+
+        use crate::ask::ROW_KEYS;
+        use crate::model::{BAR, FULL, MANIFEST, Model, SIDE};
+
+        let intents = ViewIntent::declared(MANIFEST.list_keys, MANIFEST.filter);
+        assert_eq!(
+            intents.len(),
+            ListMove::ALL.len() + 2,
+            "плагин объявил оба признака"
+        );
+        // Боковая, широкая и низкая панель в каждой зоне.
+        let mut cases = Vec::new();
+        for zone in Zone::ALL {
+            for (width, height) in [(300.0, 400.0), (900.0, 500.0), (900.0, 200.0)] {
+                cases.push((format!("{zone:?} {width}×{height}"), (zone, width, height)));
+            }
+        }
+        let mut variants = BTreeSet::new();
+        let mut moved = 0;
+        let refusals = check_intents(cases.clone(), &intents, |&(zone, width, height), intent| {
+            let presentation = Model.adapt(&Geometry::of(zone, width, height), &());
+            variants.insert(presentation.variant);
+            let [region] = presentation.regions.as_slice() else {
+                return Handled::No;
+            };
+            let page = if region.frame.height < 300.0 { 3 } else { 10 };
+            let mut lists = Lists::default();
+            let mut screen = Screen::new(&mut lists, world());
+            let before = screen.tree().selected.clone();
+            screen.intent(&mut lists, intent, page);
+            let taken = match intent {
+                ViewIntent::List(_) => {
+                    if screen.tree().selected != before {
+                        moved += 1;
+                    }
+                    screen.tree().selected.is_some() && check_tree_list(screen.tree()).is_ok()
+                }
+                ViewIntent::Filter { text } => screen.query(&mut lists) == *text,
+            };
+            if taken { Handled::Yes } else { Handled::No }
+        });
+        assert_eq!(refusals, []);
+        assert_eq!(
+            variants.into_iter().collect::<Vec<_>>(),
+            [BAR, FULL, SIDE],
+            "намерения проверены в каждом представлении"
+        );
+        assert!(moved > 0, "движения списка меняют курсор");
+
+        // Действия строки: каждое имя манифеста исполнимо на строке живого проекта или на строке
+        // «Убран», и представление каждой зоны называет его достижимым.
+        let mut gone = world();
+        let removed = gone.projects.remove(1);
+        gone.removed_current = Some(removed);
+        for (_, (zone, width, height)) in cases {
+            let presentation = Model.adapt(&Geometry::of(zone, width, height), &());
+            for (key, name, action) in ROW_KEYS {
+                assert!(
+                    presentation.reach.iter().any(|reach| reach.action == name),
+                    "{zone:?}: «{name}» не названо достижимым"
+                );
+                let acted = [world(), gone.clone()].into_iter().any(|projections| {
+                    let mut lists = Lists::default();
+                    let rows = ids(&Screen::new(&mut lists, projections.clone()));
+                    rows.iter().any(|id| {
+                        let mut lists = Lists::default();
+                        let mut screen = Screen::new(&mut lists, projections.clone());
+                        screen.press(&mut lists, &select(id));
+                        screen.act(&mut lists, action).is_some()
+                    })
+                });
+                assert!(
+                    acted,
+                    "{zone:?}: «{name}» ({key}) не исполнимо ни на одной строке"
+                );
+            }
+        }
+    }
+
     fn edit_rows(state: &TreeListState) -> Vec<&str> {
         state
             .roots

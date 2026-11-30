@@ -1,5 +1,4 @@
-//! Фабрики вида. Тело панели — нейтральная карточка ([`factory`]). Вид с деревом
-//! ([`tree_factory`]) собран над [`Screen`] и до своего включения в теле панели не стоит.
+//! Фабрика вида. Тело панели — дерево навигатора ([`tree_factory`]), собранное над [`Screen`].
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -13,8 +12,7 @@ use shellio_appkit::{
 use shellio_layout::Geometry;
 use shellio_plugin_api::{CatalogPage, PageRequest, Presentation, Projections, Refusal};
 use shellio_plugin_view::{
-    Handled, KeyAnswer, NeutralFactory, PageReader, PanelSink, PluginView, ViewCtx, ViewFactory,
-    ViewIntent,
+    Handled, KeyAnswer, PageReader, PanelSink, PluginView, ViewCtx, ViewFactory, ViewIntent,
 };
 use shellio_theme::AppTheme;
 
@@ -28,7 +26,7 @@ use crate::screen::{Acted, Screen};
 /// Фабрика тела панели на главном потоке.
 #[must_use]
 pub fn factory() -> Box<dyn ViewFactory> {
-    Box::new(NeutralFactory::new(MANIFEST.id, MANIFEST.title))
+    tree_factory()
 }
 
 /// Фабрика тела с деревом навигатора. Состояния списков по воркспейсам одни на фабрику и
@@ -538,8 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn both_factories_name_the_navigator() {
+    fn factory_names_the_navigator() {
         assert_eq!(factory().plugin(), MANIFEST.id);
-        assert_eq!(tree_factory().plugin(), MANIFEST.id);
     }
 }

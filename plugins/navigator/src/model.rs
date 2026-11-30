@@ -5,8 +5,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use shellio_layout::{Geometry, MinSize, Rect, Zone};
 use shellio_plugin_api::{
-    Cardinality, CommandSpec, KeyDefault, Manifest, PanelModel, Presentation, Refusal, Region,
-    SizeVariants, VariantTable, ZoneSet,
+    Cardinality, CommandSpec, KeyDefault, Manifest, PanelModel, Presentation, Reach, Refusal,
+    Region, SizeVariants, VariantTable, Via, ZoneSet,
 };
 
 use crate::ask::ROW_KEYS;
@@ -19,10 +19,10 @@ pub const MANIFEST: Manifest = Manifest {
     default_zone: Zone::Left,
     cardinality: Cardinality::PerWorkbench,
     min_size: MinSize::DEFAULT,
-    commands: &[],
-    keymap: &[],
-    list_keys: false,
-    filter: false,
+    commands: &COMMANDS,
+    keymap: &KEYMAP,
+    list_keys: true,
+    filter: true,
     input: false,
     state_version: 1,
     builtin: true,
@@ -170,7 +170,14 @@ impl PanelModel for Model {
                     height: geometry.height,
                 },
             }],
-            reach: Vec::new(),
+            // Дерево стоит в теле каждой зоны: действие строки под курсором достижимо прямо.
+            reach: COMMANDS
+                .iter()
+                .map(|spec| Reach {
+                    action: spec.name,
+                    via: Via::Direct,
+                })
+                .collect(),
         }
     }
 }
@@ -184,49 +191,6 @@ mod tests {
 
     fn model() -> DynModel {
         DynModel::new(Model)
-    }
-
-    /// Манифест с действиями строки, клавишами и признаками вида с деревом: таким он станет с
-    /// включением вида.
-    const KEYED: Manifest = Manifest {
-        commands: &COMMANDS,
-        keymap: &KEYMAP,
-        list_keys: true,
-        filter: true,
-        ..MANIFEST
-    };
-
-    /// Модель навигатора под манифестом [`KEYED`].
-    struct Keyed;
-
-    impl PanelModel for Keyed {
-        type State = ();
-        type Args = Args;
-        type Command = Command;
-
-        fn manifest(&self) -> &'static Manifest {
-            &KEYED
-        }
-
-        fn init(&self, args: Option<Args>) -> Result<(), Refusal> {
-            Model.init(args)
-        }
-
-        fn reopen(&self, state: &(), args: Option<Args>) -> Result<(), Refusal> {
-            Model.reopen(state, args)
-        }
-
-        fn apply(&self, state: &(), command: Command) -> Result<(), Refusal> {
-            Model.apply(state, command)
-        }
-
-        fn migrate(&self, from: u32, data: Value) -> Result<(), Refusal> {
-            Model.migrate(from, data)
-        }
-
-        fn adapt(&self, geometry: &Geometry, state: &()) -> Presentation {
-            Model.adapt(geometry, state)
-        }
     }
 
     #[test]
@@ -243,21 +207,24 @@ mod tests {
             .map(|(key, name, _)| (*key, *name))
             .collect();
         assert_eq!(keys, expected);
-        // В манифест действия ещё не входят: вид с деревом не включён.
+        // Манифест несёт их вместе с признаками вида с деревом.
         let shipped = Model.manifest();
-        assert_eq!((shipped.commands.len(), shipped.keymap.len()), (0, 0));
-        assert_eq!((shipped.list_keys, shipped.filter), (false, false));
+        assert_eq!(
+            (shipped.commands.len(), shipped.keymap.len()),
+            (ROW_KEYS.len(), ROW_KEYS.len())
+        );
+        assert_eq!((shipped.list_keys, shipped.filter), (true, true));
     }
 
     #[test]
     fn manifest_with_row_actions_registers_and_parses_every_example() {
-        Registry::build(vec![Entry::new(Keyed, VARIANTS)]).unwrap();
-        DynModel::new(Keyed).check_examples().unwrap();
+        Registry::build(vec![Entry::new(Model, VARIANTS)]).unwrap();
+        model().check_examples().unwrap();
     }
 
     #[test]
     fn row_action_sent_to_the_panel_data_is_refused_with_a_reason() {
-        let model = DynModel::new(Keyed);
+        let model = model();
         for spec in COMMANDS {
             for args in [None, Some(json!({}))] {
                 let refusal = model.command("null", spec.name, args).unwrap_err();
@@ -319,7 +286,16 @@ mod tests {
             let presentation = model.adapt(&geometry, "null").unwrap();
             assert_eq!(presentation.variant, variant);
             assert_eq!(presentation.variant, VARIANTS.get(zone, geometry.size));
-            assert!(presentation.reach.is_empty());
+            let reach: Vec<(&str, Via)> = presentation
+                .reach
+                .iter()
+                .map(|reach| (reach.action, reach.via))
+                .collect();
+            let expected: Vec<(&str, Via)> = ROW_KEYS
+                .iter()
+                .map(|(_, name, _)| (*name, Via::Direct))
+                .collect();
+            assert_eq!(reach, expected, "{zone:?}");
             let [region] = presentation.regions.as_slice() else {
                 panic!("один регион на всё тело: {:?}", presentation.regions);
             };

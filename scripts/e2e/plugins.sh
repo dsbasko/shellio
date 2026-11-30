@@ -1992,9 +1992,10 @@ setup_main() {
 
 # --- пункты матрицы ---
 
-# Новая рабочая область A: навигатор в колонке и терминал в центре с нейтральной карточкой заполнителя.
+# Новая рабочая область A: навигатор в колонке с деревом проектов и терминал в центре с нейтральной карточкой
+# заполнителя.
 item_placeholders_default() {
-  local item=placeholders-default dir="$run/placeholders-default" nav term panel plugin size
+  local item=placeholders-default dir="$run/placeholders-default" nav term panel plugin size body class
   failures=()
   log "== $item"
   read_all "$profile" "$dir" default "$wb_a" "$owner_pid" || fatal "условие пункта: $WHY"
@@ -2012,8 +2013,10 @@ item_placeholders_default() {
       failures+=("ui.inspect: plugin панели $plugin — $(pfact "$dir/default.inspect.stdout" "$panel" plugin || echo нет)")
     [[ "$(pfact "$dir/default.inspect.stdout" "$panel" status || echo нет)" == ready ]] ||
       failures+=("ui.inspect: статус панели $plugin — $(pfact "$dir/default.inspect.stdout" "$panel" status || echo нет)")
-    [[ "$(comp "$dir/default.inspect.stdout" "layout.panel.$panel.card" class || echo нет)" == NeutralCard ]] ||
-      failures+=("тело панели $plugin — не нейтральная карточка: $(comp "$dir/default.inspect.stdout" "layout.panel.$panel.card" class || echo нет)")
+    body=card class=NeutralCard
+    [[ "$plugin" != navigator ]] || body=tree class=TreeList
+    [[ "$(comp "$dir/default.inspect.stdout" "layout.panel.$panel.$body" class || echo нет)" == "$class" ]] ||
+      failures+=("тело панели $plugin — не $class: $(comp "$dir/default.inspect.stdout" "layout.panel.$panel.$body" class || echo нет)")
     if panel_get "$profile" "$dir/panel-$plugin" "$panel"; then
       size="$(pv "$dir/panel-$plugin.stdout" min_size.width || echo ?)×$(pv "$dir/panel-$plugin.stdout" min_size.height || echo ?)"
       [[ "$size" == 200×120 ]] || failures+=("query.panel: min_size панели $plugin $size, ожидалось 200×120")
@@ -2024,7 +2027,7 @@ item_placeholders_default() {
     fi
   done
   [[ -z "$FRAMES" ]] || failures+=("кадры: $(printf '%s' "$FRAMES" | tr '\n' ';')")
-  conclude "$item" "новая рабочая область: навигатор в колонке и терминал в центре, у обоих нейтральная карточка, plugin и status ready в ui.inspect, min_size 200×120 в query.panel; кадры query.layout совпали с ui.inspect и AX окна в пределах $FRAME_TOLERANCE точки"
+  conclude "$item" "новая рабочая область: навигатор в колонке с деревом проектов (TreeList) и терминал в центре с нейтральной карточкой, plugin и status ready в ui.inspect, min_size 200×120 в query.panel; кадры query.layout совпали с ui.inspect и AX окна в пределах $FRAME_TOLERANCE точки"
 }
 
 # shellioctl plugin list: реестр в порядке регистрации с полями манифестов.

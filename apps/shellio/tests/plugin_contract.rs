@@ -59,15 +59,17 @@ fn every_registered_plugin_passes_the_zone_contract() {
     }
 }
 
-/// Намерения панели объявляет только «Демо: список»: вид без признака намерений не получает, а
-/// вид с признаком проходит контракт намерений своего плагина во всех зонах.
+/// Намерения панели объявляют только «Демо: список» и навигатор: вид без признака намерений не
+/// получает, а вид с признаком проходит контракт намерений своего плагина во всех зонах
+/// (`view_accepts_every_declared_intent_in_every_zone` у «Демо: список»,
+/// `screen_accepts_every_declared_intent_in_every_zone` у навигатора).
 #[test]
-fn only_the_demo_list_declares_panel_intents() {
+fn only_the_demo_list_and_the_navigator_declare_panel_intents() {
     let registry = registry();
     for plugin in registry.iter() {
         let id = plugin.id().to_string();
         let manifest = plugin.manifest();
-        let expected = id == "demo-list";
+        let expected = id == "demo-list" || id == NAVIGATOR_PLUGIN;
         assert_eq!(
             (manifest.list_keys, manifest.filter),
             (expected, expected),
@@ -114,8 +116,8 @@ fn examples_of_every_action_parse() {
     }
 }
 
-/// Заполнители повторяют панели раскладки по умолчанию ядра: плагин от ядра не зависит, поэтому
-/// равенство сверяется здесь.
+/// Панели раскладки по умолчанию ядра: плагин от ядра не зависит, поэтому равенство сверяется
+/// здесь. Заполнитель терминала действий не несёт, навигатор объявляет действия строки проекта.
 #[test]
 fn placeholders_match_the_default_layout_of_the_core() {
     let registry = registry();
@@ -145,7 +147,7 @@ fn placeholders_match_the_default_layout_of_the_core() {
             (200.0, 120.0)
         );
         assert_eq!(manifest.state_version, 1);
-        assert!(manifest.commands.is_empty());
+        assert_eq!(manifest.commands.is_empty(), id == TERMINAL_PLUGIN);
         assert_eq!(plugin.model().init(None).unwrap(), "null");
     }
 }
