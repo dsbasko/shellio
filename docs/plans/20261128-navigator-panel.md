@@ -681,7 +681,7 @@
 - Проверки: `cargo fmt --check` и `cargo clippy --all-targets --locked -- -D warnings` всего workspace — код 0 (`target/np-task3/gpop-clippy-3.log`); `cargo test --locked -p shellio-control -p shellioctl` — код 0 вторым прогоном (`gpop-test-3.log`, первый — отказ выше); unit-тесты `shellio` (`--lib --bins`: 234 и 47) — код 0 (`gpop-shellio-1.log`); `make bundle` — код 0 (`gpop-bundle-1.log`), `shellioctl` в `release` — код 0 (`gpop-ctl-1.log`). Остальные интеграционные тесты пакета `shellio`, `make check` и `make e2e` не запускались.
 - Посторонние строки: в `apps/shellio/src/window_ui.rs` правка владельца (отказ прокрутки при открытых метках в `on_key_event`) в коммит не вошла (`target/np-task3/owner-window_ui-4.patch`); закоммиченное дерево отличается от проверенного этой правкой и отдельно не собиралось. Хук следов отклонил коммит по старой строке `docs/adr/0007-control-api.md:59`, которую срез не менял: известное ложное срабатывание, коммит прошёл с `AI_SCRUB=0`.
 - Остаток задачи — пункт 5, код задачи больше не правится:
-  1. `scripts/e2e/with-latin-input.sh make e2e` из сессии (вынос кнопки, протокол 8): фоновым запуском в первую минуту итерации, журнал и код — `target/np-task3/e2e-1.log`, ожидание без правок дерева.
+  1. `scripts/e2e/with-latin-input.sh make e2e` из сессии (вынос кнопки, протокол 8): фоновым запуском в первую минуту итерации, журнал и код — `target/np-task3/e2e-1.log`, ожидание без правок дерева. Суд — без регрессии к рубежу задачи 2 (код цели 3): поэлементно против её `result.json`, регрессия — пункт, который там был `pass`, а теперь нет; особо `conform-layout-stub` и пункт заглушки `….stub.expand` в `keyboard.sh`.
   2. `make check` вне сессии по порядку задачи 2 (`target/np-task2/check-detached-7.sh` — образец: файлы `pid`, `head`, `status`, `rc`, сторож), затем итерация ожидания. Код 0 при том же `HEAD` и том же `git status --short` закрывает пункт 5 и задачу.
 - Пункт 5 открыт.
 
@@ -695,6 +695,13 @@
 - [ ] `make check`
 
 ### Task 4: Навигатор в колонке и пустая рабочая область
+
+⚠️ Передача задачи 3 (путь от вида к ядру), задачам 4, 6, 8 и 12; подробности — записи срезов задачи 3:
+
+- Задача 4: запись `ui.receipts` для намерения, посланного телом, под именем его команды ядра — её пока нет (`apps/shellio/src/receipts.rs:43` даёт запись только для `panel.open`), а пункты `nav-*` судят действие по ней. Первый вызов `PageReader` (`ViewCtx.pages`), если раздел «Не в списке» берётся из каталога: проводка окна `send_page` и `deliver_page` на живом владельце ещё не исполнялась.
+- Задача 6: подтвердить или сменить имя и поля намерения уведомления `notification.post`, заменить обработчик хоста с отказом `unavailable` (`apps/shellio/src/intents.rs`, путь `Routed::Host`).
+- Задача 8: имя хоста `projects.manage` в пространствах плагинов и его UI-команда, обработчик вместо `unavailable`; Home строит свой `PageReader` и проекции с ревизией каталога (`projections::build`, `CatalogStamps`); `workspace.create` и `workspace.restore` идут путём хоста, в `Intent` их нет.
+- Задача 12: `SearchAction::Ui {name, args}` несёт имя строкой — нужен закрытый список UI-команд; `SearchCtx` пока никто не собирает; цена пересборки проекций и ключа каталога на мире `ws-300` меряется до пункта `palette-latency-345`.
 
 **Files:**
 - Modify: `plugins/navigator/src/`, `apps/shellio/src/bodies.rs`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-appkit/src/components/tree_list/`, `apps/shellio/src/key_actions.rs`, `scripts/e2e/keyboard.sh`, `scripts/e2e/navigator.sh`, `prototype/js/plugins/navigator.js`, `prototype/js/core/kit.js`, `prototype/js/core/shell.js`, `conformance/registry.toml`
@@ -717,6 +724,8 @@
 - [ ] `make check`, `make e2e`
 
 ### Task 6: Уведомления
+
+⚠️ Намерение уведомления и обработчик хоста — «Передача задачи 3» в начале задачи 4.
 
 ⚠️ Передача задачи 3 (виды sheet и поповера), задачам 6–11:
 
@@ -751,6 +760,8 @@
 - [ ] `make check`, `make e2e`
 
 ### Task 8: Home, поповер воркспейса и формы воркспейса
+
+⚠️ `projects.manage`, Home и команды воркспейса без цели — «Передача задачи 3» в начале задачи 4.
 
 ⚠️ Виды sheet и поповера: что готово и что строит эта задача — «Передача задачи 3» в начале задачи 6.
 
@@ -802,6 +813,8 @@
 - [ ] `make check`, `make e2e`
 
 ### Task 12: Провайдеры поиска и `:go`
+
+⚠️ Закрытый список UI-команд провайдера, сборка `SearchCtx` и цена проекций — «Передача задачи 3» в начале задачи 4.
 
 **Files:**
 - Modify: `crates/shellio-keymap/src/palette.rs`, `crates/shellio-keymap/src/cmdline.rs`, `apps/shellio/src/palette_source.rs`, `apps/shellio/src/plugins.rs`, `plugins/demo-list/`, `scripts/e2e/keyboard.sh`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `scripts/e2e/navigator.sh`
