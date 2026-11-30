@@ -1,15 +1,15 @@
 //! Фабрика вида. Тело панели — дерево навигатора ([`tree_factory`]), собранное над [`Screen`]. В
-//! центре то же дерево показывает обзор открытого проекта, в нижней зоне тело — строка крошек с
-//! кнопками областей ([`CrumbBar`]).
+//! центре тело — обзор открытого проекта ([`ProjectOverview`]), в нижней зоне — строка крошек с
+//! кнопками областей ([`CrumbBar`]); деревья там получают пустые кадры и пустые состояния.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use serde_json::Value;
 use shellio_appkit::{
-    CrumbBar, CrumbBarIntent, FilterGround, FocusLayer, Frame, InspectNode, Piece, Surface,
-    SurfaceFill, SurfaceRadius, SurfaceSpec, TreeKeys, TreeList, TreeListIntent, TreeListState,
-    TreeLook, TreeNode, TreeRowInput, TreeStyle, tree_row_height,
+    CrumbBar, CrumbBarIntent, FilterGround, FocusLayer, Frame, InspectNode, OverviewIntent, Piece,
+    ProjectOverview, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, TreeKeys, TreeList,
+    TreeListIntent, TreeListState, TreeLook, TreeNode, TreeRowInput, TreeStyle, tree_row_height,
 };
 use shellio_layout::{Geometry, Zone};
 use shellio_plugin_api::{CatalogPage, PageRequest, Presentation, Projections, Refusal};
@@ -24,7 +24,7 @@ use crate::fetch::{Answer, Reader, TallyReader};
 use crate::lists::Lists;
 use crate::model::MANIFEST;
 use crate::screen::{Acted, Screen};
-use crate::zones::Pane;
+use crate::zones::{ACTION_RESTORE, Pane};
 
 /// Фабрика тела панели на главном потоке.
 #[must_use]
@@ -121,9 +121,27 @@ fn cursor_shown(focused: bool, keyboard: bool, typing: bool) -> bool {
     focused && keyboard && !typing
 }
 
-/// Поставленные кадры тела: ширина, место под строку фильтра, высоты частей и показана ли строка
-/// крошек.
-type Placed = (f64, f64, f64, f64, bool);
+/// Поставленные кадры тела: ширина, место под строку фильтра, высоты частей и показаны ли строка
+/// крошек и обзор.
+type Placed = (f64, f64, f64, f64, bool, bool);
+
+/// Нажатие и ввод поля имени обзора как намерения дерева: те же пути экрана. `head` — id строки
+/// названия: нажатие «Вернуть» и поле имени относятся к ней.
+fn tree_intent(intent: OverviewIntent, head: &str) -> TreeListIntent {
+    let id = head.to_owned();
+    match intent {
+        OverviewIntent::Press { id: pressed } if pressed == ACTION_RESTORE => {
+            TreeListIntent::Action {
+                id,
+                action: ACTION_RESTORE.to_owned(),
+            }
+        }
+        OverviewIntent::Press { id } => TreeListIntent::Activate { id },
+        OverviewIntent::Commit { text } => TreeListIntent::Commit { id, text },
+        OverviewIntent::Cancel => TreeListIntent::Cancel { id },
+        OverviewIntent::Leave { text } => TreeListIntent::Leave { id, text },
+    }
+}
 
 /// Часть тела, которую делят вид и обработчик нажатий дерева.
 struct Shared {
@@ -136,6 +154,8 @@ struct Shared {
     bottom: TreeList,
     /// Строка крошек нижней зоны: на её месте деревья получают пустые кадры.
     bar: CrumbBar,
+    /// Обзор открытого проекта в центре: на его месте деревья получают пустые кадры.
+    overview: ProjectOverview,
     /// Ширина и высота тела.
     size: Cell<(f64, f64)>,
     /// Поставленные кадры: ширина, место под строку фильтра, высоты частей и показана ли строка
@@ -155,15 +175,24 @@ impl Shared {
     /// Деревья получают строки экрана. Отказа нет: состояния собирает `outline`, его годность
     /// закреплена тестами переходника.
     fn show(&self) {
-        let (top, bottom, bar) = {
+        let (top, bottom, bar, overview) = {
             let screen = self.screen.borrow();
-            (screen.tree().clone(), screen.bottom().clone(), screen.bar())
+            (
+                screen.tree().clone(),
+                screen.bottom().clone(),
+                screen.bar(),
+                screen.overview(),
+            )
         };
         let _ = self.tree.set_state(top);
         let _ = self.bottom.set_state(bottom);
         self.bar.set_hidden(bar.is_none());
         if let Some(bar) = bar {
             self.bar.set_state(bar);
+        }
+        self.overview.set_hidden(overview.is_none());
+        if let Some(overview) = overview {
+            self.overview.set_state(overview);
         }
         self.layout();
         self.fetch();
@@ -259,18 +288,22 @@ impl Shared {
         let (width, height) = self.size.get();
         let (gap, top, bottom) = self.parts();
         let strip = !self.bar.is_hidden();
-        let placed = (width, gap, top, bottom, strip);
+        let center = !self.overview.is_hidden();
+        let placed = (width, gap, top, bottom, strip, center);
         if self.placed.replace(Some(placed)) == Some(placed) {
             return;
         }
         let none = Frame::new(0.0, 0.0, 0.0, 0.0);
-        if strip {
+        let whole = Frame::new(0.0, 0.0, width, height);
+        if strip || center {
             self.root.place(&self.tree, none);
             self.root.place(&self.bottom, none);
+            self.root.place(&self.bar, if strip { whole } else { none });
             self.root
-                .place(&self.bar, Frame::new(0.0, 0.0, width, height));
+                .place(&self.overview, if center { whole } else { none });
         } else {
             self.root.place(&self.bar, none);
+            self.root.place(&self.overview, none);
             self.root
                 .place(&self.tree, Frame::new(0.0, gap, width, top));
             self.root
@@ -292,6 +325,13 @@ impl Shared {
             .borrow_mut()
             .press(&mut self.lists.borrow_mut(), intent);
         self.send(ask);
+    }
+
+    fn press_overview(&self, intent: OverviewIntent) {
+        let Some(head) = self.screen.borrow().overview().map(|state| state.head) else {
+            return;
+        };
+        self.press(&tree_intent(intent, &head));
     }
 
     fn press_bar(&self, intent: &CrumbBarIntent) {
@@ -370,6 +410,21 @@ impl TreeView {
                 },
             );
             bar.set_hidden(true);
+            let pressed = weak.clone();
+            let overview = ProjectOverview::new(
+                ctx.app,
+                ctx.theme,
+                screen.overview().unwrap_or_default(),
+                move |intent: OverviewIntent| {
+                    let pressed = pressed.clone();
+                    app.perform_in_loop(move |_| {
+                        if let Some(shared) = pressed.upgrade() {
+                            shared.press_overview(intent);
+                        }
+                    });
+                },
+            );
+            overview.set_hidden(true);
             let (tree, bottom) = match (tree, bottom) {
                 (Ok(tree), Ok(bottom)) => (tree, bottom),
                 // Состояния собирает `outline`: его годность закреплена тестами переходника.
@@ -384,6 +439,7 @@ impl TreeView {
                 tree,
                 bottom,
                 bar,
+                overview,
                 size: Cell::new((0.0, 0.0)),
                 placed: Cell::new(None),
                 sink: ctx.sink.clone(),
@@ -409,6 +465,7 @@ impl TreeView {
         self.shared.tree.set_keyboard(keyboard);
         self.shared.bottom.set_keyboard(keyboard);
         self.shared.bar.set_keyboard(keyboard);
+        self.shared.overview.set_keyboard(keyboard);
     }
 
     /// Шаг страницы считается по верхней части: курсор ходит по её строкам.
@@ -458,6 +515,7 @@ impl PluginView for TreeView {
         let _ = self.shared.tree.set_theme(theme);
         let _ = self.shared.bottom.set_theme(theme);
         self.shared.bar.set_theme(theme);
+        self.shared.overview.set_theme(theme);
     }
 
     fn set_active(&mut self, active: bool) {
@@ -490,8 +548,8 @@ impl PluginView for TreeView {
     }
 
     /// Один счёт ключей идёт через оба дерева: «Сессии» продолжают номера строк и разделов
-    /// верхней части. В нижней зоне тело — строка крошек `<панель>.strip`, её части получают
-    /// ключи от ключа тела.
+    /// верхней части. В нижней зоне тело — строка крошек `<панель>.strip`, в центре — обзор
+    /// `<панель>.overview`; их части получают ключи от ключа тела.
     fn inspect_keyed(&self, prefix: &str, ck: Option<&str>) -> Vec<InspectNode> {
         let parent = prefix.strip_suffix('.').unwrap_or(prefix);
         let body = format!("{prefix}body");
@@ -502,6 +560,15 @@ impl PluginView for TreeView {
                     .bar
                     .inspect_keyed(&format!("{prefix}strip"), Some(&body), ck),
             );
+            return nodes;
+        }
+        if !self.shared.overview.is_hidden() {
+            let mut nodes = self.shared.root.inspect(&body, Some(parent));
+            nodes.extend(self.shared.overview.inspect_keyed(
+                &format!("{prefix}overview"),
+                Some(&body),
+                ck,
+            ));
             return nodes;
         }
         let mut keys = ck.map(TreeKeys::new);
@@ -674,6 +741,40 @@ mod tests {
         // Верхняя часть ниже места отдаёт под него всю высоту.
         assert_eq!(gapped(20.0, true), (20.0, 0.0));
         assert_eq!(gapped(0.0, true), (0.0, 0.0));
+    }
+
+    #[test]
+    fn overview_presses_and_name_field_go_the_ways_of_the_tree() {
+        let press = |id: &str| OverviewIntent::Press { id: id.to_owned() };
+        assert_eq!(
+            tree_intent(press("w:a1"), "p:a"),
+            TreeListIntent::Activate { id: "w:a1".into() }
+        );
+        assert_eq!(
+            tree_intent(press(ACTION_RESTORE), "p:a"),
+            TreeListIntent::Action {
+                id: "p:a".into(),
+                action: ACTION_RESTORE.into()
+            }
+        );
+        assert_eq!(
+            tree_intent(OverviewIntent::Commit { text: "x".into() }, "p:a"),
+            TreeListIntent::Commit {
+                id: "p:a".into(),
+                text: "x".into()
+            }
+        );
+        assert_eq!(
+            tree_intent(OverviewIntent::Cancel, "p:a"),
+            TreeListIntent::Cancel { id: "p:a".into() }
+        );
+        assert_eq!(
+            tree_intent(OverviewIntent::Leave { text: "y".into() }, "p:a"),
+            TreeListIntent::Leave {
+                id: "p:a".into(),
+                text: "y".into()
+            }
+        );
     }
 
     #[test]

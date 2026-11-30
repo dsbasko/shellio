@@ -44,7 +44,7 @@ const GAP: f64 = 6.0;
 /// Промежуток крошек и разделителей (`.crumb { gap: 5px }`).
 const CRUMB_GAP: f64 = 5.0;
 /// Плашка (`.chip { height: 20px; padding: 0 7px }`).
-const CHIP_HEIGHT: f64 = 20.0;
+pub(crate) const CHIP_HEIGHT: f64 = 20.0;
 const CHIP_PAD: f64 = 7.0;
 /// Кнопка-значок (`.btn.only { width: 22px; height: 22px }`) и её значок (`K.btn`: 13).
 const ONLY_SIDE: f64 = 22.0;
@@ -227,7 +227,7 @@ pub fn crumb_bar_layout(
 }
 
 /// Ширина плашки с набором подписи `text`.
-fn chip_width(text: f64) -> f64 {
+pub(crate) fn chip_width(text: f64) -> f64 {
     text + 2.0 * CHIP_PAD
 }
 
@@ -550,18 +550,13 @@ impl CrumbBar {
                 BarItem::Grow => slots.push(Slot::Grow),
                 BarItem::Chip { text } => {
                     if chips.len() <= chip_at {
-                        let plate = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
-                        layered(&plate);
-                        let field = single(mtm);
-                        plate.addSubview(&field);
-                        view.addSubview(&plate);
-                        chips.push((plate, field));
+                        let chip = new_chip(mtm);
+                        view.addSubview(&chip.0);
+                        chips.push(chip);
                     }
                     let (plate, field) = &chips[chip_at];
                     plate.setHidden(false);
-                    field.setStringValue(&NSString::from_str(text));
-                    plate.setAccessibilityElement(true);
-                    plate.setAccessibilityLabel(Some(&NSString::from_str(text)));
+                    name_chip(plate, field, text);
                     slots.push(Slot::Chip(chip_at));
                     chip_at += 1;
                 }
@@ -595,22 +590,7 @@ impl CrumbBar {
                     let button = &buttons[text_at];
                     button.setHidden(false);
                     button.setTag(tag);
-                    let title = NSString::from_str(&spec.title);
-                    button.label().setStringValue(&title);
-                    button.setAccessibilityLabel(Some(&title));
-                    let help = if spec.keys.is_empty() {
-                        spec.tip.clone()
-                    } else {
-                        spec.keys.join(" ")
-                    };
-                    button.set_hint(&spec.tip, &help);
-                    let badges: Vec<KeyBadge> = key_badges(&spec.keys)
-                        .iter()
-                        .map(|text| KeyBadge::new(mtm, text))
-                        .collect();
-                    for badge in &badges {
-                        button.addSubview(badge.view());
-                    }
+                    let badges = dress_small(button, spec);
                     while keys.len() < text_at {
                         keys.push(Vec::new());
                     }
@@ -653,7 +633,6 @@ impl CrumbBar {
         };
         let body = NSFont::systemFontOfSize_weight(theme.metrics.font.body, regular);
         let current = NSFont::systemFontOfSize_weight(theme.metrics.font.body, medium);
-        let small = NSFont::systemFontOfSize_weight(theme.metrics.font.small, regular);
 
         let last = state.crumbs.len().saturating_sub(1);
         for (index, (field, text)) in parts.texts.borrow().iter().zip(&state.crumbs).enumerate() {
@@ -676,35 +655,17 @@ impl CrumbBar {
             match (item, slot) {
                 (BarItem::Chip { text }, Slot::Chip(at)) => {
                     if let Some((plate, field)) = chips.get(*at) {
-                        set(field, text, &small, theme.colors.text_2);
-                        if let Some(fill) = plate.layer() {
-                            without_actions(|| {
-                                layer::set_fill(&fill, theme.colors.chrome_press);
-                                layer::set_radius(
-                                    &fill,
-                                    theme.metrics.radius.pill.min(CHIP_HEIGHT / 2.0),
-                                );
-                            });
-                        }
+                        paint_chip(plate, field, text, &theme);
                     }
                 }
                 (BarItem::Button(spec), Slot::Text(at)) => {
                     if let Some(button) = buttons.get(*at) {
-                        // Кнопка берёт фон своей поверхности: строка стоит в плитке панели.
-                        button.apply_sized(
-                            &button_paint(
-                                spec.kind,
-                                ButtonPress::Rest,
-                                true,
-                                theme.colors.panel,
-                                &theme.colors,
-                            ),
+                        paint_small(
+                            button,
+                            spec.kind,
+                            keys.get(*at).map_or(&[], Vec::as_slice),
                             &theme,
-                            ButtonSize::Small,
                         );
-                    }
-                    for badge in keys.get(*at).into_iter().flatten() {
-                        badge.apply_theme(&theme.colors);
                     }
                 }
                 (BarItem::Button(spec), Slot::Icon(at)) => {
@@ -753,7 +714,7 @@ impl CrumbBar {
 }
 
 /// Место набора поля в строке `frame`: по середине её высоты высотой самого поля.
-fn centered(field: &NSTextField, frame: Frame) -> Frame {
+pub(crate) fn centered(field: &NSTextField, frame: Frame) -> Frame {
     let height = field.intrinsicContentSize().height;
     Frame::new(
         frame.x,
@@ -763,8 +724,128 @@ fn centered(field: &NSTextField, frame: Frame) -> Frame {
     )
 }
 
+/// Плашка `.chip`: подложка и подпись в ней.
+pub(crate) fn new_chip(mtm: MainThreadMarker) -> (Retained<NSView>, Retained<NSTextField>) {
+    let plate = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+    layered(&plate);
+    let field = single(mtm);
+    plate.addSubview(&field);
+    (plate, field)
+}
+
+/// Подпись плашки и её AX-имя.
+pub(crate) fn name_chip(plate: &NSView, field: &NSTextField, text: &str) {
+    field.setStringValue(&NSString::from_str(text));
+    plate.setAccessibilityElement(true);
+    plate.setAccessibilityLabel(Some(&NSString::from_str(text)));
+}
+
+/// Плашка по теме: `chrome-press`, подпись `text-2` кеглем `t-sm`.
+pub(crate) fn paint_chip(plate: &NSView, field: &NSTextField, text: &str, theme: &AppTheme) {
+    // SAFETY: вес шрифта — неизменяемая константа AppKit.
+    let regular = unsafe { NSFontWeightRegular };
+    let font = NSFont::systemFontOfSize_weight(theme.metrics.font.small, regular);
+    let color = layer::ns_color(theme.colors.text_2);
+    field.setFont(Some(&font));
+    field.setTextColor(Some(&color));
+    field.setAttributedStringValue(&style::spaced_text(text, &font, &color, 0.0));
+    if let Some(fill) = plate.layer() {
+        without_actions(|| {
+            layer::set_fill(&fill, theme.colors.chrome_press);
+            layer::set_radius(&fill, theme.metrics.radius.pill.min(CHIP_HEIGHT / 2.0));
+        });
+    }
+}
+
+/// Ширина плашки по набору её подписи.
+pub(crate) fn chip_typeset_width(field: &NSTextField) -> f64 {
+    chip_width(field.font().map_or(0.0, |font| {
+        style::typeset_width(&field.stringValue().to_string(), &font)
+    }))
+}
+
+/// Подпись плашки шириной `width` встаёт по середине её высоты.
+pub(crate) fn place_chip(plate: &NSView, field: &NSTextField, width: f64) {
+    let text = Frame::new(CHIP_PAD, 0.0, width - 2.0 * CHIP_PAD, CHIP_HEIGHT);
+    field.setFrame(style::label_field_rect(plate, centered(field, text)));
+}
+
+/// Малая кнопка `.btn.small` по описанию: подпись, AX-имя, подсказка и плашки клавиш за подписью.
+pub(crate) fn dress_small(button: &PushButton, spec: &BarButton) -> Vec<KeyBadge> {
+    let title = NSString::from_str(&spec.title);
+    button.label().setStringValue(&title);
+    button.setAccessibilityLabel(Some(&title));
+    let help = if spec.keys.is_empty() {
+        spec.tip.clone()
+    } else {
+        spec.keys.join(" ")
+    };
+    button.set_hint(&spec.tip, &help);
+    let badges: Vec<KeyBadge> = key_badges(&spec.keys)
+        .iter()
+        .map(|text| KeyBadge::new(button.mtm(), text))
+        .collect();
+    for badge in &badges {
+        button.addSubview(badge.view());
+    }
+    badges
+}
+
+/// Малая кнопка по теме. Кнопка берёт фон своей поверхности: она стоит в плитке панели.
+pub(crate) fn paint_small(
+    button: &PushButton,
+    kind: ButtonKind,
+    keys: &[KeyBadge],
+    theme: &AppTheme,
+) {
+    button.apply_sized(
+        &button_paint(
+            kind,
+            ButtonPress::Rest,
+            true,
+            theme.colors.panel,
+            &theme.colors,
+        ),
+        theme,
+        ButtonSize::Small,
+    );
+    for badge in keys {
+        badge.apply_theme(&theme.colors);
+    }
+}
+
+/// Ширина малой кнопки с подписью шириной `title` и плашками клавиш `keys`.
+pub(crate) fn small_width(kind: ButtonKind, title: f64, keys: &[KeyBadge]) -> f64 {
+    let badges: Vec<f64> = keys.iter().map(KeyBadge::width).collect();
+    sized_button_width(ButtonSize::Small, kind, title, keys_width(&badges))
+}
+
+/// Подпись и плашки клавиш внутри поставленной малой кнопки.
+pub(crate) fn place_small(button: &PushButton, kind: ButtonKind, title: NSSize, keys: &[KeyBadge]) {
+    let height = ButtonSize::Small.height();
+    let start = ButtonSize::Small.pad() + BUTTON_BORDER;
+    let typeset = Frame::new(
+        start,
+        (height - title.height) / 2.0,
+        title.width,
+        title.height,
+    );
+    button
+        .label()
+        .setFrame(style::label_field_rect(button, typeset));
+    let margin = match kind {
+        ButtonKind::Primary => PRIMARY_KEY_MARGIN,
+        ButtonKind::Plain | ButtonKind::Danger | ButtonKind::Flat => 0.0,
+    };
+    let mut x = start + title.width + KEY_GAP + margin;
+    for badge in keys {
+        badge.place(x, (height - KEY_SIZE) / 2.0);
+        x += badge.width() + KEYS_GAP;
+    }
+}
+
 /// Поле подписи в одну строку, набор за краем обрезается.
-fn single(mtm: MainThreadMarker) -> Retained<NSTextField> {
+pub(crate) fn single(mtm: MainThreadMarker) -> Retained<NSTextField> {
     let field = label(mtm);
     field.setLineBreakMode(NSLineBreakMode::ByClipping);
     field.setMaximumNumberOfLines(1);
@@ -919,26 +1000,19 @@ impl BarView {
             .zip(slots.iter())
             .map(|(item, slot)| match (item, slot) {
                 (BarItem::Chip { .. }, Slot::Chip(at)) => BarSize::Fixed {
-                    width: chip_width(chips.get(*at).map_or(0.0, |(_, field)| width_of(field))),
+                    width: chips
+                        .get(*at)
+                        .map_or(0.0, |(_, field)| chip_typeset_width(field)),
                     height: CHIP_HEIGHT,
                 },
-                (BarItem::Button(spec), Slot::Text(at)) => {
-                    let badges: Vec<f64> = keys
-                        .get(*at)
-                        .into_iter()
-                        .flatten()
-                        .map(KeyBadge::width)
-                        .collect();
-                    BarSize::Fixed {
-                        width: sized_button_width(
-                            ButtonSize::Small,
-                            spec.kind,
-                            titles.get(*at).map_or(0.0, |title| title.width),
-                            keys_width(&badges),
-                        ),
-                        height: ButtonSize::Small.height(),
-                    }
-                }
+                (BarItem::Button(spec), Slot::Text(at)) => BarSize::Fixed {
+                    width: small_width(
+                        spec.kind,
+                        titles.get(*at).map_or(0.0, |title| title.width),
+                        keys.get(*at).map_or(&[], Vec::as_slice),
+                    ),
+                    height: ButtonSize::Small.height(),
+                },
                 (BarItem::Button(_), Slot::Icon(_)) => BarSize::Fixed {
                     width: ONLY_SIDE,
                     height: ONLY_SIDE,
@@ -986,9 +1060,7 @@ impl BarView {
                 (BarItem::Chip { .. }, Slot::Chip(at)) => {
                     if let Some((plate, field)) = chips.get(*at) {
                         plate.setFrame(aligned(self, *frame));
-                        let text =
-                            Frame::new(CHIP_PAD, 0.0, frame.width - 2.0 * CHIP_PAD, CHIP_HEIGHT);
-                        field.setFrame(style::label_field_rect(plate, centered(field, text)));
+                        place_chip(plate, field, frame.width);
                     }
                 }
                 (BarItem::Button(spec), Slot::Text(at)) => {
@@ -997,27 +1069,12 @@ impl BarView {
                     };
                     button.setFrame(aligned(self, *frame));
                     placed.push((spec.id.clone(), *frame));
-                    let title = titles.get(*at).copied().unwrap_or(NSSize::ZERO);
-                    let height = ButtonSize::Small.height();
-                    let start = ButtonSize::Small.pad() + BUTTON_BORDER;
-                    let typeset = Frame::new(
-                        start,
-                        (height - title.height) / 2.0,
-                        title.width,
-                        title.height,
+                    place_small(
+                        button,
+                        spec.kind,
+                        titles.get(*at).copied().unwrap_or(NSSize::ZERO),
+                        keys.get(*at).map_or(&[], Vec::as_slice),
                     );
-                    button
-                        .label()
-                        .setFrame(style::label_field_rect(button, typeset));
-                    let margin = match spec.kind {
-                        ButtonKind::Primary => PRIMARY_KEY_MARGIN,
-                        ButtonKind::Plain | ButtonKind::Danger | ButtonKind::Flat => 0.0,
-                    };
-                    let mut x = start + title.width + KEY_GAP + margin;
-                    for badge in keys.get(*at).into_iter().flatten() {
-                        badge.place(x, (height - KEY_SIZE) / 2.0);
-                        x += badge.width() + KEYS_GAP;
-                    }
                 }
                 (BarItem::Button(spec), Slot::Icon(at)) => {
                     if let Some(button) = icons.get(*at) {

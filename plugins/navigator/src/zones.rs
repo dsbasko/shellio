@@ -7,14 +7,15 @@
 use std::rc::Rc;
 
 use shellio_appkit::{
-    BarButton, BarItem, ButtonKind, CrumbBarState, TreeFlag, TreeListState, TreeLook, TreeNode,
+    BarButton, BarItem, ButtonKind, CrumbBarState, OverviewColumn, OverviewGlyph, OverviewPart,
+    OverviewRow, OverviewState, OverviewTone, TreeFlag, TreeListState, TreeLook, TreeNode,
     TreeRowAction, TreeRowKind,
 };
 use shellio_plugin_api::{CauseKindView, ProjectNode, Projections, RouteView};
 
 use crate::face::Flags;
 use crate::model::{BAR, FULL};
-use crate::outline::{ACTION_ADD, node_id, row_node};
+use crate::outline::{ACTION_ADD, RENAME_LABEL, node_id, row_node};
 use crate::tree::{Mark, Row, RowKey};
 
 /// Вид тела.
@@ -62,6 +63,8 @@ pub const STRIP_LABEL: &str = "Крошки";
 
 /// Значок строки области в обзоре: `grid`, как у `wbRow` обзора прототипа.
 const ICON_OVERVIEW_WORKBENCH: &str = "grid";
+/// Ширина правой колонки обзора: «Репозитории» и «Агенты» (`{ w: '300px' }`).
+const OVERVIEW_SIDE: f64 = 300.0;
 
 /// Число со словом в нужной форме (`S.fmt.plural` прототипа).
 #[must_use]
@@ -325,6 +328,108 @@ pub fn overview(
     Some(finish(OVERVIEW_LABEL, roots, rows, cursor, previous))
 }
 
+/// Кнопка «Вернуть» убранного проекта маршрута (`goneMark` прототипа).
+fn restore_button() -> BarButton {
+    BarButton {
+        id: ACTION_RESTORE.to_owned(),
+        title: "Вернуть".to_owned(),
+        icon: None,
+        kind: ButtonKind::Plain,
+        keys: vec!["u".to_owned()],
+        tip: "Вернуть проект (u)".to_owned(),
+    }
+}
+
+fn overview_section(title: &str, count: Option<String>) -> OverviewPart {
+    OverviewPart::Section {
+        title: title.to_owned(),
+        count,
+    }
+}
+
+/// Состояние обзора открытого проекта (`overview` прототипа, `navigator.js:149`): название с
+/// плашкой «Убран» и «Вернуть» убранного проекта, строка воркспейса и чисел, слева «Требует
+/// внимания» с причинами внимания проекта или «Всё спокойно.» и «Рабочие области» строками
+/// областей, справа колонкой 300 «Репозитории» и «Агенты» — в P1.7 без источников и пустые.
+/// Подписи (ветка области) и сводки справа источника в P1.7 нет. `selected` — id узла под
+/// курсором тела, `renaming` — строка названия показывает поле имени. Без открытого проекта
+/// обзора нет.
+#[must_use]
+pub fn panorama(
+    projections: &Projections,
+    selected: Option<&str>,
+    renaming: bool,
+) -> Option<OverviewState> {
+    let project = projections.current()?;
+    let gone = removed(projections, project);
+    let attention: Vec<_> = projections
+        .causes
+        .iter()
+        .filter(|cause| cause.project == project.id && cause.kind.is_attention())
+        .collect();
+    let mut left = vec![overview_section(
+        "Требует внимания",
+        (!attention.is_empty()).then(|| attention.len().to_string()),
+    )];
+    if attention.is_empty() {
+        left.push(OverviewPart::Note {
+            text: "Всё спокойно.".to_owned(),
+        });
+    }
+    for cause in attention {
+        let tone = match cause.kind {
+            CauseKindView::AgentWaiting => OverviewTone::Wait,
+            CauseKindView::RunFailed
+            | CauseKindView::Assignment
+            | CauseKindView::ExternalWrite
+            | CauseKindView::LiveSession => OverviewTone::Error,
+        };
+        left.push(OverviewPart::Row(OverviewRow {
+            id: format!("{CAUSE}{}", cause.id),
+            glyph: OverviewGlyph::Status(tone),
+            title: cause.title.clone(),
+            sub: None,
+            trail: None,
+        }));
+    }
+    left.push(overview_section("Рабочие области", None));
+    for row in workbench_rows(projections, project) {
+        if let Row::Workbench { title, .. } = &row {
+            left.push(OverviewPart::Row(OverviewRow {
+                id: node_id(&row),
+                glyph: OverviewGlyph::Icon(ICON_OVERVIEW_WORKBENCH.to_owned()),
+                title: title.clone(),
+                sub: None,
+                trail: None,
+            }));
+        }
+    }
+    let right = vec![
+        overview_section("Репозитории", None),
+        overview_section("Агенты", None),
+    ];
+    Some(OverviewState {
+        label: OVERVIEW_LABEL.to_owned(),
+        head: node_id(&project_row(projections, project)),
+        title: project.title.clone(),
+        chip: gone.then(|| "Убран".to_owned()),
+        button: gone.then(restore_button),
+        sub: subtitle(projections, project),
+        columns: vec![
+            OverviewColumn {
+                width: None,
+                parts: left,
+            },
+            OverviewColumn {
+                width: Some(OVERVIEW_SIDE),
+                parts: right,
+            },
+        ],
+        selected: selected.map(str::to_owned),
+        edit: (renaming && !gone).then(|| RENAME_LABEL.to_owned()),
+    })
+}
+
 /// Крошки и области (`strip` прототипа): строка крошек «воркспейс / проект / область» с пометкой
 /// «Убран» и кнопкой «Вернуть» убранного проекта, под ней области проекта. Без открытого проекта —
 /// крошка воркспейса и «Выбрать проекты».
@@ -405,13 +510,7 @@ pub fn bar(projections: &Projections, selected: Option<&str>) -> CrumbBarState {
         items.push(BarItem::Chip {
             text: "Убран".to_owned(),
         });
-        items.push(bar_button(
-            ACTION_RESTORE,
-            "Вернуть",
-            ButtonKind::Plain,
-            Some("u"),
-            "Вернуть проект (u)",
-        ));
+        items.push(BarItem::Button(restore_button()));
     }
     items.push(BarItem::Grow);
     for row in workbench_rows(projections, project) {
@@ -758,5 +857,121 @@ mod tests {
                 ButtonKind::Plain
             )]
         );
+    }
+
+    fn parts_of(state: &OverviewState, column: usize) -> Vec<(String, Option<String>)> {
+        state.columns[column]
+            .parts
+            .iter()
+            .map(|part| match part {
+                OverviewPart::Section { title, count } => (format!("sec {title}"), count.clone()),
+                OverviewPart::Note { text } => (format!("note {text}"), None),
+                OverviewPart::Row(row) => (row.title.clone(), Some(row.id.clone())),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn panorama_follows_the_prototype_overview() {
+        let projections = world(Some(("a", "a2")));
+        let state = panorama(&projections, Some("w:a2"), false).unwrap();
+        assert_eq!(state.label, OVERVIEW_LABEL);
+        assert_eq!(state.head, "p:a");
+        assert_eq!(state.title, "a-title");
+        assert_eq!(state.sub, "Работа, 1 репозиторий, 2 рабочие области");
+        assert_eq!((state.chip.as_deref(), state.button.as_ref()), (None, None));
+        assert_eq!(state.selected.as_deref(), Some("w:a2"));
+        assert_eq!(state.edit, None);
+        let owned = |title: &str, id: Option<&str>| (title.to_owned(), id.map(str::to_owned));
+        assert_eq!(
+            parts_of(&state, 0),
+            [
+                owned("sec Требует внимания", None),
+                owned("note Всё спокойно.", None),
+                owned("sec Рабочие области", None),
+                owned("ветка a1", Some("w:a1")),
+                owned("ветка a2", Some("w:a2")),
+            ]
+        );
+        assert_eq!(state.columns[0].width, None);
+        assert_eq!(state.columns[1].width, Some(OVERVIEW_SIDE));
+        assert_eq!(
+            parts_of(&state, 1),
+            [owned("sec Репозитории", None), owned("sec Агенты", None)]
+        );
+        // Строка области: значок `grid`, подписи и сводки в P1.7 нет.
+        let OverviewPart::Row(row) = &state.columns[0].parts[3] else {
+            panic!("строка области");
+        };
+        assert_eq!(row.glyph, OverviewGlyph::Icon("grid".to_owned()));
+        assert_eq!((row.sub.as_deref(), row.trail.as_deref()), (None, None));
+        // Поле имени — в строке названия.
+        let state = panorama(&projections, None, true).unwrap();
+        assert_eq!(state.edit.as_deref(), Some(RENAME_LABEL));
+        assert_eq!(panorama(&world(None), None, false), None);
+    }
+
+    #[test]
+    fn panorama_lists_attention_and_marks_a_removed_project() {
+        let mut projections = world(Some(("b", "b1")));
+        let cause = |id: &str, project: &str, kind| CauseView {
+            id: id.into(),
+            kind,
+            project: project.into(),
+            title: format!("причина {id}"),
+            related: Vec::new(),
+        };
+        projections.causes = vec![
+            cause("c1", "b", CauseKindView::AgentWaiting),
+            cause("c2", "b", CauseKindView::RunFailed),
+            cause("c3", "b", CauseKindView::Assignment),
+            cause("c4", "a", CauseKindView::RunFailed),
+        ];
+        let state = panorama(&projections, None, false).unwrap();
+        let parts = &state.columns[0].parts;
+        assert_eq!(
+            parts[0],
+            OverviewPart::Section {
+                title: "Требует внимания".to_owned(),
+                count: Some("2".to_owned())
+            }
+        );
+        let glyphs: Vec<_> = parts[1..3]
+            .iter()
+            .map(|part| match part {
+                OverviewPart::Row(row) => (row.id.as_str(), row.glyph.clone()),
+                OverviewPart::Section { .. } | OverviewPart::Note { .. } => {
+                    ("", OverviewGlyph::None)
+                }
+            })
+            .collect();
+        assert_eq!(
+            glyphs,
+            [
+                ("o:cause:c1", OverviewGlyph::Status(OverviewTone::Wait)),
+                ("o:cause:c2", OverviewGlyph::Status(OverviewTone::Error)),
+            ]
+        );
+        assert!(
+            !parts
+                .iter()
+                .any(|part| matches!(part, OverviewPart::Note { .. }))
+        );
+
+        // Убранный проект: плашка «Убран» и «Вернуть» с `u`; имя не правится.
+        let gone = projections.projects.remove(1);
+        projections.removed_current = Some(gone);
+        let state = panorama(&projections, None, true).unwrap();
+        assert_eq!(state.chip.as_deref(), Some("Убран"));
+        let restore = state.button.unwrap();
+        assert_eq!(
+            (
+                restore.id.as_str(),
+                restore.title.as_str(),
+                restore.keys.as_slice()
+            ),
+            (ACTION_RESTORE, "Вернуть", ["u".to_owned()].as_slice())
+        );
+        assert_eq!(state.edit, None);
     }
 }

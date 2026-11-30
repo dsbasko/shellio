@@ -2,9 +2,9 @@
 //! дают строки и состояние `TreeList`, а намерения хоста, клавиши строки и нажатия дерева —
 //! намерения для `PanelSink`. Вид только показывает дерево и шлёт ответы.
 
-use shellio_appkit::CrumbBarState;
 use shellio_appkit::TreeListIntent;
 use shellio_appkit::TreeListState;
+use shellio_appkit::{CrumbBarState, OverviewState};
 use shellio_plugin_api::{Intent, Projections};
 use shellio_plugin_view::{ListMove, ViewIntent};
 
@@ -16,7 +16,7 @@ use crate::outline::{
     ACTION_CLEAR, ACTION_QUICK, Extras, QUERY_ID, SESSIONS_LABEL, node_id, node_key, outline_with,
 };
 use crate::tree::{Hits, ListState, Mark, Row, RowKey, Tally};
-use crate::zones::{ACTION_RESTORE, Pane, Sight, bar, overview, strip};
+use crate::zones::{ACTION_RESTORE, Pane, Sight, bar, overview, panorama, strip};
 
 /// Выдача фильтра, которой экрану не хватает: запрос и ревизия каталога, не старее которой она
 /// должна быть.
@@ -233,10 +233,38 @@ impl Screen {
         Some(sight)
     }
 
-    /// Состояние дерева верхней части: показанные строки до заголовка «Сессии».
+    /// Состояние дерева верхней части: показанные строки до заголовка «Сессии». Обзор и крошки
+    /// показывают свои компоненты: дерево тогда пусто, и его строки не видит обход доступности.
     #[must_use]
     pub fn tree(&self) -> &TreeListState {
-        self.sight.as_ref().map_or(&self.tree, |sight| &sight.state)
+        if self.sight.is_some() {
+            &self.empty
+        } else {
+            &self.tree
+        }
+    }
+
+    /// Обзор или крошки как состояние дерева: строки с ключом и курсор тела. `None` — тело
+    /// показывает дерево.
+    #[must_use]
+    pub fn aside(&self) -> Option<&TreeListState> {
+        self.sight.as_ref().map(|sight| &sight.state)
+    }
+
+    /// Обзор открытого проекта центра со строкой под курсором тела и полем имени. `None` — тело
+    /// показывает не обзор.
+    #[must_use]
+    pub fn overview(&self) -> Option<OverviewState> {
+        let sight = self
+            .sight
+            .as_ref()
+            .filter(|_| self.pane == Pane::Overview)?;
+        let renaming = self.renaming.as_ref().is_some_and(|project| {
+            self.projections
+                .current()
+                .is_some_and(|current| current.id == *project)
+        });
+        panorama(&self.projections, sight.state.selected.as_deref(), renaming)
     }
 
     /// Состояние дерева нижней части: заголовок «Сессии» и строки за ним. Без корней нижней
@@ -1197,6 +1225,11 @@ mod tests {
     }
 
     /// Экран с видом зоны.
+    /// Показанные строки тела: обзор и крошки или дерево.
+    fn shown(screen: &Screen) -> &TreeListState {
+        screen.aside().unwrap_or(screen.tree())
+    }
+
     fn paned(lists: &mut Lists, projections: Projections, pane: Pane) -> Screen {
         let mut screen = Screen::new(lists, projections);
         screen.set_pane(lists, pane);
@@ -1251,14 +1284,14 @@ mod tests {
                 let declined = presentation.variant != SIDE && screen.query(&mut lists).is_empty();
                 return if declined { Handled::Yes } else { Handled::No };
             }
-            let before = screen.tree().selected.clone();
+            let before = shown(&screen).selected.clone();
             screen.intent(&mut lists, intent, page);
             let taken = match intent {
                 ViewIntent::List(_) => {
-                    if screen.tree().selected != before {
+                    if shown(&screen).selected != before {
                         moved += 1;
                     }
-                    screen.tree().selected.is_some() && check_tree_list(screen.tree()).is_ok()
+                    shown(&screen).selected.is_some() && check_tree_list(shown(&screen)).is_ok()
                 }
                 ViewIntent::Filter { text } => screen.query(&mut lists) == *text,
             };
@@ -1296,7 +1329,7 @@ mod tests {
                 };
                 let acted = [world(), gone.clone()].into_iter().any(|projections| {
                     let mut lists = Lists::default();
-                    let rows = node_ids(paned(&mut lists, projections.clone(), pane).tree());
+                    let rows = node_ids(shown(&paned(&mut lists, projections.clone(), pane)));
                     rows.iter().any(|id| {
                         let mut lists = Lists::default();
                         let mut screen = paned(&mut lists, projections.clone(), pane);
@@ -1317,14 +1350,16 @@ mod tests {
         let mut lists = Lists::default();
         let mut screen = paned(&mut lists, world(), Pane::Overview);
         assert_eq!(screen.pane(), Pane::Overview);
-        assert_eq!(screen.tree().label, crate::zones::OVERVIEW_LABEL);
+        assert_eq!(shown(&screen).label, crate::zones::OVERVIEW_LABEL);
         assert!(screen.bottom().roots.is_empty(), "в центре «Сессий» нет");
         // Курсор начинает с области маршрута и ходит по проекту и его областям.
-        assert_eq!(screen.tree().selected.as_deref(), Some("w:b1"));
+        assert_eq!(shown(&screen).selected.as_deref(), Some("w:b1"));
         screen.intent(&mut lists, &ViewIntent::List(ListMove::Down), 10);
-        assert_eq!(screen.tree().selected.as_deref(), Some("w:b2"));
+        assert_eq!(shown(&screen).selected.as_deref(), Some("w:b2"));
+        assert_eq!(screen.overview().unwrap().selected.as_deref(), Some("w:b2"));
         screen.intent(&mut lists, &ViewIntent::List(ListMove::Top), 10);
-        assert_eq!(screen.tree().selected.as_deref(), Some("p:b"));
+        assert_eq!(shown(&screen).selected.as_deref(), Some("p:b"));
+        assert_eq!(screen.overview().unwrap().selected.as_deref(), Some("p:b"));
         let ask = screen.intent(&mut lists, &ViewIntent::List(ListMove::Bottom), 10);
         assert_eq!(ask, None);
         let ask = screen.intent(&mut lists, &ViewIntent::List(ListMove::Activate), 10);
@@ -1365,7 +1400,10 @@ mod tests {
             screen.act(&mut lists, RowAction::Rename),
             Some(Acted::Field)
         );
-        assert_eq!(edit_rows(screen.tree()), ["p:b"]);
+        assert_eq!(edit_rows(shown(&screen)), ["p:b"]);
+        let overview = screen.overview().unwrap();
+        assert_eq!(overview.edit.as_deref(), Some(crate::outline::RENAME_LABEL));
+        assert_eq!(overview.head, "p:b");
         let commit = TreeListIntent::Commit {
             id: "p:b".into(),
             text: "новое".into(),
@@ -1379,14 +1417,15 @@ mod tests {
                 json!({"project": "b", "title": "новое"})
             ))
         );
-        assert!(edit_rows(screen.tree()).is_empty());
+        assert!(edit_rows(shown(&screen)).is_empty());
+        assert_eq!(screen.overview().unwrap().edit, None);
 
         // Без открытого проекта центр показывает дерево.
         let mut home = world();
         home.route = Some(RouteView::Home);
         let screen = paned(&mut lists, home, Pane::Overview);
         assert_eq!(screen.pane(), Pane::Tree);
-        assert_eq!(screen.tree().label, crate::outline::LABEL);
+        assert_eq!(shown(&screen).label, crate::outline::LABEL);
     }
 
     #[test]
@@ -1395,10 +1434,10 @@ mod tests {
         let mut screen = paned(&mut lists, world(), Pane::Strip);
         assert_eq!(screen.pane(), Pane::Strip);
         assert_eq!(
-            node_ids(screen.tree()),
+            node_ids(shown(&screen)),
             [crate::zones::CRUMBS_ID, "w:b1", "w:b2"]
         );
-        assert_eq!(screen.tree().selected.as_deref(), Some("w:b1"));
+        assert_eq!(shown(&screen).selected.as_deref(), Some("w:b1"));
         screen.intent(&mut lists, &ViewIntent::List(ListMove::Down), 3);
         let ask = screen.press(&mut lists, &TreeListIntent::Activate { id: "w:b2".into() });
         assert_eq!(
@@ -1487,11 +1526,18 @@ mod tests {
         let mut screen = Screen::new(&mut lists, world());
         let tree = screen.tree().clone();
         screen.set_pane(&mut lists, Pane::Overview);
-        assert_ne!(screen.tree(), &tree);
+        assert_ne!(shown(&screen), &tree);
+        // Обзор показывает свой компонент: дерево пусто, его строки обход доступности не видит.
+        assert!(screen.tree().roots.is_empty());
+        assert!(screen.overview().is_some());
         screen.set_pane(&mut lists, Pane::Strip);
-        assert_eq!(screen.tree().label, crate::zones::STRIP_LABEL);
+        assert_eq!(shown(&screen).label, crate::zones::STRIP_LABEL);
+        assert!(screen.tree().roots.is_empty());
+        assert_eq!(screen.overview(), None);
         screen.set_pane(&mut lists, Pane::Tree);
         assert_eq!(screen.tree(), &tree);
+        assert_eq!(screen.aside(), None);
+        assert_eq!(screen.overview(), None);
         assert!(
             !screen.bottom().roots.is_empty(),
             "сбоку «Сессии» снова внизу"

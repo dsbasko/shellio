@@ -18,6 +18,7 @@ use crate::crumb_bar::CrumbBar;
 use crate::empty_state::EmptyState;
 use crate::key_sink::KeySink;
 use crate::marker::GenerationMarker;
+use crate::overview::ProjectOverview;
 use crate::panel_stub::{EmptyNote, ExpandStub, NeutralCard, PanelView};
 use crate::plate::Plate;
 use crate::split_view::{Pane, SplitView};
@@ -44,6 +45,7 @@ pub enum Piece<'a> {
     Note(&'a EmptyNote),
     Empty(&'a EmptyState),
     Crumbs(&'a CrumbBar),
+    Overview(&'a ProjectOverview),
     Status(&'a StatusLine),
     Calibration(&'a CalibrationSheet),
     KeySink(&'a KeySink),
@@ -69,6 +71,7 @@ impl Piece<'_> {
             Piece::Note(note) => note.ns_view(),
             Piece::Empty(empty) => empty.ns_view(),
             Piece::Crumbs(bar) => bar.ns_view(),
+            Piece::Overview(overview) => overview.ns_view(),
             Piece::Status(line) => line.ns_view(),
             Piece::KeySink(sink) => sink.ns_view(),
         }
@@ -180,6 +183,12 @@ impl<'a> From<&'a EmptyNote> for Piece<'a> {
 impl<'a> From<&'a CrumbBar> for Piece<'a> {
     fn from(bar: &'a CrumbBar) -> Self {
         Piece::Crumbs(bar)
+    }
+}
+
+impl<'a> From<&'a ProjectOverview> for Piece<'a> {
+    fn from(overview: &'a ProjectOverview) -> Self {
+        Piece::Overview(overview)
     }
 }
 

@@ -56,6 +56,7 @@ mod layer;
 mod main_menu;
 mod marker;
 mod notify;
+mod overview;
 mod own;
 mod panel_stub;
 mod piece;
@@ -160,6 +161,11 @@ pub use key_monitor::{
 pub use key_sink::{KeySink, KeySinkEvent};
 pub use main_menu::{MENU_ACTIONS, MainMenu, MenuAction, MenuKeys, PanelRow, ZoneMenu};
 pub use marker::{GenerationMarker, MARKER_CELL, MARKER_CELLS, marker_bit};
+pub use overview::{
+    HeadSizes, OverviewColumn, OverviewFrames, OverviewGlyph, OverviewIntent, OverviewLines,
+    OverviewPart, OverviewRow, OverviewState, OverviewTone, PartSize, ProjectOverview, RowSlots,
+    overview_layout, overview_row_slots,
+};
 pub use own::ComponentId;
 pub use panel_stub::{
     EXPAND_TITLE, EmptyNote, ExpandStub, NeutralCard, PanelCard, PanelView, StubCard, StubFrames,
