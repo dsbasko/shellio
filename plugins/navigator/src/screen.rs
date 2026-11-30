@@ -135,6 +135,14 @@ impl Screen {
         if !waiting {
             self.shown.clone_from(&self.rows);
         }
+        // Поле имени закрывается вместе со своей строкой.
+        let gone = self
+            .renaming
+            .as_ref()
+            .is_some_and(|project| !self.rows.iter().any(|row| renamable(row) == Some(project)));
+        if gone {
+            self.renaming = None;
+        }
         // Каждая часть сверяется со своим прошлым состоянием: при тех же строках её корни
         // переиспользуются, и дерево части не перезагружается.
         let (top, bottom) = self.shown.split_at(cut(&self.shown));
@@ -143,23 +151,18 @@ impl Screen {
         let extras = Extras {
             query: (!self.typing && !query.is_empty()).then_some(query),
             projections: Some(&self.projections),
+            renaming: self.renaming.as_deref(),
         };
         self.tree = outline_with(top, state.cursor(), Some(&self.tree), extras);
         let extras = Extras {
             query: None,
+            renaming: None,
             ..extras
         };
         self.bottom = TreeListState {
             label: SESSIONS_LABEL.to_owned(),
             ..outline_with(bottom, state.cursor(), Some(&self.bottom), extras)
         };
-        let gone = self
-            .renaming
-            .as_ref()
-            .is_some_and(|project| !self.rows.iter().any(|row| renamable(row) == Some(project)));
-        if gone {
-            self.renaming = None;
-        }
     }
 
     /// Состояние дерева верхней части: показанные строки до заголовка «Сессии».
@@ -274,6 +277,23 @@ impl Screen {
                 return None;
             }
             TreeListIntent::Action { .. } => return None,
+            // Поле имени: `Enter` шлёт новое имя, пустое имя оставляет поле открытым.
+            TreeListIntent::Commit { text, .. } => {
+                let outcome = self.rename_commit(lists, text);
+                return self.renamed(lists, outcome);
+            }
+            TreeListIntent::Cancel { .. } => {
+                self.rename_cancel();
+                self.refresh(lists);
+                return None;
+            }
+            // Потеря ввода — как `Enter`, но поле закрывается и с пустым именем
+            // (`prototype/js/core/projects.js:216`).
+            TreeListIntent::Leave { text, .. } => {
+                let outcome = self.rename_commit(lists, text);
+                self.rename_cancel();
+                return self.renamed(lists, outcome);
+            }
         };
         let key_of_row = self.row(id).and_then(Row::key)?;
         lists.of(&self.projections).set_cursor(key_of_row);
@@ -299,11 +319,14 @@ impl Screen {
         let Row::Project { title, .. } = row else {
             return None;
         };
-        self.renaming = Some(project.clone());
-        Some(RenameField {
+        let field = RenameField {
             project,
             title: title.clone(),
-        })
+        };
+        self.renaming = Some(field.project.clone());
+        // Строка проекта показывает поле имени.
+        self.refresh(lists);
+        Some(field)
     }
 
     /// Проект, имя которого правится.
@@ -331,6 +354,15 @@ impl Screen {
 
     pub fn rename_cancel(&mut self) {
         self.renaming = None;
+    }
+
+    /// Исход поля имени: дерево сверяется с тем, открыто ли поле, новое имя уходит хосту.
+    fn renamed(&mut self, lists: &mut Lists, outcome: Rename) -> Option<Ask> {
+        self.refresh(lists);
+        match outcome {
+            Rename::Ask(ask) => Some(ask),
+            Rename::Unchanged | Rename::Empty => None,
+        }
     }
 
     fn step(&mut self, lists: &mut Lists, step: ListMove, page: usize) -> Option<Ask> {
@@ -915,6 +947,75 @@ mod tests {
         // «Действия» команды ядра не несут, курсор от них не уходит.
         assert_eq!(screen.press(&mut lists, &action("p:c", ACTION_MORE)), None);
         assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+    }
+
+    fn edit_rows(state: &TreeListState) -> Vec<&str> {
+        state
+            .roots
+            .iter()
+            .filter(|node| node.look.edit.is_some())
+            .map(|node| node.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn name_field_of_the_tree_commits_cancels_and_leaves() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        screen.press(&mut lists, &select("p:c"));
+        let commit = |text: &str| TreeListIntent::Commit {
+            id: "p:c".into(),
+            text: text.into(),
+        };
+        let leave = |text: &str| TreeListIntent::Leave {
+            id: "p:c".into(),
+            text: text.into(),
+        };
+        let cancel = TreeListIntent::Cancel { id: "p:c".into() };
+        // Без открытого поля намерения поля ничего не шлют.
+        assert_eq!(screen.press(&mut lists, &commit("x")), None);
+        assert_eq!(screen.press(&mut lists, &leave("x")), None);
+
+        // Поле — строка проекта под курсором: дерево годно, курсор остаётся на ней.
+        assert!(screen.rename_begin(&mut lists).is_some());
+        assert_eq!(edit_rows(screen.tree()), ["p:c"]);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:c"));
+        check_tree_list(screen.tree()).unwrap();
+        assert!(edit_rows(screen.bottom()).is_empty());
+        // `Enter` с пустым именем оставляет поле открытым.
+        assert_eq!(screen.press(&mut lists, &commit("  ")), None);
+        assert_eq!(edit_rows(screen.tree()), ["p:c"]);
+        // `Enter` с именем шлёт его и закрывает поле; потеря ввода вслед за ним ничего не шлёт.
+        let ask = screen.press(&mut lists, &commit(" Новое ")).unwrap();
+        assert_eq!(
+            (ask.intent, ask.args),
+            (
+                Intent::ProjectRename,
+                json!({"project": "c", "title": "Новое"})
+            )
+        );
+        assert!(edit_rows(screen.tree()).is_empty());
+        assert_eq!(screen.press(&mut lists, &leave("Новое")), None);
+
+        // `Escape` закрывает поле без команды, потеря ввода вслед за ним ничего не шлёт.
+        assert!(screen.rename_begin(&mut lists).is_some());
+        assert_eq!(screen.press(&mut lists, &cancel), None);
+        assert!(edit_rows(screen.tree()).is_empty());
+        assert_eq!(screen.press(&mut lists, &leave("черновик")), None);
+
+        // Потеря ввода — как `Enter`, но пустое имя поле закрывает.
+        assert!(screen.rename_begin(&mut lists).is_some());
+        let ask = screen.press(&mut lists, &leave("другое")).unwrap();
+        assert_eq!(ask.args, json!({"project": "c", "title": "другое"}));
+        assert!(edit_rows(screen.tree()).is_empty());
+        assert!(screen.rename_begin(&mut lists).is_some());
+        assert_eq!(screen.press(&mut lists, &leave(" ")), None);
+        assert_eq!(screen.renaming(), None);
+        assert!(edit_rows(screen.tree()).is_empty());
+        // Прежнее имя команды не шлёт.
+        assert!(screen.rename_begin(&mut lists).is_some());
+        assert_eq!(screen.press(&mut lists, &commit("C")), None);
+        assert_eq!(screen.renaming(), None);
     }
 
     #[test]

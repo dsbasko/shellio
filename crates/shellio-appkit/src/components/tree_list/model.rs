@@ -65,6 +65,10 @@ pub struct TreeLook {
     pub current: bool,
     /// Треугольник раскрытия есть и без детей: узел можно раскрыть, пока его дети не показаны.
     pub chevron: bool,
+    /// Обычная строка стиля `Nav` с полем имени вместо названия: AX-имя поля. Поле начинает с
+    /// текста узла; треугольника, отметки и кнопок у такой строки нет. Поле в дереве одно: его
+    /// получает первая такая строка.
+    pub edit: Option<String>,
 }
 
 /// Узел дерева.
@@ -616,6 +620,25 @@ pub enum TreeListIntent {
     Activate { id: String },
     /// Нажата кнопка строки `action` узла `id`.
     Action { id: String, action: String },
+    /// `Enter` в поле имени строки `id`: текст поля.
+    Commit { id: String, text: String },
+    /// `Escape` в поле имени строки `id`.
+    Cancel { id: String },
+    /// Поле имени строки `id` потеряло ввод: текст поля. Нажатие в самом дереве тоже снимает
+    /// ввод с поля, и это намерение приходит раньше намерения нажатия.
+    Leave { id: String, text: String },
+}
+
+/// Узел строки с полем имени: первая видимая обычная строка с `TreeLook::edit`.
+pub fn edit_node(state: &TreeListState) -> Option<&TreeNode> {
+    let mut found = None;
+    visible_preorder(&state.roots, &state.expanded, &mut |node| {
+        if found.is_none() && node.look.kind == TreeRowKind::Item && node.look.edit.is_some() {
+            found = Some(node);
+        }
+        found.is_none()
+    });
+    found
 }
 
 /// Намерение щелчка по строке узла `id`: обычная строка выбирается, плашка запроса исполняет своё
@@ -1626,5 +1649,33 @@ mod tests {
             texts_changed > 500,
             "случаи `Text` наблюдаются: {texts_changed}"
         );
+    }
+
+    #[test]
+    fn edit_node_is_the_first_shown_item_with_a_name_field() {
+        let edit = |id: &str| {
+            TreeNode::leaf(id, id).with_look(TreeLook {
+                edit: Some("Имя".to_owned()),
+                ..TreeLook::default()
+            })
+        };
+        let section = TreeNode::leaf("s", "s").with_look(TreeLook {
+            kind: TreeRowKind::Section,
+            edit: Some("Имя".to_owned()),
+            ..TreeLook::default()
+        });
+        let roots = vec![
+            section,
+            TreeNode::branch("a", "a", vec![edit("a1")]),
+            edit("b"),
+        ];
+        // Поле получает только обычная строка; строка под свёрнутым узлом не показана.
+        let folded = TreeListState::new("t", roots.clone(), [], Some("b"));
+        assert_eq!(edit_node(&folded).map(|node| node.id.as_str()), Some("b"));
+        // Строка с полем остаётся строкой выбора: курсор на ней состояние не ломает.
+        check(&folded).unwrap();
+        let open = TreeListState::new("t", roots, ["a"], None);
+        assert_eq!(edit_node(&open).map(|node| node.id.as_str()), Some("a1"));
+        assert_eq!(edit_node(&TreeListState::default()), None);
     }
 }

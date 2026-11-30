@@ -33,7 +33,7 @@ use objc2_app_kit::{
     NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRange, NSRect, NSSize, NSString};
-use shellio_theme::{AppTheme, Srgb8};
+use shellio_theme::{AppTheme, KeyMode, Srgb8};
 
 use super::model::{
     self, TreeFlag, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode,
@@ -42,6 +42,7 @@ use super::model::{
 use super::parts::{self, TreeKeys, TreePart};
 use super::row_layout::{self, Size, TreeRowInput, TreeRowPlan, TreeSlot, TreeStyle};
 use crate::app::App;
+use crate::components::text_field::{TextField, TextFieldIntent, TextFieldState};
 use crate::components::virtual_list::model::{reveal, visible_rows};
 use crate::counters::{Live, counter};
 use crate::icon;
@@ -129,12 +130,75 @@ struct TreeModel {
     items: RefCell<HashMap<String, Retained<TreeItem>>>,
     row_views: Cell<u64>,
     cell_views: Cell<u64>,
+    /// Поле имени строки с `TreeLook::edit`: одно на дерево, создаётся с первой такой строкой и
+    /// стоит над строками, а не в ячейке — перезагрузка строк его не трогает.
+    edit: RefCell<Option<TextField>>,
+    /// Узел, имя которого сейчас правит поле.
+    editing: RefCell<Option<String>>,
+    /// Дерево само снимает ввод с поля: намерения `Leave` это не даёт.
+    closing: Cell<bool>,
     on_intent: Box<dyn Fn(TreeListIntent)>,
 }
 
 impl TreeModel {
     fn item(&self, id: &str) -> Option<Retained<TreeItem>> {
         self.items.borrow().get(id).cloned()
+    }
+
+    /// Намерение поля имени: `Enter` и `Escape`. Текст поле ведёт само.
+    fn edit_intent(&self, intent: TextFieldIntent) {
+        let Some(id) = self.editing.borrow().clone() else {
+            return;
+        };
+        match intent {
+            TextFieldIntent::Changed(_) => {}
+            TextFieldIntent::Submitted(text) => {
+                (self.on_intent)(TreeListIntent::Commit { id, text })
+            }
+            TextFieldIntent::Cancelled => (self.on_intent)(TreeListIntent::Cancel { id }),
+        }
+    }
+
+    /// Ввод в поле имени закончился.
+    fn edit_left(&self, text: String) {
+        if self.closing.get() {
+            return;
+        }
+        if let Some(id) = self.editing.borrow().clone() {
+            (self.on_intent)(TreeListIntent::Leave { id, text });
+        }
+    }
+
+    /// Нажатие в дереве снимает ввод с поля имени: поле отдаёт `Leave` раньше намерения нажатия.
+    fn leave_edit(&self) {
+        if self.editing.borrow().is_none() {
+            return;
+        }
+        if let Some(field) = self.edit.borrow().as_ref() {
+            field.resign_focus();
+        }
+    }
+
+    /// Поле имени закрывается: ввод уходит окну без намерения `Leave`.
+    fn close_edit(&self) {
+        if self.editing.take().is_none() {
+            return;
+        }
+        if let Some(field) = self.edit.borrow().as_ref() {
+            self.closing.set(true);
+            field.resign_focus();
+            self.closing.set(false);
+            field.set_hidden(true);
+        }
+    }
+
+    /// Вид показанного поля имени.
+    fn edit_view(&self) -> Option<Retained<NSView>> {
+        self.editing.borrow().as_ref()?;
+        self.edit
+            .borrow()
+            .as_ref()
+            .map(|field| field.ns_view().retain())
     }
 
     /// Щелчок по строке узла: строки без выбора его не принимают.
@@ -145,6 +209,7 @@ impl TreeModel {
             .as_ref()
             .and_then(|state| model::click_intent(state, id));
         if let Some(intent) = intent {
+            self.leave_edit();
             (self.on_intent)(intent);
         }
     }
@@ -157,6 +222,7 @@ impl TreeModel {
             .as_ref()
             .and_then(|state| model::action_intent(state, id, action));
         if let Some(intent) = intent {
+            self.leave_edit();
             (self.on_intent)(intent);
         }
     }
@@ -324,6 +390,9 @@ impl TreeList {
             items: RefCell::new(HashMap::new()),
             row_views: Cell::new(0),
             cell_views: Cell::new(0),
+            edit: RefCell::new(None),
+            editing: RefCell::new(None),
+            closing: Cell::new(false),
             on_intent,
         };
         let mut outline_slot = None;
@@ -491,7 +560,79 @@ impl TreeList {
         }
         // Прежние узлы больше не нужны виду: удалённые из дерева освобождаются здесь.
         drop(previous);
+        if model.style == TreeStyle::Nav {
+            self.sync_edit();
+        }
         Ok(())
+    }
+
+    /// Поле имени приводится к показанному состоянию: строка с `TreeLook::edit` открывает его со
+    /// своим текстом и отдаёт ему ввод, та же строка в новом состоянии только ставит его на
+    /// место — набранный текст остаётся, без такой строки поле закрывается.
+    fn sync_edit(&self) {
+        let model = self.view.rust();
+        let target = model
+            .shown
+            .borrow()
+            .as_ref()
+            .and_then(model::edit_node)
+            .and_then(|node| {
+                let label = node.look.edit.clone()?;
+                Some((node.id.clone(), node.text.clone(), label))
+            });
+        let Some((id, text, label)) = target else {
+            model.close_edit();
+            return;
+        };
+        if model.edit.borrow().is_none() {
+            let (on_intent, on_left) = (
+                self.view.callback("TreeList.edit"),
+                self.view.callback("TreeList.edit.left"),
+            );
+            let field = TextField::inline(
+                &App::at(self.outline.mtm()),
+                &model.theme.get(),
+                &text,
+                &label,
+                move |intent| {
+                    on_intent.call(|model| model.edit_intent(intent));
+                },
+                move |text| {
+                    on_left.call(|model| model.edit_left(text));
+                },
+            );
+            // Виды строк дерево добавляет поверх прежних подвидов: поле остаётся над ними слоем,
+            // а нажатие в его кадре отдаёт ему `hitTest:` дерева.
+            if let Some(layer) = field.ns_view().layer() {
+                layer.setZPosition(1.0);
+            }
+            self.outline.addSubview(field.ns_view());
+            model.edit.replace(Some(field));
+        }
+        let fresh = model.editing.borrow().as_deref() != Some(id.as_str());
+        if fresh {
+            model.editing.replace(Some(id));
+        }
+        let edit = model.edit.borrow();
+        let Some(field) = edit.as_ref() else {
+            return;
+        };
+        if fresh {
+            field.set_label(&label);
+            field.set_state(TextFieldState {
+                value: text,
+                placeholder: String::new(),
+                editable: true,
+            });
+        }
+        field.set_hidden(false);
+        place_edit(&self.outline, model);
+        if fresh {
+            if !field.is_editing() {
+                field.focus();
+            }
+            field.select_all();
+        }
     }
 
     /// Новая ячейка темы: видимые и подготовленные виды перекрашиваются, виды из очереди
@@ -553,6 +694,9 @@ impl TreeList {
             return;
         }
         model.theme.set(*theme);
+        if let Some(field) = model.edit.borrow().as_ref() {
+            field.set_theme(theme);
+        }
         model.epoch.set(model.epoch.get() + 1);
         let epoch = model.epoch.get();
         let theme = *theme;
@@ -687,7 +831,11 @@ impl TreeList {
             match cell {
                 Some(cell) => {
                     let key = row_keys.get(row.index).and_then(Option::as_deref);
-                    nodes.extend(cell.inspect_row(node, id, key));
+                    let model = self.view.rust();
+                    let edit = model.edit.borrow();
+                    let editing = model.editing.borrow().as_deref() == Some(row.id.as_str());
+                    let field = edit.as_ref().filter(|_| editing);
+                    nodes.extend(cell.inspect_row(node, id, key, field));
                 }
                 None => nodes.push(node),
             }
@@ -833,6 +981,42 @@ impl TreeList {
             scroll.reflectScrolledClipView(&clip);
         }
     }
+}
+
+/// Ставит показанное поле имени на место текста его строки. Строки нет среди показанных — поле
+/// остаётся на прежнем месте.
+fn place_edit(outline: &NSOutlineView, model: &TreeModel) {
+    let edit = model.edit.borrow();
+    let (Some(field), Some(id)) = (edit.as_ref(), model.editing.borrow().clone()) else {
+        return;
+    };
+    let Some(item) = model.item(&id) else {
+        return;
+    };
+    // SAFETY: узел — объект источника.
+    let (row, level) = unsafe {
+        (
+            outline.rowForItem(Some(&item)),
+            outline.levelForItem(Some(&item)),
+        )
+    };
+    if row < 0 {
+        return;
+    }
+    let rect = outline.rectOfRow(row);
+    let input = TreeRowInput {
+        style: TreeStyle::Nav,
+        level: usize::try_from(level).unwrap_or(0),
+        width: rect.size.width,
+        ..TreeRowInput::default()
+    };
+    let slot = row_layout::row_plan(&item.ivars().look.borrow(), &input, &[]).text;
+    // Дерево — вид с переворотом оси: место строки и место поля в ней считаются сверху.
+    let frame = NSRect::new(
+        NSPoint::new(rect.origin.x + slot.x, rect.origin.y + slot.y),
+        NSSize::new(slot.width, slot.height),
+    );
+    layer::without_actions(|| field.ns_view().setFrame(frame));
 }
 
 /// Вид строки получает новые цвета: перерисовка заливки, текст и треугольник ячейки.
@@ -990,6 +1174,18 @@ define_class!(
             App::at(self.mtm()).perform_in_loop(move |_| outline.note_heights());
         }
 
+        // SAFETY: селектор, аргумент и результат — как у `hitTest:` NSView: точка в координатах
+        // надвида. Нажатие в кадре поля имени получает поле: виды строк стоят в порядке подвидов
+        // над ним.
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            match self.edit_hit(point) {
+                Some(view) => Some(view),
+                // SAFETY: `hitTest:` у NSOutlineView с той же точкой.
+                None => unsafe { msg_send![super(self), hitTest: point] },
+            }
+        }
+
         // SAFETY: селектор, аргумент и результат — как у `frameOfOutlineCellAtRow:` NSOutlineView.
         // Пустой кадр скрывает системный треугольник раскрытия: его рисует ячейка токеном.
         #[unsafe(method(frameOfOutlineCellAtRow:))]
@@ -1000,6 +1196,25 @@ define_class!(
 );
 
 impl TreeOutline {
+    /// Вид под точкой `point` надвида дерева в кадре показанного поля имени.
+    fn edit_hit(&self, point: NSPoint) -> Option<Retained<NSView>> {
+        let field = self
+            .ivars()
+            .owner
+            .call(TreeModel::edit_view)
+            .flatten()
+            .filter(|field| !field.isHidden())?;
+        // SAFETY: надвид дерева читается на главном потоке у живого вида.
+        let parent = unsafe { self.superview() };
+        let local = self.convertPoint_fromView(point, parent.as_deref());
+        let frame = field.frame();
+        let inside = local.x >= frame.origin.x
+            && local.x < frame.origin.x + frame.size.width
+            && local.y >= frame.origin.y
+            && local.y < frame.origin.y + frame.size.height;
+        if inside { field.hitTest(local) } else { None }
+    }
+
     fn new(
         mtm: MainThreadMarker,
         owner: Callback<TreeModel>,
@@ -1059,6 +1274,8 @@ impl TreeOutline {
                 NSRange::new(0, rows),
             ));
         }
+        // Новая ширина дерева — новая ширина поля имени.
+        self.ivars().owner.call(|model| place_edit(self, model));
     }
 
     fn is_key_focus(&self) -> bool {
@@ -1365,10 +1582,22 @@ define_class!(
             if style != TreeStyle::Nav {
                 return;
             }
-            let fill = self.cell_facts().and_then(|(kind, current)| {
-                parts::band_fill(kind, current, self.ivars().hover.get())
-            });
-            if let Some(fill) = fill {
+            let Some((kind, current, edit)) = self.cell_facts() else {
+                return;
+            };
+            if edit {
+                // `.tree-edit`: заливка `surface` и линия режима ввода внутри полосы — поле строки
+                // держит ввод.
+                layer::ns_color(theme.colors.surface).setFill();
+                self.band(&theme, 0.0).fill();
+                let line = theme.metrics.line;
+                let ring = self.band(&theme, line / 2.0);
+                ring.setLineWidth(line);
+                layer::ns_color(theme.mode_color(KeyMode::Input)).setStroke();
+                ring.stroke();
+                return;
+            }
+            if let Some(fill) = parts::band_fill(kind, current, self.ivars().hover.get()) {
                 layer::ns_color(band_color(&theme, fill)).setFill();
                 self.band(&theme, 0.0).fill();
             }
@@ -1399,7 +1628,9 @@ define_class!(
                     objc2_app_kit::NSRectFill(self.bounds());
                 }
                 TreeStyle::Nav => {
-                    if keyboard {
+                    // Строка с полем имени линию курсора не показывает: у неё своя линия.
+                    let edit = self.cell_facts().is_some_and(|facts| facts.2);
+                    if keyboard && !edit {
                         let line = theme.metrics.line;
                         let ring = self.band(&theme, line / 2.0);
                         ring.setLineWidth(line);
@@ -1474,12 +1705,12 @@ impl TreeRow {
             .call(|model| (model.theme.get(), model.style, model.keyboard.get()))
     }
 
-    /// Вид строки ячейки и признак записи маршрута.
-    fn cell_facts(&self) -> Option<(TreeRowKind, bool)> {
+    /// Вид строки ячейки, признак записи маршрута и признак строки с полем имени.
+    fn cell_facts(&self) -> Option<(TreeRowKind, bool, bool)> {
         self.subviews().iter().find_map(|view| {
             view.downcast_ref::<TreeCell>().map(|cell| {
                 let shown = cell.ivars().shown.borrow();
-                (shown.look.kind, shown.look.current)
+                (shown.look.kind, shown.look.current, shows_edit(&shown))
             })
         })
     }
@@ -1615,6 +1846,13 @@ fn shown_flags(shown: &CellShown) -> Option<&[TreeFlag]> {
         && shown.look.kind == TreeRowKind::Item
         && !shown.look.flags.is_empty())
     .then_some(&shown.look.flags[..])
+}
+
+/// Строка стиля `Nav` с полем имени вместо названия.
+fn shows_edit(shown: &CellShown) -> bool {
+    shown.style == TreeStyle::Nav
+        && shown.look.kind == TreeRowKind::Item
+        && shown.look.edit.is_some()
 }
 
 /// Размер подписи одной строкой, до целых точек вверх.
@@ -1809,7 +2047,8 @@ impl TreeCell {
         };
         put(&ivars.disclosure, plan.chevron);
         put(&ivars.icon, plan.icon);
-        put(&ivars.label, Some(plan.text));
+        // Место названия строки с полем имени занимает поле дерева.
+        put(&ivars.label, (!shows_edit(&shown)).then_some(plan.text));
         put(&ivars.sub, plan.sub);
         match (flags, plan.trail) {
             (Some(flags), Some(trail)) => {
@@ -1846,7 +2085,14 @@ impl TreeCell {
 
     /// Узел строки `row` и узлы её показанных частей в стиле `Nav`. `tree` — узел дерева, `key` —
     /// ключ сверки строки или заголовка раздела; ключи получают только видимые узлы.
-    fn inspect_row(&self, mut row: InspectNode, tree: &str, key: Option<&str>) -> Vec<InspectNode> {
+    /// `field` — поле имени дерева, если оно правит имя этой строки.
+    fn inspect_row(
+        &self,
+        mut row: InspectNode,
+        tree: &str,
+        key: Option<&str>,
+        field: Option<&TextField>,
+    ) -> Vec<InspectNode> {
         let ivars = self.ivars();
         let shown = ivars.shown.borrow();
         let plan = ivars.plan.borrow();
@@ -1868,7 +2114,12 @@ impl TreeCell {
                     style.radius = Some(theme.metrics.radius.row);
                     let fill =
                         parts::band_fill(shown.look.kind, shown.look.current, self.is_hovered());
-                    if let Some(fill) = fill {
+                    if shows_edit(&shown) {
+                        style.fill = style::rgba(&layer::ns_color(theme.colors.surface));
+                        style.line_color =
+                            style::rgba(&layer::ns_color(theme.mode_color(KeyMode::Input)));
+                        style.line_width = Some(theme.metrics.line);
+                    } else if let Some(fill) = fill {
                         style.fill = style::rgba(&layer::ns_color(band_color(&theme, fill)));
                     }
                 }
@@ -1919,13 +2170,28 @@ impl TreeCell {
             .and_then(|ink| style::rgba(&layer::ns_color(ink)));
         let buttons = ivars.buttons.borrow();
         for part in parts::row_parts(&shown.look, &plan, disclosure.ivars().expanded.get()) {
+            if part == TreePart::Input {
+                // Узел поля имени — узел самого поля: состояние, ввод и текст читаются у него.
+                let id = format!("{holder}{}", part.id_suffix());
+                for mut node in field
+                    .map(|field| field.inspect(&id, Some(&holder)))
+                    .unwrap_or_default()
+                {
+                    node.facts.visible &= row_shown;
+                    node.ck = key
+                        .map(|key| format!("{key}{}", part.key_suffix()))
+                        .filter(|_| node.facts.visible);
+                    nodes.push(node);
+                }
+                continue;
+            }
             let view: &NSView = match &part {
                 TreePart::Chevron { .. } => disclosure,
                 TreePart::Icon { .. } => &ivars.icon,
                 TreePart::Title => &ivars.label,
                 TreePart::Detail => &ivars.sub,
                 TreePart::Mark => &ivars.trail,
-                TreePart::Label => &ivars.label,
+                TreePart::Label | TreePart::Input => &ivars.label,
                 TreePart::Action { index, .. } => match buttons.get(*index) {
                     Some(button) => button,
                     None => continue,
@@ -1991,7 +2257,9 @@ impl TreeCell {
                     }
                     nodes.push(node);
                 }
-                TreePart::Title | TreePart::Detail | TreePart::Label => nodes.push(node),
+                TreePart::Title | TreePart::Detail | TreePart::Label | TreePart::Input => {
+                    nodes.push(node);
+                }
                 TreePart::Clear { icon } => {
                     // Знак сброса — значок кнопки: узел несёт кадр и цвет картинки.
                     let image = buttons
@@ -2251,7 +2519,10 @@ define_class!(
                 id: ivars.id.borrow().clone(),
                 expand: !ivars.expanded.get(),
             };
-            ivars.owner.call(|model| (model.on_intent)(intent));
+            ivars.owner.call(|model| {
+                model.leave_edit();
+                (model.on_intent)(intent);
+            });
         }
     }
 );

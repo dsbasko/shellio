@@ -27,6 +27,9 @@ pub const ACTION_CATALOG: &str = "catalog";
 /// Сброс оставленного фильтра: действие плашки запроса.
 pub const ACTION_CLEAR: &str = "clear";
 
+/// AX-имя поля имени проекта.
+pub const RENAME_LABEL: &str = "Имя проекта";
+
 /// Id узла плашки оставленного фильтра.
 pub const QUERY_ID: &str = "q:filter";
 
@@ -83,6 +86,8 @@ pub struct Extras<'a> {
     pub query: Option<&'a str>,
     /// Проекции, по причинам которых строки проектов получают отметки внимания.
     pub projections: Option<&'a Projections>,
+    /// Проект, имя которого правится: его строка показывает поле имени (`.tree-edit`).
+    pub renaming: Option<&'a str>,
 }
 
 fn query_node(query: &str) -> TreeNode {
@@ -103,7 +108,7 @@ fn flag_list(flags: Flags) -> Vec<TreeFlag> {
     .collect()
 }
 
-fn node(row: &Row, flags: Flags) -> TreeNode {
+fn node(row: &Row, flags: Flags, renaming: bool) -> TreeNode {
     let id = node_id(row);
     match face(row) {
         Face::Section {
@@ -148,6 +153,7 @@ fn node(row: &Row, flags: Flags) -> TreeNode {
                 actions,
                 current: selected,
                 chevron: chevron.is_some(),
+                edit: renaming.then(|| RENAME_LABEL.to_owned()),
                 ..TreeLook::default()
             })
         }
@@ -200,7 +206,9 @@ pub fn outline_with(
         let marks = extras
             .projections
             .map_or_else(Flags::default, |projections| flags(row, projections));
-        let next = node(row, marks);
+        let renaming =
+            matches!(row, Row::Project { id, .. } if extras.renaming == Some(id.as_str()));
+        let next = node(row, marks, renaming);
         match row {
             Row::Workbench { .. } => match roots.last_mut().filter(|last| last.look.chevron) {
                 Some(parent) => {

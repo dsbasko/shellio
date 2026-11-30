@@ -79,6 +79,9 @@ pub enum TextFieldKind {
     /// Поле командной строки (`.cmdline input` прототипа): без отступов, линии и подложки сверх
     /// заливки поверхности, моноширинный шрифт мелкого кегля.
     Command,
+    /// Поле имени в строке списка (`.tree-rn` прототипа): без отступов, линии и подложки, кегль
+    /// текста строки. Заливку и линию рисует строка.
+    Inline,
 }
 
 /// Размеры вида поля.
@@ -119,15 +122,17 @@ impl TextFieldKind {
                 raised: true,
                 line: true,
             },
-            TextFieldKind::Palette | TextFieldKind::Command => FieldMetrics {
-                pad_x: 0.0,
-                pad_y: 0.0,
-                icon: 0.0,
-                gap: 0.0,
-                focus_line: false,
-                raised: false,
-                line: false,
-            },
+            TextFieldKind::Palette | TextFieldKind::Command | TextFieldKind::Inline => {
+                FieldMetrics {
+                    pad_x: 0.0,
+                    pad_y: 0.0,
+                    icon: 0.0,
+                    gap: 0.0,
+                    focus_line: false,
+                    raised: false,
+                    line: false,
+                }
+            }
         }
     }
 
@@ -135,10 +140,23 @@ impl TextFieldKind {
     /// цвет панели (`.panel:not(.flat)`).
     pub const fn fill(self, colors: &Colors) -> Srgb8 {
         match self {
-            TextFieldKind::Field | TextFieldKind::Palette | TextFieldKind::Command => {
-                colors.surface
-            }
+            TextFieldKind::Field
+            | TextFieldKind::Palette
+            | TextFieldKind::Command
+            | TextFieldKind::Inline => colors.surface,
             TextFieldKind::Filter => colors.panel,
+        }
+    }
+
+    /// У подложки есть заливка. Поле в строке списка стоит на заливке своей строки
+    /// (`.tree-rn { background: none }`).
+    pub const fn filled(self) -> bool {
+        match self {
+            TextFieldKind::Field
+            | TextFieldKind::Filter
+            | TextFieldKind::Palette
+            | TextFieldKind::Command => true,
+            TextFieldKind::Inline => false,
         }
     }
 
@@ -147,7 +165,7 @@ impl TextFieldKind {
     pub const fn font_size(self, theme: &AppTheme) -> f64 {
         match self {
             TextFieldKind::Field => theme.metrics.font.tab,
-            TextFieldKind::Filter => theme.metrics.font.body,
+            TextFieldKind::Filter | TextFieldKind::Inline => theme.metrics.font.body,
             TextFieldKind::Palette => theme.metrics.font.title,
             TextFieldKind::Command => theme.metrics.font.small,
         }
@@ -159,18 +177,20 @@ impl TextFieldKind {
         let size = self.font_size(theme);
         match self {
             TextFieldKind::Command => crate::font::mono(size),
-            TextFieldKind::Field | TextFieldKind::Filter | TextFieldKind::Palette => {
-                NSFont::systemFontOfSize(size)
-            }
+            TextFieldKind::Field
+            | TextFieldKind::Filter
+            | TextFieldKind::Palette
+            | TextFieldKind::Inline => NSFont::systemFontOfSize(size),
         }
     }
 
-    /// Текст поля буквальный: запрос палитры и команда `:` не получают системных замен ввода —
+    /// Текст поля буквальный: запрос палитры, команда `:` и имя в строке списка
+    /// (`spellcheck="false"` прототипа) не получают системных замен ввода —
     /// точки после двойного пробела, типографских кавычек и тире, замен текста и исправления
     /// написания. Поле формы и строка фильтра следуют настройкам системы.
     pub const fn literal(self) -> bool {
         match self {
-            TextFieldKind::Palette | TextFieldKind::Command => true,
+            TextFieldKind::Palette | TextFieldKind::Command | TextFieldKind::Inline => true,
             TextFieldKind::Field | TextFieldKind::Filter => false,
         }
     }
@@ -273,9 +293,19 @@ struct FieldModel {
     theme: Cell<AppTheme>,
     shown: RefCell<TextFieldState>,
     on_intent: Box<dyn Fn(TextFieldIntent)>,
+    /// Ввод в поле закончился: значение поля. Есть только у поля в строке списка.
+    on_left: Option<Box<dyn Fn(String)>>,
 }
 
 impl FieldModel {
+    /// Ввод в поле закончился и вид показывает `value`.
+    fn left(&self, value: &str) {
+        if let Some(on_left) = &self.on_left {
+            value.clone_into(&mut self.shown.borrow_mut().value);
+            on_left(value.to_owned());
+        }
+    }
+
     fn user_edit(&self, value: &str) {
         let intent = self.shown.borrow_mut().edited(value);
         if let Some(intent) = intent {
@@ -366,6 +396,34 @@ impl TextField {
         )
     }
 
+    /// Поле имени в строке списка с текстом `value`, вид [`TextFieldKind::Inline`]. `on_left`
+    /// получает значение поля, когда ввод в нём закончился: после `Enter` и `Escape` — вслед за
+    /// намерением, при уходе ввода в другое место — без него. Оба обработчика — как `on_intent`
+    /// у [`TextField::new`].
+    pub fn inline(
+        app: &App,
+        theme: &AppTheme,
+        value: &str,
+        label: &str,
+        on_intent: impl Fn(TextFieldIntent) + 'static,
+        on_left: impl Fn(String) + 'static,
+    ) -> TextField {
+        let state = TextFieldState {
+            value: value.to_owned(),
+            placeholder: String::new(),
+            editable: true,
+        };
+        TextField::build(
+            app,
+            theme,
+            TextFieldKind::Inline,
+            state,
+            label,
+            Box::new(on_intent),
+            Some(Box::new(on_left)),
+        )
+    }
+
     fn of_kind(
         app: &App,
         theme: &AppTheme,
@@ -374,13 +432,26 @@ impl TextField {
         label: &str,
         on_intent: impl Fn(TextFieldIntent) + 'static,
     ) -> TextField {
+        TextField::build(app, theme, kind, state, label, Box::new(on_intent), None)
+    }
+
+    fn build(
+        app: &App,
+        theme: &AppTheme,
+        kind: TextFieldKind,
+        state: TextFieldState,
+        label: &str,
+        on_intent: Box<dyn Fn(TextFieldIntent)>,
+        on_left: Option<Box<dyn Fn(String)>>,
+    ) -> TextField {
         let mtm = app.mtm();
         let model = FieldModel {
             id: ComponentId::next(),
             kind,
             theme: Cell::new(*theme),
             shown: RefCell::new(TextFieldState::default()),
-            on_intent: Box::new(on_intent),
+            on_intent,
+            on_left,
         };
         let mut view = View::new(&FIELD_OWNER, model, "TextField.updateLayer", |owner| {
             FieldBox::new(mtm, owner, kind)
@@ -465,6 +536,21 @@ impl TextField {
         self.field().currentEditor().is_some()
     }
 
+    /// AX-имя поля.
+    pub fn set_label(&self, label: &str) {
+        if let Some(cell) = self.field().cell() {
+            cell.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        }
+    }
+
+    /// Выделяет весь текст поля, которое держит ввод.
+    pub fn select_all(&self) {
+        if let Some(editor) = self.field().currentEditor() {
+            // SAFETY: `selectAll:` редактора поля без отправителя на главном потоке.
+            unsafe { editor.selectAll(None) };
+        }
+    }
+
     /// Отдаёт ввод окну, если его держит это поле. `true` — ввод был здесь.
     pub fn resign_focus(&self) -> bool {
         let field = self.field();
@@ -489,7 +575,10 @@ impl TextField {
         let enabled = Some(field.isEnabled());
         let whole = self.view.view();
         let (mut nodes, mut node) = match self.kind() {
-            TextFieldKind::Field | TextFieldKind::Palette | TextFieldKind::Command => (
+            TextFieldKind::Field
+            | TextFieldKind::Palette
+            | TextFieldKind::Command
+            | TextFieldKind::Inline => (
                 Vec::new(),
                 inspect::node(id, "TextField", parent, whole, enabled, Some(state)),
             ),
@@ -526,8 +615,11 @@ impl TextField {
             node.facts.help = inspect::text(cell.accessibilityHelp());
         }
         node.facts.first_responder = editor_is_first_responder(field);
-        if matches!(self.kind(), TextFieldKind::Palette | TextFieldKind::Command) {
-            // Поле палитры и командной строки сверяется с полем паспорта целиком: шрифт, цвет и
+        if matches!(
+            self.kind(),
+            TextFieldKind::Palette | TextFieldKind::Command | TextFieldKind::Inline
+        ) {
+            // Поле палитры, командной строки и имени в строке сверяется с полем паспорта целиком: шрифт, цвет и
             // обрезка — у узла поля, подпись доступности остаётся его именем.
             let label = node.facts.label.take();
             node = node.with_text_of(field);
@@ -821,7 +913,11 @@ fn paint(
     let colors = &theme.colors;
     let fill = kind.fill(colors);
     let radius = theme.metrics.radius.control;
-    layer::set_fill(layer, fill);
+    if kind.filled() {
+        layer::set_fill(layer, fill);
+    } else {
+        layer.setBackgroundColor(None);
+    }
     match raised {
         Some(raised) => {
             layer::set_line(layer, None);
@@ -1041,6 +1137,12 @@ define_class!(
             let _: () = unsafe { msg_send![super(self), textDidEndEditing: notification] };
             self.redraw_box();
             notify_focus(FieldFocus::Ended);
+            // SAFETY: `superview` у поля, которое держит подложка.
+            let parent = unsafe { self.superview() }.and_then(|view| view.downcast::<FieldBox>().ok());
+            if let Some(parent) = parent {
+                let value = self.stringValue().to_string();
+                parent.ivars().owner.call(|model| model.left(&value));
+            }
         }
 
         // SAFETY: селектор, аргументы и результат — как у
@@ -1203,6 +1305,7 @@ mod tests {
     fn only_palette_and_command_fields_are_literal() {
         assert!(TextFieldKind::Palette.literal());
         assert!(TextFieldKind::Command.literal());
+        assert!(TextFieldKind::Inline.literal());
         assert!(!TextFieldKind::Field.literal());
         assert!(!TextFieldKind::Filter.literal());
     }

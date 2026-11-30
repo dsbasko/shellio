@@ -21,6 +21,8 @@ pub(super) enum TreePart {
     Mark,
     /// Текст плашки запроса.
     Label,
+    /// Поле имени строки: узел поля строит дерево, а не ячейка.
+    Input,
     /// Знак сброса плашки запроса: имя значка.
     Clear { icon: String },
     /// Кнопка: номер в `TreeLook::actions`, id действия и имя значка.
@@ -40,6 +42,7 @@ impl TreePart {
             TreePart::Detail => "TreeDetail",
             TreePart::Mark => "TreeMark",
             TreePart::Label => "TreeLabel",
+            TreePart::Input => "TextField",
             TreePart::Clear { .. } => "TreeClear",
             TreePart::Action { .. } => "TreeAction",
         }
@@ -63,6 +66,7 @@ impl TreePart {
             TreePart::Detail => ".detail".to_owned(),
             TreePart::Mark => ".mark".to_owned(),
             TreePart::Label => ".label".to_owned(),
+            TreePart::Input => ".input".to_owned(),
             TreePart::Clear { .. } => ".clear".to_owned(),
             TreePart::Action { index, .. } => format!(".action.{}", index + 1),
         }
@@ -114,6 +118,13 @@ pub(super) fn row_parts(look: &TreeLook, plan: &TreeRowPlan, expanded: bool) -> 
             ) {
                 parts.push(TreePart::Clear { icon: icon.clone() });
             }
+            return parts;
+        }
+        TreeRowKind::Item if look.edit.is_some() => {
+            if let (Some(name), Some(_)) = (&look.icon, plan.icon) {
+                parts.push(TreePart::Icon { name: name.clone() });
+            }
+            parts.push(TreePart::Input);
             return parts;
         }
         TreeRowKind::Item => {
@@ -547,6 +558,30 @@ mod tests {
                 part("TreeTitle", ".title", ".title"),
                 part("TreeMark", ".mark", ".mark"),
             ]
+        );
+    }
+
+    #[test]
+    fn edit_row_is_its_icon_and_the_name_field_under_the_row_key() {
+        // Тот же ключ шаблоном `shellio-conformance`: `body.row.{n}.input`.
+        let look = TreeLook {
+            edit: Some("Имя проекта".to_owned()),
+            chevron: true,
+            ..project()
+        };
+        let plan = row_plan(&look, &input(true, true), &[]);
+        assert_eq!(
+            suffixes(&row_parts(&look, &plan, true)),
+            [
+                part("TreeIcon", ".icon", ".icon"),
+                part("TextField", ".input", ".input"),
+            ]
+        );
+        // Строка с полем остаётся строкой списка: номера строк ниже не сдвигаются.
+        let mut keys = TreeKeys::new("zone.left.part.1.body");
+        assert_eq!(
+            keys.take(look.kind).as_deref(),
+            Some("zone.left.part.1.body.row.1")
         );
     }
 }

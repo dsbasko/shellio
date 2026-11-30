@@ -38,6 +38,9 @@ pub(super) const QUERY_CLEAR: f64 = 11.0;
 /// Имя значка плашки запроса в наборе прототипа.
 pub(super) const QUERY_ICON_NAME: &str = "filter";
 
+/// Поле имени `.tree-rn` (`prototype/css/app.css:575`): высота 22.
+const EDIT_FIELD: f64 = 22.0;
+
 /// Отметки внимания `.flags` (`prototype/css/app.css:89`, `:111`): точка 7, промежуток 6.
 pub(super) const FLAG_DOT: f64 = 7.0;
 const FLAG_GAP: f64 = 6.0;
@@ -268,6 +271,9 @@ fn nav_item(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
         width: input.width,
         height: NAV_ROW,
     };
+    if look.edit.is_some() {
+        return edit(look, input, band);
+    }
     let ring = input.selected && input.keyboard;
     let hot = input.hover || ring;
     let mut x = NAV_PAD + NAV_LEVEL * input.level as f64;
@@ -323,6 +329,33 @@ fn nav_item(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
             ring,
             medium: look.current,
         },
+    }
+}
+
+/// Строка с полем имени `.tree.tree-edit`: значок и поле до правого поля строки. Треугольника,
+/// отметки и кнопок нет, место текста — место поля.
+fn edit(look: &TreeLook, input: &TreeRowInput, band: TreeSlot) -> TreeRowPlan {
+    let mut x = NAV_PAD + NAV_LEVEL * input.level as f64;
+    let icon = look.icon.as_ref().map(|_| {
+        let slot = middle(&band, x, Size::new(NAV_ICON, NAV_ICON));
+        x += NAV_ICON + NAV_GAP;
+        slot
+    });
+    let text = middle(
+        &band,
+        x,
+        Size::new((input.width - NAV_PAD - x).max(0.0), EDIT_FIELD),
+    );
+    TreeRowPlan {
+        height: NAV_ROW,
+        band,
+        chevron: None,
+        icon,
+        text,
+        sub: None,
+        trail: None,
+        actions: Vec::new(),
+        paint: TreeRowPaint::default(),
     }
 }
 
@@ -937,5 +970,47 @@ mod tests {
         assert_eq!(mark.map(|slot| slot.x), Some(192.0));
         // Без отметок и текста места у правого края нет.
         assert_eq!(row_plan(&TreeLook::default(), &input, &[]).trail, None);
+    }
+
+    #[test]
+    fn edit_row_is_the_icon_and_the_field_up_to_the_right_pad() {
+        // `.tree.tree-edit`: поле 8, значок 14, промежуток 7, поле `.tree-rn` высотой 22 до
+        // правого поля; треугольника, отметки и кнопок нет и под указателем.
+        let look = TreeLook {
+            edit: Some("Имя проекта".to_owned()),
+            trail: Some("Вне списка".to_owned()),
+            flags: vec![TreeFlag::Waiting],
+            ..project()
+        };
+        let input = TreeRowInput {
+            hover: true,
+            selected: true,
+            keyboard: true,
+            ..nav(0, true)
+        };
+        let plan = row_plan(&look, &input, &[]);
+        assert_eq!(plan.height, 26.0);
+        assert_eq!((plan.band.y, plan.band.height), (0.0, 26.0));
+        assert_eq!(plan.chevron, None);
+        assert_eq!(plan.trail, None);
+        assert!(plan.actions.is_empty());
+        assert_eq!(plan.paint, TreeRowPaint::default());
+        let icon = plan.icon.expect("значок");
+        assert_eq!(
+            (icon.x, icon.y, icon.width, icon.height),
+            (8.0, 6.0, 14.0, 14.0)
+        );
+        assert_eq!(
+            (plan.text.x, plan.text.y, plan.text.width, plan.text.height),
+            (29.0, 2.0, 240.0 - 8.0 - 29.0, 22.0)
+        );
+        // Уровень сдвигает строку, как обычную; без значка поле начинается с поля строки.
+        let deep = row_plan(&look, &nav(1, false), &[]);
+        assert_eq!(deep.icon.expect("значок").x, 44.0);
+        assert_eq!(deep.text.x, 65.0);
+        let bare = TreeLook { icon: None, ..look };
+        assert_eq!(row_plan(&bare, &nav(0, false), &[]).text.x, 8.0);
+        // Строка без поля — прежняя.
+        assert!(row_plan(&project(), &input, &[]).chevron.is_some());
     }
 }
