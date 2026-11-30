@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod model;
+pub mod tree;
 pub mod view;
 
 use shellio_plugin_api::Entry;
