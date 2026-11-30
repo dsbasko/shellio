@@ -1,12 +1,13 @@
 //! Строка статуса — нижняя строка окна (ADR-0024): плашка режима, затем набранный префикс,
-//! сообщение или подсказки клавиш. Отказ команды раскладки из интерфейса показывается в ней
-//! текстом ADR-0031, следующее действие пользователя его убирает.
+//! сообщение, уведомление или подсказки клавиш. Отказ команды раскладки из интерфейса показывается
+//! в ней текстом ADR-0031, следующее действие пользователя его убирает.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::runtime::AnyObject;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityStaticTextRole, NSEvent, NSFont,
     NSFontWeightBold, NSFontWeightRegular, NSLineBreakMode, NSResponder, NSTextField, NSView,
@@ -14,9 +15,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
-use shellio_theme::{AppTheme, KeyMode};
+use shellio_theme::{AppTheme, Colors, KeyMode, Srgb8};
 
 use crate::app::App;
+use crate::button::{ButtonPaint, ButtonSize, PushButton};
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode};
@@ -24,6 +26,7 @@ use crate::key_badge::{KEY_SIZE, KeyBadge};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::piece::ns_rect;
+use crate::popover::Anchor;
 use crate::runloop;
 use crate::style;
 
@@ -79,6 +82,86 @@ const TOAST_MORE_HEIGHT: f64 = 18.0;
 /// Сжатие заголовка и текста, когда уведомлению не хватает места (`flex: 0 1 auto` и
 /// `flex: 0 10 auto`).
 const TOAST_SHRINK: (f64, f64) = (1.0, 10.0);
+/// Радиус кнопки действия и счётчика (`.lnk`, `.toast .toast-n { border-radius: 4px }`).
+const TOAST_BUTTON_RADIUS: f64 = 4.0;
+/// Правое поле строки (`.status { padding-right: 6px }`): уведомление до него не доходит.
+const STATUS_END_PAD: f64 = 6.0;
+
+/// Тон уведомления: у `Info` точки нет, `Ok` и `Wait` красят точку (`toastHtml` прототипа).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastTone {
+    Info,
+    Ok,
+    Wait,
+}
+
+/// Цвет точки тона (`.dot.ok`, `.dot.wait`); `None` — точки нет.
+pub fn toast_tone_color(tone: ToastTone, colors: &Colors) -> Option<Srgb8> {
+    match tone {
+        ToastTone::Info => None,
+        ToastTone::Ok => Some(colors.status_ok),
+        ToastTone::Wait => Some(colors.status_warn),
+    }
+}
+
+/// Уведомление в слоте строки статуса: тон, заголовок, текст, подпись действия и число
+/// уведомлений за показанным (`+N`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusToast {
+    /// Id уведомления у владельца: его получает обработчик действия.
+    pub id: u64,
+    pub tone: ToastTone,
+    pub title: String,
+    pub text: Option<String>,
+    pub action: Option<String>,
+    pub more: usize,
+}
+
+impl StatusToast {
+    /// Текст после заголовка; пустой — текста нет.
+    pub fn shown_text(&self) -> Option<&str> {
+        self.text.as_deref().filter(|text| !text.is_empty())
+    }
+
+    /// Подпись кнопки действия; пустая — кнопки нет.
+    pub fn action_label(&self) -> Option<&str> {
+        self.action.as_deref().filter(|label| !label.is_empty())
+    }
+
+    /// Подпись счётчика `+N`; `None` — других уведомлений нет.
+    pub fn more_label(&self) -> Option<String> {
+        (self.more > 0).then(|| format!("+{}", self.more))
+    }
+
+    /// Имя счётчика для доступности: число всех уведомлений (`aria-label` прототипа).
+    pub fn more_help(&self) -> String {
+        format!("Все уведомления: {}", self.more + 1)
+    }
+
+    /// Ширины частей для [`toast_frames`]: `measure` — ширина набора строки шрифтом строки
+    /// статуса, у кнопки действия — её шрифтом.
+    pub fn widths(
+        &self,
+        measure: impl Fn(&str) -> f64,
+        measure_action: impl Fn(&str) -> f64,
+    ) -> ToastWidths {
+        ToastWidths {
+            tone: toast_has_dot(self.tone),
+            title: measure(&self.title),
+            text: self.shown_text().map(&measure),
+            space: measure(" "),
+            action: self.action_label().map(measure_action),
+            more: self.more_label().map(|label| measure(&label)),
+        }
+    }
+}
+
+fn toast_has_dot(tone: ToastTone) -> bool {
+    match tone {
+        ToastTone::Info => false,
+        ToastTone::Ok | ToastTone::Wait => true,
+    }
+}
 
 /// Что показывает слот после плашки режима (`docs/ux.md`, «Слот сообщения»): набранное начало
 /// последовательности важнее сообщения, сообщение важнее уведомления. Более важное временно
@@ -99,6 +182,14 @@ impl StatusSlot {
             (false, true, _) => StatusSlot::Message,
             (false, false, true) => StatusSlot::Toast,
             (false, false, false) => StatusSlot::Hints,
+        }
+    }
+
+    /// В слоте текстовое поле: набранный префикс или сообщение.
+    pub fn shows_text(self) -> bool {
+        match self {
+            StatusSlot::Prefix | StatusSlot::Message => true,
+            StatusSlot::Toast | StatusSlot::Hints => false,
         }
     }
 }
@@ -398,6 +489,9 @@ pub fn mode_title(mode: KeyMode) -> &'static str {
     }
 }
 
+/// Обработчик кнопки действия уведомления: получает id уведомления.
+type ToastAction = Rc<dyn Fn(u64)>;
+
 struct StatusModel {
     id: ComponentId,
     theme: Cell<AppTheme>,
@@ -411,6 +505,48 @@ struct StatusModel {
     /// Набранное начало последовательности: замещает сообщение и подсказки.
     prefix: RefCell<Option<String>>,
     hints: RefCell<Vec<StatusHint>>,
+    /// Уведомление слота: префикс и сообщение его закрывают, но не снимают.
+    toast: RefCell<Option<StatusToast>>,
+    on_toast_action: RefCell<Option<ToastAction>>,
+    on_toast_more: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+impl StatusModel {
+    fn slot(&self) -> StatusSlot {
+        StatusSlot::of(
+            self.prefix.borrow().is_some(),
+            self.message.borrow().is_some(),
+            self.toast.borrow().is_some(),
+        )
+    }
+}
+
+/// Виды уведомления: заводятся при первом уведомлении и дальше только прячутся. Части стоят в
+/// строке рядом с видом группы: группа несёт линию слева и кадр уведомления.
+struct ToastViews {
+    group: Retained<NSView>,
+    line: Retained<CALayer>,
+    dot: Retained<NSView>,
+    title: Retained<NSTextField>,
+    text: Retained<NSTextField>,
+    action: Retained<PushButton>,
+    more: Retained<PushButton>,
+}
+
+impl ToastViews {
+    /// Видны части уведомления `toast`; `None` прячет все.
+    fn show(&self, toast: Option<&StatusToast>) {
+        self.group.setHidden(toast.is_none());
+        self.title.setHidden(toast.is_none());
+        self.dot
+            .setHidden(!toast.is_some_and(|toast| toast_has_dot(toast.tone)));
+        self.text
+            .setHidden(toast.and_then(StatusToast::shown_text).is_none());
+        self.action
+            .setHidden(toast.and_then(StatusToast::action_label).is_none());
+        self.more
+            .setHidden(toast.is_none_or(|toast| toast.more == 0));
+    }
 }
 
 /// Виды одной подсказки.
@@ -448,6 +584,9 @@ impl StatusLine {
             message: RefCell::new(None),
             prefix: RefCell::new(None),
             hints: RefCell::new(Vec::new()),
+            toast: RefCell::new(None),
+            on_toast_action: RefCell::new(None),
+            on_toast_more: RefCell::new(None),
         };
         let view = View::new(&STATUS_OWNER, model, "StatusLine.updateLayer", |owner| {
             StatusView::new(mtm, owner)
@@ -480,6 +619,55 @@ impl StatusLine {
         }
         *model.message.borrow_mut() = message.map(str::to_owned);
         self.show_text();
+    }
+
+    /// Уведомление в слоте; `None` убирает его. `true` — что-то изменилось.
+    pub fn set_toast(&self, toast: Option<&StatusToast>) -> bool {
+        let model = self.view.rust();
+        if model.toast.borrow().as_ref() == toast {
+            return false;
+        }
+        *model.toast.borrow_mut() = toast.cloned();
+        if let Some(toast) = toast {
+            self.view.view().dress_toast(toast);
+        }
+        self.apply_theme();
+        self.show_text();
+        true
+    }
+
+    /// Показанное уведомление.
+    pub fn toast(&self) -> Option<StatusToast> {
+        self.view.rust().toast.borrow().clone()
+    }
+
+    /// Нажатие кнопки действия уведомления: обработчик получает id уведомления.
+    pub fn on_toast_action(&self, handler: impl Fn(u64) + 'static) {
+        *self.view.rust().on_toast_action.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    /// Нажатие счётчика `+N`.
+    pub fn on_toast_more(&self, handler: impl Fn() + 'static) {
+        *self.view.rust().on_toast_more.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    /// Счётчик `+N` в точках вида содержимого окна — источник поповера «Уведомления». `None` —
+    /// счётчик не виден.
+    pub fn toast_more_anchor(&self) -> Option<Anchor> {
+        let view = self.view.view();
+        let toasts = view.ivars().toast.borrow();
+        let more = &toasts.as_ref()?.more;
+        if more.isHiddenOrHasHiddenAncestor() {
+            return None;
+        }
+        let content = view.window()?.contentView()?;
+        let rect = more.convertRect_toView(more.bounds(), Some(&content));
+        Some(Anchor {
+            left: rect.origin.x,
+            right: rect.origin.x + rect.size.width,
+            top: rect.origin.y,
+            bottom: rect.origin.y + rect.size.height,
+        })
     }
 
     /// Нажатие плашки режима.
@@ -515,10 +703,12 @@ impl StatusLine {
         changed
     }
 
-    /// Набранный префикс либо сообщение в текстовом слоте; подсказки видны, когда слот пуст.
+    /// Слот по [`StatusSlot`]: набранный префикс либо сообщение в текстовом поле, иначе
+    /// уведомление, иначе подсказки.
     fn show_text(&self) {
         let model = self.view.rust();
         let view = self.view.view();
+        let slot = model.slot();
         let shown = model
             .prefix
             .borrow()
@@ -528,9 +718,13 @@ impl StatusLine {
         let value = NSString::from_str(shown.as_deref().unwrap_or(""));
         label.setStringValue(&value);
         label.setAccessibilityLabel(Some(&value));
-        label.setHidden(shown.is_none());
+        label.setHidden(!slot.shows_text());
         for hint in view.ivars().hints.borrow().iter() {
-            hint.group.setHidden(shown.is_some());
+            hint.group.setHidden(slot != StatusSlot::Hints);
+        }
+        if let Some(views) = view.ivars().toast.borrow().as_ref() {
+            let toast = model.toast.borrow();
+            views.show(toast.as_ref().filter(|_| slot == StatusSlot::Toast));
         }
         view.place();
     }
@@ -619,6 +813,13 @@ impl StatusLine {
                     .with_ck(format!("{hint_ck}.label")),
             );
         }
+        let toast = model.toast.borrow();
+        let views = parts.toast.borrow();
+        if model.slot() == StatusSlot::Toast
+            && let (Some(toast), Some(views)) = (toast.as_ref(), views.as_ref())
+        {
+            nodes.extend(toast_nodes(id, toast, views));
+        }
         nodes
     }
 
@@ -657,9 +858,143 @@ impl StatusLine {
                 badge.apply_theme(&theme.colors);
             }
         }
+        if let Some(views) = parts.toast.borrow().as_ref() {
+            let tone = self
+                .view
+                .rust()
+                .toast
+                .borrow()
+                .as_ref()
+                .map(|toast| toast.tone);
+            paint_toast(views, tone, &theme, &small);
+        }
         view.setNeedsDisplay(true);
         view.place();
     }
+}
+
+/// Краска уведомления: линия слева `--line`, точка тона, заголовок `--text`, текст `--text-3`,
+/// кнопка действия `.lnk` (`--text-2`, вес 500) и счётчик `.toast-n` (`--text-3`) без заливки в
+/// покое.
+fn paint_toast(views: &ToastViews, tone: Option<ToastTone>, theme: &AppTheme, font: &NSFont) {
+    let colors = &theme.colors;
+    without_actions(|| {
+        layer::set_fill(&views.line, colors.line);
+        if let Some(dot) = views.dot.layer() {
+            match tone.and_then(|tone| toast_tone_color(tone, colors)) {
+                Some(color) => layer::set_fill(&dot, color),
+                None => dot.setBackgroundColor(None),
+            }
+            layer::set_radius(&dot, TOAST_DOT / 2.0);
+        }
+    });
+    views.title.setFont(Some(font));
+    views
+        .title
+        .setTextColor(Some(&layer::ns_color(colors.text)));
+    views.text.setFont(Some(font));
+    views
+        .text
+        .setTextColor(Some(&layer::ns_color(colors.text_3)));
+    for (button, text, medium) in [
+        (&views.action, colors.text_2, true),
+        (&views.more, colors.text_3, false),
+    ] {
+        let paint = ButtonPaint {
+            fill: None,
+            line: None,
+            text,
+            medium,
+            alpha: 1.0,
+        };
+        button.apply_sized(&paint, theme, ButtonSize::Small);
+        if let Some(fill) = button.layer() {
+            without_actions(|| layer::set_radius(&fill, TOAST_BUTTON_RADIUS));
+        }
+    }
+}
+
+/// Поле подписи на месте набора `typeset`; пустое место — поле нулевой ширины, без многоточия.
+fn toast_field_rect(host: &NSView, typeset: Frame) -> NSRect {
+    if typeset.width <= 0.0 {
+        return Frame::new(typeset.x, typeset.y, 0.0, typeset.height).rect();
+    }
+    style::label_field_rect(host, typeset)
+}
+
+/// От верха строки текста высотой [`MESSAGE_LINE`] до базовой линии шрифта `font`: половина
+/// интерлиньяжа и верхний выносной элемент, как у строки CSS.
+fn text_baseline(font: &NSFont) -> f64 {
+    let (ascender, descender) = (font.ascender(), font.descender());
+    (MESSAGE_LINE - (ascender - descender)) / 2.0 + ascender
+}
+
+/// Подпись кнопки уведомления с полем `pad` по середине её высоты.
+fn place_toast_button(button: &PushButton, pad: f64) {
+    let size = button.bounds().size;
+    let title = button.title_size();
+    let typeset = Frame::new(
+        pad,
+        (size.height - title.height) / 2.0,
+        title.width.min((size.width - 2.0 * pad).max(0.0)),
+        title.height,
+    );
+    button
+        .label()
+        .setFrame(style::label_field_rect(button, typeset));
+}
+
+/// Узлы уведомления `<id>.toast` с ключами `status.toast`: группа с линией слева, точка тона,
+/// заголовок и текст местами набора, кнопка действия и счётчик.
+fn toast_nodes(id: &str, toast: &StatusToast, views: &ToastViews) -> Vec<InspectNode> {
+    let ck = inspect::ck::STATUS_TOAST;
+    let toast_id = format!("{id}.toast");
+    let part = |name: &str| (format!("{toast_id}.{name}"), format!("{ck}.{name}"));
+    let mut nodes = vec![
+        inspect::node(&toast_id, "StatusToast", Some(id), &views.group, None, None)
+            .with_line_layer(&views.line, &[style::Side::Left])
+            .with_ck(ck),
+    ];
+    if toast_has_dot(toast.tone) {
+        let (node_id, key) = part("tone");
+        nodes.push(
+            inspect::node(
+                &node_id,
+                "StatusToastTone",
+                Some(&toast_id),
+                &views.dot,
+                None,
+                None,
+            )
+            .with_ck(key),
+        );
+    }
+    let (node_id, key) = part("title");
+    nodes.push(inspect::typeset_node(&node_id, "Label", &toast_id, &views.title).with_ck(key));
+    if toast.shown_text().is_some() {
+        let (node_id, key) = part("text");
+        nodes.push(inspect::typeset_node(&node_id, "Label", &toast_id, &views.text).with_ck(key));
+    }
+    let buttons: [(&str, &'static str, &PushButton, bool); 2] = [
+        (
+            "action",
+            "StatusToastAction",
+            &views.action,
+            toast.action_label().is_some(),
+        ),
+        ("more", "StatusToastMore", &views.more, toast.more > 0),
+    ];
+    for (name, class, button, shown) in buttons {
+        if shown {
+            let (node_id, key) = part(name);
+            nodes.push(
+                inspect::node(&node_id, class, Some(&toast_id), button, Some(true), None)
+                    .with_text_of(button.label())
+                    .with_ck(key),
+            );
+        }
+    }
+    nodes
 }
 
 /// Зовёт обработчик плашки режима. `false` — обработчика или владельца нет.
@@ -720,6 +1055,8 @@ struct StatusIvars {
     mode_box: Retained<NSView>,
     mode: Retained<NSTextField>,
     hints: RefCell<Vec<HintViews>>,
+    /// Виды уведомления после первого уведомления.
+    toast: RefCell<Option<ToastViews>>,
     /// Линия над строкой (`.status { border-top }` прототипа).
     line: Retained<CALayer>,
 }
@@ -798,6 +1135,32 @@ define_class!(
             }
         }
 
+        // SAFETY: действие AppKit: один аргумент-отправитель, результата нет. Отправитель — кнопка
+        // действия уведомления.
+        #[unsafe(method(toastAction:))]
+        fn toast_action(&self, _sender: Option<&AnyObject>) {
+            let handler = self.ivars().owner.call(|model| {
+                let id = model.toast.borrow().as_ref().map(|toast| toast.id)?;
+                Some((model.on_toast_action.borrow().clone()?, id))
+            });
+            if let Some((handler, id)) = handler.flatten() {
+                handler(id);
+            }
+        }
+
+        // SAFETY: действие AppKit: один аргумент-отправитель, результата нет. Отправитель —
+        // счётчик `+N`.
+        #[unsafe(method(toastMore:))]
+        fn toast_more(&self, _sender: Option<&AnyObject>) {
+            let handler = self
+                .ivars()
+                .owner
+                .call(|model| model.on_toast_more.borrow().clone());
+            if let Some(handler) = handler.flatten() {
+                handler();
+            }
+        }
+
         // SAFETY: селектор и результат — как у `layout` NSView.
         #[unsafe(method(layout))]
         fn layout(&self) {
@@ -842,6 +1205,7 @@ impl StatusView {
             mode_box,
             mode,
             hints: RefCell::new(Vec::new()),
+            toast: RefCell::new(None),
             line: CALayer::new(),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
@@ -876,6 +1240,85 @@ impl StatusView {
         if changed == Some(true) {
             self.setNeedsDisplay(true);
         }
+    }
+
+    /// Подписи видов уведомления по `toast`; виды заводятся при первом уведомлении.
+    fn dress_toast(&self, toast: &StatusToast) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        if self.ivars().toast.borrow().is_none() {
+            let views = self.toast_views(mtm);
+            *self.ivars().toast.borrow_mut() = Some(views);
+        }
+        let views = self.ivars().toast.borrow();
+        let Some(views) = views.as_ref() else {
+            return;
+        };
+        let title = NSString::from_str(&toast.title);
+        views.title.setStringValue(&title);
+        views.title.setAccessibilityLabel(Some(&title));
+        let text = NSString::from_str(toast.shown_text().unwrap_or(""));
+        views.text.setStringValue(&text);
+        views.text.setAccessibilityLabel(Some(&text));
+        views.text.setToolTip(toast.shown_text().map(|_| &*text));
+        let action = NSString::from_str(toast.action_label().unwrap_or(""));
+        views.action.label().setStringValue(&action);
+        views.action.setAccessibilityLabel(Some(&action));
+        let more = NSString::from_str(&toast.more_label().unwrap_or_default());
+        views.more.label().setStringValue(&more);
+        views.more.set_hint("Все уведомления", &toast.more_help());
+        views
+            .more
+            .setAccessibilityLabel(Some(&NSString::from_str(&toast.more_help())));
+    }
+
+    /// Виды уведомления в строке: группа с линией слева, точка тона, заголовок, текст, кнопка
+    /// действия и счётчик. Кнопки фокус не берут и шлют нажатие строке.
+    fn toast_views(&self, mtm: MainThreadMarker) -> ToastViews {
+        let group = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+        group.setWantsLayer(true);
+        let line = CALayer::new();
+        if let Some(layer) = group.layer() {
+            layer.addSublayer(&line);
+        }
+        let dot = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+        dot.setWantsLayer(true);
+        let field = || {
+            let field = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+            field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            // SAFETY: роль доступности — неизменяемая константа AppKit.
+            field.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+            field
+        };
+        let (title, text) = (field(), field());
+        let action = PushButton::with_focus(mtm, "", false);
+        let more = PushButton::with_focus(mtm, "", false);
+        // SAFETY: цель — вид строки, кнопки — его подвиды и живут не дольше строки; селекторы
+        // объявлены у класса строки с сигнатурой действия контрола.
+        unsafe {
+            action.setTarget(Some(self));
+            action.setAction(Some(sel!(toastAction:)));
+            more.setTarget(Some(self));
+            more.setAction(Some(sel!(toastMore:)));
+        }
+        self.addSubview(&group);
+        for view in [&*dot, &**title, &**text] {
+            self.addSubview(view);
+        }
+        self.addSubview(&action);
+        self.addSubview(&more);
+        let views = ToastViews {
+            group,
+            line,
+            dot,
+            title,
+            text,
+            action,
+            more,
+        };
+        views.show(None);
+        views
     }
 
     /// Виды подсказок заново: прежние уходят из иерархии.
@@ -963,7 +1406,60 @@ impl StatusView {
                 hint.label
                     .setFrame(style::label_field_rect(&hint.group, typeset));
             }
+            let toast = parts
+                .owner
+                .call(|model| model.toast.borrow().clone())
+                .flatten();
+            if let (Some(views), Some(toast)) = (parts.toast.borrow().as_ref(), toast) {
+                self.place_toast(views, &toast, left, line);
+            }
         });
+    }
+
+    /// Части уведомления по [`toast_frames`] от плашки режима до правого поля строки.
+    fn place_toast(&self, views: &ToastViews, toast: &StatusToast, left: f64, line: f64) {
+        let size = self.bounds().size;
+        let font = views.title.font();
+        let measure = |text: &str| {
+            font.as_ref()
+                .map_or(0.0, |font| style::typeset_width(text, font))
+        };
+        let action_font = views.action.label().font();
+        let measure_action = |text: &str| {
+            action_font
+                .as_ref()
+                .map_or(0.0, |font| style::typeset_width(text, font))
+        };
+        let widths = toast.widths(measure, measure_action);
+        let baseline = font.as_deref().map_or(0.0, text_baseline);
+        let frames = toast_frames(
+            left,
+            size.width - STATUS_END_PAD,
+            size.height,
+            line,
+            baseline,
+            &widths,
+        );
+        views.group.setFrame(frames.group.rect());
+        views.line.setFrame(NSRect::new(
+            NSPoint::ZERO,
+            NSSize::new(line, frames.group.height),
+        ));
+        if let Some(dot) = frames.dot {
+            views.dot.setFrame(dot.rect());
+        }
+        views.title.setFrame(toast_field_rect(self, frames.title));
+        if let Some(text) = frames.text {
+            views.text.setFrame(toast_field_rect(self, text));
+        }
+        if let Some(action) = frames.action {
+            views.action.setFrame(action.rect());
+            place_toast_button(&views.action, TOAST_ACTION_PAD.0);
+        }
+        if let Some(more) = frames.more {
+            views.more.setFrame(more.rect());
+            place_toast_button(&views.more, TOAST_MORE_PAD);
+        }
     }
 }
 
@@ -997,6 +1493,89 @@ mod tests {
         assert_eq!(StatusSlot::of(false, true, true), StatusSlot::Message);
         assert_eq!(StatusSlot::of(false, false, true), StatusSlot::Toast);
         assert_eq!(StatusSlot::of(false, false, false), StatusSlot::Hints);
+    }
+
+    #[test]
+    fn toast_waits_under_the_prefix_and_the_message_and_hides_the_hints() {
+        let slot = |prefix, message, toast| {
+            let slot = StatusSlot::of(prefix, message, toast);
+            (
+                slot.shows_text(),
+                slot == StatusSlot::Toast,
+                slot == StatusSlot::Hints,
+            )
+        };
+        // Префикс и сообщение занимают текстовое поле, уведомление остаётся за ними.
+        assert_eq!(slot(true, false, true), (true, false, false));
+        assert_eq!(slot(false, true, true), (true, false, false));
+        // Слот свободен: видно уведомление, подсказки скрыты.
+        assert_eq!(slot(false, false, true), (false, true, false));
+        assert_eq!(slot(false, false, false), (false, false, true));
+    }
+
+    fn toast(
+        tone: ToastTone,
+        text: Option<&str>,
+        action: Option<&str>,
+        more: usize,
+    ) -> StatusToast {
+        StatusToast {
+            id: 7,
+            tone,
+            title: "Проект «shellio» скрыт из списка".to_owned(),
+            text: text.map(str::to_owned),
+            action: action.map(str::to_owned),
+            more,
+        }
+    }
+
+    #[test]
+    fn toast_parts_follow_its_state() {
+        let measure = |text: &str| text.chars().count() as f64;
+        let action = |text: &str| 2.0 * text.chars().count() as f64;
+        let full = toast(ToastTone::Ok, Some("Готово"), Some("Показать"), 2);
+        assert_eq!(
+            full.widths(measure, action),
+            ToastWidths {
+                tone: true,
+                title: 32.0,
+                text: Some(6.0),
+                space: 1.0,
+                action: Some(16.0),
+                more: Some(2.0),
+            }
+        );
+        assert_eq!(full.more_label().as_deref(), Some("+2"));
+        assert_eq!(full.more_help(), "Все уведомления: 3");
+        // Тон `info` без точки; пустые текст и подпись — частей нет; без других уведомлений
+        // счётчика нет.
+        let plain = toast(ToastTone::Info, Some(""), Some(""), 0);
+        let widths = plain.widths(measure, action);
+        assert!(!widths.tone);
+        assert_eq!(
+            (widths.text, widths.action, widths.more),
+            (None, None, None)
+        );
+        assert_eq!(plain.more_label(), None);
+        assert_eq!(plain.more_help(), "Все уведомления: 1");
+    }
+
+    #[test]
+    fn toast_tone_paints_the_dot_with_status_tokens() {
+        let colors = shellio_theme::AppTheme::for_cell(shellio_theme::Cell::new(
+            shellio_theme::Appearance::Light,
+            shellio_theme::Contrast::Normal,
+        ))
+        .colors;
+        assert_eq!(toast_tone_color(ToastTone::Info, &colors), None);
+        assert_eq!(
+            toast_tone_color(ToastTone::Ok, &colors),
+            Some(colors.status_ok)
+        );
+        assert_eq!(
+            toast_tone_color(ToastTone::Wait, &colors),
+            Some(colors.status_warn)
+        );
     }
 
     fn row(text: Option<f64>, action: Option<f64>, more: Option<f64>) -> ToastWidths {

@@ -893,9 +893,17 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/status_line.rs`
 
-- [ ] часть уведомления `StatusLine`: состояние (тон, заголовок, текст, подпись действия, `+N`), виды по `toast_frames`, `StatusSlot` в `show_text` (префикс и сообщение закрывают уведомление, уведомление закрывает подсказки), нажатие действия и `+N` (обработчики, `AXPress`), кадр счётчика для источника поповера, узлы `ui.inspect` `status.toast.*`, токены темы для тона
-- [ ] тесты состояния и слота
-- [ ] рубеж `make check-fast PKGS="shellio-appkit"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 17.1».
+
+⚠️ Правка вне списка файлов: `crates/shellio-appkit/src/lib.rs` (экспорт `StatusToast`, `ToastTone`, `toast_tone_color`) и `crates/shellio-appkit/src/inspect.rs` (ключ `ck::STATUS_TOAST`); там же, «Правки».
+
+⚠️ Решение исполнителя: виды уведомления заводятся при первом `set_toast(Some)` и дальше только прячутся, узлы `status.toast.*` идут в `ui.inspect` только когда слот показывает уведомление; без уведомления дерево и виды строки прежние; там же, «Виды».
+
+⚠️ Решение исполнителя: правый край уведомления — поле строки 6 (`.status { padding-right: 6px }`), сводок справа у строки продукта нет; кнопки красятся в покое без наведения, как малые кнопки `crumb_bar`; там же, «Край и краска».
+
+- [x] часть уведомления `StatusLine`: состояние (тон, заголовок, текст, подпись действия, `+N`), виды по `toast_frames`, `StatusSlot` в `show_text` (префикс и сообщение закрывают уведомление, уведомление закрывает подсказки), нажатие действия и `+N` (обработчики, `AXPress`), кадр счётчика для источника поповера, узлы `ui.inspect` `status.toast.*`, токены темы для тона (`StatusToast`, `set_toast`, `on_toast_action(id)`, `on_toast_more`, `toast_more_anchor` в точках вида содержимого окна; кнопки — `PushButton` с целью строки, `AXPress` — `performClick:` через `Pressable`)
+- [x] тесты состояния и слота (`toast_waits_under_the_prefix_and_the_message_and_hides_the_hints`, `toast_parts_follow_its_state`, `toast_tone_paints_the_dot_with_status_tokens`)
+- [x] рубеж `make check-fast PKGS="shellio-appkit"` (код 0)
 
 ### Task 17.2: ➕ Уведомления (этап 6): два уведомления в мире сцены
 
@@ -909,6 +917,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-conformance shellio"`
 
 ### Task 17.3: ➕ Уведомления (этап 6): видимый срез в строке статуса
+
+Передача задачи 17.1: окно ставит `StatusLine::set_toast(Some(&StatusToast))` (id уведомления — `NotificationId.0`) и снимает `None`; кнопка действия — `on_toast_action(|id| …)`, счётчик — `on_toast_more`, источник поповера — `toast_more_anchor()`. Базовая линия точки и раскладка на окне ещё не сверены с паспортом.
 
 Передача задачи 17: передачи задач 14 и 16 (часы `advance`, источник `+N`, кнопка действия, обновление строк открытого списка) — в задаче 17 выше. Кнопки уведомления — цели меток `hints-f-label` (правило «Сцена `hints-f-label`»: снова ровно 29 целей в этой задаче); `facts()` прототипа строит `composition.statusline` из `.status button[data-ck]`, поэтому кнопки с ключами меняют состав, и продукт отдаёт тот же. Живая строка прототипа рисует сообщение и уведомление рядом, `StatusSlot` следует `docs/ux.md` (одно из трёх) — решение записывается здесь. Краска `.row:hover` строк поповера отложена задачей 15 — если сверка её потребует.
 

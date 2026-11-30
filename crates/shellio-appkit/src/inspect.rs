@@ -55,6 +55,8 @@ pub mod ck {
     pub const STATUS_MESSAGE: &str = "status.message";
     /// Плашка режима строки статуса. Ключи подсказок — `status.hint.{n}` с `.key.{m}` и `.label`.
     pub const STATUS_MODE: &str = "status.mode";
+    /// Уведомление строки статуса. Части — `.tone`, `.title`, `.text`, `.action`, `.more`.
+    pub const STATUS_TOAST: &str = "status.toast";
 
     /// Все ключи, которые назначают заголовок и строка статуса.
     pub const ALL: [&str; 23] = [
