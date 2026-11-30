@@ -207,13 +207,18 @@ impl ListState {
             .projects
             .iter()
             .filter(|project| project.list_position.is_some());
+        let route = match &projections.route {
+            Some(RouteView::Workbench { workbench, .. }) => Some(workbench.as_str()),
+            Some(RouteView::Home) | None => None,
+        };
+        let at = (current, route);
         let total = count(projections.projects.len());
         let in_list = count(listed.clone().count());
         rows.push(Row::Section(Section::Projects {
             counter: (total > 0).then_some((in_list, total)),
         }));
         for project in listed {
-            self.push_project(project, current, None, rows);
+            self.push_project(project, at, None, rows);
         }
         // Убранный проект сохраняет позицию, но в список не входит.
         let removed = |project: &ProjectNode| {
@@ -232,7 +237,7 @@ impl ListState {
                 } else {
                     Mark::Unlisted
                 };
-                self.push_project(project, current, Some(mark), rows);
+                self.push_project(project, at, Some(mark), rows);
             }
             None if in_list == 0 => rows.push(Row::Empty {
                 registered: total > 0,
@@ -244,7 +249,7 @@ impl ListState {
     fn push_project(
         &self,
         project: &ProjectNode,
-        current: Option<&str>,
+        (current, route): (Option<&str>, Option<&str>),
         mark: Option<Mark>,
         rows: &mut Vec<Row>,
     ) {
@@ -253,10 +258,6 @@ impl ListState {
         if !expanded {
             return;
         }
-        let route = match &self.seen_route {
-            Some(RouteView::Workbench { workbench, .. }) => Some(workbench.as_str()),
-            Some(RouteView::Home) | None => None,
-        };
         rows.extend(project.workbenches.iter().map(|workbench| Row::Workbench {
             id: workbench.id.clone(),
             title: workbench.title.clone(),
@@ -266,7 +267,8 @@ impl ListState {
     }
 
     /// Номер строки курсора. Исчезнувшая строка отдаёт курсор строке на её месте, заголовок —
-    /// следующей строке с ключом, а без неё — последней.
+    /// следующей строке с ключом, а без неё — последней. Пока строк с ключом нет (выдача фильтра
+    /// ещё не пришла), курсор остаётся на своей записи.
     pub fn resolve(&mut self, rows: &[Row]) -> Option<usize> {
         let found = self
             .cursor
@@ -276,9 +278,10 @@ impl ListState {
         let at = (start..rows.len())
             .find(|&n| rows[n].key().is_some())
             .or_else(|| (0..start).rev().find(|&n| rows[n].key().is_some()));
-        self.cursor = at.and_then(|n| rows[n].key());
-        self.index = at.unwrap_or(0);
-        at
+        let at = at?;
+        self.cursor = rows[at].key();
+        self.index = at;
+        Some(at)
     }
 
     /// `j` и `k`: к следующей строке с ключом в сторону `delta`. На краю курсор остаётся.
@@ -744,6 +747,50 @@ mod tests {
         assert_eq!(
             keys(&state.rows(&world, Some(&hits("x", &["a"], &[], 0))))[0],
             "a"
+        );
+    }
+
+    #[test]
+    fn cursor_survives_a_stale_answer_of_the_filter() {
+        let mut world = world();
+        world.route = Some(RouteView::Home);
+        world.catalog = 5;
+        let mut state = synced(&world);
+        state.set_filter("x");
+        state.sync(&world);
+        let rows = state.rows(&world, Some(&hits("x", &["a"], &["c", "d"], 2)));
+        state.set_cursor(RowKey::Project("d".to_owned()));
+        assert_eq!(state.resolve(&rows), Some(3));
+
+        // `x` на строке «Не в списке»: каталог изменился, прежняя выдача устарела.
+        world.projects[3].list_position = Some(2);
+        world.catalog = 6;
+        let rows = state.rows(&world, Some(&hits("x", &["a"], &["c", "d"], 2)));
+        assert!(rows.is_empty());
+        assert_eq!(state.resolve(&rows), None);
+        state.step(&rows, 1);
+        assert!(!state.can_order(&rows));
+        assert_eq!(state.cursor(), Some(&RowKey::Project("d".to_owned())));
+
+        let fresh = Hits {
+            revision: 6,
+            ..hits("x", &["a", "d"], &["c"], 1)
+        };
+        let rows = state.rows(&world, Some(&fresh));
+        assert_eq!(keys(&rows), ["a", "d", "§outside1", "c"]);
+        assert_eq!(state.resolve(&rows), Some(1));
+        assert_eq!(state.query(), "x");
+    }
+
+    #[test]
+    fn current_workbench_follows_the_projections_not_the_last_sync() {
+        let mut world = world();
+        let state = synced(&world);
+        world.route = route("a", "w2");
+        assert_eq!(
+            keys(&state.rows(&world, None))[1..4],
+            ["a", "  w1", "  w2*"],
+            "строки собраны по новым проекциям до `sync`"
         );
     }
 
