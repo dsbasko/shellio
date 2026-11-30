@@ -631,10 +631,27 @@
 
 Передача задачи 9: пункты этапа 4 `navigator.sh` прошли только копией без проверки оконного менеджера (прогон `target/e2e/navigator/20261130-200452-23220/`); сам сценарий в `make e2e` остановится на предусловии, пока запущен AeroSpace. Сценарий набирает текст `keystroke` — латинский источник ввода обязателен (`with-latin-input.sh`).
 
-Передача итерации 2026-11-30 20:07–20:55 (не закончена, пункты открыты): `make check` — код 2, cargo остановился на первом отказе `coverage_subcommand_passes_the_recorded_p15_window` (ключи `status.*`, `412016b7`); тесты пакетов до `shellio-e2e` прошли, остаток workspace и doc-тесты не судились. Добор — `cargo test --locked --no-fail-fast -p shellio-e2e -p shellio-ghostty -p shellio-keymap -p shellio-layout -p shellio-plugin-api -p shellio-plugin-view -p shellio-store -p shellio-sys-ghostty -p shellio-theme -p shellioctl` и `--doc` по workspace без проб; полный `--workspace --no-fail-fast` повис на тестах наблюдателя keymap (`watcher_applies_an_edit_*`, FSEvents, 16 минут). Затем `make e2e`: AeroSpace по-прежнему запущен (pid 71386), исполнитель его не выключает. Записи — журнал, раздел «Task 10».
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 10».
 
-- [ ] `make check`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: перенятые `pass`, `conform-layout-empty-workbench` — `pass`, пункты этапа 4 `pass`
+⚠️ Препятствие: `make check` красный только от коммита владельца `412016b7` (строка статуса v2 в прототипе): `coverage_subcommand_passes_the_recorded_p15_window` (ключи `status.*`) и `shellio-theme --test icons` (значок `awake` прототипа без значка продукта); остальные тесты workspace и doc-тесты проходят. План `status-line-v2` идёт после этого плана: каждый следующий рубеж наследует оба отказа; исключений и правок тестов нет; там же.
+
+⚠️ Препятствие: `make e2e` — ошибка исполнения по неподконтрольному предусловию: запущен AeroSpace (pid 71386), исполнитель его не выключает (правило «GUI-проверки до финала и окружение»); `single-instance.sh` — код 0, `appkit.sh` — код 1 до первого пункта, остальные сценарии не запускались. Перенятые `conform-*`, `conform-layout-empty-workbench` и пункты этапа 4 не судились — `not_run`, обязательство перенесено в задачу 13; там же.
+
+⚠️ Решение исполнителя: расхождение `row.2 line_width` пустой рабочей области (передача задачи 8.1) — дефект продукта; его исправление вынесено задачей ➕ 10.1; основание — правило «GUI-проверки до финала и окружение» и деление по ADR-0041; там же.
+
+- [x] `make check` (код 2, не `pass`: отказы `coverage_subcommand_passes_the_recorded_p15_window` и `shellio-theme --test icons` от коммита владельца `412016b7`; добор `--no-fail-fast` остальных пакетов и doc-тестов — других отказов нет; ⚠️ выше)
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: перенятые `pass`, `conform-layout-empty-workbench` — `pass`, пункты этапа 4 `pass` (код 1, не `pass`: AeroSpace запущен, `appkit.sh` остановился на предусловии; ни один перенятый пункт, `conform-*` и пункт этапа 4 не судился — `not_run`, перенос в задачу 13; ⚠️ выше)
+
+### Task 10.1: ➕ Навигатор (этап 4): линия курсора строки только после ввода с клавиатуры
+
+Передача задачи 10: прототип рисует линию курсора строки навигатора только при `St.kbNav` (нажатие клавиши ставит, щелчок мыши снимает; `prototype/js/plugins/navigator.js:140`, `keyboard.js:100`, `shell.js:310`), продукт — всегда в панели с фокусом (`cursor_shown`); нужен признак «ввод с клавиатуры» от хоста для списков видов. Сверка — запись окна `p15` в `layout-empty-workbench` против паспорта оракулом, как в задаче 8.1.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/tree_list/`, `apps/shellio/src/window_ui.rs`, `plugins/navigator/src/view.rs`
+
+- [ ] признак «ввод с клавиатуры» от хоста для списков: нажатие клавиши ставит, щелчок мыши снимает; линия курсора строки рисуется только при нём
+- [ ] тесты признака и линии курсора; запись окна `p15` в `layout-empty-workbench` против паспорта оракулом: `row.2` сходится
+- [ ] рубеж `make check-fast PKGS="shellio-appkit plugin-navigator shellio"`
 
 ### Task 11: Навигатор (этап 5): центр и низ за фабрикой
 
@@ -659,6 +676,8 @@
 - [ ] рубеж `make check-fast PKGS="plugin-navigator shellio-conformance"`
 
 ### Task 13: Рубеж этапа 5
+
+Передача задачи 10: рубеж этапа 4 `make e2e` не судил (AeroSpace запущен): перенятые `conform-*`, `conform-layout-empty-workbench` и пункты этапа 4 судит этот рубеж; `make check` наследует два отказа коммита владельца `412016b7` до плана `status-line-v2`.
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4 и 5 `pass`
