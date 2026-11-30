@@ -98,7 +98,7 @@ pub struct OverviewRow {
     pub title: String,
     /// Подпись под названием (`.row-s`).
     pub sub: Option<String>,
-    /// Текст справа (`.row-r`).
+    /// Текст справа (`.row-r`). Пустой текст держит место справа с зазором, узла не даёт.
     pub trail: Option<String>,
 }
 
@@ -640,6 +640,7 @@ impl ProjectOverview {
             Some(base) => node.with_ck(format!("{base}.{key}")),
             None => node,
         };
+        let icon_ink = style::rgba(&layer::ns_color(model.theme.get().colors.text_2));
         let mut head = inspect::node(id, "ProjectOverview", parent, root, None, None);
         head.facts.label = Some(state.label.clone());
         let mut nodes = vec![head];
@@ -727,22 +728,22 @@ impl ProjectOverview {
         let all = state.columns.iter().flat_map(|column| &column.parts);
         for (part, slot) in all.zip(slots.iter().flatten()) {
             match (part, slot) {
-                (OverviewPart::Section { count, .. }, Slot::Section(at)) => {
+                (OverviewPart::Section { title, count }, Slot::Section(at)) => {
                     let Some(views) = sections.get(*at) else {
                         continue;
                     };
                     section_n += 1;
                     let key = format!("section.{section_n}");
                     let node_id = format!("{id}.{key}");
-                    nodes.push(keyed(
-                        inspect::typeset_node(
-                            &format!("{node_id}.title"),
-                            "SectionTitle",
-                            id,
-                            &views.title,
-                        ),
-                        &format!("{key}.title"),
-                    ));
+                    let mut node = inspect::typeset_node(
+                        &format!("{node_id}.title"),
+                        "SectionTitle",
+                        id,
+                        &views.title,
+                    );
+                    // Название набрано прописными, имя узла — название как есть.
+                    node.facts.label = Some(title.clone());
+                    nodes.push(keyed(node, &format!("{key}.title")));
                     if count.is_some() {
                         nodes.push(keyed(
                             inspect::typeset_node(
@@ -788,7 +789,7 @@ impl ProjectOverview {
                                 None,
                                 None,
                             )
-                            .with_icon(name, ROW_ICON, None),
+                            .with_icon(name, ROW_ICON, icon_ink),
                             &format!("{key}.icon"),
                         )),
                         OverviewGlyph::Status(_) => nodes.push(keyed(
@@ -824,7 +825,7 @@ impl ProjectOverview {
                             &format!("{key}.sub"),
                         ));
                     }
-                    if row.trail.is_some() {
+                    if row.trail.as_deref().is_some_and(|trail| !trail.is_empty()) {
                         nodes.push(keyed(
                             inspect::typeset_node(
                                 &format!("{node_id}.trail"),
@@ -1020,7 +1021,7 @@ impl ProjectOverview {
             field.setFont(Some(font));
             field.setTextColor(Some(&color));
             let text = field.stringValue().to_string();
-            field.setAttributedStringValue(&style::spaced_text(&text, font, &color, kern));
+            field.setAttributedStringValue(&style::typeset_text(&text, font, &color, kern));
         };
         set(&parts.title, &font(sizes.large, semibold), colors.text, 0.0);
         set(&parts.sub, &font(sizes.body, regular), colors.text_2, 0.0);
@@ -1173,6 +1174,11 @@ fn typeset(field: &NSTextField) -> f64 {
         return 0.0;
     }
     objc2_app_kit::NSAttributedStringNSStringDrawing::size(&*field.attributedStringValue()).width
+}
+
+/// Набранная строка в месте `room` (`span` прототипа): ширина набора, не больше места.
+fn typeset_line(field: &NSTextField, room: Frame) -> Frame {
+    Frame::new(room.x, room.y, typeset(field).min(room.width), room.height)
 }
 
 /// Подпись в месте `slot` части с началом `origin`: по середине его высоты.
@@ -1393,7 +1399,7 @@ impl OverviewDoc {
                 &keys,
             );
         }
-        put(&parts.sub, self, frames.sub);
+        put(&parts.sub, self, typeset_line(&parts.sub, frames.sub));
         for (line, frame) in parts.dividers.borrow().iter().zip(&frames.dividers) {
             line.setFrame(aligned(*frame));
         }
@@ -1435,16 +1441,13 @@ impl OverviewDoc {
                     }
                     (OverviewPart::Note { .. }, Slot::Note(at)) => {
                         if let Some(field) = notes.get(*at) {
-                            put(
-                                field,
-                                self,
-                                Frame::new(
-                                    frame.x + NOTE_PAD,
-                                    frame.y + NOTE_PAD,
-                                    (frame.width - 2.0 * NOTE_PAD).max(0.0),
-                                    lines.body,
-                                ),
+                            let room = Frame::new(
+                                frame.x + NOTE_PAD,
+                                frame.y + NOTE_PAD,
+                                (frame.width - 2.0 * NOTE_PAD).max(0.0),
+                                lines.body,
                             );
+                            put(field, self, typeset_line(field, room));
                         }
                     }
                     (OverviewPart::Row(row), Slot::Row(at)) => {
@@ -1776,6 +1779,9 @@ mod tests {
         assert_eq!(slots.sub, None);
         let tight = overview_row_slots((20.0, 28.0), LINES, true, false, Some(30.0));
         assert!(tight.title.width >= 0.0);
+        // Пустой текст справа (`.row-r` без текста) держит зазор: строка 439 — название 391.
+        let empty = overview_row_slots((439.0, 28.0), LINES, true, false, Some(0.0));
+        assert_eq!(empty.title, Frame::new(32.0, 5.0, 391.0, 18.0));
     }
 
     #[test]

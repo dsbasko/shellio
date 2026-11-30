@@ -840,7 +840,7 @@ impl Scene {
         let layout = &bench.layout;
         let side = side_target(layout);
         Some(ZoneButtons {
-            navigator: target_shown(layout, Hideable::Navigator),
+            navigator: button_shown(bench, Hideable::Navigator),
             bottom: button_shown(bench, Hideable::Bottom),
             side,
             side_shown: target_shown(layout, side),
@@ -850,11 +850,16 @@ impl Scene {
 
 /// Цель кнопки зон показана. В пустой рабочей области, где вне колонки навигатора панелей нет,
 /// кнопка нижней зоны несёт само скрытие: зона пуста, но не скрыта, и следующая панель встанет в
-/// неё видимой (ADR-0037, «Пустая рабочая область»).
+/// неё видимой (ADR-0037, «Пустая рабочая область»). Так же кнопка навигатора, пока он вне
+/// колонки: колонка пуста, но не скрыта, и вернувшийся навигатор встанет в неё видимым.
 fn button_shown(bench: &Bench, target: Hideable) -> bool {
+    let layout = &bench.layout;
     match target {
-        Hideable::Bottom if bench.frames.no_panels.is_some() => !bench.layout.hidden.bottom,
-        _ => target_shown(&bench.layout, target),
+        Hideable::Bottom if bench.frames.no_panels.is_some() => !layout.hidden.bottom,
+        Hideable::Navigator if layout.navigator.is_none() => {
+            !layout.hidden.navigator && layout.only.is_none_or(|only| only == Zone::Left)
+        }
+        _ => target_shown(layout, target),
     }
 }
 
@@ -2433,6 +2438,37 @@ pub(crate) mod tests {
             scene(&fixture).zone_buttons().unwrap().side,
             Hideable::Right
         );
+    }
+
+    #[test]
+    fn navigator_button_keeps_the_column_state_while_the_navigator_is_elsewhere() {
+        let mut fixture = fixture();
+        let workbench = fixture.workbench;
+        let expect = move |visible| Command::LayoutVisibility {
+            workbench: Some(workbench),
+            target: Hideable::Navigator,
+            visible,
+        };
+        // Навигатор ушёл из колонки: колонка пуста, но не скрыта — кнопка нажата, как у прототипа,
+        // и её нажатие просит скрыть колонку; ядро отвечает `zone_empty`.
+        layout_mut(&mut fixture).navigator = None;
+        assert!(scene(&fixture).zone_buttons().unwrap().navigator);
+        assert_eq!(
+            toggle_command(&scene(&fixture), ZoneToggle::Navigator),
+            Some(expect(false))
+        );
+        layout_mut(&mut fixture).hidden.navigator = true;
+        assert!(!scene(&fixture).zone_buttons().unwrap().navigator);
+        assert_eq!(
+            toggle_command(&scene(&fixture), ZoneToggle::Navigator),
+            Some(expect(true))
+        );
+        let layout = layout_mut(&mut fixture);
+        layout.hidden.navigator = false;
+        layout.only = Some(Zone::Right);
+        assert!(!scene(&fixture).zone_buttons().unwrap().navigator);
+        layout_mut(&mut fixture).only = Some(Zone::Left);
+        assert!(scene(&fixture).zone_buttons().unwrap().navigator);
     }
 
     #[test]

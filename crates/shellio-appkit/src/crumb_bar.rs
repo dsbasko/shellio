@@ -629,7 +629,7 @@ impl CrumbBar {
             field.setTextColor(Some(&color));
             // Набор без абзаца: однострочное поле обрезает его, а не переносит.
 
-            field.setAttributedStringValue(&style::spaced_text(text, font, &color, 0.0));
+            field.setAttributedStringValue(&style::typeset_text(text, font, &color, 0.0));
         };
         let body = NSFont::systemFontOfSize_weight(theme.metrics.font.body, regular);
         let current = NSFont::systemFontOfSize_weight(theme.metrics.font.body, medium);
@@ -973,10 +973,17 @@ impl BarView {
         else {
             return;
         };
+        // Ширина набора самого поля, со всеми его атрибутами: место по одному шрифту может
+        // оказаться уже набора и обрезать крошку.
         let width_of = |field: &NSTextField| {
-            field.font().map_or(0.0, |font| {
-                style::typeset_width(&field.stringValue().to_string(), &font)
-            })
+            if field.stringValue().length() == 0 {
+                0.0
+            } else {
+                objc2_app_kit::NSAttributedStringNSStringDrawing::size(
+                    &*field.attributedStringValue(),
+                )
+                .width
+            }
         };
         let texts = parts.texts.borrow();
         let crumb_widths: Vec<f64> = texts

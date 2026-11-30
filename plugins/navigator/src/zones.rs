@@ -400,7 +400,8 @@ pub fn panorama(
                 glyph: OverviewGlyph::Icon(ICON_OVERVIEW_WORKBENCH.to_owned()),
                 title: title.clone(),
                 sub: None,
-                trail: None,
+                // Место сводки области (`wbSummary` прототипа) есть всегда; в P1.7 сводка пуста.
+                trail: Some(String::new()),
             }));
         }
     }
@@ -899,12 +900,12 @@ mod tests {
             parts_of(&state, 1),
             [owned("sec Репозитории", None), owned("sec Агенты", None)]
         );
-        // Строка области: значок `grid`, подписи и сводки в P1.7 нет.
+        // Строка области: значок `grid`, подписи в P1.7 нет, место сводки пусто.
         let OverviewPart::Row(row) = &state.columns[0].parts[3] else {
             panic!("строка области");
         };
         assert_eq!(row.glyph, OverviewGlyph::Icon("grid".to_owned()));
-        assert_eq!((row.sub.as_deref(), row.trail.as_deref()), (None, None));
+        assert_eq!((row.sub.as_deref(), row.trail.as_deref()), (None, Some("")));
         // Поле имени — в строке названия.
         let state = panorama(&projections, None, true).unwrap();
         assert_eq!(state.edit.as_deref(), Some(RENAME_LABEL));

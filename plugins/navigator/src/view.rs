@@ -98,6 +98,18 @@ fn parts(body: f64, bottom: Option<f64>) -> (f64, f64) {
     (body - bottom, bottom)
 }
 
+/// Высоты верхней и нижней частей тела высотой `body` в плитке (`.nav-col` вне колонки, без
+/// `.side`): обе части — `.scroll` с `flex: 1 1 0` и делят тело поровну. Без нижней части верхняя
+/// занимает всё тело.
+fn plate_parts(body: f64, bottom: bool) -> (f64, f64) {
+    let body = body.max(0.0);
+    if bottom {
+        (body / 2.0, body / 2.0)
+    } else {
+        (body, 0.0)
+    }
+}
+
 /// Место под строку фильтра хоста и высота строк верхней части высотой `top`. Открытая строка
 /// лежит над началом верхней части: строки начинаются ниже неё (`.nav-gap`). Часть ниже места
 /// отдаёт под него всю высоту.
@@ -150,7 +162,7 @@ struct Shared {
     root: Surface,
     /// Верхняя часть: проекты и их области.
     tree: TreeList,
-    /// Нижняя часть: «Сессии». Прижата к низу тела.
+    /// Нижняя часть: «Сессии». В колонке прижата к низу тела, в плитке — нижняя половина тела.
     bottom: TreeList,
     /// Строка крошек нижней зоны: на её месте деревья получают пустые кадры.
     bar: CrumbBar,
@@ -270,12 +282,16 @@ impl Shared {
     }
 
     /// Место под строку фильтра хоста и высоты строк верхней части и нижней части тела по
-    /// показанным строкам.
+    /// показанным строкам: в колонке — по [`parts`], в плитке — по [`plate_parts`].
     fn parts(&self) -> (f64, f64, f64) {
         let screen = self.screen.borrow();
         let bottom = screen.bottom();
         let content = (!bottom.roots.is_empty()).then(|| content_height(bottom));
-        let (top, bottom) = parts(self.size.get().1, content);
+        let body = self.size.get().1;
+        let (top, bottom) = match self.tree.ground() {
+            FilterGround::Column => parts(body, content),
+            FilterGround::Plate => plate_parts(body, content.is_some()),
+        };
         let (gap, top) = gapped(top, screen.typing());
         (gap, top, bottom)
     }
@@ -729,6 +745,14 @@ mod tests {
         assert_eq!(parts(640.0, None), (640.0, 0.0));
         assert_eq!(parts(0.0, Some(38.0)), (0.0, 0.0));
         assert_eq!(parts(-1.0, Some(38.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn plate_parts_split_the_body_in_halves() {
+        // Плитка правой зоны 606: «Сессии» с середины тела, как в паспорте `navigator-right`.
+        assert_eq!(plate_parts(606.0, true), (303.0, 303.0));
+        assert_eq!(plate_parts(606.0, false), (606.0, 0.0));
+        assert_eq!(plate_parts(-1.0, true), (0.0, 0.0));
     }
 
     #[test]

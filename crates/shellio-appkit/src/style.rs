@@ -371,6 +371,32 @@ pub(crate) fn letter_spacing(text: &NSAttributedString) -> Option<f64> {
     (kern != 0.0).then_some(kern)
 }
 
+/// Текст шрифтом `font` цветом `color` с межбуквенным интервалом `kern` в точках, набранный как
+/// в браузере: нулевой интервал атрибута `NSKern` не ставит — `NSKern` 0 снимает парный кернинг
+/// шрифта, а `letter-spacing: 0` его оставляет.
+pub(crate) fn typeset_text(
+    text: &str,
+    font: &NSFont,
+    color: &NSColor,
+    kern: f64,
+) -> Retained<NSAttributedString> {
+    if kern != 0.0 {
+        return spaced_text(text, font, color, kern);
+    }
+    // SAFETY: ключи атрибутов — неизменяемые строки AppKit, живущие весь процесс.
+    let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
+    let values: [&AnyObject; 2] = [font.as_ref(), color.as_ref()];
+    let attributes = NSDictionary::from_slices(&keys, &values);
+    // SAFETY: значения словаря — `NSFont` и `NSColor`, как требуют ключи.
+    unsafe {
+        NSAttributedString::initWithString_attributes(
+            NSAttributedString::alloc(),
+            &NSString::from_str(text),
+            Some(&attributes),
+        )
+    }
+}
+
 /// Текст шрифтом `font` цветом `color` с межбуквенным интервалом `kern` в точках.
 pub(crate) fn spaced_text(
     text: &str,
@@ -595,6 +621,27 @@ mod tests {
             paragraph.setLineSpacing(3.0);
         });
         assert!((text_line_height(&spaced, &font) - (natural + 3.0)).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn typeset_text_keeps_pair_kerning_at_zero_spacing() {
+        // SAFETY: вес шрифта — неизменяемая константа AppKit.
+        let font = NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightRegular });
+        let color = NSColor::blackColor();
+        let text = "Работа, 1 репозиторий, 3 рабочие области";
+        let width = |text: &NSAttributedString| {
+            objc2_app_kit::NSAttributedStringNSStringDrawing::size(text).width
+        };
+        let kept = width(&typeset_text(text, &font, &color, 0.0));
+        assert!((kept - typeset_width(text, &font)).abs() < 0.01, "{kept}");
+        // `NSKern` 0 снимает парный кернинг: набор шире.
+        assert!(width(&spaced_text(text, &font, &color, 0.0)) > kept + 0.5);
+        assert_eq!(
+            letter_spacing(&typeset_text(text, &font, &color, 0.0)),
+            None
+        );
+        let spaced = typeset_text(text, &font, &color, 0.5);
+        assert_eq!(letter_spacing(&spaced), Some(0.5));
     }
 
     #[test]
