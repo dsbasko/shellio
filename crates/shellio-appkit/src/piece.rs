@@ -14,6 +14,7 @@ use crate::components::tab_strip::TabStrip;
 use crate::components::text_field::TextField;
 use crate::components::tree_list::TreeList;
 use crate::components::virtual_list::VirtualList;
+use crate::crumb_bar::CrumbBar;
 use crate::empty_state::EmptyState;
 use crate::key_sink::KeySink;
 use crate::marker::GenerationMarker;
@@ -42,6 +43,7 @@ pub enum Piece<'a> {
     Stub(&'a ExpandStub),
     Note(&'a EmptyNote),
     Empty(&'a EmptyState),
+    Crumbs(&'a CrumbBar),
     Status(&'a StatusLine),
     Calibration(&'a CalibrationSheet),
     KeySink(&'a KeySink),
@@ -66,6 +68,7 @@ impl Piece<'_> {
             Piece::Stub(stub) => stub.ns_view(),
             Piece::Note(note) => note.ns_view(),
             Piece::Empty(empty) => empty.ns_view(),
+            Piece::Crumbs(bar) => bar.ns_view(),
             Piece::Status(line) => line.ns_view(),
             Piece::KeySink(sink) => sink.ns_view(),
         }
@@ -171,6 +174,12 @@ impl<'a> From<&'a ExpandStub> for Piece<'a> {
 impl<'a> From<&'a EmptyNote> for Piece<'a> {
     fn from(note: &'a EmptyNote) -> Self {
         Piece::Note(note)
+    }
+}
+
+impl<'a> From<&'a CrumbBar> for Piece<'a> {
+    fn from(bar: &'a CrumbBar) -> Self {
+        Piece::Crumbs(bar)
     }
 }
 

@@ -2,6 +2,7 @@
 //! дают строки и состояние `TreeList`, а намерения хоста, клавиши строки и нажатия дерева —
 //! намерения для `PanelSink`. Вид только показывает дерево и шлёт ответы.
 
+use shellio_appkit::CrumbBarState;
 use shellio_appkit::TreeListIntent;
 use shellio_appkit::TreeListState;
 use shellio_plugin_api::{Intent, Projections};
@@ -15,7 +16,7 @@ use crate::outline::{
     ACTION_CLEAR, ACTION_QUICK, Extras, QUERY_ID, SESSIONS_LABEL, node_id, node_key, outline_with,
 };
 use crate::tree::{Hits, ListState, Mark, Row, RowKey, Tally};
-use crate::zones::{ACTION_RESTORE, Pane, Sight, overview, strip};
+use crate::zones::{ACTION_RESTORE, Pane, Sight, bar, overview, strip};
 
 /// Выдача фильтра, которой экрану не хватает: запрос и ревизия каталога, не старее которой она
 /// должна быть.
@@ -246,6 +247,30 @@ impl Screen {
             &self.empty
         } else {
             &self.bottom
+        }
+    }
+
+    /// Строка крошек нижней зоны с кнопкой под курсором тела. `None` — тело показывает не крошки.
+    #[must_use]
+    pub fn bar(&self) -> Option<CrumbBarState> {
+        let sight = self.sight.as_ref().filter(|_| self.pane == Pane::Strip)?;
+        Some(bar(&self.projections, sight.state.selected.as_deref()))
+    }
+
+    /// Нажатие кнопки строки крошек: кнопка области открывает её и ставит на неё курсор,
+    /// «Вернуть» возвращает убранный проект маршрута. У «Выбрать проекты» и «+» команды ядра нет:
+    /// их поверхности открывает вид.
+    pub fn bar_press(&mut self, lists: &mut Lists, id: &str) -> Option<Ask> {
+        if id == ACTION_RESTORE {
+            self.refresh(lists);
+            let ask = restore_current(&self.projections);
+            return self.sent(lists, ask);
+        }
+        match node_key(id) {
+            Some(RowKey::Workbench(_)) => {
+                self.press(lists, &TreeListIntent::Activate { id: id.to_owned() })
+            }
+            Some(_) | None => None,
         }
     }
 
@@ -1403,6 +1428,57 @@ mod tests {
             },
         );
         assert_eq!(pressed.map(|ask| (ask.intent, ask.args)), restore);
+    }
+
+    #[test]
+    fn bar_follows_the_cursor_and_its_buttons_act_like_the_rows() {
+        let mut lists = Lists::default();
+        let mut screen = paned(&mut lists, world(), Pane::Strip);
+        let state = screen.bar().unwrap();
+        assert_eq!(
+            state.selected.as_deref(),
+            Some("w:b1"),
+            "курсор на области маршрута"
+        );
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Down), 3);
+        assert_eq!(screen.bar().unwrap().selected.as_deref(), Some("w:b2"));
+        // `Enter` открывает область под курсором.
+        let ask = screen.intent(&mut lists, &ViewIntent::List(ListMove::Activate), 3);
+        assert_eq!(
+            ask.map(|ask| (ask.intent, ask.args)),
+            Some((Intent::WorkbenchOpen, json!({"workbench": "b2"})))
+        );
+        // Нажатие кнопки области ставит на неё курсор и открывает её.
+        let ask = screen.bar_press(&mut lists, "w:b1");
+        assert_eq!(
+            ask.map(|ask| (ask.intent, ask.args)),
+            Some((Intent::WorkbenchOpen, json!({"workbench": "b1"})))
+        );
+        assert_eq!(screen.bar().unwrap().selected.as_deref(), Some("w:b1"));
+        assert_eq!(screen.bar_press(&mut lists, crate::zones::ACTION_NEW), None);
+        assert_eq!(
+            screen.bar_press(&mut lists, crate::outline::ACTION_ADD),
+            None
+        );
+        assert_eq!(screen.bar_press(&mut lists, "p:b"), None);
+
+        // «Вернуть» убранного проекта маршрута.
+        let mut gone = world();
+        let removed = gone.projects.remove(1);
+        gone.removed_current = Some(removed);
+        let mut screen = paned(&mut lists, gone, Pane::Strip);
+        assert_eq!(
+            screen
+                .bar_press(&mut lists, crate::zones::ACTION_RESTORE)
+                .map(|ask| (ask.intent, ask.args)),
+            Some((Intent::ProjectRestore, json!({"projects": ["b"]})))
+        );
+
+        // Вне нижней зоны строки крошек нет.
+        screen.set_pane(&mut lists, Pane::Tree);
+        assert_eq!(screen.bar(), None);
+        screen.set_pane(&mut lists, Pane::Overview);
+        assert_eq!(screen.bar(), None);
     }
 
     #[test]

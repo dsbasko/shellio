@@ -41,6 +41,7 @@ mod command_line;
 mod command_palette;
 mod components;
 mod counters;
+mod crumb_bar;
 mod display_ticks;
 mod empty_state;
 mod font;
@@ -75,7 +76,8 @@ mod window;
 
 pub use app::{App, Delegate, MainThread, Reopened, RunError, Transfer};
 pub use button::{
-    BUTTON_HEIGHT, ButtonKind, ButtonPaint, ButtonPress, button_label, button_paint, button_width,
+    BUTTON_HEIGHT, ButtonKind, ButtonPaint, ButtonPress, ButtonSize, SMALL_BUTTON_HEIGHT,
+    button_label, button_paint, button_width, sized_button_width,
 };
 pub use calibration::{
     CalibrationFigure, CalibrationIcon, CalibrationOp, CalibrationShape, CalibrationSheet,
@@ -137,6 +139,10 @@ pub use components::virtual_list::{ListRowFacts, VirtualList, VirtualListFacts};
 pub use counters::{
     CountKind, InstanceCount, LateCallbacks, instance_counts, late_callback, late_callbacks,
     late_callbacks_total,
+};
+pub use crumb_bar::{
+    BarButton, BarFrames, BarItem, BarSize, CrumbBar, CrumbBarIntent, CrumbBarState,
+    crumb_bar_layout, crumbs_width,
 };
 pub use display_ticks::DisplayTicks;
 pub use empty_state::{

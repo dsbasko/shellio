@@ -6,12 +6,15 @@
 
 use std::rc::Rc;
 
-use shellio_appkit::{TreeFlag, TreeListState, TreeLook, TreeNode, TreeRowAction, TreeRowKind};
+use shellio_appkit::{
+    BarButton, BarItem, ButtonKind, CrumbBarState, TreeFlag, TreeListState, TreeLook, TreeNode,
+    TreeRowAction, TreeRowKind,
+};
 use shellio_plugin_api::{CauseKindView, ProjectNode, Projections, RouteView};
 
 use crate::face::Flags;
 use crate::model::{BAR, FULL};
-use crate::outline::{ACTION_ADD, row_node};
+use crate::outline::{ACTION_ADD, node_id, row_node};
 use crate::tree::{Mark, Row, RowKey};
 
 /// Вид тела.
@@ -40,6 +43,8 @@ impl Pane {
 
 /// Действие кнопки «Вернуть» у крошек убранного проекта.
 pub const ACTION_RESTORE: &str = "restore";
+/// Кнопка «+» новой рабочей области у крошек.
+pub const ACTION_NEW: &str = "new";
 
 /// Id узлов обзора и крошек без записи.
 pub const SUB_ID: &str = "o:sub";
@@ -358,6 +363,84 @@ pub fn strip(
     finish(STRIP_LABEL, roots, rows, cursor, previous)
 }
 
+fn bar_button(id: &str, title: &str, kind: ButtonKind, key: Option<&str>, tip: &str) -> BarItem {
+    BarItem::Button(BarButton {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        icon: None,
+        kind,
+        keys: key.map(|key| vec![key.to_owned()]).unwrap_or_default(),
+        tip: tip.to_owned(),
+    })
+}
+
+/// Строка крошек нижней зоны (`strip` прототипа, `navigator.js:174`): крошки «воркспейс / проект /
+/// область», у убранного проекта плашка «Убран» и «Вернуть», за растяжкой кнопки областей проекта
+/// (область маршрута — главная) и «+» новой области; части переносятся по ширине. Без открытого
+/// проекта — крошка воркспейса и «Выбрать проекты» в одну строку. `selected` — id кнопки под
+/// курсором тела.
+#[must_use]
+pub fn bar(projections: &Projections, selected: Option<&str>) -> CrumbBarState {
+    let crumbs = crumbs(projections);
+    let Some(project) = projections.current() else {
+        return CrumbBarState {
+            label: STRIP_LABEL.to_owned(),
+            crumbs,
+            items: vec![
+                BarItem::Grow,
+                bar_button(
+                    ACTION_ADD,
+                    "Выбрать проекты",
+                    ButtonKind::Plain,
+                    Some("a"),
+                    "Выбрать проекты для списка (a)",
+                ),
+            ],
+            wrap: false,
+            selected: None,
+        };
+    };
+    let mut items = Vec::new();
+    if removed(projections, project) {
+        items.push(BarItem::Chip {
+            text: "Убран".to_owned(),
+        });
+        items.push(bar_button(
+            ACTION_RESTORE,
+            "Вернуть",
+            ButtonKind::Plain,
+            Some("u"),
+            "Вернуть проект (u)",
+        ));
+    }
+    items.push(BarItem::Grow);
+    for row in workbench_rows(projections, project) {
+        if let Row::Workbench { title, current, .. } = &row {
+            let kind = if *current {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Plain
+            };
+            items.push(bar_button(&node_id(&row), title, kind, None, title));
+        }
+    }
+    items.push(BarItem::Button(BarButton {
+        id: ACTION_NEW.to_owned(),
+        title: String::new(),
+        icon: Some("plus".to_owned()),
+        kind: ButtonKind::Flat,
+        keys: Vec::new(),
+        tip: "Новая рабочая область".to_owned(),
+    }));
+    CrumbBarState {
+        label: STRIP_LABEL.to_owned(),
+        crumbs,
+        items,
+        wrap: true,
+        selected: selected.map(str::to_owned),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -590,5 +673,90 @@ mod tests {
             .collect();
         assert_eq!(ids, [(ACTION_ADD, Some("Выбрать проекты"))]);
         assert!(sight.rows.is_empty());
+    }
+
+    fn buttons(state: &CrumbBarState) -> Vec<(String, String, ButtonKind)> {
+        state
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                BarItem::Button(button) => {
+                    Some((button.id.clone(), button.title.clone(), button.kind))
+                }
+                BarItem::Chip { .. } | BarItem::Grow => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bar_shows_the_crumbs_the_workbench_buttons_and_the_new_one() {
+        let projections = world(Some(("a", "a2")));
+        let state = bar(&projections, Some("w:a2"));
+        assert_eq!(state.label, STRIP_LABEL);
+        assert_eq!(state.crumbs, ["Работа", "a-title", "ветка a2"]);
+        assert!(state.wrap);
+        assert_eq!(state.selected.as_deref(), Some("w:a2"));
+        assert_eq!(state.items[0], BarItem::Grow);
+        // Область маршрута — главная кнопка, «+» — плоская кнопка-значок.
+        assert_eq!(
+            buttons(&state),
+            [
+                ("w:a1".to_owned(), "ветка a1".to_owned(), ButtonKind::Plain),
+                (
+                    "w:a2".to_owned(),
+                    "ветка a2".to_owned(),
+                    ButtonKind::Primary
+                ),
+                (ACTION_NEW.to_owned(), String::new(), ButtonKind::Flat),
+            ]
+        );
+        let BarItem::Button(new) = state.items.last().unwrap() else {
+            panic!("последней идёт «+»");
+        };
+        assert_eq!(new.icon.as_deref(), Some("plus"));
+    }
+
+    #[test]
+    fn bar_of_a_removed_project_marks_it_and_offers_restore_before_the_grow() {
+        let mut projections = world(Some(("b", "b1")));
+        let gone = projections.projects.remove(1);
+        projections.removed_current = Some(gone);
+        let state = bar(&projections, None);
+        assert_eq!(state.crumbs, ["Работа", "b-title", "ветка b1"]);
+        assert_eq!(
+            state.items[0],
+            BarItem::Chip {
+                text: "Убран".to_owned()
+            }
+        );
+        let BarItem::Button(restore) = &state.items[1] else {
+            panic!("за плашкой — «Вернуть»");
+        };
+        assert_eq!(
+            (
+                restore.id.as_str(),
+                restore.title.as_str(),
+                restore.keys.as_slice()
+            ),
+            (ACTION_RESTORE, "Вернуть", ["u".to_owned()].as_slice())
+        );
+        assert_eq!(state.items[2], BarItem::Grow);
+    }
+
+    #[test]
+    fn bar_without_an_open_project_offers_to_choose_projects_in_one_line() {
+        let state = bar(&world(None), Some("w:a1"));
+        assert_eq!(state.crumbs, ["Работа"]);
+        assert!(!state.wrap);
+        assert_eq!(state.selected, None);
+        assert_eq!(state.items[0], BarItem::Grow);
+        assert_eq!(
+            buttons(&state),
+            [(
+                ACTION_ADD.to_owned(),
+                "Выбрать проекты".to_owned(),
+                ButtonKind::Plain
+            )]
+        );
     }
 }

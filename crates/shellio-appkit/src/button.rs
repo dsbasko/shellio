@@ -26,10 +26,39 @@ pub(crate) const BUTTON_PAD: f64 = 11.0;
 pub(crate) const BUTTON_BORDER: f64 = 1.0;
 /// Промежуток подписи и клавиши (`.btn { gap: 6px }`) и поле клавиши главной кнопки
 /// (`.btn.primary .btn-k { margin-left: 4px }`).
-const KEY_GAP: f64 = 6.0;
-const PRIMARY_KEY_MARGIN: f64 = 4.0;
+pub(crate) const KEY_GAP: f64 = 6.0;
+pub(crate) const PRIMARY_KEY_MARGIN: f64 = 4.0;
 /// Доля недоступной кнопки (`.btn:disabled { opacity: .45 }`).
 const DISABLED_ALPHA: f64 = 0.45;
+/// Малая кнопка (`.btn.small { height: 22px; padding: 0 8px; font-size: var(--t-sm) }`).
+pub const SMALL_BUTTON_HEIGHT: f64 = 22.0;
+const SMALL_BUTTON_PAD: f64 = 8.0;
+
+/// Размер кнопки: обычная `.btn` или малая `.btn.small`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonSize {
+    #[default]
+    Regular,
+    Small,
+}
+
+impl ButtonSize {
+    /// Высота кнопки.
+    pub fn height(self) -> f64 {
+        match self {
+            ButtonSize::Regular => BUTTON_HEIGHT,
+            ButtonSize::Small => SMALL_BUTTON_HEIGHT,
+        }
+    }
+
+    /// Поле подписи у каждого края без линии.
+    pub fn pad(self) -> f64 {
+        match self {
+            ButtonSize::Regular => BUTTON_PAD,
+            ButtonSize::Small => SMALL_BUTTON_PAD,
+        }
+    }
+}
 
 /// Вариант кнопки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +147,11 @@ pub fn button_paint(
 /// Ширина кнопки с набором подписи `title` и клавишей шириной `key`: поля, линии, промежуток до
 /// клавиши, у главной кнопки ещё поле клавиши.
 pub fn button_width(kind: ButtonKind, title: f64, key: Option<f64>) -> f64 {
+    sized_button_width(ButtonSize::Regular, kind, title, key)
+}
+
+/// Ширина кнопки размера `size`, как [`button_width`].
+pub fn sized_button_width(size: ButtonSize, kind: ButtonKind, title: f64, key: Option<f64>) -> f64 {
     let key = key.map_or(0.0, |key| {
         let margin = match kind {
             ButtonKind::Primary => PRIMARY_KEY_MARGIN,
@@ -125,7 +159,7 @@ pub fn button_width(kind: ButtonKind, title: f64, key: Option<f64>) -> f64 {
         };
         KEY_GAP + margin + key
     });
-    title + key + 2.0 * (BUTTON_PAD + BUTTON_BORDER)
+    title + key + 2.0 * (size.pad() + BUTTON_BORDER)
 }
 
 /// Место набора подписи высотой `title_height` в кнопке шириной `width` без клавиши: по центру,
@@ -145,6 +179,9 @@ pub(crate) struct ButtonIvars {
     _live: Live,
     /// Подпись кнопки: поле внутри неё, ячейка кнопки подписи не рисует.
     label: Retained<NSTextField>,
+    /// Кнопка берёт фокус клавиатуры и входит в цикл Tab. Кнопку строки списка ведут клавиши
+    /// панели, фокус она не берёт.
+    focusable: bool,
 }
 
 define_class!(
@@ -161,13 +198,13 @@ define_class!(
         // получает фокус клавиатуры независимо от Full Keyboard Access.
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
-            self.isEnabled()
+            self.ivars().focusable && self.isEnabled()
         }
 
         // SAFETY: селектор и результат — как у `canBecomeKeyView` NSView.
         #[unsafe(method(canBecomeKeyView))]
         fn can_become_key_view(&self) -> bool {
-            self.isEnabled() && !self.isHiddenOrHasHiddenAncestor()
+            self.ivars().focusable && self.isEnabled() && !self.isHiddenOrHasHiddenAncestor()
         }
 
         // SAFETY: селектор и результат — как у `mouseDownCanMoveWindow` NSView.
@@ -199,6 +236,15 @@ impl PushButton {
     /// Кнопка с подписью `title`: она же AX-имя. Подсказку ставит [`PushButton::set_hint`], краску —
     /// [`PushButton::apply`].
     pub(crate) fn new(mtm: MainThreadMarker, title: &str) -> Retained<PushButton> {
+        PushButton::with_focus(mtm, title, true)
+    }
+
+    /// Кнопка как [`PushButton::new`]; `focusable` — берёт ли она фокус клавиатуры.
+    pub(crate) fn with_focus(
+        mtm: MainThreadMarker,
+        title: &str,
+        focusable: bool,
+    ) -> Retained<PushButton> {
         let title = NSString::from_str(title);
         let label = NSTextField::labelWithString(&title, mtm);
         label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -206,6 +252,7 @@ impl PushButton {
         let this = PushButton::alloc(mtm).set_ivars(ButtonIvars {
             _live: BUTTON_VIEW.live(),
             label,
+            focusable,
         });
         // SAFETY: назначенный инициализатор NSButton (через NSControl), ivars уже заданы.
         let button: Retained<PushButton> =
@@ -231,6 +278,11 @@ impl PushButton {
 
     /// Красит кнопку: заливка, линия и радиус слоя, цвет и вес подписи, доля недоступной.
     pub(crate) fn apply(&self, paint: &ButtonPaint, theme: &AppTheme) {
+        self.apply_sized(paint, theme, ButtonSize::Regular);
+    }
+
+    /// Как [`PushButton::apply`] для кнопки размера `size`: малая набирает подпись кеглем `t-sm`.
+    pub(crate) fn apply_sized(&self, paint: &ButtonPaint, theme: &AppTheme, size: ButtonSize) {
         // SAFETY: веса шрифта — неизменяемые константы AppKit.
         let weight = unsafe {
             if paint.medium {
@@ -240,10 +292,11 @@ impl PushButton {
             }
         };
         let label = self.label();
-        label.setFont(Some(&NSFont::systemFontOfSize_weight(
-            theme.metrics.font.tab,
-            weight,
-        )));
+        let font = match size {
+            ButtonSize::Regular => theme.metrics.font.tab,
+            ButtonSize::Small => theme.metrics.font.small,
+        };
+        label.setFont(Some(&NSFont::systemFontOfSize_weight(font, weight)));
         label.setTextColor(Some(&layer::ns_color(paint.text)));
         if let Some(fill) = self.layer() {
             without_actions(|| {
@@ -410,6 +463,21 @@ mod tests {
         assert_eq!(button_width(ButtonKind::Flat, 60.0, Some(17.0)), 107.0);
         assert_eq!(button_width(ButtonKind::Primary, 60.0, Some(17.0)), 111.0);
         assert_eq!(button_width(ButtonKind::Primary, 60.0, None), 84.0);
+    }
+
+    /// Малая кнопка: высота 22 и поля 8, клавиша — как у обычной.
+    #[test]
+    fn small_button_takes_its_own_height_and_paddings() {
+        assert_eq!(ButtonSize::Small.height(), 22.0);
+        assert_eq!(ButtonSize::Regular.height(), BUTTON_HEIGHT);
+        let small = |kind, key| sized_button_width(ButtonSize::Small, kind, 60.0, key);
+        assert_eq!(small(ButtonKind::Plain, None), 78.0);
+        assert_eq!(small(ButtonKind::Plain, Some(17.0)), 101.0);
+        assert_eq!(small(ButtonKind::Primary, Some(17.0)), 105.0);
+        assert_eq!(
+            sized_button_width(ButtonSize::Regular, ButtonKind::Plain, 60.0, None),
+            button_width(ButtonKind::Plain, 60.0, None)
+        );
     }
 
     /// Подпись стоит по середине кнопки и не шире её без полей и линий.

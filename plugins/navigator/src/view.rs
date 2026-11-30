@@ -1,14 +1,15 @@
 //! Фабрика вида. Тело панели — дерево навигатора ([`tree_factory`]), собранное над [`Screen`]. В
-//! центре то же дерево показывает обзор открытого проекта, в нижней зоне — крошки и области.
+//! центре то же дерево показывает обзор открытого проекта, в нижней зоне тело — строка крошек с
+//! кнопками областей ([`CrumbBar`]).
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use serde_json::Value;
 use shellio_appkit::{
-    FilterGround, FocusLayer, Frame, InspectNode, Piece, Surface, SurfaceFill, SurfaceRadius,
-    SurfaceSpec, TreeKeys, TreeList, TreeListIntent, TreeListState, TreeLook, TreeNode,
-    TreeRowInput, TreeStyle, tree_row_height,
+    CrumbBar, CrumbBarIntent, FilterGround, FocusLayer, Frame, InspectNode, Piece, Surface,
+    SurfaceFill, SurfaceRadius, SurfaceSpec, TreeKeys, TreeList, TreeListIntent, TreeListState,
+    TreeLook, TreeNode, TreeRowInput, TreeStyle, tree_row_height,
 };
 use shellio_layout::{Geometry, Zone};
 use shellio_plugin_api::{CatalogPage, PageRequest, Presentation, Projections, Refusal};
@@ -120,6 +121,10 @@ fn cursor_shown(focused: bool, keyboard: bool, typing: bool) -> bool {
     focused && keyboard && !typing
 }
 
+/// Поставленные кадры тела: ширина, место под строку фильтра, высоты частей и показана ли строка
+/// крошек.
+type Placed = (f64, f64, f64, f64, bool);
+
 /// Часть тела, которую делят вид и обработчик нажатий дерева.
 struct Shared {
     lists: Rc<RefCell<Lists>>,
@@ -129,10 +134,13 @@ struct Shared {
     tree: TreeList,
     /// Нижняя часть: «Сессии». Прижата к низу тела.
     bottom: TreeList,
+    /// Строка крошек нижней зоны: на её месте деревья получают пустые кадры.
+    bar: CrumbBar,
     /// Ширина и высота тела.
     size: Cell<(f64, f64)>,
-    /// Поставленные кадры: ширина, место под строку фильтра и высоты частей.
-    placed: Cell<Option<(f64, f64, f64, f64)>>,
+    /// Поставленные кадры: ширина, место под строку фильтра, высоты частей и показана ли строка
+    /// крошек.
+    placed: Cell<Option<Placed>>,
     sink: PanelSink,
     pages: PageReader,
     /// Чтение выдачи фильтра страницами каталога.
@@ -147,12 +155,16 @@ impl Shared {
     /// Деревья получают строки экрана. Отказа нет: состояния собирает `outline`, его годность
     /// закреплена тестами переходника.
     fn show(&self) {
-        let (top, bottom) = {
+        let (top, bottom, bar) = {
             let screen = self.screen.borrow();
-            (screen.tree().clone(), screen.bottom().clone())
+            (screen.tree().clone(), screen.bottom().clone(), screen.bar())
         };
         let _ = self.tree.set_state(top);
         let _ = self.bottom.set_state(bottom);
+        self.bar.set_hidden(bar.is_none());
+        if let Some(bar) = bar {
+            self.bar.set_state(bar);
+        }
         self.layout();
         self.fetch();
     }
@@ -244,16 +256,26 @@ impl Shared {
     /// пустой кадр. Деревья ставятся заново только с новыми кадрами: постановка переставляет вид
     /// в иерархии, а смена строк кадры обычно не меняет.
     fn layout(&self) {
-        let (width, _) = self.size.get();
+        let (width, height) = self.size.get();
         let (gap, top, bottom) = self.parts();
-        let placed = (width, gap, top, bottom);
+        let strip = !self.bar.is_hidden();
+        let placed = (width, gap, top, bottom, strip);
         if self.placed.replace(Some(placed)) == Some(placed) {
             return;
         }
-        self.root
-            .place(&self.tree, Frame::new(0.0, gap, width, top));
-        self.root
-            .place(&self.bottom, Frame::new(0.0, gap + top, width, bottom));
+        let none = Frame::new(0.0, 0.0, 0.0, 0.0);
+        if strip {
+            self.root.place(&self.tree, none);
+            self.root.place(&self.bottom, none);
+            self.root
+                .place(&self.bar, Frame::new(0.0, 0.0, width, height));
+        } else {
+            self.root.place(&self.bar, none);
+            self.root
+                .place(&self.tree, Frame::new(0.0, gap, width, top));
+            self.root
+                .place(&self.bottom, Frame::new(0.0, gap + top, width, bottom));
+        }
     }
 
     /// Намерение уходит хосту. Исход экран узнаёт из новых проекций.
@@ -269,6 +291,15 @@ impl Shared {
             .screen
             .borrow_mut()
             .press(&mut self.lists.borrow_mut(), intent);
+        self.send(ask);
+    }
+
+    fn press_bar(&self, intent: &CrumbBarIntent) {
+        let CrumbBarIntent::Press { id } = intent;
+        let ask = self
+            .screen
+            .borrow_mut()
+            .bar_press(&mut self.lists.borrow_mut(), id);
         self.send(ask);
     }
 }
@@ -324,6 +355,21 @@ impl TreeView {
                 screen.bottom().clone(),
                 on_intent(),
             );
+            let pressed = weak.clone();
+            let bar = CrumbBar::new(
+                ctx.app,
+                ctx.theme,
+                screen.bar().unwrap_or_default(),
+                move |intent: CrumbBarIntent| {
+                    let pressed = pressed.clone();
+                    app.perform_in_loop(move |_| {
+                        if let Some(shared) = pressed.upgrade() {
+                            shared.press_bar(&intent);
+                        }
+                    });
+                },
+            );
+            bar.set_hidden(true);
             let (tree, bottom) = match (tree, bottom) {
                 (Ok(tree), Ok(bottom)) => (tree, bottom),
                 // Состояния собирает `outline`: его годность закреплена тестами переходника.
@@ -337,6 +383,7 @@ impl TreeView {
                 root,
                 tree,
                 bottom,
+                bar,
                 size: Cell::new((0.0, 0.0)),
                 placed: Cell::new(None),
                 sink: ctx.sink.clone(),
@@ -361,6 +408,7 @@ impl TreeView {
         let keyboard = cursor_shown(self.focused, self.keyboard, self.typing);
         self.shared.tree.set_keyboard(keyboard);
         self.shared.bottom.set_keyboard(keyboard);
+        self.shared.bar.set_keyboard(keyboard);
     }
 
     /// Шаг страницы считается по верхней части: курсор ходит по её строкам.
@@ -409,6 +457,7 @@ impl PluginView for TreeView {
         self.shared.root.set_theme(theme);
         let _ = self.shared.tree.set_theme(theme);
         let _ = self.shared.bottom.set_theme(theme);
+        self.shared.bar.set_theme(theme);
     }
 
     fn set_active(&mut self, active: bool) {
@@ -441,10 +490,20 @@ impl PluginView for TreeView {
     }
 
     /// Один счёт ключей идёт через оба дерева: «Сессии» продолжают номера строк и разделов
-    /// верхней части.
+    /// верхней части. В нижней зоне тело — строка крошек `<панель>.strip`, её части получают
+    /// ключи от ключа тела.
     fn inspect_keyed(&self, prefix: &str, ck: Option<&str>) -> Vec<InspectNode> {
         let parent = prefix.strip_suffix('.').unwrap_or(prefix);
         let body = format!("{prefix}body");
+        if !self.shared.bar.is_hidden() {
+            let mut nodes = self.shared.root.inspect(&body, Some(parent));
+            nodes.extend(
+                self.shared
+                    .bar
+                    .inspect_keyed(&format!("{prefix}strip"), Some(&body), ck),
+            );
+            return nodes;
+        }
         let mut keys = ck.map(TreeKeys::new);
         let mut rows = |tree: &TreeList, id: String| match keys.as_mut() {
             Some(keys) => tree.inspect_keyed(&id, Some(&body), keys),
