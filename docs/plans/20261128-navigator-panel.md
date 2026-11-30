@@ -1068,6 +1068,37 @@
   3. Пустая рабочая область; пункты `navigator.sh`; рубежи.
 - Пункты 1–6 открыты.
 
+⚠️ Итерация 2026-11-30, 10:13–10:30, тринадцатый срез — дерево стиля `Nav` без first responder и собственных клавиш, факт линии курсора в чтении (остаток 1 прошлой записи, часть; пункт 1, часть; без видимых правок), коммит `9d1953a2` и коммит плана с этой записью:
+
+- `crates/shellio-appkit/src/components/tree_list/view.rs`, каждая правка стоит за проверкой стиля, стиль `Plain` идёт прежним кодом:
+  - Дерево стиля `Nav` first responder не берёт: `mouseDown:` его не ставит, `acceptsFirstResponder`, `becomeFirstResponder` и `canBecomeKeyView` отвечают отказом, `TreeList::focus` возвращает `false`, не трогая окно.
+  - Собственных клавиш у такого дерева нет: `keyDown:`, дошедший по цепочке от подвида, уходит следующему ответчику, путь `key_intent` для стиля `Nav` закрыт. Клавиатурный путь навигатора остался один — `list_move` над `ListState` (вопрос четвёртого, десятого и одиннадцатого срезов закрыт).
+  - Факт `keyboard_focus` у стиля `Nav` читает клавиатурный фокус панели (`set_keyboard`), по которому рисуется линия курсора; у стиля `Plain` — по-прежнему «дерево — first responder окна». Поля `TreeListFacts` и провод не менялись.
+- Решения исполнителя:
+  - Выбран отказ от first responder, а не режим «first responder без клавиш»: ввод при фокусе навигатора остаётся у окна, как у нейтральных тел, и хост уже снимает ввод с поля уходящей панели (`Shell::resign`, `apps/shellio/src/bodies.rs:700`–`:704`, `apps/shellio/src/layout_ui.rs:1811`).
+  - `becomeFirstResponder` отвечает отказом сверх `acceptsFirstResponder`: `makeFirstResponder:` окна второй метод не спрашивает.
+  - Читатели факта `keyboard_focus` дерева вне фикстур провода — только пункт `tree` галереи (`scripts/e2e/appkit.sh:2839`), её дерево — стиль `Plain`; оракул `conform` и контракт полей факт не читают.
+- Проба на живом окне порядком одиннадцатого среза (`probe.patch` → `make bundle` → откат правки пробы → `live.sh`), четвёртый владелец, сырые данные — `target/np-task4/live/` (третий владелец перенесён в `live-3/`), чтения — `probe13.sh`, журналы `bundle-probe-4.log`, `bundle-restore-5.log`:
+  - Щелчок по строке `beta` (`t1`): намерение `Select`, курсор на строке, ни один узел `ui.inspect` не first responder, факт `keyboard_focus` — `true`, панель навигатора последняя в `focus` раскладки. Фокус панели щелчком отказ дерева от first responder не ломает (разведка двенадцатого среза подтверждена на окне).
+  - Стрелка вниз после щелчка (`t2`): строк `NAVPROBE` не прибавилось, курсор на месте, `ui.receipts` пуст. Движения списка с клавиши до признака `list_keys` манифеста нет — это видимый срез.
+  - Поле панели `demo-native` держит ввод (`first_responder: true`, `ui.mode` — `input`), щелчок по строке `gamma` (`t4`): поле ввод отдало, `ui.mode` — `navigation` с панелью навигатора, курсор на `gamma`, `keyboard_focus` — `true`.
+  - Щелчок по треугольнику `beta` (`t5`): `Toggle`, появилась строка области, курсор остался на `gamma`. Щелчок по кнопке «−» строки под курсором (`t6`): `Action quick`, запись `ui.receipts` `project.hide` с источником `button`, у `gamma` `list_position: null`.
+  - Снимок `live/s4-crop.png`: линия курсора и кнопки «−» и «…» у строки `gamma` при фокусе, пришедшем щелчком; у строки `beta` под указателем — заливка и кнопки, впервые на снимке.
+  - В stderr владельца, кроме строк пробы, ничего нет. После пробы `plugins/navigator/src/view.rs` равен коммиту, процессов бинаря бандла и профилей `/tmp/shellio-e2e*` нет, `target/bundle` пересобран на дереве коммита (`bundle-restore-5.log`).
+- Не проверено:
+  - Галерея после правки через `appkit.sh` не прогонялась: правки стоят за проверкой стиля, дерево `Plain` новый код не исполняет, кроме самих проверок стиля в `keyDown:`, `mouseDown:`, трёх методах ответчика, `focus` и чтении факта. Первым её проверит рубеж `make e2e` (пункт `tree`: first responder и клавиши дерева галереи).
+  - Щелчок по строке при вводе в поле той же панели (строка фильтра или поле имени навигатора): ввод останется в поле, панель не меняется и `resign` не зовётся. Поведение сверяется с прототипом в срезе, который строит эти поля.
+  - VoiceOver и Full Keyboard Access: дерево стиля `Nav` в цикл клавиш окна не входит; строки по-прежнему отдаются элементами `AXRow`, обход не проверялся.
+  - `keyDown:` стиля `Nav` на окне не исполнялся: подвида с вводом у дерева ещё нет.
+- Тестов срез не добавил: правка — вид AppKit, у `view.rs` модульных тестов нет.
+- Проверки на дереве коммита `9d1953a2`: `cargo test --locked -p shellio-appkit -p plugin-navigator --lib` — код 0, 269 и 53 теста (`target/np-task4/slice13-test-1.log`); `cargo clippy --all-targets --locked -- -D warnings` и `cargo fmt --check` всего workspace — код 0 (`clippy-ws-22.log`, `fmt-22.log`); `cargo test --locked -p shellio-conformance` после правок плана — код 0 (`slice13-conformance-1.log`). Полный `make check` и `make e2e` не запускались: рубежи идут своими итерациями.
+- Передача срезу ключей сверки: до правки сверяется, входит ли таблица шаблонов ключей `shellio-conformance` в штамп паспорта («схема съёмщика»). Если входит, новые шаблоны навигатора без `make passports` ломают `make check`, и ключи строк идут вместе с видимым срезом.
+- Остаток задачи, по срезу на итерацию:
+  1. Невидимый хвост за `tree_factory()`: ключи `ck` строк в `ui.inspect` (с оговоркой выше), источник выдачи фильтра, поле имени, плашка фильтра, нижняя часть, кнопки с подписью, значки треугольника, отметки причин. Проба — тем же порядком (`probe.patch`, `live.sh`, `probe13.sh`).
+  2. Видимый срез одним куском: манифест и клавиши `panel.navigator`, включение `tree_factory()` в левой колонке, прототип, реестр, паспорта, `hints-f-label`.
+  3. Пустая рабочая область; пункты `navigator.sh`; рубежи.
+- Пункты 1–6 открыты.
+
 **Files:**
 - Modify: `plugins/navigator/src/`, `apps/shellio/src/bodies.rs`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-appkit/src/components/tree_list/`, `apps/shellio/src/key_actions.rs`, `scripts/e2e/keyboard.sh`, `scripts/e2e/navigator.sh`, `prototype/js/plugins/navigator.js`, `prototype/js/core/kit.js`, `prototype/js/core/shell.js`, `conformance/registry.toml`
 
