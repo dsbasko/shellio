@@ -14,7 +14,7 @@ const NAV_LEVEL: f64 = 36.0;
 /// `.tree-chev`: поле 16×20 с полями −2 по сторонам, в потоке занимает 12.
 const NAV_CHEVRON: Size = Size::new(16.0, 20.0);
 const NAV_CHEVRON_PULL: f64 = 2.0;
-const NAV_ICON: f64 = 14.0;
+pub(super) const NAV_ICON: f64 = 14.0;
 /// `.tree-more`: кнопка строки.
 const NAV_ACTION: f64 = 20.0;
 /// `.sect`: высота, поля сверху (обычное и у первой строки части) и снизу, промежутки.

@@ -23,25 +23,29 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibility, NSBezierPath, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
-    NSFocusRingType, NSFont, NSFontWeightRegular, NSLineBreakMode, NSOutlineView,
-    NSOutlineViewDataSource, NSOutlineViewDelegate, NSResponder, NSScrollView, NSTableCellView,
-    NSTableColumn, NSTableColumnResizingOptions, NSTableRowView, NSTableView,
-    NSTableViewGridLineStyle, NSTableViewSelectionHighlightStyle, NSTableViewStyle, NSTextField,
-    NSUserInterfaceItemIdentification, NSView,
+    NSFocusRingType, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
+    NSImageView, NSLineBreakMode, NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate,
+    NSResponder, NSScrollView, NSTableCellView, NSTableColumn, NSTableColumnResizingOptions,
+    NSTableRowView, NSTableView, NSTableViewGridLineStyle, NSTableViewSelectionHighlightStyle,
+    NSTableViewStyle, NSTextField, NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRect, NSSize, NSString};
 use shellio_theme::AppTheme;
 
 use super::model::{
-    self, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeNode, TreeOp,
+    self, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode, TreeOp,
+    TreeRowKind,
 };
+use super::row_layout::{self, Size, TreeRowInput, TreeSlot, TreeStyle};
 use crate::app::App;
 use crate::components::virtual_list::model::{reveal, visible_rows};
 use crate::counters::{Live, counter};
+use crate::icon;
 use crate::inspect::{self, InspectNode, NodeState, Transition, TransitionPath};
 use crate::layer;
 use crate::own::{Callback, ComponentId, View};
 use crate::runloop;
+use crate::style;
 
 counter!(TREE_OWNER, Owner, "TreeList");
 counter!(TREE_OUTLINE, Class, "ShellioTreeOutline");
@@ -57,12 +61,10 @@ const CELL_ID: &str = "shellio.tree.cell";
 const COLUMN_ID: &str = "shellio.tree.column";
 /// Сдвиг уровня: `.tree.l1` прототипа сдвинут на 16 точек от корня.
 const INDENT: f64 = 16.0;
-/// Сторона области треугольника и сторона самого треугольника.
-const DISCLOSURE: f64 = 16.0;
+/// Сторона треугольника раскрытия.
 const TRIANGLE: f64 = 7.0;
-/// Отступ текста от треугольника и правый отступ строки.
-const TEXT_GAP: f64 = 2.0;
-const TEXT_INSET: f64 = 6.0;
+/// Разрядка заголовка раздела в долях кегля: `.sect` прототипа, `letter-spacing: .06em`.
+const SECTION_KERN: f64 = 0.06;
 
 /// Видимая строка дерева в `ui.inspect`: значения читаются у `NSOutlineView`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +104,10 @@ pub struct TreeListFacts {
 /// Rust-часть дерева. Виды и источник читают её через слабую ссылку.
 struct TreeModel {
     id: ComponentId,
+    /// Стиль строк: задаётся при создании дерева.
+    style: TreeStyle,
+    /// Панель дерева держит клавиатурный фокус: выбранная строка стиля `Nav` показывает курсор.
+    keyboard: Cell<bool>,
     /// Общие цвета: виды строк и ячеек читают их при отрисовке и выдаче.
     theme: Cell<AppTheme>,
     /// Растёт со сменой ячейки: вид строки с прежней эпохой перекрашивается при выдаче.
@@ -178,6 +184,9 @@ fn graft_node(
         item.ivars().text.replace(node.text.clone());
     }
     item.ivars().chevron.set(node.look.chevron);
+    if *item.ivars().look.borrow() != node.look {
+        item.ivars().look.replace(node.look.clone());
+    }
     let children = node
         .children
         .iter()
@@ -203,10 +212,23 @@ impl TreeList {
         state: TreeListState,
         on_intent: impl Fn(TreeListIntent) + 'static,
     ) -> Result<TreeList, TreeListError> {
+        TreeList::with_style(app, theme, TreeStyle::Plain, state, on_intent)
+    }
+
+    /// Дерево со строками стиля `style`: стиль `Nav` рисует оформление узлов (`TreeLook`).
+    pub fn with_style(
+        app: &App,
+        theme: &AppTheme,
+        style: TreeStyle,
+        state: TreeListState,
+        on_intent: impl Fn(TreeListIntent) + 'static,
+    ) -> Result<TreeList, TreeListError> {
         model::check(&state)?;
         let mtm = app.mtm();
         let model = TreeModel {
             id: ComponentId::next(),
+            style,
+            keyboard: Cell::new(false),
             theme: Cell::new(*theme),
             epoch: Cell::new(0),
             shown: RefCell::new(None),
@@ -218,7 +240,7 @@ impl TreeList {
         };
         let mut outline_slot = None;
         let mut view = View::new(&TREE_OWNER, model, "TreeList.outline", |owner| {
-            let outline = TreeOutline::new(mtm, owner, theme);
+            let outline = TreeOutline::new(mtm, owner, theme, style);
             let scroll = NSScrollView::new(mtm);
             scroll.setWantsLayer(true);
             scroll.setDrawsBackground(false);
@@ -380,6 +402,26 @@ impl TreeList {
             path: TransitionPath::Instant,
             added: inspect::added_animations(&before, &self.animations()),
         }
+    }
+
+    /// Клавиатурный фокус панели дерева: в стиле `Nav` выбранная строка получает линию курсора.
+    /// Самому дереву first responder для этого не нужен.
+    pub fn set_keyboard(&self, keyboard: bool) {
+        if self.view.rust().keyboard.replace(keyboard) == keyboard {
+            return;
+        }
+        let block = RcBlock::new(move |row: NonNull<NSTableRowView>, _index: NSInteger| {
+            // SAFETY: AppKit передаёт живой вид строки на время вызова блока.
+            let row = unsafe { row.as_ref() };
+            row.setNeedsDisplay(true);
+            for view in row.subviews().iter() {
+                if let Some(cell) = view.downcast_ref::<TreeCell>() {
+                    cell.ivars().shown.borrow_mut().keyboard = keyboard;
+                    cell.setNeedsLayout(true);
+                }
+            }
+        });
+        self.outline.enumerateAvailableRowViewsUsingBlock(&block);
     }
 
     fn animations(&self) -> Vec<(usize, String, usize)> {
@@ -612,6 +654,8 @@ struct ItemIvars {
     text: RefCell<String>,
     /// Узел раскрывается и без детей (`TreeLook::chevron`).
     chevron: Cell<bool>,
+    /// Оформление узла: его рисует стиль `Nav`.
+    look: RefCell<TreeLook>,
     /// Дети узла: их держит родитель, ссылки на родителя нет.
     children: RefCell<Vec<Retained<TreeItem>>>,
 }
@@ -632,6 +676,7 @@ impl TreeItem {
             id: id.to_owned(),
             text: RefCell::new(String::new()),
             chevron: Cell::new(false),
+            look: RefCell::new(TreeLook::default()),
             children: RefCell::new(Vec::new()),
         });
         // SAFETY: `init` у NSObject, ivars уже заданы.
@@ -695,7 +740,12 @@ define_class!(
 );
 
 impl TreeOutline {
-    fn new(mtm: MainThreadMarker, owner: Callback<TreeModel>, theme: &AppTheme) -> Retained<Self> {
+    fn new(
+        mtm: MainThreadMarker,
+        owner: Callback<TreeModel>,
+        theme: &AppTheme,
+        style: TreeStyle,
+    ) -> Retained<Self> {
         let this = TreeOutline::alloc(mtm).set_ivars(OutlineIvars {
             _live: TREE_OUTLINE.live(),
             owner,
@@ -713,9 +763,18 @@ impl TreeOutline {
         unsafe { outline.setOutlineTableColumn(Some(&column)) };
         outline.setHeaderView(None);
         outline.setStyle(NSTableViewStyle::Plain);
-        outline.setRowHeight(theme.metrics.row);
         outline.setIntercellSpacing(NSSize::new(0.0, 0.0));
-        outline.setIndentationPerLevel(INDENT);
+        match style {
+            TreeStyle::Plain => {
+                outline.setRowHeight(theme.metrics.row);
+                outline.setIndentationPerLevel(INDENT);
+            }
+            // Сдвиг уровня даёт раскладка строки: ячейка занимает всю строку.
+            TreeStyle::Nav => {
+                outline.setRowHeight(nav_row_height());
+                outline.setIndentationPerLevel(0.0);
+            }
+        }
         outline.setIndentationMarkerFollowsCell(false);
         outline.setAutoresizesOutlineColumn(false);
         outline.setBackgroundColor(&NSColor::clearColor());
@@ -901,11 +960,25 @@ impl TreeSource {
             });
             let ivars = item.ivars();
             // SAFETY: узел, который дерево само отдало для этой строки.
-            let expanded = unsafe { outline.isItemExpanded(Some(item)) };
+            let (expanded, level, row) = unsafe {
+                (
+                    outline.isItemExpanded(Some(item)),
+                    outline.levelForItem(Some(item)),
+                    outline.rowForItem(Some(item)),
+                )
+            };
+            let shown = CellShown {
+                style: model.style,
+                look: ivars.look.borrow().clone(),
+                level: usize::try_from(level).unwrap_or(0),
+                expandable: item.is_expandable(),
+                leading: row == 0,
+                keyboard: model.keyboard.get(),
+            };
             cell.show(
                 &ivars.id,
                 &ivars.text.borrow(),
-                item.is_expandable(),
+                shown,
                 expanded,
                 &model.theme.get(),
             );
@@ -962,18 +1035,40 @@ define_class!(
         }
 
         // SAFETY: селектор и аргумент — как у `drawBackgroundInRect:` NSTableRowView: фона у строки
-        // нет, под ней видна подложка.
+        // нет, под ней видна подложка. В стиле `Nav` заливку получает запись маршрута.
         #[unsafe(method(drawBackgroundInRect:))]
-        fn draw_background(&self, _dirty: NSRect) {}
-
-        // SAFETY: селектор и аргумент — как у `drawSelectionInRect:` NSTableRowView.
-        #[unsafe(method(drawSelectionInRect:))]
-        fn draw_selection(&self, _dirty: NSRect) {
-            let Some(theme) = self.ivars().owner.call(|model| model.theme.get()) else {
+        fn draw_background(&self, _dirty: NSRect) {
+            let Some((theme, style)) = self.paint_facts().map(|facts| (facts.0, facts.1)) else {
                 return;
             };
-            layer::ns_color(theme.colors.selection).setFill();
-            objc2_app_kit::NSRectFill(self.bounds());
+            if style == TreeStyle::Nav && self.is_current() {
+                layer::ns_color(theme.colors.selection).setFill();
+                self.band(&theme, 0.0).fill();
+            }
+        }
+
+        // SAFETY: селектор и аргумент — как у `drawSelectionInRect:` NSTableRowView. В стиле `Nav`
+        // выбранная строка — курсор: линия внутри полосы при клавиатурном фокусе панели.
+        #[unsafe(method(drawSelectionInRect:))]
+        fn draw_selection(&self, _dirty: NSRect) {
+            let Some((theme, style, keyboard)) = self.paint_facts() else {
+                return;
+            };
+            match style {
+                TreeStyle::Plain => {
+                    layer::ns_color(theme.colors.selection).setFill();
+                    objc2_app_kit::NSRectFill(self.bounds());
+                }
+                TreeStyle::Nav => {
+                    if keyboard {
+                        let line = theme.metrics.line;
+                        let ring = self.band(&theme, line / 2.0);
+                        ring.setLineWidth(line);
+                        layer::ns_color(theme.colors.accent_nav_line).setStroke();
+                        ring.stroke();
+                    }
+                }
+            }
         }
     }
 );
@@ -990,12 +1085,66 @@ impl TreeRow {
         row.setIdentifier(Some(&NSString::from_str(ROW_ID)));
         row
     }
+
+    fn paint_facts(&self) -> Option<(AppTheme, TreeStyle, bool)> {
+        self.ivars()
+            .owner
+            .call(|model| (model.theme.get(), model.style, model.keyboard.get()))
+    }
+
+    /// Ячейка строки показывает запись маршрута.
+    fn is_current(&self) -> bool {
+        self.subviews().iter().any(|view| {
+            view.downcast_ref::<TreeCell>()
+                .is_some_and(|cell| cell.ivars().shown.borrow().look.current)
+        })
+    }
+
+    /// Полоса строки со скруглением токена `radius.row`, сжатая на `inset` с каждой стороны.
+    fn band(&self, theme: &AppTheme, inset: f64) -> Retained<NSBezierPath> {
+        let bounds = self.bounds();
+        let rect = NSRect::new(
+            NSPoint::new(bounds.origin.x + inset, bounds.origin.y + inset),
+            NSSize::new(
+                (bounds.size.width - 2.0 * inset).max(0.0),
+                (bounds.size.height - 2.0 * inset).max(0.0),
+            ),
+        );
+        let radius = (theme.metrics.radius.row - inset).max(0.0);
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius)
+    }
+}
+
+/// Высота строки дерева стиля `Nav`, пока высоты строк одинаковы.
+fn nav_row_height() -> f64 {
+    let input = TreeRowInput {
+        style: TreeStyle::Nav,
+        ..TreeRowInput::default()
+    };
+    row_layout::row_height(&TreeLook::default(), &input, &[])
+}
+
+/// Что ячейка знает о своей строке.
+#[derive(Default)]
+struct CellShown {
+    style: TreeStyle,
+    look: TreeLook,
+    level: usize,
+    expandable: bool,
+    /// Строка первая в дереве: заголовок раздела встаёт без большого поля сверху.
+    leading: bool,
+    keyboard: bool,
 }
 
 struct CellIvars {
     _live: Live,
     label: Retained<NSTextField>,
+    /// Подпись заголовка раздела и отметка у правого края: только в стиле `Nav`.
+    sub: Retained<NSTextField>,
+    trail: Retained<NSTextField>,
+    icon: Retained<NSImageView>,
     disclosure: Retained<TreeDisclosure>,
+    shown: RefCell<CellShown>,
 }
 
 define_class!(
@@ -1013,51 +1162,61 @@ define_class!(
         fn layout(&self) {
             // SAFETY: `layout` у NSView без аргументов.
             let _: () = unsafe { msg_send![super(self), layout] };
-            let bounds = self.bounds();
-            let ivars = self.ivars();
-            ivars.disclosure.setFrame(NSRect::new(
-                NSPoint::new(0.0, ((bounds.size.height - DISCLOSURE) / 2.0).floor()),
-                NSSize::new(DISCLOSURE, DISCLOSURE),
-            ));
-            let height = ivars.label.fittingSize().height.ceil();
-            let left = DISCLOSURE + TEXT_GAP;
-            ivars.label.setFrame(NSRect::new(
-                NSPoint::new(left, ((bounds.size.height - height) / 2.0).floor()),
-                NSSize::new((bounds.size.width - left - TEXT_INSET).max(0.0), height),
-            ));
+            self.place();
         }
     }
 );
 
+/// Размер подписи одной строкой, до целых точек вверх.
+fn measured(field: &NSTextField) -> Size {
+    let size = field.fittingSize();
+    Size::new(size.width.ceil(), size.height.ceil())
+}
+
+fn label(mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    label
+}
+
 impl TreeCell {
     fn new(mtm: MainThreadMarker, owner: Callback<TreeModel>) -> Retained<TreeCell> {
-        let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
-        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         let disclosure = TreeDisclosure::new(mtm, owner);
         let this = TreeCell::alloc(mtm).set_ivars(CellIvars {
             _live: TREE_CELL.live(),
-            label,
+            label: label(mtm),
+            sub: label(mtm),
+            trail: label(mtm),
+            icon: NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO),
             disclosure,
+            shown: RefCell::new(CellShown::default()),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let cell: Retained<TreeCell> =
             unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         let ivars = cell.ivars();
         cell.addSubview(&ivars.disclosure);
+        cell.addSubview(&ivars.icon);
         cell.addSubview(&ivars.label);
+        cell.addSubview(&ivars.sub);
+        cell.addSubview(&ivars.trail);
+        ivars.icon.setHidden(true);
+        ivars.sub.setHidden(true);
+        ivars.trail.setHidden(true);
         // SAFETY: подпись — подвид ячейки, ячейка держит её в ivars.
         unsafe { cell.setTextField(Some(&ivars.label)) };
         cell.setIdentifier(Some(&NSString::from_str(CELL_ID)));
         cell
     }
 
-    fn show(&self, id: &str, text: &str, expandable: bool, expanded: bool, theme: &AppTheme) {
+    fn show(&self, id: &str, text: &str, shown: CellShown, expanded: bool, theme: &AppTheme) {
         let ivars = self.ivars();
         ivars.label.setStringValue(&NSString::from_str(text));
         let disclosure = ivars.disclosure.ivars();
         disclosure.id.replace(id.to_owned());
-        disclosure.expandable.set(expandable);
+        disclosure.expandable.set(shown.expandable);
         disclosure.expanded.set(expanded);
+        ivars.shown.replace(shown);
         ivars.disclosure.setNeedsDisplay(true);
         self.paint(theme);
         self.setNeedsLayout(true);
@@ -1070,16 +1229,128 @@ impl TreeCell {
         }
     }
 
+    /// Подвиды встают по раскладке строки. У стиля `Plain` поле треугольника занято всегда: его
+    /// щелчок у листа строку не выбирает.
+    fn place(&self) {
+        let bounds = self.bounds();
+        let ivars = self.ivars();
+        let shown = ivars.shown.borrow();
+        // SAFETY: надвид ячейки — живой вид строки дерева.
+        let row = unsafe { self.superview() }.and_then(|row| row.downcast::<NSTableRowView>().ok());
+        let selected = row.as_ref().is_some_and(|row| row.isSelected());
+        // Заливку записи маршрута рисует вид строки: новое оформление ячейки его перерисовывает.
+        if shown.style == TreeStyle::Nav
+            && let Some(row) = &row
+        {
+            row.setNeedsDisplay(true);
+        }
+        let part = |text: &Option<String>, field: &NSTextField| {
+            text.as_ref().map(|_| measured(field)).unwrap_or_default()
+        };
+        let input = TreeRowInput {
+            style: shown.style,
+            level: shown.level,
+            expandable: shown.expandable || shown.style == TreeStyle::Plain,
+            width: bounds.size.width,
+            row: bounds.size.height,
+            leading: shown.leading,
+            selected,
+            keyboard: shown.keyboard,
+            hover: false,
+            text: measured(&ivars.label),
+            sub: part(&shown.look.sub, &ivars.sub),
+            trail: part(&shown.look.trail, &ivars.trail),
+        };
+        let plan = row_layout::row_plan(&shown.look, &input, &[]);
+        let put = |view: &NSView, slot: Option<TreeSlot>| {
+            view.setHidden(slot.is_none());
+            if let Some(slot) = slot {
+                view.setFrame(NSRect::new(
+                    NSPoint::new(slot.x, slot.y_from_bottom(bounds.size.height)),
+                    NSSize::new(slot.width, slot.height),
+                ));
+            }
+        };
+        put(&ivars.disclosure, plan.chevron);
+        put(&ivars.icon, plan.icon);
+        put(&ivars.label, Some(plan.text));
+        put(&ivars.sub, plan.sub);
+        put(&ivars.trail, plan.trail);
+    }
+
     fn paint(&self, theme: &AppTheme) {
         let ivars = self.ivars();
-        ivars
-            .label
-            .setTextColor(Some(&layer::ns_color(theme.colors.text)));
-        // SAFETY: вес шрифта — неизменяемая константа AppKit.
-        ivars.label.setFont(Some(&NSFont::systemFontOfSize_weight(
-            theme.metrics.font.body,
-            unsafe { NSFontWeightRegular },
-        )));
+        let shown = ivars.shown.borrow();
+        let sizes = theme.metrics.font;
+        // SAFETY: веса шрифта — неизменяемые константы AppKit.
+        let (regular, medium, semibold) = unsafe {
+            (
+                NSFontWeightRegular,
+                NSFontWeightMedium,
+                NSFontWeightSemibold,
+            )
+        };
+        let font = |size: f64, weight: f64| NSFont::systemFontOfSize_weight(size, weight);
+        let colors = theme.colors;
+        match (shown.style, shown.look.kind) {
+            (TreeStyle::Plain, _) => {
+                ivars
+                    .label
+                    .setTextColor(Some(&layer::ns_color(colors.text)));
+                ivars.label.setFont(Some(&font(sizes.body, regular)));
+            }
+            (TreeStyle::Nav, TreeRowKind::Item) => {
+                let (ink, weight) = if shown.look.current {
+                    (colors.text, medium)
+                } else {
+                    (colors.text_2, regular)
+                };
+                ivars.label.setTextColor(Some(&layer::ns_color(ink)));
+                ivars.label.setFont(Some(&font(sizes.body, weight)));
+                if let Some(name) = &shown.look.icon {
+                    let image = icon::colored(
+                        name,
+                        row_layout::NAV_ICON,
+                        ink,
+                        ink,
+                        &NSString::from_str(""),
+                    );
+                    ivars.icon.setImage(Some(&image));
+                }
+            }
+            (TreeStyle::Nav, TreeRowKind::Section) => {
+                let face = font(sizes.caption, semibold);
+                let title = ivars.label.stringValue().to_string().to_uppercase();
+                ivars.label.setAttributedStringValue(&style::spaced_text(
+                    &title,
+                    &face,
+                    &layer::ns_color(colors.text_3),
+                    SECTION_KERN * sizes.caption,
+                ));
+            }
+            (TreeStyle::Nav, TreeRowKind::Note) => {
+                ivars
+                    .label
+                    .setTextColor(Some(&layer::ns_color(colors.text_3)));
+                ivars.label.setFont(Some(&font(sizes.small, regular)));
+            }
+        }
+        if shown.style == TreeStyle::Nav {
+            ivars
+                .sub
+                .setStringValue(&NSString::from_str(shown.look.sub.as_deref().unwrap_or("")));
+            ivars
+                .sub
+                .setTextColor(Some(&layer::ns_color(colors.text_2)));
+            ivars.sub.setFont(Some(&font(sizes.caption, medium)));
+            ivars.trail.setStringValue(&NSString::from_str(
+                shown.look.trail.as_deref().unwrap_or(""),
+            ));
+            ivars
+                .trail
+                .setTextColor(Some(&layer::ns_color(colors.text_3)));
+            ivars.trail.setFont(Some(&font(sizes.meta, regular)));
+        }
         ivars.disclosure.setNeedsDisplay(true);
     }
 }
