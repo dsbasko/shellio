@@ -19,8 +19,8 @@ use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBezierPath, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
     NSFocusRingType, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
@@ -29,7 +29,7 @@ use objc2_app_kit::{
     NSTableRowView, NSTableView, NSTableViewGridLineStyle, NSTableViewSelectionHighlightStyle,
     NSTableViewStyle, NSTextField, NSUserInterfaceItemIdentification, NSView,
 };
-use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRange, NSRect, NSSize, NSString};
 use shellio_theme::AppTheme;
 
 use super::model::{
@@ -151,6 +151,40 @@ impl TreeModel {
         }
     }
 
+    /// Узел — первая строка дерева: заголовок раздела встаёт без большого поля сверху. Читается у
+    /// модели, а не у `NSOutlineView`: высоту строки дерево спрашивает посреди своей раскладки.
+    fn is_leading(&self, item: &TreeItem) -> bool {
+        self.roots
+            .borrow()
+            .first()
+            .is_some_and(|first| std::ptr::eq::<TreeItem>(&**first, item))
+    }
+
+    /// Высота строки узла в стиле `Nav` при ширине дерева `width`.
+    fn nav_height(&self, mtm: MainThreadMarker, item: &TreeItem, width: f64) -> f64 {
+        let look = item.ivars().look.borrow();
+        let text = match look.kind {
+            TreeRowKind::Note => Size::new(
+                0.0,
+                note_height(
+                    mtm,
+                    &item.ivars().text.borrow(),
+                    &self.theme.get(),
+                    row_layout::note_text_width(width),
+                ),
+            ),
+            TreeRowKind::Item | TreeRowKind::Section => Size::default(),
+        };
+        let input = TreeRowInput {
+            style: TreeStyle::Nav,
+            width,
+            leading: self.is_leading(item),
+            text,
+            ..TreeRowInput::default()
+        };
+        row_layout::row_height(&look, &input, &[])
+    }
+
     /// Объекты узлов приводятся к `roots`: узел с прежним id остаётся тем же объектом, новый
     /// создаётся. Возвращает прежние объекты по id: они живут, пока вид не применит операции.
     fn graft(
@@ -255,7 +289,7 @@ impl TreeList {
         let Some(outline) = outline_slot else {
             unreachable!("View::new вызывает построение вида ровно один раз");
         };
-        let source = TreeSource::new(mtm, view.callback("TreeList.source"));
+        let source = TreeSource::new(mtm, view.callback("TreeList.source"), style);
         // SAFETY: источник реализует методы протоколов с их сигнатурами; его держит владелец до
         // снятия в шаге отвязки.
         unsafe {
@@ -343,6 +377,14 @@ impl TreeList {
                         if let Some(item) = model.item(&id) {
                             // SAFETY: узел — объект источника.
                             unsafe { outline.reloadItem(Some(&item)) };
+                            // Новое оформление меняет высоту строки стиля `Nav`.
+                            // SAFETY: тот же узел.
+                            let row = unsafe { outline.rowForItem(Some(&item)) };
+                            if model.style == TreeStyle::Nav && row >= 0 {
+                                outline.noteHeightOfRowsWithIndexesChanged(
+                                    &NSIndexSet::indexSetWithIndex(row.unsigned_abs()),
+                                );
+                            }
                         }
                     }
                 }
@@ -535,7 +577,10 @@ impl TreeList {
         let clip = self.view.view().contentView();
         let bounds = clip.bounds();
         let count = usize::try_from(outline.numberOfRows()).unwrap_or(0);
-        let content = count as f64 * outline.rowHeight();
+        let content = match model.style {
+            TreeStyle::Plain => count as f64 * outline.rowHeight(),
+            TreeStyle::Nav => self.rows_bottom(count),
+        };
         let selected = usize::try_from(outline.selectedRow())
             .ok()
             .and_then(|row| self.item_at(row))
@@ -608,9 +653,25 @@ impl TreeList {
         })
     }
 
+    /// Нижний край последней строки: высота содержимого дерева со строками разной высоты.
+    fn rows_bottom(&self, count: usize) -> f64 {
+        let Some(last) = count
+            .checked_sub(1)
+            .and_then(|row| NSInteger::try_from(row).ok())
+        else {
+            return 0.0;
+        };
+        let rect = self.outline.rectOfRow(last);
+        rect.origin.y + rect.size.height
+    }
+
     fn visible_range(&self, count: usize) -> Range<usize> {
         let clip = self.view.view().contentView();
         let bounds = clip.bounds();
+        if self.view.rust().style == TreeStyle::Nav {
+            let rows: NSRange = self.outline.rowsInRect(bounds);
+            return rows.location.min(count)..(rows.location + rows.length).min(count);
+        }
         visible_rows(
             self.outline.rowHeight(),
             bounds.origin.y,
@@ -623,12 +684,24 @@ impl TreeList {
         let scroll = self.view.view();
         let clip = scroll.contentView();
         let bounds = clip.bounds();
-        if let Some(offset) = reveal(
-            index,
-            self.outline.rowHeight(),
-            bounds.origin.y,
-            bounds.size.height,
-        ) {
+        let offset = match self.view.rust().style {
+            TreeStyle::Plain => reveal(
+                index,
+                self.outline.rowHeight(),
+                bounds.origin.y,
+                bounds.size.height,
+            ),
+            TreeStyle::Nav => NSInteger::try_from(index).ok().and_then(|row| {
+                let rect = self.outline.rectOfRow(row);
+                row_layout::reveal_span(
+                    rect.origin.y,
+                    rect.size.height,
+                    bounds.origin.y,
+                    bounds.size.height,
+                )
+            }),
+        };
+        if let Some(offset) = offset {
             clip.scrollToPoint(NSPoint::new(0.0, offset));
             scroll.reflectScrolledClipView(&clip);
         }
@@ -696,6 +769,9 @@ fn tree_item(item: Option<&AnyObject>) -> Option<&TreeItem> {
 struct OutlineIvars {
     _live: Live,
     owner: Callback<TreeModel>,
+    style: TreeStyle,
+    /// Ширина, для которой посчитаны высоты строк стиля `Nav`.
+    width: Cell<f64>,
 }
 
 define_class!(
@@ -730,6 +806,24 @@ define_class!(
             let _: () = unsafe { msg_send![super(self), mouseDown: event] };
         }
 
+        // SAFETY: селектор и аргумент — как у `setFrameSize:` NSView. Высота текста без выбора
+        // зависит от ширины дерева: новая ширина пересчитывает высоты строк стиля `Nav`.
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            // SAFETY: `setFrameSize:` у NSOutlineView с тем же размером.
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            let ivars = self.ivars();
+            if ivars.style != TreeStyle::Nav || ivars.width.replace(size.width) == size.width {
+                return;
+            }
+            let rows = usize::try_from(self.numberOfRows()).unwrap_or(0);
+            if rows > 0 {
+                self.noteHeightOfRowsWithIndexesChanged(&NSIndexSet::indexSetWithIndexesInRange(
+                    NSRange::new(0, rows),
+                ));
+            }
+        }
+
         // SAFETY: селектор, аргумент и результат — как у `frameOfOutlineCellAtRow:` NSOutlineView.
         // Пустой кадр скрывает системный треугольник раскрытия: его рисует ячейка токеном.
         #[unsafe(method(frameOfOutlineCellAtRow:))]
@@ -749,6 +843,8 @@ impl TreeOutline {
         let this = TreeOutline::alloc(mtm).set_ivars(OutlineIvars {
             _live: TREE_OUTLINE.live(),
             owner,
+            style,
+            width: Cell::new(0.0),
         });
         // SAFETY: назначенный инициализатор NSOutlineView, ivars уже заданы.
         let outline: Retained<TreeOutline> =
@@ -813,6 +909,7 @@ fn tree_key(event: &NSEvent) -> Option<TreeListKey> {
 struct SourceIvars {
     _live: Live,
     owner: Callback<TreeModel>,
+    style: TreeStyle,
 }
 
 define_class!(
@@ -822,6 +919,19 @@ define_class!(
     #[name = "ShellioTreeSource"]
     #[ivars = SourceIvars]
     struct TreeSource;
+
+    impl TreeSource {
+        // SAFETY: селектор, аргумент и результат — как у `respondsToSelector:` NSObject. Дерево
+        // читает набор методов делегата при его назначении: источник стиля `Plain` метода высоты
+        // строки не объявляет, и такое дерево остаётся на одной высоте `rowHeight`.
+        #[unsafe(method(respondsToSelector:))]
+        fn responds_to(&self, selector: Sel) -> bool {
+            let hidden = selector == sel!(outlineView:heightOfRowByItem:)
+                && self.ivars().style == TreeStyle::Plain;
+            // SAFETY: `respondsToSelector:` у NSObject с тем же селектором.
+            !hidden && unsafe { msg_send![super(self), respondsToSelector: selector] }
+        }
+    }
 
     // SAFETY: протокол NSObject реализует суперкласс NSObject.
     unsafe impl NSObjectProtocol for TreeSource {}
@@ -881,6 +991,20 @@ define_class!(
             self.cell_for(outline, item)
         }
 
+        // SAFETY: селектор, аргументы и результат — как у `outlineView:heightOfRowByItem:`. Метод
+        // виден дереву только в стиле `Nav` (`respondsToSelector:`).
+        #[unsafe(method(outlineView:heightOfRowByItem:))]
+        fn height_of_row(&self, outline: &NSOutlineView, item: &AnyObject) -> f64 {
+            let width = outline.bounds().size.width;
+            tree_item(Some(item))
+                .and_then(|item| {
+                    self.ivars()
+                        .owner
+                        .call(|model| model.nav_height(outline.mtm(), item, width))
+                })
+                .unwrap_or_else(|| outline.rowHeight())
+        }
+
         // SAFETY: селектор, аргументы и результат — как у `outlineView:rowViewForItem:`.
         #[unsafe(method_id(outlineView:rowViewForItem:))]
         fn row_view_for(
@@ -925,10 +1049,15 @@ define_class!(
 );
 
 impl TreeSource {
-    fn new(mtm: MainThreadMarker, owner: Callback<TreeModel>) -> Retained<TreeSource> {
+    fn new(
+        mtm: MainThreadMarker,
+        owner: Callback<TreeModel>,
+        style: TreeStyle,
+    ) -> Retained<TreeSource> {
         let this = TreeSource::alloc(mtm).set_ivars(SourceIvars {
             _live: TREE_SOURCE.live(),
             owner,
+            style,
         });
         // SAFETY: `init` у NSObject, ivars уже заданы.
         unsafe { msg_send![super(this), init] }
@@ -960,11 +1089,10 @@ impl TreeSource {
             });
             let ivars = item.ivars();
             // SAFETY: узел, который дерево само отдало для этой строки.
-            let (expanded, level, row) = unsafe {
+            let (expanded, level) = unsafe {
                 (
                     outline.isItemExpanded(Some(item)),
                     outline.levelForItem(Some(item)),
-                    outline.rowForItem(Some(item)),
                 )
             };
             let shown = CellShown {
@@ -972,7 +1100,7 @@ impl TreeSource {
                 look: ivars.look.borrow().clone(),
                 level: usize::try_from(level).unwrap_or(0),
                 expandable: item.is_expandable(),
-                leading: row == 0,
+                leading: model.is_leading(item),
                 keyboard: model.keyboard.get(),
             };
             cell.show(
@@ -1115,7 +1243,7 @@ impl TreeRow {
     }
 }
 
-/// Высота строки дерева стиля `Nav`, пока высоты строк одинаковы.
+/// Высота строки проекта стиля `Nav`: оценка для дерева, высоту каждой строки даёт источник.
 fn nav_row_height() -> f64 {
     let input = TreeRowInput {
         style: TreeStyle::Nav,
@@ -1171,6 +1299,19 @@ define_class!(
 fn measured(field: &NSTextField) -> Size {
     let size = field.fittingSize();
     Size::new(size.width.ceil(), size.height.ceil())
+}
+
+/// Высота текста без выбора с переносом по ширине `width`: кегль `small`, до целых точек вверх.
+fn note_height(mtm: MainThreadMarker, text: &str, theme: &AppTheme, width: f64) -> f64 {
+    let field = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
+    // SAFETY: вес шрифта — неизменяемая константа AppKit.
+    let weight = unsafe { NSFontWeightRegular };
+    field.setFont(Some(&NSFont::systemFontOfSize_weight(
+        theme.metrics.font.small,
+        weight,
+    )));
+    field.setPreferredMaxLayoutWidth(width);
+    field.fittingSize().height.ceil()
 }
 
 fn label(mtm: MainThreadMarker) -> Retained<NSTextField> {
@@ -1257,7 +1398,28 @@ impl TreeCell {
             selected,
             keyboard: shown.keyboard,
             hover: false,
-            text: measured(&ivars.label),
+            text: match (shown.style, shown.look.kind) {
+                (TreeStyle::Nav, TreeRowKind::Note) => ivars
+                    .disclosure
+                    .ivars()
+                    .owner
+                    .call(|model| model.theme.get())
+                    .map_or_else(
+                        || measured(&ivars.label),
+                        |theme| {
+                            Size::new(
+                                0.0,
+                                note_height(
+                                    self.mtm(),
+                                    &ivars.label.stringValue().to_string(),
+                                    &theme,
+                                    row_layout::note_text_width(bounds.size.width),
+                                ),
+                            )
+                        },
+                    ),
+                _ => measured(&ivars.label),
+            },
             sub: part(&shown.look.sub, &ivars.sub),
             trail: part(&shown.look.trail, &ivars.trail),
         };
@@ -1292,6 +1454,13 @@ impl TreeCell {
         };
         let font = |size: f64, weight: f64| NSFont::systemFontOfSize_weight(size, weight);
         let colors = theme.colors;
+        if shown.style == TreeStyle::Nav {
+            // Текст без выбора переносится по ширине строки, остальные строки — в одну строку.
+            ivars.label.setLineBreakMode(match shown.look.kind {
+                TreeRowKind::Note => NSLineBreakMode::ByWordWrapping,
+                TreeRowKind::Item | TreeRowKind::Section => NSLineBreakMode::ByTruncatingTail,
+            });
+        }
         match (shown.style, shown.look.kind) {
             (TreeStyle::Plain, _) => {
                 ivars

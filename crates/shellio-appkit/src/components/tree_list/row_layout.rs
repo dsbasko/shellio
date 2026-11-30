@@ -154,6 +154,28 @@ pub fn row_height(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) 
     row_plan(look, input, titled).height
 }
 
+/// Ширина текста строки `Note` в строке шириной `width`: по ней вид меряет высоту с переносом.
+pub(super) fn note_text_width(width: f64) -> f64 {
+    (width - 2.0 * NOTE_PAD_X).max(0.0)
+}
+
+/// Смещение прокрутки, при котором строка с верхним краем `top` и высотой `height` видна целиком
+/// в окне высотой `visible` со смещением `offset`; `None` — строка уже видна. Сдвиг наименьший, у
+/// окна без высоты прокрутки нет. Для дерева со строками разной высоты.
+pub(super) fn reveal_span(top: f64, height: f64, offset: f64, visible: f64) -> Option<f64> {
+    if visible <= 0.0 {
+        return None;
+    }
+    let bottom = top + height;
+    if top < offset {
+        Some(top)
+    } else if bottom > offset + visible {
+        Some((bottom - visible).max(0.0))
+    } else {
+        None
+    }
+}
+
 fn middle(band: &TreeSlot, x: f64, size: Size) -> TreeSlot {
     TreeSlot {
         x,
@@ -338,7 +360,7 @@ fn note(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) -> TreeRow
     let text = TreeSlot {
         x: NOTE_PAD_X,
         y: NOTE_PAD_Y,
-        width: (input.width - 2.0 * NOTE_PAD_X).max(0.0),
+        width: note_text_width(input.width),
         height: input.text.height,
     };
     let mut y = text.y + text.height;
@@ -653,5 +675,50 @@ mod tests {
             ..TreeLook::default()
         };
         assert_eq!(row_plan(&bare, &input, &[]).height, 6.0 + 36.0 + 6.0);
+    }
+
+    #[test]
+    fn rows_of_unequal_height_are_revealed_by_their_own_span() {
+        // Заголовок раздела 38 точек над окном, строка 26 под ним и текст за нижним краем.
+        assert_eq!(reveal_span(0.0, 38.0, 20.0, 100.0), Some(0.0));
+        assert_eq!(reveal_span(38.0, 26.0, 20.0, 100.0), None);
+        assert_eq!(reveal_span(90.0, 52.0, 20.0, 100.0), Some(42.0));
+        // Строка выше окна целиком встаёт к верхнему краю, окно без высоты не прокручивается.
+        assert_eq!(reveal_span(10.0, 300.0, 0.0, 100.0), Some(210.0));
+        assert_eq!(reveal_span(90.0, 52.0, 20.0, 0.0), None);
+    }
+
+    #[test]
+    fn section_and_note_rows_are_taller_than_an_item_row() {
+        let input = |leading: bool, text: f64| TreeRowInput {
+            style: TreeStyle::Nav,
+            width: 240.0,
+            leading,
+            text: Size::new(0.0, text),
+            ..TreeRowInput::default()
+        };
+        let look = |kind: TreeRowKind| TreeLook {
+            kind,
+            ..TreeLook::default()
+        };
+        assert_eq!(
+            row_height(&look(TreeRowKind::Item), &input(false, 0.0), &[]),
+            26.0
+        );
+        assert_eq!(
+            row_height(&look(TreeRowKind::Section), &input(false, 0.0), &[]),
+            38.0
+        );
+        assert_eq!(
+            row_height(&look(TreeRowKind::Section), &input(true, 0.0), &[]),
+            26.0
+        );
+        // Текст в две строки по 16: поля 6 сверху и снизу; ширина текста — строка без полей 8.
+        assert_eq!(
+            row_height(&look(TreeRowKind::Note), &input(false, 32.0), &[]),
+            44.0
+        );
+        assert_eq!(note_text_width(240.0), 224.0);
+        assert_eq!(note_text_width(10.0), 0.0);
     }
 }
