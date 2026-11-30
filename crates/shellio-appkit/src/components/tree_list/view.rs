@@ -96,7 +96,8 @@ pub struct TreeListFacts {
     /// Смещение прокрутки в точках и его предел.
     pub offset: f64,
     pub max_offset: f64,
-    /// Дерево — first responder окна.
+    /// Дерево стиля `Plain` — first responder окна. Дерево стиля `Nav` first responder не берёт:
+    /// его панель держит клавиатурный фокус, выбранная строка показывает линию курсора.
     pub keyboard_focus: bool,
     /// Созданные виды строк и ячеек за жизнь дерева.
     pub row_views_created: u64,
@@ -468,7 +469,7 @@ impl TreeList {
     }
 
     /// Клавиатурный фокус панели дерева: в стиле `Nav` выбранная строка получает линию курсора.
-    /// Самому дереву first responder для этого не нужен.
+    /// Само дерево этого стиля first responder не берёт.
     pub fn set_keyboard(&self, keyboard: bool) {
         if self.view.rust().keyboard.replace(keyboard) == keyboard {
             return;
@@ -545,8 +546,12 @@ impl TreeList {
         self.outline.enumerateAvailableRowViewsUsingBlock(&block);
     }
 
-    /// Отдаёт дереву клавиатурный фокус: Up, Down, Left и Right меняют выбор и раскрытие.
+    /// Отдаёт дереву клавиатурный фокус: Up, Down, Left и Right меняют выбор и раскрытие. Дерево
+    /// стиля `Nav` его не берёт: выбор и раскрытие ведёт владелец дерева.
     pub fn focus(&self) -> bool {
+        if self.view.rust().style == TreeStyle::Nav {
+            return false;
+        }
         let outline: &NSView = &self.outline;
         outline
             .window()
@@ -645,7 +650,10 @@ impl TreeList {
             expanded,
             offset: bounds.origin.y,
             max_offset: (content - bounds.size.height).max(0.0),
-            keyboard_focus: self.outline.is_key_focus(),
+            keyboard_focus: match model.style {
+                TreeStyle::Plain => self.outline.is_key_focus(),
+                TreeStyle::Nav => model.keyboard.get(),
+            },
             row_views_created: model.row_views.get(),
             cell_views_created: model.cell_views.get(),
             visible: self
@@ -821,9 +829,17 @@ define_class!(
     struct TreeOutline;
 
     impl TreeOutline {
-        // SAFETY: селектор и аргумент — как у `keyDown:` NSResponder.
+        // SAFETY: селектор и аргумент — как у `keyDown:` NSResponder. Дерево стиля `Nav` своих
+        // клавиш не имеет: клавиша, дошедшая по цепочке от подвида, идёт дальше.
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            if self.ivars().style == TreeStyle::Nav {
+                // SAFETY: следующий ответчик цепочки дерева в окне — живой вид или окно.
+                if let Some(next) = unsafe { self.nextResponder() } {
+                    next.keyDown(event);
+                }
+                return;
+            }
             let Some(key) = tree_key(event) else {
                 // SAFETY: `keyDown:` у NSOutlineView с тем же событием.
                 let _: () = unsafe { msg_send![super(self), keyDown: event] };
@@ -832,11 +848,39 @@ define_class!(
             self.ivars().owner.call(|model| model.key(key));
         }
 
+        // SAFETY: селектор и результат — как у `acceptsFirstResponder` NSResponder. Дерево стиля
+        // `Nav` first responder не берёт: его строки ведёт владелец, а собственные стрелки дерева
+        // пошли бы мимо него.
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            // SAFETY: `acceptsFirstResponder` у NSOutlineView без аргументов.
+            self.ivars().style != TreeStyle::Nav
+                && unsafe { msg_send![super(self), acceptsFirstResponder] }
+        }
+
+        // SAFETY: селектор и результат — как у `becomeFirstResponder` NSResponder.
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            // SAFETY: `becomeFirstResponder` у NSOutlineView без аргументов.
+            self.ivars().style != TreeStyle::Nav
+                && unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        // SAFETY: селектор и результат — как у `canBecomeKeyView` NSView.
+        #[unsafe(method(canBecomeKeyView))]
+        fn can_become_key_view(&self) -> bool {
+            // SAFETY: `canBecomeKeyView` у NSOutlineView без аргументов.
+            self.ivars().style != TreeStyle::Nav
+                && unsafe { msg_send![super(self), canBecomeKeyView] }
+        }
+
         // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. Щелчок по подписи строки
         // сам дерево first responder не делает (P0.2, находка 4).
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            if let Some(window) = self.window() {
+            if self.ivars().style != TreeStyle::Nav
+                && let Some(window) = self.window()
+            {
                 window.makeFirstResponder(Some(self));
             }
             // SAFETY: `mouseDown:` у NSOutlineView с тем же событием.
