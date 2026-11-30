@@ -28,11 +28,12 @@ use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
 use shellio::history::{History, Jump};
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
-use shellio::intents::{self, Routed};
+use shellio::intents::{self, HostIntent, Routed};
 use shellio::key_actions::{self, KeyAction};
 use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, WindowMode};
+use shellio::notifications::Notifications;
 use shellio::owner;
 use shellio::palette_latency::{self, Change, PaletteLatency, Sample, Shown};
 use shellio::palette_source::{self, Facts};
@@ -96,6 +97,8 @@ thread_local! {
     static CORE: RefCell<Option<CoreLink>> = const { RefCell::new(None) };
     /// Причины окна: последний ответ `query.causes`.
     static CAUSES: RefCell<CausesCache> = RefCell::new(CausesCache::default());
+    /// Поток уведомлений окна по воркспейсам.
+    static NOTIFICATIONS: RefCell<Notifications> = RefCell::new(Notifications::default());
     /// Маршрутизатор клавиш: режимы панелей, набранный префикс и автомат аккорда выхода. Ячейка
     /// своя, а не поле окна: решение о клавише принимается и тогда, когда окно уже занято.
     static ROUTER: RefCell<KeyRouter<ModeReceiver, Pressed>> = RefCell::new(KeyRouter::default());
@@ -375,10 +378,16 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
     });
     let (command, scope) = match routed {
         Ok(Routed::Core { command, scope }) => (command, scope),
-        // Обработчика оконного намерения ещё нет: тело получает отказ, команда не подаётся.
-        Ok(Routed::Host { intent, .. }) => {
-            let refusal = intents::unavailable(intent);
-            return defer(move |_| deliver_request(ticket, intent.name(), Err(refusal)));
+        // Оконное намерение исполняет окно: команда ядру не подаётся.
+        Ok(Routed::Host {
+            intent,
+            source,
+            args,
+        }) => {
+            return defer(move |_| {
+                let outcome = run_host(intent, source, &args);
+                deliver_request(ticket, intent.name(), outcome);
+            });
         }
         Err(refusal) => return defer(move |_| deliver_request(ticket, "намерение", Err(refusal))),
     };
@@ -411,6 +420,21 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
     });
     if let Some(finish) = finish {
         finish(Err(Failure::NoCore));
+    }
+}
+
+/// Оконное намерение панели воркспейса `source` с полями `args`.
+fn run_host(
+    intent: HostIntent,
+    source: WorkspaceId,
+    args: &serde_json::Value,
+) -> Result<(), Refusal> {
+    match intent {
+        HostIntent::Notify => NOTIFICATIONS
+            .with(|stream| stream.borrow_mut().post_args(source, args))
+            .map(|_| ()),
+        // Обработчика «Управление проектами…» ещё нет: команда не подаётся.
+        HostIntent::ProjectsManage => Err(intents::unavailable(intent)),
     }
 }
 
@@ -2625,9 +2649,17 @@ fn run_action_with(
                             command,
                             source.map(|source| Sent::action(name, source)),
                         ),
-                        Ok(Routed::Host { intent, .. }) => {
-                            refused(&intents::unavailable(intent).message);
-                        }
+                        Ok(Routed::Host {
+                            intent,
+                            source: workspace,
+                            args,
+                        }) => match run_host(intent, workspace, &args) {
+                            Ok(()) => note_receipt(
+                                source.map(|source| Sent::action(name, source)),
+                                Ending::Done,
+                            ),
+                            Err(refusal) => refused(&refusal.message),
+                        },
                         Err(refusal) => refused(&refusal.message),
                     }
                 }
@@ -2769,6 +2801,10 @@ pub fn reopen(app: &App) {
 /// Применить доставку к зеркалу. Применённая доставка обновляет проекции окна и раскладку.
 pub fn deliver(app: &App, delivery: Delivery) -> MirrorStep {
     let reread = causes_cache::rereads(&delivery);
+    let event = match &delivery {
+        Delivery::Event(event) => Some(event.clone()),
+        Delivery::Reset | Delivery::Snapshot(_) => None,
+    };
     let (step, projection) = MIRROR.with(|slot| {
         let mut mirror = slot.borrow_mut();
         let step = Mirror::deliver_to(&mut mirror, delivery);
@@ -2776,6 +2812,10 @@ pub fn deliver(app: &App, delivery: Delivery) -> MirrorStep {
             MirrorStep::Applied => mirror.as_ref().map(Projection::of),
             MirrorStep::Ignored | MirrorStep::NeedSnapshot => None,
         };
+        // Уведомления даёт только применённое событие: повтор старой ревизии их бы удвоил.
+        if let (MirrorStep::Applied, Some(event), Some(mirror)) = (step, &event, mirror.as_ref()) {
+            NOTIFICATIONS.with(|stream| stream.borrow_mut().observe(event, mirror.state()));
+        }
         (step, projection)
     });
     if let Some(projection) = projection {

@@ -24,6 +24,7 @@ pub mod key_actions;
 pub mod key_router;
 pub mod keymap_service;
 pub mod launch;
+pub mod notifications;
 pub mod owner;
 pub mod palette_latency;
 pub mod palette_source;

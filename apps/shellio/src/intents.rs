@@ -268,7 +268,8 @@ mod tests {
             Intent::WorkspaceDelete => json!({"workspace": workspace}),
             Intent::WorkspaceOrder => json!({"workspace": workspace, "to": 1}),
             Intent::WorkspaceRename => json!({"workspace": workspace, "title": "имя"}),
-            Intent::ProjectsManage | Intent::Notify => json!({}),
+            Intent::ProjectsManage => json!({}),
+            Intent::Notify => json!({"title": "Готово", "tone": "ok"}),
         }
     }
 
