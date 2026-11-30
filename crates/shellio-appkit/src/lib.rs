@@ -195,7 +195,10 @@ pub use sheet_view::{Sheet, SheetButton, SheetContent};
 pub use split_view::{
     Insets, Pane, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, drag_end,
 };
-pub use status_line::{StatusHint, StatusLine, chip_badges, key_badges, key_line};
+pub use status_line::{
+    StatusHint, StatusLine, StatusSlot, ToastFrames, ToastWidths, chip_badges, key_badges,
+    key_line, toast_frames,
+};
 pub use style::{
     FontFacts, IconFacts, Padding, Rgba, ShadowFacts, Side, Style, css_weight, seen_fill,
 };

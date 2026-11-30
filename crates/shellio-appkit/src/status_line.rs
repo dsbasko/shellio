@@ -61,6 +61,200 @@ pub fn message_frame(left: f64, width: f64, height: f64, line: f64, text_width: 
     )
 }
 
+/// Поля уведомления слева и справа от линии (`.toast { padding: 0 10px }` прототипа).
+const TOAST_PAD: f64 = 10.0;
+/// Промежуток между частями уведомления с действием или счётчиком (`.toast.act { gap: 8px }`).
+const TOAST_GAP: f64 = 8.0;
+/// Точка тона (`.dot { width: 7px; height: 7px }`).
+pub const TOAST_DOT: f64 = 7.0;
+/// От точки до заголовка у уведомления без действия (`.toast .dot { margin-right: 6px }`).
+const TOAST_DOT_GAP: f64 = 6.0;
+/// Подъём точки над базовой линией у уведомления без действия (`vertical-align: 1px`).
+const TOAST_DOT_RAISE: f64 = 1.0;
+/// Поля кнопки действия (`.lnk { padding: 2px 6px }`).
+const TOAST_ACTION_PAD: (f64, f64) = (6.0, 2.0);
+/// Поля и высота счётчика `+N` (`.toast .toast-n { height: 18px; padding: 0 5px }`).
+const TOAST_MORE_PAD: f64 = 5.0;
+const TOAST_MORE_HEIGHT: f64 = 18.0;
+/// Сжатие заголовка и текста, когда уведомлению не хватает места (`flex: 0 1 auto` и
+/// `flex: 0 10 auto`).
+const TOAST_SHRINK: (f64, f64) = (1.0, 10.0);
+
+/// Что показывает слот после плашки режима (`docs/ux.md`, «Слот сообщения»): набранное начало
+/// последовательности важнее сообщения, сообщение важнее уведомления. Более важное временно
+/// закрывает уведомление, но не снимает его.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusSlot {
+    Prefix,
+    Message,
+    Toast,
+    /// Слот пуст: видны подсказки клавиш.
+    Hints,
+}
+
+impl StatusSlot {
+    pub fn of(prefix: bool, message: bool, toast: bool) -> StatusSlot {
+        match (prefix, message, toast) {
+            (true, _, _) => StatusSlot::Prefix,
+            (false, true, _) => StatusSlot::Message,
+            (false, false, true) => StatusSlot::Toast,
+            (false, false, false) => StatusSlot::Hints,
+        }
+    }
+}
+
+/// Ширины частей уведомления: точки тона, набора заголовка и текста, подписи действия и
+/// счётчика `+N`; `space` — ширина пробела между заголовком и текстом у уведомления без действия.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToastWidths {
+    pub tone: bool,
+    pub title: f64,
+    pub text: Option<f64>,
+    pub space: f64,
+    pub action: Option<f64>,
+    pub more: Option<f64>,
+}
+
+/// Кадры уведомления в точках строки с началом сверху слева. Заголовок и текст — места набора
+/// после сжатия; линия слева — первая точка `group` толщиной линии строки.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToastFrames {
+    pub group: Frame,
+    pub dot: Option<Frame>,
+    pub title: Frame,
+    pub text: Option<Frame>,
+    pub action: Option<Frame>,
+    pub more: Option<Frame>,
+}
+
+/// Кадры уведомления строки `height` с линией `line` сверху: от `left` (правый край плашки
+/// режима) до `right` (край свободного места строки). `baseline` — от верха строки текста до
+/// базовой линии шрифта: по ней стоит точка уведомления без действия. Уведомление с действием или
+/// счётчиком — ряд с промежутками 8, все части по середине высоты, при нехватке места сжимаются
+/// заголовок и текст (текст вдесятеро быстрее); без них — строка текста, обрезанная по краю
+/// (`.toast` и `.toast.act` прототипа).
+pub fn toast_frames(
+    left: f64,
+    right: f64,
+    height: f64,
+    line: f64,
+    baseline: f64,
+    widths: &ToastWidths,
+) -> ToastFrames {
+    let middle = line + (height - line) / 2.0;
+    let text_top = middle - MESSAGE_LINE / 2.0;
+    let start = left + line + TOAST_PAD;
+    let room = (right - left).max(0.0);
+    let row = widths.action.is_some() || widths.more.is_some();
+    if !row {
+        let content_right = (left + room - TOAST_PAD).max(start);
+        let clip = |frame: Frame| {
+            let width = (content_right - frame.x).clamp(0.0, frame.width);
+            Frame::new(frame.x, frame.y, width, frame.height)
+        };
+        let mut x = start;
+        let dot = widths.tone.then(|| {
+            let dot = Frame::new(
+                x,
+                text_top + baseline - TOAST_DOT_RAISE - TOAST_DOT,
+                TOAST_DOT,
+                TOAST_DOT,
+            );
+            x += TOAST_DOT + TOAST_DOT_GAP;
+            dot
+        });
+        let title = Frame::new(x, text_top, widths.title.max(0.0), MESSAGE_LINE);
+        x += title.width;
+        let text = widths.text.map(|text| {
+            x += widths.space;
+            let frame = Frame::new(x, text_top, text.max(0.0), MESSAGE_LINE);
+            x += frame.width;
+            frame
+        });
+        let width = (x - left + TOAST_PAD).min(room);
+        return ToastFrames {
+            group: Frame::new(left, text_top, width, MESSAGE_LINE),
+            dot: dot.map(clip),
+            title: clip(title),
+            text: text.map(clip),
+            action: None,
+            more: None,
+        };
+    }
+    let action = widths.action.map(|label| {
+        (
+            label + 2.0 * TOAST_ACTION_PAD.0,
+            MESSAGE_LINE + 2.0 * TOAST_ACTION_PAD.1,
+        )
+    });
+    let more = widths
+        .more
+        .map(|label| (label + 2.0 * TOAST_MORE_PAD, TOAST_MORE_HEIGHT));
+    let fixed: Vec<f64> = [
+        widths.tone.then_some(TOAST_DOT),
+        action.map(|(width, _)| width),
+        more.map(|(width, _)| width),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let parts = fixed.len() + 1 + usize::from(widths.text.is_some());
+    let gaps = TOAST_GAP * (parts - 1) as f64;
+    let (title, text) = shrink(
+        widths.title.max(0.0),
+        widths.text.map(|text| text.max(0.0)),
+        room - line - 2.0 * TOAST_PAD - gaps - fixed.iter().sum::<f64>(),
+    );
+    let tall = action.map_or(MESSAGE_LINE, |(_, height)| height);
+    let mut x = start;
+    let mut place = |width: f64, height: f64| {
+        let frame = Frame::new(x, middle - height / 2.0, width, height);
+        x += width + TOAST_GAP;
+        frame
+    };
+    let dot = widths.tone.then(|| place(TOAST_DOT, TOAST_DOT));
+    let title = place(title, MESSAGE_LINE);
+    let text = text.map(|text| place(text, MESSAGE_LINE));
+    let action = action.map(|(width, height)| place(width, height));
+    let more = more.map(|(width, height)| place(width, height));
+    let width = x - TOAST_GAP + TOAST_PAD - left;
+    ToastFrames {
+        group: Frame::new(left, middle - tall / 2.0, width.min(room), tall),
+        dot,
+        title,
+        text,
+        action,
+        more,
+    }
+}
+
+/// Сжатие заголовка и текста до `room` по правилу `flex-shrink`: недостача делится в долях
+/// `коэффициент × ширина`, часть, дошедшая до нуля, замирает, остаток делит другая.
+fn shrink(title: f64, text: Option<f64>, room: f64) -> (f64, Option<f64>) {
+    let total = title + text.unwrap_or(0.0);
+    let lack = total - room.max(0.0);
+    if lack <= 0.0 {
+        return (title, text);
+    }
+    let Some(text) = text else {
+        return ((title - lack).max(0.0), None);
+    };
+    let (title_weight, text_weight) = (TOAST_SHRINK.0 * title, TOAST_SHRINK.1 * text);
+    let weights = title_weight + text_weight;
+    if weights <= 0.0 {
+        return (title, Some(text));
+    }
+    let text_cut = lack * text_weight / weights;
+    if text_cut >= text {
+        return ((title - (lack - text)).max(0.0), Some(0.0));
+    }
+    let title_cut = lack * title_weight / weights;
+    if title_cut >= title {
+        return (0.0, Some((text - (lack - title)).max(0.0)));
+    }
+    (title - title_cut, Some(text - text_cut))
+}
+
 /// Подпись клавиши без модификаторов-знаков (`KEY` прототипа).
 fn key_name(key: &str) -> Option<&'static str> {
     match key {
@@ -795,6 +989,90 @@ mod tests {
             1.0 + 25.0 / 2.0,
             "по середине высоты под линией"
         );
+    }
+
+    #[test]
+    fn slot_shows_the_prefix_then_the_message_then_the_toast() {
+        assert_eq!(StatusSlot::of(true, true, true), StatusSlot::Prefix);
+        assert_eq!(StatusSlot::of(false, true, true), StatusSlot::Message);
+        assert_eq!(StatusSlot::of(false, false, true), StatusSlot::Toast);
+        assert_eq!(StatusSlot::of(false, false, false), StatusSlot::Hints);
+    }
+
+    fn row(text: Option<f64>, action: Option<f64>, more: Option<f64>) -> ToastWidths {
+        ToastWidths {
+            tone: true,
+            title: 100.0,
+            text,
+            space: 3.3,
+            action,
+            more,
+        }
+    }
+
+    #[test]
+    fn toast_with_an_action_is_a_row_after_the_mode_plate() {
+        // Линия 1 и поля 10 слева, части через 8, кнопка действия с полями 6×2, счётчик 18 с
+        // полями 5; все по середине высоты под линией.
+        let frames = toast_frames(
+            MODE_WIDTH,
+            1174.0,
+            26.0,
+            1.0,
+            13.0,
+            &row(Some(80.0), Some(60.0), Some(15.0)),
+        );
+        assert_eq!(frames.dot, Some(Frame::new(123.0, 10.0, 7.0, 7.0)));
+        assert_eq!(frames.title, Frame::new(138.0, 4.5, 100.0, 18.0));
+        assert_eq!(frames.text, Some(Frame::new(246.0, 4.5, 80.0, 18.0)));
+        assert_eq!(frames.action, Some(Frame::new(334.0, 2.5, 72.0, 22.0)));
+        assert_eq!(frames.more, Some(Frame::new(414.0, 4.5, 25.0, 18.0)));
+        assert_eq!(frames.group, Frame::new(112.0, 2.5, 337.0, 22.0));
+        // Без действия, но со счётчиком — тот же ряд высотой строки текста.
+        let more_only = toast_frames(
+            MODE_WIDTH,
+            1174.0,
+            26.0,
+            1.0,
+            13.0,
+            &row(None, None, Some(15.0)),
+        );
+        assert_eq!(more_only.more, Some(Frame::new(246.0, 4.5, 25.0, 18.0)));
+        assert_eq!(more_only.group, Frame::new(112.0, 4.5, 169.0, 18.0));
+    }
+
+    #[test]
+    fn narrow_toast_shrinks_the_text_ten_times_faster_than_the_title() {
+        let widths = row(Some(80.0), Some(60.0), Some(15.0));
+        // Не хватает 33: доли 100 и 800.
+        let frames = toast_frames(MODE_WIDTH, 112.0 + 304.0, 26.0, 1.0, 13.0, &widths);
+        assert!((frames.title.width - (100.0 - 33.0 / 9.0)).abs() < 1e-9);
+        let text = frames.text.map_or(0.0, |text| text.width);
+        assert!((text - (80.0 - 33.0 * 8.0 / 9.0)).abs() < 1e-9);
+        assert!((frames.group.width - 304.0).abs() < 1e-9);
+        // Текст кончился раньше заголовка: остаток недостачи забирает заголовок.
+        let frames = toast_frames(MODE_WIDTH, 112.0 + 187.0, 26.0, 1.0, 13.0, &widths);
+        assert_eq!(frames.text.map(|text| text.width), Some(0.0));
+        assert!((frames.title.width - 30.0).abs() < 1e-9);
+        let action = frames.action.unwrap_or(Frame::new(0.0, 0.0, 0.0, 0.0));
+        assert_eq!(action.width, 72.0, "кнопка не сжимается");
+    }
+
+    #[test]
+    fn plain_toast_is_a_line_of_text_cut_at_the_edge() {
+        let widths = row(Some(80.0), None, None);
+        let frames = toast_frames(MODE_WIDTH, 1174.0, 26.0, 1.0, 13.0, &widths);
+        // Точка на базовой линии, поднятая на 1, и 6 до заголовка; пробел перед текстом.
+        assert_eq!(frames.dot, Some(Frame::new(123.0, 9.5, 7.0, 7.0)));
+        assert_eq!(frames.title, Frame::new(136.0, 4.5, 100.0, 18.0));
+        let text = frames.text.unwrap_or(Frame::new(0.0, 0.0, 0.0, 0.0));
+        assert!((text.x - 239.3).abs() < 1e-9 && text.width == 80.0);
+        assert!((frames.group.width - 217.3).abs() < 1e-9);
+        assert_eq!((frames.action, frames.more), (None, None));
+        let cut = toast_frames(MODE_WIDTH, 200.0, 26.0, 1.0, 13.0, &widths);
+        assert_eq!(cut.group.width, 88.0);
+        assert_eq!(cut.title.width, 54.0);
+        assert_eq!(cut.text.map(|text| text.width), Some(0.0));
     }
 
     #[test]

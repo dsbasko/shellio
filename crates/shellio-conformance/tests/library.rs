@@ -483,6 +483,10 @@ fn key_templates_accept_semantic_paths() {
         "zone.center.part.1.tabs.tab.1::after",
         "chrome.zones.right::before",
         "picker.item.4.label",
+        "status.toast",
+        "status.toast.more",
+        "status.toast.list.title",
+        "status.toast.list.row.2.trail",
     ] {
         assert!(check_key(key).is_ok(), "{key}");
     }
@@ -508,6 +512,8 @@ fn key_templates_reject_names_ids_and_unknown_paths() {
         "status.mode.extra.deep",
         "zone.center.part.1.veil::after",
         "picker.item.4.icon",
+        "status.toast.list.row.toast3",
+        "status.toast.list.rows.row.1",
     ] {
         assert!(check_key(key).is_err(), "{key}");
     }

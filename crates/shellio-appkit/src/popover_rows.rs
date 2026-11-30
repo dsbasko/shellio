@@ -344,8 +344,10 @@ impl PopoverRows {
     }
 
     /// Узлы строк для `ui.inspect`: `<id>.row.<id строки>` с названием, подписью и текстом справа.
-    /// Строка под курсором отмечена `selected`.
-    pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
+    /// Строка под курсором отмечена `selected`. С ключом сверки поповера `ck` строки несут ключи
+    /// `<ck>.row.<n>` по порядку сверху вниз и части `.label`, `.sub`, `.trail` (`K.row`
+    /// прототипа).
+    pub fn inspect(&self, id: &str, parent: Option<&str>, ck: Option<&str>) -> Vec<InspectNode> {
         let root = self.view.view();
         let model = self.view.rust();
         let state = model.state.borrow();
@@ -364,27 +366,34 @@ impl PopoverRows {
             );
             node.facts.label = Some(row.title.clone());
             node.facts.selected = Some(cursor == Some(index));
-            nodes.push(node);
-            nodes.push(inspect::typeset_node(
-                &format!("{row_id}.title"),
-                "Label",
-                &row_id,
-                &views.title,
+            let row_ck = ck.map(|ck| format!("{ck}.row.{}", index + 1));
+            let keyed = |node: InspectNode, part: &str| match &row_ck {
+                Some(row_ck) => node.with_ck(format!("{row_ck}.{part}")),
+                None => node,
+            };
+            nodes.push(match &row_ck {
+                Some(row_ck) => node.with_ck(row_ck.clone()),
+                None => node,
+            });
+            nodes.push(keyed(
+                inspect::typeset_node(&format!("{row_id}.title"), "Label", &row_id, &views.title),
+                "label",
             ));
             if row.sub.is_some() {
-                nodes.push(inspect::typeset_node(
-                    &format!("{row_id}.sub"),
-                    "Label",
-                    &row_id,
-                    &views.sub,
+                nodes.push(keyed(
+                    inspect::typeset_node(&format!("{row_id}.sub"), "Label", &row_id, &views.sub),
+                    "sub",
                 ));
             }
             if row.trail.is_some() {
-                nodes.push(inspect::typeset_node(
-                    &format!("{row_id}.trail"),
-                    "Label",
-                    &row_id,
-                    &views.trail,
+                nodes.push(keyed(
+                    inspect::typeset_node(
+                        &format!("{row_id}.trail"),
+                        "Label",
+                        &row_id,
+                        &views.trail,
+                    ),
+                    "trail",
                 ));
             }
         }

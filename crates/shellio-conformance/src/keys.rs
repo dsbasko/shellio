@@ -43,6 +43,20 @@ pub const TEMPLATES: &[&str] = &[
     "status.load",
     "status.load.label",
     "status.load.value",
+    // Уведомление в слоте сообщения: точка тона, заголовок, текст, действие и счётчик `+N`;
+    // поповер списка с заголовком и строками по порядку сверху вниз.
+    "status.toast",
+    "status.toast.tone",
+    "status.toast.title",
+    "status.toast.text",
+    "status.toast.action",
+    "status.toast.more",
+    "status.toast.list",
+    "status.toast.list.title",
+    "status.toast.list.row.{n}",
+    "status.toast.list.row.{n}.label",
+    "status.toast.list.row.{n}.sub",
+    "status.toast.list.row.{n}.trail",
     // Рабочая область и зоны.
     "workbench",
     "workbench.empty",

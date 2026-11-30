@@ -129,18 +129,19 @@ impl PopoverUi {
         self.rows.set_theme(theme);
     }
 
-    /// Узлы `ui.inspect`: плашка с ключом сверки, тело и строки `<ck>.rows.row.<id>`. Пусто, пока
-    /// поповер закрыт.
+    /// Узлы `ui.inspect`: плашка с ключом сверки, тело и строки `<ck>.rows.row.<id>` с ключами
+    /// сверки `<ck>.row.<n>`. Пусто, пока поповер закрыт.
     pub fn inspect(&self) -> Vec<InspectNode> {
         let Some((_, content)) = self.open.as_ref() else {
             return Vec::new();
         };
         let mut nodes = self.view.inspect();
         let body = format!("{}.body", content.ck);
-        nodes.extend(
-            self.rows
-                .inspect(&format!("{}.rows", content.ck), Some(&body)),
-        );
+        nodes.extend(self.rows.inspect(
+            &format!("{}.rows", content.ck),
+            Some(&body),
+            Some(&content.ck),
+        ));
         nodes
     }
 
