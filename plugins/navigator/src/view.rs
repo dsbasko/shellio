@@ -11,14 +11,15 @@ use shellio_appkit::{
     tree_row_height,
 };
 use shellio_layout::Geometry;
-use shellio_plugin_api::{Presentation, Projections};
+use shellio_plugin_api::{CatalogPage, PageRequest, Presentation, Projections, Refusal};
 use shellio_plugin_view::{
-    Handled, NeutralFactory, PanelSink, PluginView, ViewCtx, ViewFactory, ViewIntent,
+    Handled, NeutralFactory, PageReader, PanelSink, PluginView, ViewCtx, ViewFactory, ViewIntent,
 };
 use shellio_theme::AppTheme;
 
 use crate::ask::Ask;
 use crate::face::bottom_height;
+use crate::fetch::{Answer, Reader};
 use crate::lists::Lists;
 use crate::model::MANIFEST;
 use crate::screen::Screen;
@@ -109,6 +110,11 @@ struct Shared {
     /// Поставленные кадры: ширина и высоты частей.
     placed: Cell<Option<(f64, f64, f64)>>,
     sink: PanelSink,
+    pages: PageReader,
+    /// Чтение выдачи фильтра страницами каталога.
+    reader: RefCell<Reader>,
+    /// Эта же часть для исходов чтений.
+    me: Weak<Shared>,
 }
 
 impl Shared {
@@ -122,6 +128,50 @@ impl Shared {
         let _ = self.tree.set_state(top);
         let _ = self.bottom.set_state(bottom);
         self.layout();
+        self.fetch();
+    }
+
+    /// Экран ждёт выдачу фильтра: её страницы читаются у каталога. Пока она не пришла, показаны
+    /// последние годные строки.
+    fn fetch(&self) {
+        let wanted = self.screen.borrow().wanted(&mut self.lists.borrow_mut());
+        let started = self.reader.borrow_mut().want(wanted);
+        if let Some((generation, first)) = started {
+            for request in first {
+                self.read(generation, request);
+            }
+        }
+    }
+
+    fn read(&self, generation: u64, request: PageRequest) {
+        let me = self.me.clone();
+        self.pages.read(
+            request,
+            Box::new(move |outcome| {
+                if let Some(shared) = me.upgrade() {
+                    shared.answer(generation, outcome);
+                }
+            }),
+        );
+    }
+
+    /// Исход чтения страницы. Отказ бросает чтение: строки остаются прежними, следующая сверка
+    /// экрана читает заново.
+    fn answer(&self, generation: u64, outcome: Result<CatalogPage, Refusal>) {
+        let answer = self
+            .reader
+            .borrow_mut()
+            .answer(generation, outcome.as_ref().ok());
+        match answer {
+            Answer::Idle => {}
+            Answer::Read(request) => self.read(generation, request),
+            Answer::Hits(hits) => {
+                self.screen
+                    .borrow_mut()
+                    .set_hits(&mut self.lists.borrow_mut(), hits);
+                self.show();
+            }
+        }
     }
 
     /// Высоты частей тела по показанным строкам.
@@ -226,6 +276,9 @@ impl TreeView {
                 size: Cell::new((0.0, 0.0)),
                 placed: Cell::new(None),
                 sink: ctx.sink.clone(),
+                pages: ctx.pages.clone(),
+                reader: RefCell::default(),
+                me: weak.clone(),
             }
         });
         shared.layout();

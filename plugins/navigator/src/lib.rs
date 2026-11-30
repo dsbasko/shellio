@@ -5,6 +5,7 @@
 
 pub mod ask;
 pub mod face;
+pub mod fetch;
 pub mod lists;
 pub mod model;
 pub mod moves;
