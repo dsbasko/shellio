@@ -344,6 +344,122 @@ mod tests {
         }
     }
 
+    /// Строки навигатора по проекциям хоста: каждое намерение строки — команда CLI в области
+    /// воркспейса панели. Плагин от ядра не зависит и разбор своих полей проверить не может.
+    #[test]
+    fn navigator_rows_ask_commands_of_their_workspace() {
+        use plugin_navigator::ask::{self, Ask, Rename, RowKeyAction};
+        use plugin_navigator::tree::{Hits, ListState, RowKey};
+        use shellio_core::{CausesView, Revision, UnixMillis};
+
+        const SECOND: u8 = 0x61;
+        const OUTSIDE: u8 = 0x62;
+        let mut world = world();
+        let source: WorkspaceId = id(SOURCE);
+        for (n, title, list_position) in [(SECOND, "второй", Some(4)), (OUTSIDE, "снаружи", None)]
+        {
+            let project: ProjectId = id(n);
+            world.state.projects.insert(
+                project,
+                shellio_core::Project {
+                    id: project,
+                    workspace: source,
+                    title: Title::new(title).unwrap(),
+                    list_position,
+                    removed_at: None,
+                    last_opened_at: None,
+                    last_workbench: None,
+                },
+            );
+        }
+        let causes = CausesView {
+            causes: Vec::new(),
+            attention: Vec::new(),
+        };
+        let build = |state: &State| {
+            crate::projections::build(state, Revision(1), &causes, source, Revision(1)).unwrap()
+        };
+        let mut asked = Vec::new();
+        let mut check = |state: &State, ask: Ask| {
+            let routed = route(Some(state), world.navigator, ask.intent, ask.args.clone());
+            let Ok(Routed::Core { command, scope }) = routed else {
+                panic!("{}: {routed:?}", ask.intent.name());
+            };
+            assert_eq!(command, wire(ask.intent, &ask.args));
+            assert_eq!(scope, TreeScope::Workspace(source));
+            asked.push((command.name(), ask.args));
+        };
+        let (current, workbench) = (uuid(2), uuid(3));
+
+        let projections = build(&world.state);
+        let mut list = ListState::default();
+        list.sync(&projections);
+        let rows = list.rows(&projections, None);
+        list.set_cursor(RowKey::Workbench(workbench.clone()));
+        let open = ask::key_ask(&mut list, &rows, &projections, RowKeyAction::Open).unwrap();
+        check(&world.state, open);
+        list.set_cursor(RowKey::Project(current.clone()));
+        for key in [
+            RowKeyAction::Open,
+            RowKeyAction::ToggleListed,
+            RowKeyAction::OrderDown,
+            RowKeyAction::Remove,
+        ] {
+            let ask = ask::key_ask(&mut list, &rows, &projections, key).unwrap();
+            check(&world.state, ask);
+        }
+        let Rename::Ask(rename) = ask::rename(list.project_at(&rows).unwrap(), " имя ") else {
+            panic!("имя изменилось");
+        };
+        check(&world.state, rename);
+
+        // Проект вне списка виден под фильтром.
+        list.set_filter("сна");
+        list.sync(&projections);
+        let hits = Hits {
+            query: "сна".into(),
+            revision: 1,
+            listed: Vec::new(),
+            outside: vec![uuid(OUTSIDE)],
+            outside_total: 1,
+        };
+        let rows = list.rows(&projections, Some(&hits));
+        let show = ask::key_ask(&mut list, &rows, &projections, RowKeyAction::ToggleListed);
+        check(&world.state, show.unwrap());
+
+        // Убранный текущий проект остаётся строкой, пока открыта его область.
+        let project: ProjectId = id(2);
+        world.state.projects.get_mut(&project).unwrap().removed_at = Some(UnixMillis(1));
+        let projections = build(&world.state);
+        let mut list = ListState::default();
+        list.sync(&projections);
+        let rows = list.rows(&projections, None);
+        list.set_cursor(RowKey::Project(current.clone()));
+        let restore = ask::key_ask(&mut list, &rows, &projections, RowKeyAction::Restore);
+        check(&world.state, restore.unwrap());
+        assert_eq!(
+            ask::restore_current(&projections).map(|ask| ask.args),
+            Some(json!({"projects": [current]}))
+        );
+
+        assert_eq!(
+            asked,
+            [
+                ("workbench.open", json!({"workbench": workbench})),
+                ("project.open", json!({"project": current})),
+                ("project.hide", json!({"projects": [current]})),
+                ("project.order", json!({"project": current, "to": 2})),
+                ("project.remove", json!({"projects": [current]})),
+                (
+                    "project.rename",
+                    json!({"project": current, "title": "имя"})
+                ),
+                ("project.show", json!({"projects": [uuid(OUTSIDE)]})),
+                ("project.restore", json!({"projects": [current]})),
+            ]
+        );
+    }
+
     #[test]
     fn host_intents_stay_in_the_window_with_their_source() {
         let world = world();

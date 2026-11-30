@@ -360,6 +360,7 @@ impl CoreLink {
 /// трогает: команда уходит ядру сразу, исход возвращается в очередь главного потока по номеру
 /// запроса.
 fn send_request(ticket: Ticket, request: PanelRequest) {
+    let intent = matches!(request, PanelRequest::Intent { .. });
     let routed = MIRROR.with(|mirror| {
         let mirror = mirror.try_borrow().ok();
         let state = mirror
@@ -379,10 +380,10 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
     };
     let name = command.name();
     // Запрос вида плагина — нажатие в теле панели.
-    let opened = Sent::opened(&command, ReceiptSource::Button);
+    let sent = Sent::requested(&command, intent, ReceiptSource::Button);
     let finish = move |outcome: Result<Reply, Failure>| {
         defer(move |_| {
-            if let Some(sent) = opened {
+            if let Some(sent) = sent {
                 match &outcome {
                     Ok(reply) => record_receipt(sent, Ending::Reply(reply)),
                     Err(Failure::Core(error)) => record_receipt(sent, Ending::Refused(error)),

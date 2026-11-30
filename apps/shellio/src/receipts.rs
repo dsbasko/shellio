@@ -58,6 +58,16 @@ impl Sent {
     pub fn command(action: &str, command: &Command, source: ReceiptSource) -> Sent {
         Self::opened(command, source).unwrap_or_else(|| Self::action(action, source))
     }
+
+    /// Команда запроса тела панели. Намерение (`intent`) пишется под именем своей команды ядра,
+    /// открытие панели — как `panel.open`; команда своей панели записи не даёт.
+    pub fn requested(command: &Command, intent: bool, source: ReceiptSource) -> Option<Sent> {
+        if intent {
+            Some(Self::command(command.name(), command, source))
+        } else {
+            Self::opened(command, source)
+        }
+    }
 }
 
 /// Чем завершилась квитанция команды.
@@ -335,6 +345,46 @@ mod tests {
             Sent::command("panel.focus", &focus, ReceiptSource::Button),
             Sent::action("panel.focus", ReceiptSource::Button)
         );
+    }
+
+    #[test]
+    fn body_request_is_recorded_for_an_intent_and_an_opening_only() {
+        let own = Command::PanelCommand {
+            panel: panel(),
+            name: "demo.set".into(),
+            args: Some(json!({"value": "секрет"})),
+        };
+        assert_eq!(Sent::requested(&own, false, ReceiptSource::Button), None);
+        let open = Command::PanelOpen {
+            plugin: "demo-list".into(),
+            workbench: Some(workbench(1)),
+            zone: None,
+            args: None,
+        };
+        assert_eq!(
+            Sent::requested(&open, false, ReceiptSource::Button),
+            Sent::opened(&open, ReceiptSource::Button)
+        );
+        let hide = Command::ProjectHide {
+            projects: vec!["019a8f2e-0000-7000-8000-000000000b01".parse().unwrap()],
+        };
+        let sent = Sent::requested(&hide, true, ReceiptSource::Button).unwrap();
+        assert_eq!(sent, Sent::action("project.hide", ReceiptSource::Button));
+        let mut ring = Ring::default();
+        let refused = CoreError::busy();
+        ring.record(sent, Ending::Refused(&refused));
+        let frame = serde_json::to_value(ring.view(None)).unwrap();
+        assert_eq!(
+            frame["receipts"],
+            json!([{
+                "seq": 1,
+                "action": "project.hide",
+                "source": "button",
+                "workbench": null,
+                "error": "busy",
+            }])
+        );
+        assert!(!frame.to_string().contains("b01"), "цели в записи нет");
     }
 
     #[test]
