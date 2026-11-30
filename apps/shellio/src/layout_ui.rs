@@ -30,10 +30,11 @@ use shellio::scene::{
     SplitPlan,
 };
 use shellio_appkit::{
-    App, ButtonKeys, EmptyNote, ExpandStub, FILTER_PLACEHOLDER, Frame, Insets, MainWindow, Menu,
-    MenuEntry, MenuIntent, MenuItem, Pane, PanelView, Plate, Presentation, SplitDirection,
-    SplitDrag, SplitSlot, SplitSpec, SplitView, StubCard, StubIntent, Tab, TabDrag, TabIntent,
-    TabStatus, TabStripState, TextField, TextFieldIntent, TextFieldState, ZoneSide, filter_size,
+    App, ButtonKeys, EmptyNote, ExpandStub, FILTER_PLACEHOLDER, FilterGround, Frame, Insets,
+    MainWindow, Menu, MenuEntry, MenuIntent, MenuItem, Pane, PanelView, Plate, Presentation,
+    SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, StubCard, StubIntent, Tab, TabDrag,
+    TabIntent, TabStatus, TabStripState, TextField, TextFieldIntent, TextFieldState, ZoneSide,
+    filter_size,
 };
 use shellio_control::{ComponentState, ComponentView, ModeReceiver, PanelNodeView, PartNodeView};
 use shellio_core::{CausesView, Command, PanelId, PluginId, Revision, State, layout_metrics};
@@ -145,6 +146,16 @@ fn column_filter_frame(body: Rect, size: (f64, f64)) -> Rect {
 enum FilterPlace<'a> {
     Plate(&'a Plate),
     Column(&'a PanelView),
+}
+
+impl FilterPlace<'_> {
+    /// Основание строки на этом месте: от него её заливка.
+    const fn ground(&self) -> FilterGround {
+        match self {
+            FilterPlace::Plate(_) => FilterGround::Plate,
+            FilterPlace::Column(_) => FilterGround::Column,
+        }
+    }
 }
 
 fn filter_state(text: &str) -> TextFieldState {
@@ -695,6 +706,7 @@ impl LayoutUi {
                 });
             match place {
                 Some((place, frame)) => {
+                    row.field.set_ground(place.ground());
                     match place {
                         FilterPlace::Plate(plate) => plate.place_over(&row.field, frame),
                         FilterPlace::Column(view) => view.place_over(&row.field, frame),

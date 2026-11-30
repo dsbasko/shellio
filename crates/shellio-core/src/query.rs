@@ -8,7 +8,7 @@ use shellio_layout::{Frames, MinSize, Viewport, geometry};
 use shellio_plugin_api::{PluginInfo, Registry};
 
 use crate::catalog::{
-    CatalogOrder, CatalogRequest, CatalogSection, CatalogView, SnapshotId, Snapshots,
+    CatalogMatch, CatalogOrder, CatalogRequest, CatalogSection, CatalogView, SnapshotId, Snapshots,
 };
 use crate::causes::{Causes, CausesView};
 use crate::clock::UnixMillis;
@@ -61,6 +61,9 @@ pub enum Query {
         /// Запрос поиска. Имя `query` занято тегом чтения.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         search: Option<String>,
+        /// Правило отбора по запросу. Подстрока на проводе опускается.
+        #[serde(default, skip_serializing_if = "CatalogMatch::is_substring")]
+        matching: CatalogMatch,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         snapshot: Option<SnapshotId>,
         offset: u32,
@@ -331,6 +334,7 @@ pub fn read_volatile(
             section,
             order,
             search,
+            matching,
             snapshot,
             offset,
             limit,
@@ -340,6 +344,7 @@ pub fn read_volatile(
                 section: *section,
                 order: *order,
                 query: search.clone(),
+                matching: *matching,
                 snapshot: *snapshot,
                 offset: *offset,
                 limit: *limit,

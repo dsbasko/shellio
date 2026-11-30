@@ -55,8 +55,8 @@ use shellio_core::{
     TreeView, UiCommand, UnixMillis, WindowState, WorkbenchId, Workspace, WorkspaceId,
 };
 use shellio_core::{
-    CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, ProjectId,
-    ProjectOpenOutcome, SnapshotId,
+    CatalogMatch, CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView,
+    ProjectId, ProjectOpenOutcome, SnapshotId,
 };
 use shellio_layout::{Direction, Edge, Hideable, SizeClass, Zone};
 use tokio::runtime::Handle;
@@ -681,6 +681,7 @@ fn requests() -> Vec<Request> {
                 section: CatalogSection::All,
                 order: CatalogOrder::Picker,
                 search: Some("api".into()),
+                matching: CatalogMatch::Substring,
                 snapshot: Some(SnapshotId(2)),
                 offset: 0,
                 limit: 100,

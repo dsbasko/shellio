@@ -536,15 +536,29 @@
 
 Передача задачи 7.4: остальные три состояния навигатора и `layout-all-zones` на записях сходятся; `conformance.sh` рецепты по-прежнему не исполнял, ячейки кроме `light-normal` не судились, воркспейсы «Личное» и «Песочница» и время открытия в мире записи не заводились. Щелчок по строке выдачи при открытой строке фильтра оставляет строку хоста открытой (передача задачи 7.1); строки дерева — не цели меток (бэклог `navigator-rows-are-not-hint-targets`).
 
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 7.5».
+
+⚠️ Решение исполнителя: нечёткие совпадения даёт отдельный признак запроса `matching: score` (`query.catalog`, `PageRequest`, `project list --match`), выдача по умолчанию остаётся подстрокой; основание — подстроку называют ADR-0007 («Чтение `query.catalog`») и план `project-catalog`, решение ADR исполнитель не меняет; журнал, раздел «Task 7.5», «Отбор по баллу».
+
+⚠️ Решение исполнителя: `PROTOCOL` остаётся 8 — поле необязательное и по умолчанию на проводе опускается, а протокол этого плана уже поднят задачей 3; основание — ADR-0007, «Протокол» (`gallery.popover` шёл в том же протоколе 8); там же.
+
+⚠️ Решение исполнителя: заливку строки фильтра называет место, куда её ставит `place_filters` (`FilterGround`), а не создание поля; основание — поле создаётся один раз и переезжает с панелью, навигатор в задачах 11–12 выходит из колонки; там же, «Заливка».
+
+⚠️ Правка вне списка файлов: `crates/shellio-core/src/query.rs`, `crates/shellio-plugin-api/src/catalog.rs`, `apps/shellio/src/projections.rs`, `apps/shellioctl/src/args.rs`, тесты провода и CLI, `docs/adr/0007-control-api.md`; рубеж расширен на `shellio-plugin-api shellio-control shellioctl` — поле запроса читают все потребители `Query::Catalog` и `PageRequest`; там же.
+
 **Files:**
 - Modify: `crates/shellio-appkit/src/components/text_field.rs`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-core/src/catalog.rs`, `plugins/navigator/src/fetch.rs`
 
-- [ ] заливка строки фильтра колонки навигатора — токен `surface`, строка плитки остаётся `panel`; тест заливки
-- [ ] раздел «Не в списке» фильтра навигатора несёт те же совпадения, что прототип (балл больше нуля, нечёткие в том числе); выбор места правки — выдача `query.catalog` или отдельный признак запроса — делает исполнитель с записью ⚠️, тесты ядра и модели навигатора обновляются в той же задаче
-- [ ] запись окна мира `p17` в состоянии `navigator-filter` против паспорта оракулом: расхождений нет; неустранённое — `fail` с передачей задаче 10
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio-core plugin-navigator shellio shellio-e2e"`
+- [x] заливка строки фильтра колонки навигатора — токен `surface`, строка плитки остаётся `panel`; тест заливки (`FilterGround::Column|Plate`, тест `filter_bar_takes_the_fill_of_its_ground`)
+- [x] раздел «Не в списке» фильтра навигатора несёт те же совпадения, что прототип (балл больше нуля, нечёткие в том числе); выбор места правки — выдача `query.catalog` или отдельный признак запроса — делает исполнитель с записью ⚠️, тесты ядра и модели навигатора обновляются в той же задаче (отдельный признак `matching: score`, ⚠️ выше; тесты `score_matching_adds_names_that_spell_the_query_with_gaps`, `matching_is_left_off_the_wire_until_it_is_named`, `two_sections_make_the_hits_in_the_order_of_the_core`, CLI `project_list_and_causes_calls`)
+- [x] запись окна мира `p17` в состоянии `navigator-filter` против паспорта оракулом: расхождений нет; неустранённое — `fail` с передачей задаче 10 (`light-normal`: `navigator-filter` и `navigator-left` — код 0, расхождений и `unjudged` нет)
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio-core plugin-navigator shellio shellio-e2e"` (➕ `shellio-plugin-api shellio-control shellioctl`; код 0)
 
 ### Task 8: Навигатор (этап 4): пустая рабочая область
+
+Передача задачи 7.5: четыре состояния навигатора (`navigator-left|filter|unlisted-current|removed-current`) и `layout-all-zones` на записях окна сходятся с паспортами в ячейке `light-normal`; `conformance.sh` рецепты по-прежнему не исполнял, остальные ячейки не судились, мир записи — один воркспейс без времени открытия. Выбор проектов (задача 33) отбирает в прототипе тем же баллом: его выдаче нужен `matching: score` (`CatalogMatch::Score`, `PageMatch::Score`).
+
+Передача задачи 7.5: щелчок по строке выдачи при открытой строке фильтра оставляет строку хоста открытой (передача задачи 7.1); строки дерева — не цели меток (бэклог `navigator-rows-are-not-hint-targets`).
 
 **Files:**
 - Modify: `apps/shellio/src/layout_ui.rs`, `apps/shellio/src/window_ui.rs`, `prototype/js/core/shell.js`, `conformance/registry.toml`

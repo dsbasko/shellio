@@ -20,7 +20,8 @@ use shellio_core::{
     UnixMillis, WorkbenchId, WorkspaceId,
 };
 use shellio_plugin_api::{
-    CatalogPage, CauseKindView, PageOrder, PageRequest, PageSection, Projections, RouteView,
+    CatalogPage, CauseKindView, PageMatch, PageOrder, PageRequest, PageSection, Projections,
+    RouteView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::broadcast::Receiver;
@@ -512,15 +513,22 @@ async fn catalog_page_is_the_query_catalog_of_the_cli() -> TestResult<()> {
         (PageOrder::List, "list"),
         (PageOrder::Picker, "picker"),
     ];
-    let windows = [(None, 0, 100), (None, 1, 2), (Some("sec"), 0, 100)];
+    let substring = PageMatch::Substring;
+    let windows = [
+        (None, substring, 0, 100),
+        (None, substring, 1, 2),
+        (Some("sec"), substring, 0, 100),
+        (Some("sec"), PageMatch::Score, 0, 100),
+    ];
     let mut seen = Vec::new();
     for (section, section_name) in sections {
         for (order, order_name) in orders {
-            for (search, offset, limit) in windows {
+            for (search, matching, offset, limit) in windows {
                 let request = PageRequest {
                     section,
                     order,
                     query: search.map(str::to_owned),
+                    matching,
                     offset,
                     limit,
                 };
@@ -536,6 +544,10 @@ async fn catalog_page_is_the_query_catalog_of_the_cli() -> TestResult<()> {
                 });
                 if let Some(search) = search {
                     wire["search"] = search.into();
+                }
+                // Подстрока на проводе опускается, правило балла названо.
+                if matching == PageMatch::Score {
+                    wire["matching"] = "score".into();
                 }
                 let cli: Query = serde_json::from_value(wire)?;
                 assert_eq!(projections::page_query(home, &request), cli);
@@ -593,7 +605,7 @@ async fn catalog_page_is_the_query_catalog_of_the_cli() -> TestResult<()> {
                 );
                 // Проект другого воркспейса в страницу не входит.
                 assert!(page.rows.iter().all(|row| row.id != foreign));
-                if order == PageOrder::Name {
+                if order == PageOrder::Name && matching == substring {
                     let ids: Vec<_> = page.rows.iter().map(|row| row.id.clone()).collect();
                     seen.push(((section, search, offset), ids, page.totals.found));
                 }
@@ -638,6 +650,7 @@ async fn pages(link: &Link, workspace: WorkspaceId) -> TestResult<Vec<CatalogPag
             section,
             order: PageOrder::Opened,
             query: None,
+            matching: PageMatch::Substring,
             offset: 0,
             limit: 100,
         };

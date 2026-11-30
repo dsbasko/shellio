@@ -35,6 +35,17 @@ pub enum PageOrder {
     Picker,
 }
 
+/// Какие проекты запрос оставляет в выборке. Ранжирует оба правила балл проекта.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PageMatch {
+    /// Подстрока без учёта регистра в имени или пути корня.
+    #[default]
+    Substring,
+    /// Балл проекта больше нуля: кроме подстроки входит имя, в котором знаки запроса идут по
+    /// порядку с пропусками.
+    Score,
+}
+
 /// Какую страницу каталога своего воркспейса просит вид.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PageRequest {
@@ -42,6 +53,8 @@ pub struct PageRequest {
     pub order: PageOrder,
     /// Запрос поиска: с ним ядро ранжирует выборку по совпадению.
     pub query: Option<String>,
+    /// Правило отбора по запросу; без запроса не действует.
+    pub matching: PageMatch,
     pub offset: u32,
     /// Размер страницы, `1..=PAGE_LIMIT`.
     pub limit: u32,
@@ -119,6 +132,7 @@ mod tests {
                 section: PageSection::All,
                 order: PageOrder::Name,
                 query: None,
+                matching: PageMatch::Substring,
                 offset: 0,
                 limit: PAGE_LIMIT,
             },

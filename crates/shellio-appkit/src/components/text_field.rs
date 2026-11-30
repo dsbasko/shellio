@@ -64,6 +64,28 @@ pub const FILTER_PLACEHOLDER: &str = "Фильтр";
 /// Имя значка строки фильтра в наборе прототипа.
 const FILTER_ICON_NAME: &str = "filter";
 
+/// Основание строки фильтра: что лежит под её подложкой. `.pfilter` прототипа красится
+/// `--surface`: внутри плитки это цвет панели (`.panel:not(.flat)`), в плоской колонке навигатора —
+/// цвет поверхности.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FilterGround {
+    /// Плитка панели.
+    #[default]
+    Plate,
+    /// Колонка навигатора.
+    Column,
+}
+
+impl FilterGround {
+    /// Заливка подложки строки фильтра на этом основании.
+    pub const fn fill(self, colors: &Colors) -> Srgb8 {
+        match self {
+            FilterGround::Plate => colors.panel,
+            FilterGround::Column => colors.surface,
+        }
+    }
+}
+
 /// Вид поля: одна подложка и один `NSTextField`, разные отступы и состав.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextFieldKind {
@@ -136,15 +158,15 @@ impl TextFieldKind {
         }
     }
 
-    /// Заливка подложки. Строка фильтра стоит в плитке панели, а там `--surface` прототипа —
-    /// цвет панели (`.panel:not(.flat)`).
-    pub const fn fill(self, colors: &Colors) -> Srgb8 {
+    /// Заливка подложки. У строки фильтра её задаёт основание `ground`, остальные виды красятся
+    /// цветом поверхности.
+    pub const fn fill(self, colors: &Colors, ground: FilterGround) -> Srgb8 {
         match self {
             TextFieldKind::Field
             | TextFieldKind::Palette
             | TextFieldKind::Command
             | TextFieldKind::Inline => colors.surface,
-            TextFieldKind::Filter => colors.panel,
+            TextFieldKind::Filter => ground.fill(colors),
         }
     }
 
@@ -480,6 +502,19 @@ impl TextField {
 
     pub fn kind(&self) -> TextFieldKind {
         self.view.rust().kind
+    }
+
+    /// Основание строки фильтра: подложка перекрашивается под него. Поле создаётся один раз и
+    /// переезжает вместе с панелью, поэтому основание называет тот, кто ставит строку на место.
+    pub fn set_ground(&self, ground: FilterGround) {
+        let view = self.view.view();
+        if view.ivars().ground.replace(ground) != ground {
+            view.setNeedsDisplay(true);
+        }
+    }
+
+    pub fn ground(&self) -> FilterGround {
+        self.view.view().ivars().ground.get()
     }
 
     /// Прячет или показывает поле без неявных анимаций. Скрытое поле ввод не держит.
@@ -907,11 +942,12 @@ fn paint(
     layer: &CALayer,
     raised: Option<&RaisedLayers>,
     kind: TextFieldKind,
+    ground: FilterGround,
     theme: &AppTheme,
     editing: bool,
 ) {
     let colors = &theme.colors;
-    let fill = kind.fill(colors);
+    let fill = kind.fill(colors, ground);
     let radius = theme.metrics.radius.control;
     if kind.filled() {
         layer::set_fill(layer, fill);
@@ -950,6 +986,8 @@ struct BoxIvars {
     _live: Live,
     owner: Callback<FieldModel>,
     kind: TextFieldKind,
+    /// Основание строки фильтра: заливка подложки.
+    ground: Cell<FilterGround>,
     /// Слои теней и кольца у поднятой подложки.
     raised: Option<RaisedLayers>,
     /// Значок перед текстом у вида со значком.
@@ -992,7 +1030,14 @@ define_class!(
             let editing = ivars.field.currentEditor().is_some();
             if let Some(layer) = self.layer() {
                 without_actions(|| {
-                    paint(&layer, ivars.raised.as_ref(), ivars.kind, &theme, editing);
+                    paint(
+                        &layer,
+                        ivars.raised.as_ref(),
+                        ivars.kind,
+                        ivars.ground.get(),
+                        &theme,
+                        editing,
+                    );
                 });
             }
         }
@@ -1046,6 +1091,7 @@ impl FieldBox {
             _live: FIELD_BOX.live(),
             owner,
             kind,
+            ground: Cell::new(FilterGround::default()),
             raised: kind.metrics().raised.then(RaisedLayers::new),
             icon,
             field,
@@ -1434,7 +1480,7 @@ mod tests {
             theme.metrics.font.title
         );
         assert_eq!(
-            TextFieldKind::Palette.fill(&theme.colors),
+            TextFieldKind::Palette.fill(&theme.colors, FilterGround::Column),
             theme.colors.surface
         );
     }
@@ -1477,6 +1523,59 @@ mod tests {
         assert!(shellio_theme::icons::shapes(FILTER_ICON_NAME).is_some());
     }
 
+    /// Строка фильтра колонки навигатора красится цветом поверхности, строка плитки — цветом
+    /// панели: подложка и оба слоя теней под ней. Паспорт `navigator-filter` несёт у строки
+    /// (250, 249, 246), паспорт `panel-filter` — (255, 255, 255).
+    #[test]
+    fn filter_bar_takes_the_fill_of_its_ground() {
+        use shellio_theme::{Appearance, Cell as ThemeCell, Contrast};
+
+        use crate::style::{self, Rgba};
+
+        let light = AppTheme::for_cell(ThemeCell::new(Appearance::Light, Contrast::Normal));
+        let passport = [
+            (FilterGround::Column, (250, 249, 246)),
+            (FilterGround::Plate, (255, 255, 255)),
+        ];
+        for (ground, (r, g, b)) in passport {
+            let layer = CALayer::new();
+            paint(&layer, None, TextFieldKind::Filter, ground, &light, false);
+            assert_eq!(
+                style::layer_style(&layer).fill,
+                Some(Rgba { r, g, b, a: 1.0 }),
+                "{ground:?}"
+            );
+        }
+        for cell in ThemeCell::ALL {
+            let theme = AppTheme::for_cell(cell);
+            let colors = &theme.colors;
+            for (ground, token) in [
+                (FilterGround::Column, colors.surface),
+                (FilterGround::Plate, colors.panel),
+            ] {
+                assert_eq!(TextFieldKind::Filter.fill(colors, ground), token);
+                let layer = CALayer::new();
+                let raised = RaisedLayers::new();
+                paint(
+                    &layer,
+                    Some(&raised),
+                    TextFieldKind::Filter,
+                    ground,
+                    &theme,
+                    true,
+                );
+                let fill = style::layer_style(&layer).fill;
+                assert!(fill.is_some(), "{cell:?} {ground:?}");
+                for under in &raised.shadows {
+                    assert_eq!(style::layer_style(under).fill, fill, "{cell:?} {ground:?}");
+                }
+                // Остальные виды основание не читают.
+                assert_eq!(TextFieldKind::Field.fill(colors, ground), colors.surface);
+            }
+        }
+        assert_eq!(FilterGround::default(), FilterGround::Plate);
+    }
+
     /// Подложка строки фильтра на слоях без вида: то, что отдаёт `ui.inspect`, против значений
     /// паспорта `panel-filter` — заливка панели, линии слоя нет, две тени токена и кольцо.
     #[test]
@@ -1516,7 +1615,14 @@ mod tests {
             let theme = AppTheme::for_cell(ThemeCell::new(appearance, contrast));
             let layer = CALayer::new();
             let raised = RaisedLayers::new();
-            paint(&layer, Some(&raised), TextFieldKind::Filter, &theme, true);
+            paint(
+                &layer,
+                Some(&raised),
+                TextFieldKind::Filter,
+                FilterGround::Plate,
+                &theme,
+                true,
+            );
             raised.place(NSRect::new(
                 NSPoint::new(0.0, 0.0),
                 NSSize::new(205.0, 26.0),
@@ -1572,12 +1678,26 @@ mod tests {
     fn form_field_keeps_surface_fill_layer_line_and_clipping() {
         let theme = AppTheme::for_cell(shellio_theme::Cell::ALL[0]);
         let layer = CALayer::new();
-        paint(&layer, None, TextFieldKind::Field, &theme, false);
+        paint(
+            &layer,
+            None,
+            TextFieldKind::Field,
+            FilterGround::Plate,
+            &theme,
+            false,
+        );
         let idle = crate::style::layer_style(&layer);
         assert_eq!(idle.line_width, Some(LINE_WIDTH));
         assert!(idle.shadow.is_empty());
         assert!(layer.masksToBounds());
-        paint(&layer, None, TextFieldKind::Field, &theme, true);
+        paint(
+            &layer,
+            None,
+            TextFieldKind::Field,
+            FilterGround::Plate,
+            &theme,
+            true,
+        );
         assert_eq!(
             crate::style::layer_style(&layer).line_width,
             Some(FOCUS_LINE_WIDTH)

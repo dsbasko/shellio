@@ -11,12 +11,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use shellio_core::{
-    CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, Project, ProjectId,
-    Query, Revision, Route, State, TreeProject, TreeScope, TreeView, TreeWorkbench, WorkspaceId,
+    CatalogMatch, CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, Project,
+    ProjectId, Query, Revision, Route, State, TreeProject, TreeScope, TreeView, TreeWorkbench,
+    WorkspaceId,
 };
 use shellio_plugin_api::{
-    CatalogLine, CatalogPage, CauseKindView, CauseView, PageOrder, PageRequest, PageSection,
-    PageTotals, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS, WorkbenchNode,
+    CatalogLine, CatalogPage, CauseKindView, CauseView, PageMatch, PageOrder, PageRequest,
+    PageSection, PageTotals, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS, WorkbenchNode,
     WorkspaceBrief,
 };
 
@@ -252,6 +253,10 @@ pub fn page_query(workspace: WorkspaceId, request: &PageRequest) -> Query {
             PageOrder::Picker => CatalogOrder::Picker,
         },
         search: request.query.clone(),
+        matching: match request.matching {
+            PageMatch::Substring => CatalogMatch::Substring,
+            PageMatch::Score => CatalogMatch::Score,
+        },
         snapshot: None,
         offset: request.offset,
         limit: request.limit,

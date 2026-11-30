@@ -112,8 +112,8 @@ pub use components::tab_strip::model::{
 };
 pub use components::tab_strip::{ButtonFacts, TabFacts, TabStrip, TabStripFacts};
 pub use components::text_field::{
-    FILTER_PLACEHOLDER, FieldFocus, FieldMetrics, TextField, TextFieldIntent, TextFieldKind,
-    TextFieldOp, TextFieldState, filter_size, preferred_height as text_field_height,
+    FILTER_PLACEHOLDER, FieldFocus, FieldMetrics, FilterGround, TextField, TextFieldIntent,
+    TextFieldKind, TextFieldOp, TextFieldState, filter_size, preferred_height as text_field_height,
 };
 pub use components::tree_list::model::{
     TreeFlag, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode,

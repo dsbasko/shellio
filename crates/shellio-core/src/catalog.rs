@@ -56,6 +56,25 @@ pub struct SnapshotId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SnapshotOwner(pub u64);
 
+/// Какие проекты запрос оставляет в выборке. Ранжирует оба правила балл проекта.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogMatch {
+    /// Подстрока без учёта регистра в имени или пути корня.
+    #[default]
+    Substring,
+    /// Балл проекта больше нуля, как в фильтре навигатора и выборе проектов прототипа: кроме
+    /// подстроки входит имя, в котором знаки запроса идут по порядку с пропусками.
+    Score,
+}
+
+impl CatalogMatch {
+    /// Правило по умолчанию: на проводе его поле опускается.
+    pub fn is_substring(&self) -> bool {
+        *self == Self::Substring
+    }
+}
+
 /// Параметры `query.catalog`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +84,9 @@ pub struct CatalogRequest {
     pub order: CatalogOrder,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
+    /// Правило отбора по запросу; без запроса не действует.
+    #[serde(default, skip_serializing_if = "CatalogMatch::is_substring")]
+    pub matching: CatalogMatch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<SnapshotId>,
     pub offset: u32,
@@ -420,17 +442,19 @@ impl CatalogView {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    let found =
-                        title.contains(&needle) || paths.iter().any(|path| path.contains(&needle));
-                    found.then(|| {
+                    let score = {
                         let title: Vec<char> = title.chars().collect();
                         let joined: Vec<char> = paths.join(" ").chars().collect();
-                        (
-                            Reverse(project_score(&title, &joined, query)),
-                            place,
-                            project,
-                        )
-                    })
+                        project_score(&title, &joined, query)
+                    };
+                    let found = match request.matching {
+                        CatalogMatch::Substring => {
+                            title.contains(&needle)
+                                || paths.iter().any(|path| path.contains(&needle))
+                        }
+                        CatalogMatch::Score => score > 0,
+                    };
+                    found.then_some((Reverse(score), place, project))
                 })
                 .collect();
             scored.sort_by_key(|(score, place, _)| (*score, *place));
@@ -555,6 +579,7 @@ mod tests {
                 section,
                 order,
                 query: None,
+                matching: CatalogMatch::Substring,
                 snapshot: None,
                 offset: 0,
                 limit: CATALOG_LIMIT,
@@ -761,6 +786,51 @@ mod tests {
             "нечёткое совпадение не входит"
         );
         assert_eq!(view.totals.found, 4);
+    }
+
+    #[test]
+    fn score_matching_adds_names_that_spell_the_query_with_gaps() {
+        let mut catalog = Catalog::new();
+        let exact = catalog.add_in(catalog.work, "api", "/src/backend");
+        let inner = catalog.add_in(catalog.work, "rapid", "/src/rapid");
+        let by_root = catalog.add_in(catalog.work, "server", "/src/API/server");
+        let fuzzy = catalog.add_in(catalog.work, "a-p-i", "/src/x");
+        // Путь нечётко не совпадает: у пути балл даёт только подстрока.
+        catalog.add_in(catalog.work, "worker", "/src/a/p/i");
+        catalog.add_in(catalog.work, "docs", "/src/docs");
+        let snapshots = Snapshots::default();
+        let mut request = catalog.request(CatalogSection::All, CatalogOrder::Name);
+        request.query = Some("api".into());
+        request.matching = CatalogMatch::Score;
+        let view = catalog.view(&snapshots, &request);
+        assert_eq!(
+            view.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![exact, inner, by_root, fuzzy],
+            "балл больше нуля отбирает, он же ранжирует: нечёткое имя последним"
+        );
+        assert_eq!(view.totals.found, 4);
+        // Без запроса правило не действует.
+        request.query = None;
+        assert_eq!(catalog.view(&snapshots, &request).totals.found, 6);
+    }
+
+    #[test]
+    fn matching_is_left_off_the_wire_until_it_is_named() {
+        let catalog = Catalog::new();
+        let mut request = catalog.request(CatalogSection::All, CatalogOrder::Name);
+        let plain = serde_json::to_value(&request).unwrap();
+        assert!(plain.get("matching").is_none());
+        assert_eq!(
+            serde_json::from_value::<CatalogRequest>(plain).unwrap(),
+            request
+        );
+        request.matching = CatalogMatch::Score;
+        let named = serde_json::to_value(&request).unwrap();
+        assert_eq!(named["matching"], "score");
+        assert_eq!(
+            serde_json::from_value::<CatalogRequest>(named).unwrap(),
+            request
+        );
     }
 
     #[test]

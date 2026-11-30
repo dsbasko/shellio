@@ -917,6 +917,27 @@ async fn project_list_and_causes_calls() -> TestResult {
         .await?,
     )?;
     assert_eq!(found.rows.iter().map(|row| row.id).collect::<Vec<_>>(), [b]);
+    // Знаки запроса с пропусками: подстрока имя не находит, `--match score` находит.
+    let spelled = |matching: Option<&'static str>| {
+        let mut call = vec!["project", "list", "--query", "bta"];
+        call.extend(matching.into_iter().flat_map(|name| ["--match", name]));
+        call.extend(["--workspace", home_id.as_str(), "--json"]);
+        call
+    };
+    for (matching, rows) in [
+        (None, vec![]),
+        (Some("substring"), vec![]),
+        (Some("score"), vec![b]),
+    ] {
+        let found = catalog(dir.run(&spelled(matching)).await?)?;
+        assert_eq!(
+            found.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+            rows,
+            "{matching:?}"
+        );
+    }
+    let usage = dir.run(&spelled(Some("fuzzy"))).await?.expect(2)?;
+    assert!(usage.stderr.contains("--match"), "{usage:?}");
     let text = dir
         .run(&[
             "project",

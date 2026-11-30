@@ -18,8 +18,8 @@ use serde_json::Value;
 use shellio_core::test_support::{SequentialIds, registry};
 use shellio_core::{Blocked, MemberState, Origin, SetMember};
 use shellio_core::{
-    CATALOG_LIMIT, CatalogOrder, CatalogSection, Cause, CauseKind, CauseProvider, Causes,
-    SnapshotId, Snapshots, Volatile, read_volatile,
+    CATALOG_LIMIT, CatalogMatch, CatalogOrder, CatalogSection, Cause, CauseKind, CauseProvider,
+    Causes, SnapshotId, Snapshots, Volatile, read_volatile,
 };
 use shellio_core::{
     Change, Command, CommandValue, CoreError, Diagnostic, Entity, ErrorCode, Event, EventsSince,
@@ -398,6 +398,7 @@ fn query_samples() -> Samples {
             section: CatalogSection::Listed,
             order: CatalogOrder::Picker,
             search: Some("app".into()),
+            matching: CatalogMatch::Substring,
             snapshot: Some(SnapshotId(3)),
             offset: 0,
             limit: CATALOG_LIMIT,
@@ -878,6 +879,7 @@ fn reply_samples() -> Result<Samples, String> {
             section: CatalogSection::All,
             order: CatalogOrder::Name,
             search: None,
+            matching: CatalogMatch::Substring,
             snapshot: None,
             offset: 0,
             limit: CATALOG_LIMIT,

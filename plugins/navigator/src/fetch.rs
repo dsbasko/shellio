@@ -1,9 +1,11 @@
 //! Источник выдачи фильтра: страницы каталога воркспейса с запросом собираются в [`Hits`].
 //! Раздела «вне списка» у каталога нет, поэтому читаются два раздела: участники списка и все
 //! зарегистрированные; проекты вне списка — строки второго без участников, а их число — разность
-//! размеров выборок. Ранжирует ядро, здесь порядок строк только сохраняется.
+//! размеров выборок. Отбирает и ранжирует ядро по баллу проекта ([`PageMatch::Score`]): фильтр
+//! несёт и нечёткие совпадения имени. Оба раздела читаются одним правилом, иначе разность
+//! размеров выборок не число проектов вне списка. Порядок строк здесь только сохраняется.
 
-use shellio_plugin_api::{CatalogPage, PAGE_LIMIT, PageOrder, PageRequest, PageSection};
+use shellio_plugin_api::{CatalogPage, PAGE_LIMIT, PageMatch, PageOrder, PageRequest, PageSection};
 
 use crate::screen::{TallyWanted, Wanted};
 use crate::tree::{FILTER_LIMIT, Hits, Tally};
@@ -13,6 +15,7 @@ fn request(query: &str, section: PageSection, offset: u32) -> PageRequest {
         section,
         order: PageOrder::List,
         query: Some(query.to_owned()),
+        matching: PageMatch::Score,
         offset,
         limit: PAGE_LIMIT,
     }
@@ -206,6 +209,7 @@ fn tally_request() -> PageRequest {
         section: PageSection::Removed,
         order: PageOrder::Name,
         query: None,
+        matching: PageMatch::Substring,
         offset: 0,
         limit: 1,
     }
@@ -311,6 +315,11 @@ mod tests {
         assert_eq!(all.section, PageSection::All);
         assert_eq!(listed.query.as_deref(), Some("pay"));
         assert_eq!((listed.offset, listed.limit), (0, PAGE_LIMIT));
+        // Оба раздела отбирает одно правило — балл: нечёткие совпадения входят в выдачу.
+        assert_eq!(
+            (listed.matching, all.matching),
+            (PageMatch::Score, PageMatch::Score)
+        );
 
         // Раздел «Все» пришёл первым: участников списка ещё нет.
         let rows = vec![line("z", false), line("a", true), line("y", false)];

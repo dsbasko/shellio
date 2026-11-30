@@ -38,8 +38,8 @@ mod wire;
 
 pub use actor::{QUEUE_CAPACITY, SUBSCRIBER_CAPACITY};
 pub use catalog::{
-    CATALOG_LIMIT, CatalogOrder, CatalogRequest, CatalogRow, CatalogSection, CatalogTotals,
-    CatalogView, SNAPSHOT_LIMIT, SnapshotId, SnapshotOwner, Snapshots,
+    CATALOG_LIMIT, CatalogMatch, CatalogOrder, CatalogRequest, CatalogRow, CatalogSection,
+    CatalogTotals, CatalogView, SNAPSHOT_LIMIT, SnapshotId, SnapshotOwner, Snapshots,
 };
 pub use causes::{AttentionCount, Cause, CauseKind, CauseProvider, Causes, CausesFile, CausesView};
 pub use change::Change;

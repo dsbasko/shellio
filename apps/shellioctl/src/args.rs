@@ -20,7 +20,7 @@ use shellio_core::{
     AppearanceChoice, Command, HistoryStep, ListAction, ModeAction, OverlayKind, PanelId,
     ProjectId, Revision, SplitAxis, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
 };
-use shellio_core::{CATALOG_LIMIT, CatalogOrder, CatalogSection, Query};
+use shellio_core::{CATALOG_LIMIT, CatalogMatch, CatalogOrder, CatalogSection, Query};
 use shellio_layout::{Dimension, Direction, Edge, Hideable, Zone};
 
 /// Справка.
@@ -49,7 +49,7 @@ pub const USAGE: &str = "\
   project restore <id>… [--preview] (--workspace <id> | --all)
   project forget <id>… [--preview] (--workspace <id> | --all)
   project move <id>… --to <воркспейс> [--preview] --all
-  project list [--section <all|listed|removed>] [--order <name|opened|list|picker>] [--query <текст>] [--offset <n>] [--limit <n>] [--target <id>] (--workspace <id> | --all)
+  project list [--section <all|listed|removed>] [--order <name|opened|list|picker>] [--query <текст>] [--match <substring|score>] [--offset <n>] [--limit <n>] [--target <id>] (--workspace <id> | --all)
   causes (--workspace <id> | --all)
   causes set <файл>
   causes clear <id>
@@ -140,7 +140,7 @@ project move переносит проекты одного воркспейса
 препятствия и занятые имена без изменений; препятствие даёт отказ move_blocked.
 project list — страница каталога воркспейса: раздел all (без убранных), listed или removed, порядок
 name, opened, list (как навигатор) или picker (как выбор проектов), --query ищет подстроку в имени и
-пути корня; по умолчанию раздел all, порядок list у listed и name у остальных, --limit 100 (не
+пути корня, с --match score — ещё и имя, где знаки запроса идут по порядку с пропусками; по умолчанию раздел all, порядок list у listed и name у остальных, --limit 100 (не
 больше 100). causes — причины проектов области и число причин внимания по воркспейсам. causes set и
 causes clear — служебные входы тестов у владельца с явным SHELLIO_STATE_DIR: set заменяет набор
 фикстуры файлом {\"causes\": [...]}, clear снимает причину по id.
@@ -282,6 +282,7 @@ enum Flag {
     Ticks,
     Section,
     Order,
+    Match,
     Offset,
     Limit,
     Preview,
@@ -290,7 +291,7 @@ enum Flag {
 }
 
 impl Flag {
-    const ALL: [Self; 36] = [
+    const ALL: [Self; 37] = [
         Self::Json,
         Self::Timeout,
         Self::Socket,
@@ -322,6 +323,7 @@ impl Flag {
         Self::Ticks,
         Self::Section,
         Self::Order,
+        Self::Match,
         Self::Offset,
         Self::Limit,
         Self::Preview,
@@ -362,6 +364,7 @@ impl Flag {
             Self::Ticks => "--ticks",
             Self::Section => "--section",
             Self::Order => "--order",
+            Self::Match => "--match",
             Self::Offset => "--offset",
             Self::Limit => "--limit",
             Self::Preview => "--preview",
@@ -396,6 +399,7 @@ impl Flag {
             | Self::Category
             | Self::Section
             | Self::Order
+            | Self::Match
             | Self::Offset
             | Self::Limit
             | Self::Path => true,
@@ -443,6 +447,7 @@ impl Flag {
             | Self::Ticks
             | Self::Section
             | Self::Order
+            | Self::Match
             | Self::Offset
             | Self::Limit
             | Self::Preview
@@ -918,6 +923,7 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                     Flag::Section,
                     Flag::Order,
                     Flag::Query,
+                    Flag::Match,
                     Flag::Offset,
                     Flag::Limit,
                     Flag::Target,
@@ -962,6 +968,20 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                     CatalogSection::Listed => CatalogOrder::List,
                     CatalogSection::All | CatalogSection::Removed => CatalogOrder::Name,
                 });
+            let matching = given
+                .value(Flag::Match)
+                .map(|matching| {
+                    name_of(
+                        Flag::Match.name(),
+                        matching,
+                        &[
+                            ("substring", CatalogMatch::Substring),
+                            ("score", CatalogMatch::Score),
+                        ],
+                    )
+                })
+                .transpose()?
+                .unwrap_or_default();
             let number = |flag: Flag, default: u32| -> Result<u32, Usage> {
                 given.value(flag).map_or(Ok(default), |value| {
                     value.parse().map_err(|_| {
@@ -984,6 +1004,7 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 section,
                 order,
                 search: given.value(Flag::Query).map(str::to_owned),
+                matching,
                 snapshot: None,
                 offset: number(Flag::Offset, 0)?,
                 limit,

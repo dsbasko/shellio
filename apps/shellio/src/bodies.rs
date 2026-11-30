@@ -872,7 +872,7 @@ mod tests {
         layout_metrics,
     };
     use shellio_layout::{Hideable, Viewport, Zone};
-    use shellio_plugin_api::{CatalogPage, Intent, PageOrder, PageSection, PageTotals};
+    use shellio_plugin_api::{CatalogPage, Intent, PageMatch, PageOrder, PageSection, PageTotals};
     use shellio_plugin_view::ViewWork;
     use shellio_theme::{AppTheme, Appearance, Cell, Contrast};
 
@@ -1950,6 +1950,7 @@ mod tests {
             section: PageSection::All,
             order: PageOrder::Name,
             query: None,
+            matching: PageMatch::Substring,
             offset,
             limit: PAGE_LIMIT,
         }
