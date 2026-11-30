@@ -45,6 +45,7 @@ mod display_ticks;
 mod font;
 mod hint_overlay;
 mod icon;
+mod icon_button;
 mod inspect;
 mod key_badge;
 mod key_monitor;

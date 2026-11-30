@@ -20,14 +20,17 @@ use std::rc::Rc;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+};
 use objc2_app_kit::{
     NSAccessibility, NSBezierPath, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
     NSFocusRingType, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
     NSImageView, NSLineBreakMode, NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate,
     NSResponder, NSScrollView, NSTableCellView, NSTableColumn, NSTableColumnResizingOptions,
     NSTableRowView, NSTableView, NSTableViewGridLineStyle, NSTableViewSelectionHighlightStyle,
-    NSTableViewStyle, NSTextField, NSUserInterfaceItemIdentification, NSView,
+    NSTableViewStyle, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
+    NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRange, NSRect, NSSize, NSString};
 use shellio_theme::AppTheme;
@@ -41,6 +44,7 @@ use crate::app::App;
 use crate::components::virtual_list::model::{reveal, visible_rows};
 use crate::counters::{Live, counter};
 use crate::icon;
+use crate::icon_button::IconButton;
 use crate::inspect::{self, InspectNode, NodeState, Transition, TransitionPath};
 use crate::layer;
 use crate::own::{Callback, ComponentId, View};
@@ -135,6 +139,18 @@ impl TreeModel {
             .borrow()
             .as_ref()
             .and_then(|state| model::click_intent(state, id));
+        if let Some(intent) = intent {
+            (self.on_intent)(intent);
+        }
+    }
+
+    /// Нажатие кнопки `action` строки узла: намерение даёт только кнопка из оформления узла.
+    fn action(&self, id: &str, action: &str) {
+        let intent = self
+            .shown
+            .borrow()
+            .as_ref()
+            .and_then(|state| model::action_intent(state, id, action));
         if let Some(intent) = intent {
             (self.on_intent)(intent);
         }
@@ -420,6 +436,11 @@ impl TreeList {
                         // SAFETY: `deselectAll:` без отправителя на главном потоке.
                         None => unsafe { outline.deselectAll(None) },
                     }
+                    // Кнопки строки стиля `Nav` видны под курсором: прежняя и новая выбранные
+                    // строки раскладываются заново.
+                    if model.style == TreeStyle::Nav {
+                        self.relayout_cells();
+                    }
                 }
             }
         }
@@ -459,6 +480,20 @@ impl TreeList {
             for view in row.subviews().iter() {
                 if let Some(cell) = view.downcast_ref::<TreeCell>() {
                     cell.ivars().shown.borrow_mut().keyboard = keyboard;
+                    cell.setNeedsLayout(true);
+                }
+            }
+        });
+        self.outline.enumerateAvailableRowViewsUsingBlock(&block);
+    }
+
+    /// Раскладка ячеек показанных строк заново.
+    fn relayout_cells(&self) {
+        let block = RcBlock::new(|row: NonNull<NSTableRowView>, _index: NSInteger| {
+            // SAFETY: AppKit передаёт живой вид строки на время вызова блока.
+            let row = unsafe { row.as_ref() };
+            for view in row.subviews().iter() {
+                if let Some(cell) = view.downcast_ref::<TreeCell>() {
                     cell.setNeedsLayout(true);
                 }
             }
@@ -1028,6 +1063,10 @@ define_class!(
             row: &NSTableRowView,
             _index: NSInteger,
         ) {
+            // Вид строки из очереди мог уйти в неё под указателем: признак не переносится.
+            if let Some(row) = row.downcast_ref::<TreeRow>() {
+                row.ivars().hover.set(false);
+            }
             self.ivars().owner.call(|model| {
                 let stale = row
                     .downcast_ref::<TreeRow>()
@@ -1123,7 +1162,12 @@ impl TreeSource {
         self.ivars().owner.call(|model| {
             let row = reuse::<TreeRow>(outline, ROW_ID).unwrap_or_else(|| {
                 model.row_views.set(model.row_views.get() + 1);
-                TreeRow::new(outline.mtm(), self.ivars().owner.clone(), model.epoch.get())
+                TreeRow::new(
+                    outline.mtm(),
+                    self.ivars().owner.clone(),
+                    model.epoch.get(),
+                    model.style,
+                )
             });
             Retained::into_super(row)
         })
@@ -1146,6 +1190,8 @@ struct RowIvars {
     owner: Callback<TreeModel>,
     /// Эпоха цветов, с которой вид последний раз перекрашен.
     epoch: Cell<u64>,
+    /// Строка стиля `Nav` под указателем.
+    hover: Cell<bool>,
 }
 
 define_class!(
@@ -1173,10 +1219,34 @@ define_class!(
             let Some((theme, style)) = self.paint_facts().map(|facts| (facts.0, facts.1)) else {
                 return;
             };
-            if style == TreeStyle::Nav && self.is_current() {
-                layer::ns_color(theme.colors.selection).setFill();
+            if style != TreeStyle::Nav {
+                return;
+            }
+            // `.tree.sel` прототипа точнее `.tree:hover`: запись маршрута под указателем красится
+            // заливкой выделения.
+            let fill = match self.cell_facts() {
+                Some((_, true)) => Some(theme.colors.selection),
+                Some((TreeRowKind::Item, false)) if self.ivars().hover.get() => {
+                    Some(theme.colors.hover)
+                }
+                _ => None,
+            };
+            if let Some(fill) = fill {
+                layer::ns_color(fill).setFill();
                 self.band(&theme, 0.0).fill();
             }
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.set_hover(true);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_hover(false);
         }
 
         // SAFETY: селектор и аргумент — как у `drawSelectionInRect:` NSTableRowView. В стиле `Nav`
@@ -1206,16 +1276,59 @@ define_class!(
 );
 
 impl TreeRow {
-    fn new(mtm: MainThreadMarker, owner: Callback<TreeModel>, epoch: u64) -> Retained<TreeRow> {
+    /// Вид строки. В стиле `Nav` он следит за указателем: под ним строка показывает заливку и
+    /// свои кнопки.
+    fn new(
+        mtm: MainThreadMarker,
+        owner: Callback<TreeModel>,
+        epoch: u64,
+        style: TreeStyle,
+    ) -> Retained<TreeRow> {
         let this = TreeRow::alloc(mtm).set_ivars(RowIvars {
             _live: TREE_ROW.live(),
             owner,
             epoch: Cell::new(epoch),
+            hover: Cell::new(false),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let row: Retained<TreeRow> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         row.setIdentifier(Some(&NSString::from_str(ROW_ID)));
+        if style == TreeStyle::Nav {
+            let options = NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveInKeyWindow
+                | NSTrackingAreaOptions::InVisibleRect;
+            let target: &NSObject = &row;
+            // SAFETY: владелец области — сам вид строки, он держит область до освобождения;
+            // область не держит владельца, и после освобождения вида события ей не приходят.
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    NSRect::ZERO,
+                    options,
+                    Some(target.as_ref()),
+                    None,
+                )
+            };
+            row.addTrackingArea(&area);
+        }
         row
+    }
+
+    /// Указатель вошёл в строку или вышел из неё: заливка, цвет текста и кнопки строки.
+    fn set_hover(&self, hover: bool) {
+        if self.ivars().hover.replace(hover) == hover {
+            return;
+        }
+        self.setNeedsDisplay(true);
+        let theme = self.ivars().owner.call(|model| model.theme.get());
+        for view in self.subviews().iter() {
+            if let Some(cell) = view.downcast_ref::<TreeCell>() {
+                if let Some(theme) = &theme {
+                    cell.paint(theme);
+                }
+                cell.setNeedsLayout(true);
+            }
+        }
     }
 
     fn paint_facts(&self) -> Option<(AppTheme, TreeStyle, bool)> {
@@ -1224,11 +1337,13 @@ impl TreeRow {
             .call(|model| (model.theme.get(), model.style, model.keyboard.get()))
     }
 
-    /// Ячейка строки показывает запись маршрута.
-    fn is_current(&self) -> bool {
-        self.subviews().iter().any(|view| {
-            view.downcast_ref::<TreeCell>()
-                .is_some_and(|cell| cell.ivars().shown.borrow().look.current)
+    /// Вид строки ячейки и признак записи маршрута.
+    fn cell_facts(&self) -> Option<(TreeRowKind, bool)> {
+        self.subviews().iter().find_map(|view| {
+            view.downcast_ref::<TreeCell>().map(|cell| {
+                let shown = cell.ivars().shown.borrow();
+                (shown.look.kind, shown.look.current)
+            })
         })
     }
 
@@ -1276,6 +1391,9 @@ struct CellIvars {
     trail: Retained<NSTextField>,
     icon: Retained<NSImageView>,
     disclosure: Retained<TreeDisclosure>,
+    /// Кнопки строки стиля `Nav` по порядку `TreeLook::actions`: создаются по нужде и остаются у
+    /// ячейки. Кнопка действия без значка скрыта.
+    buttons: RefCell<Vec<Retained<IconButton>>>,
     shown: RefCell<CellShown>,
 }
 
@@ -1295,6 +1413,25 @@ define_class!(
             // SAFETY: `layout` у NSView без аргументов.
             let _: () = unsafe { msg_send![super(self), layout] };
             self.place();
+        }
+
+        // SAFETY: селектор и аргумент — как у действия контрола AppKit: отправитель — кнопка
+        // строки, подвид этой ячейки. Нажатие и `AXPress` приходят сюда одним путём.
+        #[unsafe(method(rowAction:))]
+        fn row_action(&self, sender: &AnyObject) {
+            let ivars = self.ivars();
+            let index = ivars.buttons.borrow().iter().position(|button| {
+                std::ptr::eq(Retained::as_ptr(button).cast::<AnyObject>(), sender)
+            });
+            let action = index.and_then(|index| {
+                let shown = ivars.shown.borrow();
+                shown.look.actions.get(index).map(|action| action.id.clone())
+            });
+            if let Some(action) = action {
+                let disclosure = ivars.disclosure.ivars();
+                let id = disclosure.id.borrow().clone();
+                disclosure.owner.call(|model| model.action(&id, &action));
+            }
         }
     }
 );
@@ -1334,6 +1471,7 @@ impl TreeCell {
             trail: label(mtm),
             icon: NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO),
             disclosure,
+            buttons: RefCell::new(Vec::new()),
             shown: RefCell::new(CellShown::default()),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
@@ -1363,8 +1501,43 @@ impl TreeCell {
         disclosure.expanded.set(expanded);
         ivars.shown.replace(shown);
         ivars.disclosure.setNeedsDisplay(true);
+        self.fit_buttons();
         self.paint(theme);
         self.setNeedsLayout(true);
+    }
+
+    /// Кнопки строки стиля `Nav` приводятся к действиям оформления: недостающие создаются,
+    /// каждая получает значок, AX-имя и подсказку своего действия.
+    fn fit_buttons(&self) {
+        let ivars = self.ivars();
+        let shown = ivars.shown.borrow();
+        if shown.style != TreeStyle::Nav {
+            return;
+        }
+        let mut buttons = ivars.buttons.borrow_mut();
+        while buttons.len() < shown.look.actions.len() {
+            let button = IconButton::new(self.mtm(), false);
+            button.setHidden(true);
+            // SAFETY: цель — ячейка, кнопка — её подвид и живёт не дольше ячейки; селектор
+            // объявлен у класса ячейки с сигнатурой действия контрола.
+            unsafe {
+                button.setTarget(Some(self));
+                button.setAction(Some(sel!(rowAction:)));
+            }
+            self.addSubview(&button);
+            buttons.push(button);
+        }
+        for (button, action) in buttons.iter().zip(&shown.look.actions) {
+            if let Some(icon) = &action.icon {
+                button.describe(
+                    icon,
+                    row_layout::NAV_ICON,
+                    &action.tip,
+                    &action.tip,
+                    &action.tip,
+                );
+            }
+        }
     }
 
     fn set_expanded(&self, expanded: bool) {
@@ -1383,6 +1556,7 @@ impl TreeCell {
         // SAFETY: надвид ячейки — живой вид строки дерева.
         let row = unsafe { self.superview() }.and_then(|row| row.downcast::<NSTableRowView>().ok());
         let selected = row.as_ref().is_some_and(|row| row.isSelected());
+        let hover = self.is_hovered();
         // Заливку записи маршрута рисует вид строки: новое оформление ячейки его перерисовывает.
         if shown.style == TreeStyle::Nav
             && let Some(row) = &row
@@ -1401,7 +1575,7 @@ impl TreeCell {
             leading: shown.leading,
             selected,
             keyboard: shown.keyboard,
-            hover: false,
+            hover,
             text: match (shown.style, shown.look.kind) {
                 (TreeStyle::Nav, TreeRowKind::Note) => ivars
                     .disclosure
@@ -1442,11 +1616,35 @@ impl TreeCell {
         put(&ivars.label, Some(plan.text));
         put(&ivars.sub, plan.sub);
         put(&ivars.trail, plan.trail);
+        for (index, button) in ivars.buttons.borrow().iter().enumerate() {
+            let slot = plan
+                .actions
+                .iter()
+                .find(|(action, _)| *action == index)
+                .filter(|_| {
+                    shown
+                        .look
+                        .actions
+                        .get(index)
+                        .is_some_and(|action| action.icon.is_some())
+                })
+                .map(|(_, slot)| *slot);
+            put(button, slot);
+        }
+    }
+
+    /// Строка ячейки под указателем: признак держит вид строки стиля `Nav`.
+    fn is_hovered(&self) -> bool {
+        // SAFETY: надвид ячейки — живой вид строки дерева.
+        unsafe { self.superview() }
+            .and_then(|row| row.downcast::<TreeRow>().ok())
+            .is_some_and(|row| row.ivars().hover.get())
     }
 
     fn paint(&self, theme: &AppTheme) {
         let ivars = self.ivars();
         let shown = ivars.shown.borrow();
+        let hover = self.is_hovered();
         let sizes = theme.metrics.font;
         // SAFETY: веса шрифта — неизменяемые константы AppKit.
         let (regular, medium, semibold) = unsafe {
@@ -1473,10 +1671,12 @@ impl TreeCell {
                 ivars.label.setFont(Some(&font(sizes.body, regular)));
             }
             (TreeStyle::Nav, TreeRowKind::Item) => {
-                let (ink, weight) = if shown.look.current {
-                    (colors.text, medium)
-                } else {
-                    (colors.text_2, regular)
+                // `.tree:hover` и `.tree.sel` прототипа: текст цветом `text`, средний вес — только
+                // у записи маршрута.
+                let (ink, weight) = match (shown.look.current, hover) {
+                    (true, _) => (colors.text, medium),
+                    (false, true) => (colors.text, regular),
+                    (false, false) => (colors.text_2, regular),
                 };
                 ivars.label.setTextColor(Some(&layer::ns_color(ink)));
                 ivars.label.setFont(Some(&font(sizes.body, weight)));
@@ -1523,6 +1723,10 @@ impl TreeCell {
                 .trail
                 .setTextColor(Some(&layer::ns_color(colors.text_3)));
             ivars.trail.setFont(Some(&font(sizes.meta, regular)));
+            let tint = layer::ns_color(colors.text_3);
+            for button in ivars.buttons.borrow().iter() {
+                button.setContentTintColor(Some(&tint));
+            }
         }
         ivars.disclosure.setNeedsDisplay(true);
     }

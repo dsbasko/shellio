@@ -16,9 +16,9 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityRadioButtonRole, NSAccessibilityTabButtonSubrole,
-    NSAccessibilityTabGroupRole, NSButton, NSCellImagePosition, NSControl, NSEvent, NSFont,
-    NSFontWeightRegular, NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSResponder,
-    NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy,
+    NSAccessibilityTabGroupRole, NSControl, NSEvent, NSFont, NSFontWeightRegular, NSImage,
+    NSImageScaling, NSImageView, NSLineBreakMode, NSResponder, NSTextField, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy,
 };
 use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction};
@@ -34,6 +34,7 @@ use crate::chrome_bar::Frame;
 use crate::components::menu::{Menu, MenuButton, MenuError, MenuIntent};
 use crate::counters::{Live, counter};
 use crate::icon;
+use crate::icon_button::IconButton;
 use crate::inspect::{self, InspectNode, NodeState, Transition, TransitionPath};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
@@ -45,7 +46,6 @@ counter!(STRIP_VIEW, Class, "ShellioTabStrip");
 counter!(STRIP_CLIP, Class, "ShellioTabClip");
 counter!(STRIP_ROW, Class, "ShellioTabRow");
 counter!(TAB_VIEW, Class, "ShellioTab");
-counter!(STRIP_BUTTON, Class, "ShellioTabStripButton");
 
 /// Ключ анимации прокрутки ряда вкладок.
 const SCROLL_ANIMATION: &str = "shellio.tabs.scroll";
@@ -609,14 +609,14 @@ impl TabStrip {
             .find(|button| matches!(button, StripButton::Split(_)));
         parts.split.setHidden(split.is_none());
         if let Some(split) = split {
-            parts.split.describe(split, split.key(&state.keys));
+            describe(&parts.split, split, split.key(&state.keys));
         }
         let zoom = if state.presentation.zoomed {
             StripButton::Restore
         } else {
             StripButton::Zoom
         };
-        parts.zoom.describe(zoom, zoom.key(&state.keys));
+        describe(&parts.zoom, zoom, zoom.key(&state.keys));
         let menu: &NSView = &parts.menu;
         let key = StripButton::Menu.key(&state.keys);
         menu.setToolTip(Some(&NSString::from_str(&model::hint(
@@ -821,8 +821,8 @@ struct StripIvars {
     row: Retained<RowView>,
     tabs: RefCell<Vec<Retained<TabView>>>,
     payload: Retained<NSTextField>,
-    split: Retained<StripButtonView>,
-    zoom: Retained<StripButtonView>,
+    split: Retained<IconButton>,
+    zoom: Retained<IconButton>,
     /// Вид кнопки меню «…»; кнопку держит Rust-часть полосы.
     menu: Retained<NSView>,
     line: Retained<CALayer>,
@@ -992,8 +992,8 @@ impl StripView {
         clip.addSubview(&row);
         let payload = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         payload.setLineBreakMode(NSLineBreakMode::ByClipping);
-        let split = StripButtonView::new(mtm);
-        let zoom = StripButtonView::new(mtm);
+        let split = IconButton::new(mtm, true);
+        let zoom = IconButton::new(mtm, true);
         let this = StripView::alloc(mtm).set_ivars(StripIvars {
             _live: STRIP_VIEW.live(),
             owner,
@@ -1666,62 +1666,13 @@ fn style_dot(dot: &CALayer, slot: Frame, status: TabStatus, theme: &AppTheme) {
     dot.setCornerRadius(height / 2.0);
 }
 
-struct ButtonIvars {
-    _live: Live,
-}
-
-define_class!(
-    // SAFETY: NSButton не требует от подкласса ничего сверх переопределённых ниже методов, `Drop` у
-    // класса нет.
-    #[unsafe(super(NSButton, NSControl, NSView, NSResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "ShellioTabStripButton"]
-    #[ivars = ButtonIvars]
-    struct StripButtonView;
-
-    impl StripButtonView {
-        // SAFETY: селектор и результат — как у `acceptsFirstResponder` NSResponder: кнопка
-        // получает фокус клавиатуры независимо от Full Keyboard Access.
-        #[unsafe(method(acceptsFirstResponder))]
-        fn accepts_first_responder(&self) -> bool {
-            self.isEnabled()
-        }
-
-        // SAFETY: селектор и результат — как у `canBecomeKeyView` NSView.
-        #[unsafe(method(canBecomeKeyView))]
-        fn can_become_key_view(&self) -> bool {
-            self.isEnabled() && !self.isHiddenOrHasHiddenAncestor()
-        }
-
-        // SAFETY: селектор и результат — как у `mouseDownCanMoveWindow` NSView.
-        #[unsafe(method(mouseDownCanMoveWindow))]
-        fn mouse_down_can_move_window(&self) -> bool {
-            false
-        }
-    }
-);
-
-impl StripButtonView {
-    fn new(mtm: MainThreadMarker) -> Retained<StripButtonView> {
-        let this = StripButtonView::alloc(mtm).set_ivars(ButtonIvars {
-            _live: STRIP_BUTTON.live(),
-        });
-        // SAFETY: назначенный инициализатор NSButton (через NSControl), ivars уже заданы.
-        let button: Retained<StripButtonView> =
-            unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
-        button.setBordered(false);
-        button.setTitle(&NSString::from_str(""));
-        button.setImagePosition(NSCellImagePosition::ImageOnly);
-        button.setImageScaling(NSImageScaling::ScaleProportionallyDown);
-        button
-    }
-
-    /// Значок, AX-имя действия, подсказка и клавиша в `accessibilityHelp` (ADR-0032).
-    fn describe(&self, button: StripButton, key: Option<&str>) {
-        let label = NSString::from_str(button.label());
-        self.setImage(symbol(button.symbol(), BUTTON_ICON, button.label()).as_deref());
-        self.setAccessibilityLabel(Some(&label));
-        self.setToolTip(Some(&NSString::from_str(&model::hint(button, key))));
-        self.setAccessibilityHelp(Some(&NSString::from_str(&model::help(key))));
-    }
+/// Значок, AX-имя действия, подсказка и клавиша в `accessibilityHelp` (ADR-0032).
+fn describe(view: &IconButton, button: StripButton, key: Option<&str>) {
+    view.describe(
+        button.symbol(),
+        BUTTON_ICON,
+        button.label(),
+        &model::hint(button, key),
+        &model::help(key),
+    );
 }
