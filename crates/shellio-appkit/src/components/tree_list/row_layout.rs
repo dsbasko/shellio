@@ -176,6 +176,24 @@ pub(super) fn reveal_span(top: f64, height: f64, offset: f64, visible: f64) -> O
     }
 }
 
+/// Сторона значка треугольника раскрытия стиля `Nav`: `K.navTree` прототипа, `icon(…, 12)`.
+pub(super) const NAV_CHEVRON_ICON: f64 = 12.0;
+
+/// Значок треугольника раскрытия стиля `Nav`: `chevD` у раскрытого узла, `chevR` у свёрнутого.
+pub(super) fn chevron_icon(expanded: bool) -> &'static str {
+    if expanded { "chevD" } else { "chevR" }
+}
+
+/// Место значка в поле треугольника размером `field`: по центру, как содержимое `.tree-chev`.
+pub(super) fn chevron_slot(field: Size) -> TreeSlot {
+    TreeSlot {
+        x: (field.width - NAV_CHEVRON_ICON) / 2.0,
+        y: (field.height - NAV_CHEVRON_ICON) / 2.0,
+        width: NAV_CHEVRON_ICON,
+        height: NAV_CHEVRON_ICON,
+    }
+}
+
 fn middle(band: &TreeSlot, x: f64, size: Size) -> TreeSlot {
     TreeSlot {
         x,
@@ -510,6 +528,18 @@ mod tests {
         assert!(plan.chevron.is_none());
         assert_eq!(plan.icon.unwrap().x, 44.0);
         assert_eq!(plan.text.x, 65.0);
+    }
+
+    #[test]
+    fn nav_chevron_is_an_icon_of_the_set_in_the_middle_of_its_field() {
+        assert_eq!(chevron_icon(false), "chevR");
+        assert_eq!(chevron_icon(true), "chevD");
+        let field = row_plan(&project(), &nav(0, true), &[]).chevron.unwrap();
+        let slot = chevron_slot(Size::new(field.width, field.height));
+        assert_eq!(
+            (slot.x, slot.y, slot.width, slot.height),
+            (2.0, 4.0, 12.0, 12.0)
+        );
     }
 
     #[test]

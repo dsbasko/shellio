@@ -33,7 +33,7 @@ use objc2_app_kit::{
     NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRange, NSRect, NSSize, NSString};
-use shellio_theme::AppTheme;
+use shellio_theme::{AppTheme, Srgb8};
 
 use super::model::{
     self, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode, TreeOp,
@@ -1768,6 +1768,7 @@ impl TreeCell {
                 };
                 ivars.label.setTextColor(Some(&layer::ns_color(ink)));
                 ivars.label.setFont(Some(&font(sizes.body, weight)));
+                ivars.disclosure.ivars().ink.set(Some(ink));
                 if let Some(name) = &shown.look.icon {
                     let image = icon::colored(
                         name,
@@ -1827,6 +1828,9 @@ struct DisclosureIvars {
     id: RefCell<String>,
     expandable: Cell<bool>,
     expanded: Cell<bool>,
+    /// Цвет значка треугольника стиля `Nav` — цвет текста строки (`currentColor` прототипа). Без
+    /// него рисуется прежний треугольник стиля `Plain`.
+    ink: Cell<Option<Srgb8>>,
 }
 
 define_class!(
@@ -1840,17 +1844,39 @@ define_class!(
 
     impl TreeDisclosure {
         // SAFETY: селектор и аргумент — как у `drawRect:` NSView. Треугольник вправо у свёрнутого
-        // узла и вниз у раскрытого, цвет — токен `text_3`.
+        // узла и вниз у раскрытого, цвет — токен `text_3`. В стиле `Nav` — значок набора
+        // прототипа цветом текста строки.
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
             let ivars = self.ivars();
             if !ivars.expandable.get() {
                 return;
             }
+            let bounds = self.bounds();
+            if let Some(ink) = ivars.ink.get() {
+                let slot = row_layout::chevron_slot(Size::new(
+                    bounds.size.width,
+                    bounds.size.height,
+                ));
+                let image = icon::colored(
+                    row_layout::chevron_icon(ivars.expanded.get()),
+                    row_layout::NAV_CHEVRON_ICON,
+                    ink,
+                    ink,
+                    &NSString::from_str(""),
+                );
+                image.drawInRect(NSRect::new(
+                    NSPoint::new(
+                        bounds.origin.x + slot.x,
+                        bounds.origin.y + slot.y_from_bottom(bounds.size.height),
+                    ),
+                    NSSize::new(slot.width, slot.height),
+                ));
+                return;
+            }
             let Some(theme) = ivars.owner.call(|model| model.theme.get()) else {
                 return;
             };
-            let bounds = self.bounds();
             let (cx, cy) = (
                 bounds.origin.x + bounds.size.width / 2.0,
                 bounds.origin.y + bounds.size.height / 2.0,
@@ -1896,6 +1922,7 @@ impl TreeDisclosure {
             id: RefCell::new(String::new()),
             expandable: Cell::new(false),
             expanded: Cell::new(false),
+            ink: Cell::new(None),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] }
