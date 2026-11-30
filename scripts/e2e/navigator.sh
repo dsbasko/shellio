@@ -6,7 +6,8 @@
 #
 # Бандл по умолчанию — target/bundle/shellio.app, его собирает и проверяет цель make e2e. shellioctl сценарий
 # собирает сам (release, --locked). Профили — новые каталоги /tmp/shellio-e2e.*. Подготовка — штатный CLI:
-# воркспейс и проект основного профиля; сцену пункта готовит сам пункт.
+# два воркспейса, пять проектов и четыре рабочие области основного профиля; сцену пункта готовит сам пункт. Пункты
+# идут на одном владельце по порядку матрицы, каждый ставит нужное ему состояние сам.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -17,8 +18,9 @@
 # терминала; у терминала-предка Accessibility с Automation для System Events; латинский источник ввода; AeroSpace
 # и другие оконные менеджеры выключены. Снимков сценарий не делает, Screen Recording ему не нужен.
 #
-# Пункт добавляет задача плана, которая строит его поверхность: до неё пункт получает not_run «пункт задачи N» и
-# необязателен (STAGE и DONE_STAGE).
+# Пункт добавляет задача плана, которая строит его поверхность: до неё пункт получает not_run «пункт этапа N» и
+# необязателен (STAGE и DONE_STAGE). Клавишу пункт судит по имени действия keymap в ui.receipts, нажатие в теле
+# панели — по имени команды ядра с источником button там же; набор текста идёт по латинской раскладке.
 #
 # Сигналы и уборка адресуют только PID, полученные через hello сокетов прогона и сверенные с бинарём бандла
 # прогона. Внешние условия опрашиваются с крайним сроком, фиксированных пауз вместо условия нет.
@@ -46,22 +48,46 @@ KILL_S=5
 SECOND_LAUNCH_S=20
 POLL=0.1
 CTL_TIMEOUT_MS=2000
+# Срок, за который ui.inspect и ui.receipts показывают исход клавиши или команды.
+MIRROR_MS=5000
+
+# Коды клавиш System Events.
+K_J=38
+K_K=40
+K_X=7
+K_R=15
+K_D=2
+K_U=32
+K_ENTER=36
+K_ESC=53
+K_SLASH=44
+
+# Тексты интерфейса, которые судят пункты.
+MARK_UNLISTED="Вне списка"
+MARK_REMOVED="Убран"
+RESTORE_HINT="Вернуть проект (u)"
+EMPTY_TITLE="Здесь пока ничего нет"
+AGENT_LATER="Агенты появятся позже"
+NVIM_LATER="Встроенный nvim появится позже"
 
 # Окно обычного режима (план P1.4, «Матрица приёмки»).
 WINDOW_W=1180
 WINDOW_H=720
 
-# Пункты матрицы по порядку плана и задача плана navigator-panel, которая доводит пункт и делает его обязательным;
-# 0 — необязательный.
+# Пункты матрицы по порядку плана и этап плана navigator-panel, который доводит пункт и делает его обязательным;
+# 0 — необязательный. Пункт более позднего этапа может судиться раньше своей частью (nav-show-hide без выбора,
+# nav-remove-current без уведомления): он необязателен до своего этапа.
 ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter nav-cursor nav-zones nav-collapse
   empty-workbench picker-toggle picker-limit clone-unavailable add-folders scan-folder root-taken-offer move-sheet
   move-follow cli-move-notify forget-bulk bulk-remove workspace-popover home projects-per-workspace projects-zones
   switcher workbench-new notify-list attention-quiet attention search-scope search-stale search-history
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
-# Задача, до которой сценарий доведён: пункты более поздних задач не судятся.
-DONE_STAGE=2
+# Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
+DONE_STAGE=4
 
+# Причина пункта, до которого прогон не дошёл.
+NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
 REQUIRED=()
 STATUS=()
 REASON=()
@@ -71,7 +97,7 @@ for i in "${!ITEMS[@]}"; do
     REQUIRED[i]=1
   fi
   STATUS[i]=not_run
-  REASON[i]="не выполнен: прогон остановлен раньше этого пункта"
+  REASON[i]="$NOT_REACHED"
 done
 
 bundle_arg=""
@@ -122,11 +148,27 @@ WHY=""
 GEN=""
 REV=""
 
-# Основной профиль: владелец, воркспейс и проект.
+# Основной профиль: владелец, активный воркспейс пунктов и второй воркспейс для переноса, проекты и области.
 profile=""
 owner_pid=""
 ws=""
-project=""
+ws2=""
+roots=""
+P_A=""
+P_B=""
+P_C=""
+P_D=""
+P_E=""
+A1=""
+A2=""
+B1=""
+B2=""
+# Значения клавиш и чтений пунктов.
+BEFORE=""
+LAST=""
+OUTCOME=""
+KREV=""
+NAV=""
 
 log() {
   printf '%s\n' "$*"
@@ -737,41 +779,914 @@ preconditions() {
   ! alive "$pid" || fatal "предусловие: служебный владелец pid $pid не завершился"
 }
 
-# Основной профиль штатным CLI: владелец, воркспейс и проект.
+# Основной профиль штатным CLI: владелец, воркспейс пунктов (активный) и второй воркспейс, пять проектов в списке
+# воркспейса пунктов, по две области у alpha и beta; открыта a-main.
 setup_main() {
-  local dir="$run/preconditions/setup" dir1
+  local dir="$run/preconditions/setup" name id
   mkdir -p "$dir"
   log "== подготовка основного профиля"
   new_profile
   profile="$NEW_PROFILE"
   launch_normal "$profile" "$dir"
   owner_pid="$OWNER_PID"
-  dir1="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)"
-  profiles+=("$dir1")
+  roots="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)" || fatal "подготовка: каталог проектов не создан"
+  profiles+=("$roots")
   core_cmd "$profile" "$dir/ws" workspace new "e2e-navigator-w-$$" --all || fatal "подготовка: $WHY"
-  ws="$(tree_id "$dir" ws "e2e-navigator-w-$$")" || fatal "подготовка: воркспейс не найден в tree"
-  core_cmd "$profile" "$dir/project" project add "$dir1" --title "navigator-p-$$" --workspace "$ws" ||
-    fatal "подготовка: $WHY"
-  project="$(tree_id "$dir" project "navigator-p-$$")" || fatal "подготовка: проект не найден в tree"
+  ws="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "подготовка: нет id воркспейса: $(oneline "$dir/ws.stdout")"
+  core_cmd "$profile" "$dir/ws2" workspace new "e2e-navigator-v-$$" --all || fatal "подготовка: $WHY"
+  ws2="$(jv "$dir/ws2.stdout" ok.value.workspace)" || fatal "подготовка: нет id воркспейса: $(oneline "$dir/ws2.stdout")"
+  core_cmd "$profile" "$dir/ws-focus" workspace focus --target "$ws" --all || fatal "подготовка: $WHY"
+  for name in alpha beta gamma delta epsilon; do
+    mkdir -p "$roots/$name"
+    core_cmd "$profile" "$dir/project-$name" project add "$roots/$name" --title "$name" --workspace "$ws" ||
+      fatal "подготовка: $WHY"
+    id="$(jv "$dir/project-$name.stdout" ok.value.project)" ||
+      fatal "подготовка: нет id проекта $name: $(oneline "$dir/project-$name.stdout")"
+    case "$name" in
+      alpha) P_A="$id" ;;
+      beta) P_B="$id" ;;
+      gamma) P_C="$id" ;;
+      delta) P_D="$id" ;;
+      epsilon) P_E="$id" ;;
+    esac
+  done
+  A1="$(new_bench "$dir" "$P_A" a-main)" || fatal "подготовка: $WHY"
+  A2="$(new_bench "$dir" "$P_A" a-feat)" || fatal "подготовка: $WHY"
+  B1="$(new_bench "$dir" "$P_B" b-main)" || fatal "подготовка: $WHY"
+  B2="$(new_bench "$dir" "$P_B" b-feat)" || fatal "подготовка: $WHY"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "подготовка: $WHY"
   ui_read "$profile" "$dir/window" window || fatal "подготовка: ui.window не прочитан"
   window_ok "$dir/window.stdout" || fatal "подготовка: $WHY"
 }
 
-# Новая открытая рабочая область пункта: терминалы в центре, слева, справа и снизу, боковые зоны по SIDE_W, фокус
+# Новая рабочая область проекта: new_bench <каталог> <проект> <имя>, id печатается; иначе WHY. Вызывается через
+# $(…), поэтому только чтения и команды без глобального состояния.
+new_bench() {
+  local dir="$1" project="$2" name="$3"
+  ctl "$profile" "$dir/bench-$name" --json --timeout "$CTL_TIMEOUT_MS" workbench new --target "$project" "$name" \
+    --workspace "$ws" || {
+    WHY="workbench new $name: $(oneline "$dir/bench-$name.stdout") $(oneline "$dir/bench-$name.stderr")"
+    return 1
+  }
+  jv "$dir/bench-$name.stdout" ok.value.workbench
+}
+
+# --- чтения навигатора ---
+
+# Узел ui.inspect: comp <файл> <id> <поле>.
+comp() {
+  jv "$1" "ok.ui.inspect.components[id=$2].$3"
+}
+
+# Поле состояния дерева навигатора NAV.
+tree_fact() {
+  comp "$1" "layout.panel.$NAV.tree" "state.tree_list.$2"
+}
+
+# id видимых строк дерева навигатора NAV через пробел по порядку.
+tree_ids() {
+  /usr/bin/perl -MJSON::PP -e 'my ($id) = @ARGV; local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    for my $c (@{ $v->{ok}{ui}{inspect}{components} // [] }) {
+      next unless $c->{id} eq $id;
+      print join(" ", map { $_->{id} } @{ $c->{state}{tree_list}{visible} // [] }), "\n";
+      exit 0;
+    }
+    exit 1' "layout.panel.$NAV.tree" <"$1"
+}
+
+# Текст видимой строки дерева навигатора NAV; «нет» — строки нет.
+row_text() {
+  jv "$1" "ok.ui.inspect.components[id=layout.panel.$NAV.tree].state.tree_list.visible[id=$2].text" 2>/dev/null ||
+    echo нет
+}
+
+# Подпись части строки дерева: row_part <файл> <строка> <часть>; «нет» — части нет.
+row_part() {
+  comp "$1" "layout.panel.$NAV.tree.row.$2.$3" label 2>/dev/null || echo нет
+}
+
+# Место id в списке через пробел с нуля; -1 — нет.
+index_of() {
+  local i=0 x
+  for x in $1; do
+    if [[ "$x" == "$2" ]]; then
+      echo "$i"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  echo -1
+}
+
+# Проверки ui.inspect для wait_ui: последний аргумент — файл чтения.
+sel_is() {
+  [[ "$(tree_fact "$2" selected 2>/dev/null || echo нет)" == "$1" ]]
+}
+has_row() {
+  (($(index_of "$(tree_ids "$2" || true)" "$1") >= 0))
+}
+no_row() {
+  tree_ids "$2" >/dev/null && ! has_row "$1" "$2"
+}
+unlisted_mark() {
+  [[ "$(row_part "$2" "$1" mark)" == "$MARK_UNLISTED" ]]
+}
+removed_mark() {
+  [[ "$(row_part "$2" "$1" mark)" == "$MARK_REMOVED" ]]
+}
+no_mark() {
+  local mark
+  mark="$(row_part "$2" "$1" mark)"
+  has_row "$1" "$2" && [[ "$mark" == нет || "$mark" == null ]]
+}
+# Строка проекта — последняя строка проекта в дереве (за ней только её области).
+last_project_is() {
+  local ids x seen=0
+  ids="$(tree_ids "$2")" || return 1
+  for x in $ids; do
+    if [[ "$x" == "$1" ]]; then
+      seen=1
+    elif ((seen)) && [[ "$x" == p:* ]]; then
+      return 1
+    fi
+  done
+  ((seen))
+}
+# Строка фильтра в дереве: плашка запроса с текстом или её отсутствие (текст «нет»).
+chip_is() {
+  [[ "$(row_text "$2" q:filter)" == "$1" ]]
+}
+panel_focused() {
+  [[ "$(comp "$1" "layout.panel.$NAV" state.panel.focused 2>/dev/null || echo нет)" == true ]]
+}
+# Все проверки разом: all_of «проверка аргумент…» … файл; аргументы проверки — через пробел внутри строки, поэтому
+# без пробелов в самих аргументах.
+all_of() {
+  local file="${!#}" check n=$(($# - 1)) i=1
+  while ((i <= n)); do
+    check="${!i}"
+    # shellcheck disable=SC2086
+    $check "$file" || return 1
+    i=$((i + 1))
+  done
+}
+
+# Опрос ui.inspect до истинности проверки: wait_ui <prefix> <что ждём> <проверка> [аргумент…]; файл чтения
+# добавляется последним аргументом проверки. Чтение — <prefix>.stdout, иначе WHY.
+wait_ui() {
+  local prefix="$1" what="$2" deadline
+  shift 2
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ui_read "$profile" "$prefix" inspect && "$@" "$prefix.stdout"; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс ui.inspect не показал: $what"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Режим клавиш панели с фокусом (ui.mode): опрос до want; иначе WHY.
+wait_mode() {
+  local prefix="$1" want="$2" deadline got="?"
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" ui mode get; then
+      got="$(jv "$prefix.stdout" ok.ui.mode.mode || echo ?)"
+      [[ "$got" != "$want" ]] || return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс режим ui.mode — $got, ожидался $want"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Маршрут окна (query.tree): id открытой рабочей области; «?» — не прочитан.
+route_of() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" tree --all || {
+    echo "?"
+    return 0
+  }
+  jv "$1.stdout" ok.value.route.workbench 2>/dev/null || echo "?"
+}
+
+# Название проекта по query.tree; «?» — не прочитано.
+title_of() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" tree --all || {
+    echo "?"
+    return 0
+  }
+  /usr/bin/perl -MJSON::PP -e 'my ($id) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    binmode STDOUT, ":utf8";
+    for my $w (@{ $v->{ok}{value}{workspaces} }) { for my $p (@{ $w->{projects} }) {
+      if ($p->{id} eq $id) { print "$p->{title}\n"; exit 0 } } }
+    print "?\n"' "$2" <"$1.stdout" 2>/dev/null || echo "?"
+}
+
+# Раздел каталога воркспейса пунктов (project list): «название:позиция» через пробел; listed — по порядку списка,
+# остальные — по имени. Пусто — не прочитан.
+catalog() {
+  local order=name
+  [[ "$2" != listed ]] || order=list
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" project list --section "$2" --order "$order" \
+    --workspace "$ws" || return 0
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    binmode STDOUT, ":utf8";
+    print join(" ", map { "$_->{title}:" . ($_->{position} // "-") } @{ $v->{ok}{value}{rows} }), "\n"' \
+    <"$1.stdout" 2>/dev/null || true
+}
+
+# Позиция названия в строке catalog; «-» — нет позиции, «нет» — названия нет.
+pos_in() {
+  local x
+  for x in $1; do
+    if [[ "${x%:*}" == "$2" ]]; then
+      echo "${x##*:}"
+      return 0
+    fi
+  done
+  echo нет
+}
+
+# Раскладка открытой рабочей области без кадров: зоны, фокус и панели каноническим JSON.
+layout_canon() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || {
+    echo "?"
+    return 0
+  }
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{value};
+    print JSON::PP->new->utf8->canonical->encode({ workbench => $v->{workbench}, layout => $v->{layout},
+      panels => $v->{panels} }), "\n"' <"$1.stdout" 2>/dev/null || echo "?"
+}
+
+# --- клавиши ---
+
+# Процесс pid на переднем плане: клавиши System Events идут ему; иначе WHY.
+front_ok() {
+  local pid="$1" dir="$2" deadline
+  WHY=""
+  osascript -l JavaScript -e "
+    const se = Application('System Events');
+    se.processes.whose({unixId: $pid})[0].frontmost = true;
+    'ok'" >"$dir/front.stdout" 2>"$dir/front.stderr" || {
+    WHY="владелец не выведен вперёд: $(oneline "$dir/front.stderr")"
+    return 1
+  }
+  deadline=$(($(now_ms) + MIRROR_MS))
+  until [[ "$(front_pid)" == "$pid" ]]; do
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс на переднем плане не владелец, а pid $(front_pid)"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# ui.receipts профиля в <prefix>.stdout; с after — только записи с номером больше after.
+receipts_get() {
+  if [[ -n "${2:-}" ]]; then
+    ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" ui receipts --after "$2"
+  else
+    ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" ui receipts
+  fi
+}
+
+# Номер последней квитанции UI — в LAST; иначе WHY.
+receipts_last() {
+  WHY=""
+  LAST=""
+  if ! receipts_get "$1"; then
+    WHY="ui.receipts не прочитан: $(oneline "$1.stdout") $(oneline "$1.stderr")"
+    return 1
+  fi
+  LAST="$(jv "$1.stdout" ok.ui.receipts.last || true)"
+  if [[ ! "$LAST" =~ ^[0-9]+$ ]]; then
+    WHY="в ответе ui.receipts нет номера last: $(oneline "$1.stdout")"
+    return 1
+  fi
+}
+
+# Опрос ui.receipts до want записей с номером больше after; последнее чтение — <prefix>.stdout, иначе WHY.
+wait_receipts() {
+  local prefix="$1" after="$2" want="${3:-1}" deadline seen="?"
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if receipts_get "$prefix" "$after"; then
+      seen="$(jv "$prefix.stdout" 'ok.ui.receipts.receipts[#]' || echo ?)"
+      [[ "$seen" =~ ^[0-9]+$ ]] && ((seen >= want)) && return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс квитанций UI с номером больше $after — $seen, ожидалось $want"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Поле field квитанции index чтения ui.receipts; «нет» — поля нет.
+rc() {
+  jv "$1" "ok.ui.receipts.receipts[$2].$3" 2>/dev/null || echo нет
+}
+
+# Клавиша кодом процессу на переднем плане: key <журнал> <код> [control|command|option|shift]…
+key() {
+  local out="$1" code="$2" mods="" m
+  shift 2
+  for m in "$@"; do
+    mods="${mods:+$mods, }$m down"
+  done
+  if [[ -n "$mods" ]]; then
+    printf '%s key code %s using {%s}\n' "$(now_ms)" "$code" "$mods" >>"$out"
+    osascript -e "tell application \"System Events\" to key code $code using {$mods}" >>"$out" 2>&1
+  else
+    printf '%s key code %s\n' "$(now_ms)" "$code" >>"$out"
+    osascript -e "tell application \"System Events\" to key code $code" >>"$out" 2>&1
+  fi
+}
+
+# Набор латинского текста владельцу на переднем плане; иначе WHY.
+type_text() {
+  to_front "$1" || return 1
+  printf '%s keystroke %s\n' "$(now_ms)" "$2" >>"$1/keys.log"
+  osascript -e "tell application \"System Events\" to keystroke \"$2\"" >>"$1/keys.log" 2>&1
+}
+
+# Владелец на переднем плане перед клавишей; иначе WHY.
+to_front() {
+  [[ "$(front_pid)" != "$owner_pid" ]] || return 0
+  front_ok "$owner_pid" "$1"
+}
+
+# Клавиша и её квитанция: press <каталог> <имя> <действие keymap> <код> [модификатор…]. Номер последней квитанции
+# до клавиши — в BEFORE; первая новая запись обязана называть действие с источником key, её отказ — в OUTCOME («ok»
+# без отказа), ревизия — в KREV. Иначе WHY.
+press() {
+  local dir="$1" name="$2" action="$3" code="$4" got
+  shift 4
+  WHY=""
+  OUTCOME=""
+  KREV=""
+  to_front "$dir" || return 1
+  receipts_last "$dir/$name.before" || return 1
+  BEFORE="$LAST"
+  key "$dir/keys.log" "$code" "$@" || {
+    WHY="клавиша $name не отправлена: $(tail -n 1 "$dir/keys.log")"
+    return 1
+  }
+  wait_receipts "$dir/$name.receipts" "$BEFORE" 1 || {
+    WHY="клавиша $name: $WHY"
+    return 1
+  }
+  got="$(rc "$dir/$name.receipts.stdout" 0 action) от $(rc "$dir/$name.receipts.stdout" 0 source)"
+  if [[ "$got" != "$action от key" ]]; then
+    WHY="клавиша $name: квитанция «${got}», ожидалась «$action от key»"
+    return 1
+  fi
+  OUTCOME="$(rc "$dir/$name.receipts.stdout" 0 error)"
+  [[ "$OUTCOME" != нет ]] || OUTCOME=ok
+  KREV="$(rc "$dir/$name.receipts.stdout" 0 revision)"
+}
+
+# Квитанция номер index после BEFORE — команда ядра из тела панели: body_cmd <каталог> <имя> <команда> <index>.
+# Отказ — в OUTCOME, ревизия — в KREV; иначе WHY.
+body_cmd() {
+  local dir="$1" name="$2" command="$3" index="$4" got
+  WHY=""
+  OUTCOME=""
+  KREV=""
+  wait_receipts "$dir/$name.body" "$BEFORE" $((index + 1)) || {
+    WHY="$name: $WHY"
+    return 1
+  }
+  got="$(rc "$dir/$name.body.stdout" "$index" action) от $(rc "$dir/$name.body.stdout" "$index" source)"
+  if [[ "$got" != "$command от button" ]]; then
+    WHY="$name: квитанция тела «${got}», ожидалась «$command от button»"
+    return 1
+  fi
+  OUTCOME="$(rc "$dir/$name.body.stdout" "$index" error)"
+  [[ "$OUTCOME" != нет ]] || OUTCOME=ok
+  KREV="$(rc "$dir/$name.body.stdout" "$index" revision)"
+}
+
+# После клавиши и опроса исхода: записей кольца с номером больше BEFORE ровно n; иначе WHY.
+receipts_count() {
+  local dir="$1" name="$2" n="$3" seen
+  WHY=""
+  receipts_get "$dir/$name.count" "$BEFORE" || {
+    WHY="ui.receipts не прочитан: $(oneline "$dir/$name.count.stderr")"
+    return 1
+  }
+  seen="$(jv "$dir/$name.count.stdout" 'ok.ui.receipts.receipts[#]' || echo ?)"
+  [[ "$seen" == "$n" ]] || {
+    WHY="записей кольца после клавиши $name — $seen, ожидалось $n: $(oneline "$dir/$name.count.stdout")"
+    return 1
+  }
+}
+
+# Панель навигатора открытой рабочей области — в NAV, фокус раскладки на ней, режим навигации, фильтра нет.
+# Иначе ошибка исполнения: без фокуса у навигатора клавиши пункта ему не дойдут.
+nav_focus() {
+  local dir="$1" item="$2"
+  ctl "$profile" "$dir/nav-layout" --json --timeout "$CTL_TIMEOUT_MS" layout get --all ||
+    fatal "$item: query.layout не прочитан: $(oneline "$dir/nav-layout.stdout")"
+  NAV="$(jv "$dir/nav-layout.stdout" ok.value.layout.navigator || echo null)"
+  [[ "$NAV" != null && -n "$NAV" ]] || fatal "$item: в открытой рабочей области нет навигатора"
+  core_cmd "$profile" "$dir/nav-focus" panel focus "$NAV" --workspace "$ws" || fatal "$item: $WHY"
+  wait_ui "$dir/nav-focused" "фокус у панели навигатора $NAV" panel_focused || fatal "$item: $WHY"
+  front_ok "$owner_pid" "$dir" || fatal "$item: $WHY"
+  if ! chip_is нет "$dir/nav-focused.stdout"; then
+    clear_filter "$dir" || fatal "$item: фильтр прошлого пункта не снят: $WHY"
+  fi
+  wait_mode "$dir/nav-mode" navigation || fatal "$item: $WHY"
+}
+
+# Снять фильтр навигатора: строка фильтра открывается с его текстом, Esc снимает фильтр и закрывает её. Иначе WHY.
+clear_filter() {
+  local dir="$1"
+  ui_cmd "$profile" "$dir/filter-open" ui filter || return 1
+  wait_mode "$dir/filter-input" input || return 1
+  to_front "$dir" || return 1
+  key "$dir/keys.log" "$K_ESC" || {
+    WHY="Esc не отправлен"
+    return 1
+  }
+  wait_ui "$dir/filter-cleared" "фильтр навигатора снят" chip_is нет || return 1
+  wait_mode "$dir/filter-mode" navigation
+}
+
+# Курсор навигатора на строку id клавишами j и k: каждая клавиша — своя квитанция list.down или list.up. Иначе WHY.
+cursor_to() {
+  local dir="$1" want="$2" step=0 sel ids i_sel i_want
+  while :; do
+    ui_read "$profile" "$dir/cursor" inspect || {
+      WHY="ui.inspect не прочитан: $(oneline "$dir/cursor.stderr")"
+      return 1
+    }
+    sel="$(tree_fact "$dir/cursor.stdout" selected 2>/dev/null || echo нет)"
+    [[ "$sel" != "$want" ]] || return 0
+    ids="$(tree_ids "$dir/cursor.stdout" || true)"
+    i_want="$(index_of "$ids" "$want")"
+    i_sel="$(index_of "$ids" "$sel")"
+    if ((i_want < 0)); then
+      WHY="строки $want нет в дереве: $ids"
+      return 1
+    fi
+    if ((step >= 20)); then
+      WHY="курсор не дошёл до $want за 20 клавиш: курсор на $sel"
+      return 1
+    fi
+    step=$((step + 1))
+    if ((i_sel < 0 || i_sel > i_want)); then
+      press "$dir" "cursor-$want-$step" list.up "$K_K" || return 1
+    else
+      press "$dir" "cursor-$want-$step" list.down "$K_J" || return 1
+    fi
+  done
+}
+
+# Enter на строке проекта: квитанции list.activate от клавиши и project.open из тела; маршрут — последняя область
+# проекта. Расхождения — в failures.
+enter_project() {
+  local dir="$1" n="$2" project="$3" want="$4" route
+  nav_focus "$dir" "$item"
+  cursor_to "$dir" "p:$project" || {
+    failures+=("$n: $WHY")
+    return 0
+  }
+  press "$dir" "enter-$n" list.activate "$K_ENTER" || {
+    failures+=("$n: $WHY")
+    return 0
+  }
+  body_cmd "$dir" "enter-$n" project.open 1 || {
+    failures+=("$n: $WHY")
+    return 0
+  }
+  [[ "$OUTCOME" == ok ]] || failures+=("$n: project.open — отказ $OUTCOME")
+  route="$(route_of "$dir/route-$n")"
+  [[ "$route" == "$want" ]] || failures+=("Enter на проекте $n: маршрут $route, ожидалась его последняя область $want")
+}
+
+# --- пункты ---
+
+# Enter на проекте открывает его последнюю область: alpha — a-feat, затем beta — b-feat (вторые области обоих).
+item_nav_open() {
+  local item=nav-open dir="$run/nav-open"
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open-a2" workbench open --target "$A2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/open-b2" workbench open --target "$B2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  enter_project "$dir" alpha "$P_A" "$A2"
+  enter_project "$dir" beta "$P_B" "$B2"
+  conclude "$item" "после посещения a-feat и b-feat Enter на alpha открыл a-feat, Enter на beta — b-feat; квитанции list.activate от key и project.open от button"
+}
+
+# x на текущем проекте (beta, область b-feat): одно действие, строка «Вне списка» последней, маршрут, раскладка и
+# фокус прежние. Показ через выбор — этап 9.
+item_nav_show_hide() {
+  local item=nav-show-hide dir="$run/nav-show-hide" before after listed
+  failures=()
+  log "== $item"
+  nav_focus "$dir" "$item"
+  before="$(layout_canon "$dir/before.layout")"
+  cursor_to "$dir" "p:$P_B" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  if press "$dir" hide navigator.hide "$K_X"; then
+    [[ "$OUTCOME" == ok && "$KREV" =~ ^[0-9]+$ ]] ||
+      failures+=("x: исход $OUTCOME, ревизия $KREV")
+    wait_ui "$dir/hidden" "строка beta с отметкой «${MARK_UNLISTED}» последней" all_of \
+      "unlisted_mark p:$P_B" "last_project_is p:$P_B" || failures+=("$WHY")
+    receipts_count "$dir" hide 1 || failures+=("$WHY")
+    listed="$(catalog "$dir/listed" listed)"
+    [[ "$(pos_in "$listed" beta)" == нет ]] || failures+=("beta в списке каталога: $listed")
+    [[ "$(route_of "$dir/route")" == "$B2" ]] || failures+=("маршрут сменился: $(route_of "$dir/route")")
+    after="$(layout_canon "$dir/after.layout")"
+    [[ "$before" != "?" && "$after" == "$before" ]] || failures+=("раскладка или фокус изменились: $before → $after")
+  else
+    failures+=("$WHY")
+  fi
+  core_cmd "$profile" "$dir/show" project show "$P_B" --workspace "$ws" || fatal "$item: возврат beta в список: $WHY"
+  conclude "$item" "x — одна квитанция navigator.hide; beta — последняя строка «${MARK_UNLISTED}», маршрут b-feat, раскладка и фокус прежние (показ через выбор — этап 9)"
+}
+
+# J и K с убранным gamma между beta и delta: живые меняются местами, позиция убранного не трогается; при фильтре K
+# не действует.
+item_nav_order() {
+  local item=nav-order dir="$run/nav-order" cat removed pb pc pd step
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/order-b" project order "$P_B" --to 1 --workspace "$ws" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/order-c" project order "$P_C" --to 2 --workspace "$ws" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/order-d" project order "$P_D" --to 3 --workspace "$ws" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/remove-c" project remove "$P_C" --workspace "$ws" || fatal "условие пункта: $WHY"
+  nav_focus "$dir" "$item"
+  cursor_to "$dir" "p:$P_D" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  for step in K J; do
+    if [[ "$step" == K ]]; then
+      press "$dir" order-K navigator.list_up "$K_K" shift || {
+        failures+=("$WHY")
+        break
+      }
+    else
+      press "$dir" order-J navigator.list_down "$K_J" shift || {
+        failures+=("$WHY")
+        break
+      }
+    fi
+    [[ "$OUTCOME" == ok && "$KREV" =~ ^[0-9]+$ ]] || failures+=("$step: исход $OUTCOME, ревизия $KREV")
+    cat="$(catalog "$dir/listed-$step" listed)"
+    removed="$(catalog "$dir/removed-$step" removed)"
+    pb="$(pos_in "$cat" beta)"
+    pd="$(pos_in "$cat" delta)"
+    pc="$(pos_in "$removed" gamma)"
+    if [[ ! "$pb$pc$pd" =~ ^[0-9]+$ ]]; then
+      failures+=("$step: позиции не прочитаны: список $cat, убранные $removed")
+    elif [[ "$step" == K ]] && ! ((pd < pc && pc < pb)); then
+      failures+=("K на delta: позиции delta $pd, убранный gamma $pc, beta $pb — ожидалось delta < gamma < beta")
+    elif [[ "$step" == J ]] && ! ((pb < pc && pc < pd)); then
+      failures+=("J на delta: позиции beta $pb, убранный gamma $pc, delta $pd — ожидалось beta < gamma < delta")
+    fi
+  done
+  cat="$(catalog "$dir/listed-filter-before" listed)"
+  ui_cmd "$profile" "$dir/filter" ui filter ta || fatal "$item: $WHY"
+  wait_ui "$dir/filtered" "выдача фильтра «ta»" has_row "p:$P_D" || fatal "$item: $WHY"
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_mode "$dir/filter-left" navigation || fatal "$item: $WHY"
+  wait_ui "$dir/chip" "плашка запроса «ta»" chip_is ta || failures+=("$WHY")
+  if press "$dir" order-filter navigator.list_up "$K_K" shift; then
+    [[ "$OUTCOME" == not_applicable ]] || failures+=("K при фильтре: исход $OUTCOME, ожидался not_applicable")
+    [[ -n "$cat" && "$(catalog "$dir/listed-filter-after" listed)" == "$cat" ]] ||
+      failures+=("K при фильтре изменил порядок: $cat → $(catalog "$dir/listed-filter-after" listed)")
+  else
+    failures+=("$WHY")
+  fi
+  clear_filter "$dir" || fatal "$item: $WHY"
+  core_cmd "$profile" "$dir/restore-c" project restore "$P_C" --workspace "$ws" || fatal "$item: возврат gamma: $WHY"
+  conclude "$item" "K и J на delta меняют её местами с beta через убранный gamma, позиция gamma между ними сохраняется; при фильтре «ta» K — not_applicable, порядок прежний"
+}
+
+# r на delta, новое имя omega, Enter; затем r, занятое имя beta, Enter.
+item_nav_rename() {
+  local item=nav-rename dir="$run/nav-rename" field title
+  failures=()
+  log "== $item"
+  nav_focus "$dir" "$item"
+  cursor_to "$dir" "p:$P_D" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  field="layout.panel.$NAV.tree.row.p:$P_D.input"
+  rename_round "$dir" omega delta || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  [[ "$OUTCOME" == ok && "$KREV" =~ ^[0-9]+$ ]] || failures+=("project.rename omega: исход $OUTCOME, ревизия $KREV")
+  title="$(title_of "$dir/title-1" "$P_D")"
+  [[ "$title" == omega ]] || failures+=("имя в каталоге «${title}», ожидалось omega")
+  rename_round "$dir" beta omega || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  [[ "$OUTCOME" == name_taken ]] || failures+=("занятое имя beta: исход $OUTCOME, ожидался name_taken")
+  title="$(title_of "$dir/title-2" "$P_D")"
+  [[ "$title" == omega ]] || failures+=("после занятого имени в каталоге «${title}», ожидалось прежнее omega")
+  conclude "$item" "r, omega, Enter — project.rename от button, имя omega в каталоге; занятое beta — отказ name_taken, имя прежнее (сообщение об отказе — уведомления этапа 6, задача 18)"
+}
+
+# Один круг переименования: r, поле с прежним именем, набор нового, Enter; квитанция project.rename — в OUTCOME и
+# KREV. Иначе WHY.
+rename_round() {
+  local dir="$1" name="$2" old="$3"
+  press "$dir" "rename-$name" navigator.rename "$K_R" || return 1
+  wait_ui "$dir/field-$name" "поле имени с текстом $old" field_is "$old" || return 1
+  type_text "$dir" "$name" || return 1
+  wait_ui "$dir/typed-$name" "поле имени с текстом $name" field_is "$name" || return 1
+  receipts_last "$dir/commit-$name.before" || return 1
+  BEFORE="$LAST"
+  to_front "$dir" || return 1
+  key "$dir/keys.log" "$K_ENTER" || {
+    WHY="Enter не отправлен"
+    return 1
+  }
+  body_cmd "$dir" "commit-$name" project.rename 0
+}
+field_is() {
+  [[ "$(comp "$2" "$field" state.text_field.value 2>/dev/null || echo нет)" == "$1" &&
+    "$(comp "$2" "$field" first_responder 2>/dev/null || echo нет)" == true ]]
+}
+
+# D на текущем beta: «Убран» с подсказкой u, вид прежний, u возвращает; снова D и уход в alpha — строки beta нет.
+# Возврат через уведомление — этап 6.
+item_nav_remove_current() {
+  local item=nav-remove-current dir="$run/nav-remove-current" before after listed pos
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open-b2" workbench open --target "$B2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  nav_focus "$dir" "$item"
+  listed="$(catalog "$dir/listed-before" listed)"
+  pos="$(pos_in "$listed" beta)"
+  before="$(layout_canon "$dir/before.layout")"
+  cursor_to "$dir" "p:$P_B" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  press "$dir" remove-1 navigator.remove "$K_D" shift || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  [[ "$OUTCOME" == ok && "$KREV" =~ ^[0-9]+$ ]] || failures+=("D: исход $OUTCOME, ревизия $KREV")
+  wait_ui "$dir/removed" "строка beta «${MARK_REMOVED}» с «${RESTORE_HINT}»" all_of "removed_mark p:$P_B" \
+    "quick_is p:$P_B" || failures+=("$WHY")
+  [[ "$(pos_in "$(catalog "$dir/removed-section" removed)" beta)" != нет ]] || failures+=("beta не в разделе убранных")
+  [[ "$(route_of "$dir/route-1")" == "$B2" ]] || failures+=("после D маршрут $(route_of "$dir/route-1"), а не b-feat")
+  after="$(layout_canon "$dir/after.layout")"
+  [[ "$before" != "?" && "$after" == "$before" ]] ||
+    failures+=("после D раскладка или фокус изменились: $before → $after")
+  if press "$dir" restore navigator.restore "$K_U"; then
+    [[ "$OUTCOME" == ok && "$KREV" =~ ^[0-9]+$ ]] || failures+=("u: исход $OUTCOME, ревизия $KREV")
+    [[ "$(pos_in "$(catalog "$dir/listed-restored" listed)" beta)" == "$pos" ]] ||
+      failures+=("после u beta в списке на месте $(pos_in "$(catalog "$dir/listed-restored" listed)" beta), а не $pos")
+    wait_ui "$dir/restored" "строка beta без отметки" no_mark "p:$P_B" || failures+=("$WHY")
+  else
+    failures+=("$WHY")
+  fi
+  if press "$dir" remove-2 navigator.remove "$K_D" shift; then
+    enter_project "$dir" leave "$P_A" "$A2"
+    nav_focus "$dir" "$item"
+    wait_ui "$dir/left" "строки beta нет после ухода" no_row "p:$P_B" || failures+=("$WHY")
+  else
+    failures+=("$WHY")
+  fi
+  core_cmd "$profile" "$dir/restore-b" project restore "$P_B" --workspace "$ws" || fatal "$item: возврат beta: $WHY"
+  conclude "$item" "D на текущем beta — «${MARK_REMOVED}» с «${RESTORE_HINT}», маршрут, раскладка и фокус прежние; u вернул beta на место $pos; после второго D и ухода в alpha строки beta нет (возврат через уведомление — этап 6)"
+}
+quick_is() {
+  [[ "$(row_part "$2" "$1" action.quick)" == "$RESTORE_HINT" ]]
+}
+
+# /, запрос «l», x на epsilon в разделе «Не в списке»: проект показан, запрос и курсор сохранены.
+item_nav_filter() {
+  local item=nav-filter dir="$run/nav-filter"
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/hide-e" project hide "$P_E" --workspace "$ws" || fatal "условие пункта: $WHY"
+  nav_focus "$dir" "$item"
+  press "$dir" slash panel.filter "$K_SLASH" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  wait_mode "$dir/typing" input || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  type_text "$dir" l || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  wait_ui "$dir/found" "выдача «l»: alpha в списке, epsilon в «Не в списке»" all_of "has_row p:$P_A" \
+    "has_row s:outside" "has_row p:$P_E" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  (($(index_of "$(tree_ids "$dir/found.stdout")" s:outside) < $(index_of "$(tree_ids "$dir/found.stdout")" "p:$P_E"))) ||
+    failures+=("epsilon не в разделе «Не в списке»: $(tree_ids "$dir/found.stdout")")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_mode "$dir/left" navigation || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  cursor_to "$dir" "p:$P_E" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  if press "$dir" show navigator.hide "$K_X"; then
+    [[ "$OUTCOME" == ok && "$KREV" =~ ^[0-9]+$ ]] || failures+=("x: исход $OUTCOME, ревизия $KREV")
+    [[ "$(pos_in "$(catalog "$dir/listed" listed)" epsilon)" =~ ^[0-9]+$ ]] ||
+      failures+=("epsilon не в списке каталога: $(catalog "$dir/listed" listed)")
+    wait_ui "$dir/shown" "запрос «l» и курсор на epsilon после показа" all_of "chip_is l" "sel_is p:$P_E" \
+      "no_row s:outside" || failures+=("$WHY")
+  else
+    failures+=("$WHY")
+  fi
+  clear_filter "$dir" || fatal "$item: $WHY"
+  conclude "$item" "/ — panel.filter от key, «l» — epsilon в «Не в списке»; x — navigator.hide, epsilon в списке каталога, запрос «l» и курсор на epsilon сохранены"
+}
+
+# Курсор на omega (бывший delta); скрытие beta и перенос gamma в другой воркспейс из CLI курсор не сдвигают.
+item_nav_cursor() {
+  local item=nav-cursor dir="$run/nav-cursor"
+  failures=()
+  log "== $item"
+  nav_focus "$dir" "$item"
+  cursor_to "$dir" "p:$P_D" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  core_cmd "$profile" "$dir/hide-b" project hide "$P_B" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_ui "$dir/hidden" "строки beta нет, курсор на omega" all_of "no_row p:$P_B" "sel_is p:$P_D" ||
+    failures+=("скрытие beta: $WHY; курсор $(tree_fact "$dir/hidden.stdout" selected 2>/dev/null || echo нет)")
+  core_cmd "$profile" "$dir/move-c" project move "$P_C" --to "$ws2" --all || fatal "условие пункта: $WHY"
+  wait_ui "$dir/moved" "строки gamma нет, курсор на omega" all_of "no_row p:$P_C" "sel_is p:$P_D" ||
+    failures+=("перенос gamma: $WHY; курсор $(tree_fact "$dir/moved.stdout" selected 2>/dev/null || echo нет)")
+  core_cmd "$profile" "$dir/show-b" project show "$P_B" --workspace "$ws" || fatal "$item: возврат beta: $WHY"
+  conclude "$item" "курсор на omega остался после скрытия beta и переноса gamma в другой воркспейс из CLI"
+}
+
+# Кнопки окна по AX: «описание<TAB>подсказка<TAB>доступность» по строке.
+AX_BUTTONS_JS='function run(argv) {
+  const se = Application("System Events");
+  const proc = se.processes.whose({unixId: Number(argv[0])})[0];
+  const out = [];
+  const walk = (el, depth) => {
+    if (depth > 14) return;
+    let kids = [];
+    try { kids = el.uiElements(); } catch (e) { return; }
+    for (const k of kids) {
+      let role = "";
+      try { role = k.role(); } catch (e) {}
+      if (role === "AXButton") {
+        let desc = "", help = "", en = "";
+        try { desc = k.description(); } catch (e) {}
+        try { help = k.help(); } catch (e) {}
+        try { en = String(k.enabled()); } catch (e) {}
+        out.push([desc, help, en].join("\t"));
+      }
+      walk(k, depth + 1);
+    }
+  };
+  walk(proc.windows[0], 0);
+  return out.join("\n");
+}'
+
+# AXPress первой кнопки окна с этим описанием.
+AX_PRESS_JS='function run(argv) {
+  const se = Application("System Events");
+  const proc = se.processes.whose({unixId: Number(argv[0])})[0];
+  const find = (el, depth) => {
+    if (depth > 14) return null;
+    let kids = [];
+    try { kids = el.uiElements(); } catch (e) { return null; }
+    for (const k of kids) {
+      let role = "", desc = "";
+      try { role = k.role(); } catch (e) {}
+      if (role === "AXButton") {
+        try { desc = k.description(); } catch (e) {}
+        if (desc === argv[1]) return k;
+      }
+      const hit = find(k, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const button = find(proc.windows[0], 0);
+  if (!button) throw new Error("кнопки «" + argv[1] + "» нет в окне");
+  button.actions.byName("AXPress").perform();
+  return "pressed";
+}'
+
+# Плитка пустой рабочей области показана.
+empty_shown() {
+  [[ "$(comp "$1" layout.empty visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$1" layout.empty.body.block.title label 2>/dev/null || echo нет)" == "$EMPTY_TITLE" ]]
+}
+
+# Кнопка пустой области в ui.inspect и AX: empty_button <файл inspect> <файл AX> <номер> <подпись> <доступность>
+# <подсказка>; расхождения — в failures.
+empty_button() {
+  local file="$1" ax="$2" n="$3" label="$4" enabled="$5" help="$6" node="layout.empty.body.block.action.$3" line
+  [[ "$(comp "$file" "$node" label || echo нет)" == "$label" ]] ||
+    failures+=("кнопка $n: подпись «$(comp "$file" "$node" label || echo нет)», ожидалась «${label}»")
+  [[ "$(comp "$file" "$node" enabled || echo нет)" == "$enabled" ]] ||
+    failures+=("$label: enabled $(comp "$file" "$node" enabled || echo нет) в ui.inspect, ожидалось $enabled")
+  [[ "$(comp "$file" "$node" help || echo нет)" == "$help" ]] ||
+    failures+=("$label: подсказка «$(comp "$file" "$node" help || echo нет)» в ui.inspect, ожидалась «${help}»")
+  line="$(grep -F "$label"$'\t' "$ax" | head -n 1 || true)"
+  [[ "$line" == "$label"$'\t'"$help"$'\t'"$enabled" ]] ||
+    failures+=("$label в AX: «$(printf '%s' "$line" | tr '\t' '|')», ожидалось «$label|$help|${enabled}»")
+}
+
+# «Терминал», «Агент», «nvim» пустой рабочей области: терминал открыт, «Агент» и «nvim» недоступны с объяснением в
+# AX-help и нажатие не даёт квитанции.
+item_empty_workbench() {
+  local item=empty-workbench dir="$run/empty-workbench" bench panel n=0 panels
+  failures=()
+  log "== $item"
+  bench="$(new_bench "$dir" "$P_D" o-empty)" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/open" workbench open --target "$bench" --workspace "$ws" || fatal "условие пункта: $WHY"
+  ctl "$profile" "$dir/layout" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || fatal "$item: query.layout не прочитан"
+  panels="$(/usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{value};
+    print join(" ", map { $_->{id} } grep { $_->{plugin} ne "navigator" } @{ $v->{panels} }), "\n"' <"$dir/layout.stdout")"
+  for panel in $panels; do
+    n=$((n + 1))
+    core_cmd "$profile" "$dir/close-$n" panel close "$panel" --workspace "$ws" || fatal "условие пункта: $WHY"
+  done
+  ((n > 0)) || fatal "условие пункта: в o-empty нечего закрывать"
+  wait_ui "$dir/empty" "плитка «${EMPTY_TITLE}»" empty_shown || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  front_ok "$owner_pid" "$dir" || fatal "$item: $WHY"
+  osascript -l JavaScript -e "$AX_BUTTONS_JS" "$owner_pid" >"$dir/ax.txt" 2>"$dir/ax.stderr" ||
+    fatal "$item: кнопки окна по AX не прочитаны: $(oneline "$dir/ax.stderr")"
+  empty_button "$dir/empty.stdout" "$dir/ax.txt" 1 Терминал true "Space t"
+  empty_button "$dir/empty.stdout" "$dir/ax.txt" 2 Агент false "$AGENT_LATER"
+  empty_button "$dir/empty.stdout" "$dir/ax.txt" 3 nvim false "$NVIM_LATER"
+  receipts_last "$dir/press.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  for panel in Агент nvim Терминал; do
+    printf '%s AXPress «%s»\n' "$(now_ms)" "$panel" >>"$dir/keys.log"
+    osascript -l JavaScript -e "$AX_PRESS_JS" "$owner_pid" "$panel" >>"$dir/keys.log" 2>&1 ||
+      failures+=("«${panel}» не нажата по AX: $(tail -n 1 "$dir/keys.log")")
+  done
+  if wait_receipts "$dir/pressed" "$BEFORE" 1; then
+    [[ "$(jv "$dir/pressed.stdout" 'ok.ui.receipts.receipts[#]' || echo ?)" == 1 ]] ||
+      failures+=("квитанций после трёх нажатий не одна: $(oneline "$dir/pressed.stdout")")
+    [[ "$(rc "$dir/pressed.stdout" 0 action) $(rc "$dir/pressed.stdout" 0 source) $(rc "$dir/pressed.stdout" 0 plugin) $(rc "$dir/pressed.stdout" 0 outcome)" == "panel.open button terminal created" ]] ||
+      failures+=("квитанция нажатий: $(oneline "$dir/pressed.stdout")")
+    panel="$(rc "$dir/pressed.stdout" 0 panel)"
+    ctl "$profile" "$dir/opened" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || fatal "$item: query.layout не прочитан"
+    [[ "$(jv "$dir/opened.stdout" "ok.value.layout.zones.center.parts[0].tabs[0]" || echo нет)" == "$panel" ]] ||
+      failures+=("терминал $panel не в центре: $(oneline "$dir/opened.stdout" | cut -c 1-200)")
+  else
+    failures+=("«Терминал»: $WHY")
+  fi
+  conclude "$item" "«Терминал» открыл терминал в центре (panel.open от button, created), «Агент» и «nvim» недоступны в ui.inspect и AX с объяснением и квитанций не дали"
+}
 
 prepare
 preconditions
 setup_main
-# Пункты матрицы вызывает задача плана, которая строит поверхность пункта и поднимает DONE_STAGE.
+item_nav_open
+item_nav_show_hide
+item_nav_order
+item_nav_rename
+item_nav_remove_current
+item_nav_filter
+item_nav_cursor
+record nav-collapse not_run "необязательный: у навигатора нет действия, которое сворачивает или раскрывает больше одного корня (клавиши строки и list.* действуют на один узел); групповую свёртку умеет только модель TreeList, замер 100 корней — приёмочный проход"
+item_empty_workbench
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"
   owner_pid=""
 fi
 for i in "${!ITEMS[@]}"; do
-  if ((STAGE[i] > DONE_STAGE)); then
-    record "${ITEMS[i]}" not_run "пункт задачи ${STAGE[i]} плана navigator-panel"
+  if ((STAGE[i] > DONE_STAGE)) && [[ "${STATUS[i]}" == not_run && "${REASON[i]}" == "$NOT_REACHED" ]]; then
+    record "${ITEMS[i]}" not_run "пункт этапа ${STAGE[i]} плана navigator-panel"
   fi
 done
-record nav-collapse not_run "пункт задачи 4 плана navigator-panel"
 completed=1
