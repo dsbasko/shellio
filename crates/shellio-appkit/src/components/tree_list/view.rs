@@ -992,9 +992,13 @@ define_class!(
         }
 
         // SAFETY: селектор, аргументы и результат — как у `outlineView:heightOfRowByItem:`. Метод
-        // виден дереву только в стиле `Nav` (`respondsToSelector:`).
+        // виден дереву только в стиле `Nav` (`respondsToSelector:`); стиль `Plain` и при вызове
+        // получает прежнюю высоту `rowHeight`.
         #[unsafe(method(outlineView:heightOfRowByItem:))]
         fn height_of_row(&self, outline: &NSOutlineView, item: &AnyObject) -> f64 {
+            if self.ivars().style == TreeStyle::Plain {
+                return outline.rowHeight();
+            }
             let width = outline.bounds().size.width;
             tree_item(Some(item))
                 .and_then(|item| {
