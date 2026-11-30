@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSTextField, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
@@ -18,6 +18,7 @@ use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode};
 use crate::layer::{self, without_actions};
+use crate::piece::Piece;
 use crate::sheet::{SHEET_WIDTH, SheetSpec, layout};
 use crate::style::{self, Side};
 use crate::window::MainWindow;
@@ -109,6 +110,11 @@ pub struct Sheet {
     /// Заливка, линия и радиус плашки; выше кадра обрезки на радиус и линию.
     skin: Retained<SheetBox>,
     title: Retained<NSTextField>,
+    /// Видимая область тела: обрезает содержимое при прокрутке.
+    clip: Retained<SheetBox>,
+    /// Содержимое тела во всю свою высоту.
+    document: Retained<SheetBox>,
+    body: RefCell<Option<Retained<NSView>>>,
     footer: Retained<SheetBox>,
     footer_line: Retained<SheetBox>,
     buttons: RefCell<Vec<Retained<PushButton>>>,
@@ -143,6 +149,10 @@ impl Sheet {
         plate.addSubview(&skin);
         let title = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         skin.addSubview(&title);
+        let clip = SheetBox::new(mtm);
+        skin.addSubview(&clip);
+        let document = SheetBox::new(mtm);
+        clip.addSubview(&document);
         let footer = SheetBox::new(mtm);
         skin.addSubview(&footer);
         let footer_line = SheetBox::new(mtm);
@@ -157,6 +167,9 @@ impl Sheet {
             plate,
             skin,
             title,
+            clip,
+            document,
+            body: RefCell::new(None),
             footer,
             footer_line,
             buttons: RefCell::new(Vec::new()),
@@ -201,6 +214,20 @@ impl Sheet {
         }
         *self.content.borrow_mut() = content;
         self.apply_theme();
+    }
+
+    /// Ставит компонент телом sheet вместо прежнего; место ему даёт следующий показ.
+    pub fn set_body(&self, piece: Piece<'_>) {
+        let view = piece.ns_view();
+        let mut body = self.body.borrow_mut();
+        if body.as_deref().is_some_and(|old| std::ptr::eq(old, view)) {
+            return;
+        }
+        if let Some(old) = body.take() {
+            old.removeFromSuperview();
+        }
+        self.document.addSubview(view);
+        *body = Some(view.retain());
     }
 
     pub fn set_theme(&self, theme: &AppTheme) {
@@ -250,6 +277,9 @@ impl Sheet {
                 layer::set_fill(&skin, colors.surface);
                 layer::set_line(&skin, Some((colors.line_2, BORDER)));
                 layer::set_radius(&skin, radius);
+            }
+            if let Some(clip) = self.clip.layer() {
+                clip.setMasksToBounds(true);
             }
             if let Some(footer) = self.footer.layer() {
                 layer::set_fill(&footer, colors.head);
@@ -329,6 +359,17 @@ impl Sheet {
                 )
                 .rect(),
             );
+            self.clip.setFrame(local(frames.body).rect());
+            let document = Frame::new(
+                frames.content.x - frames.body.x,
+                frames.content.y - frames.body.y,
+                frames.content.width,
+                frames.content.height,
+            );
+            self.document.setFrame(document.rect());
+            if let Some(body) = self.body.borrow().as_deref() {
+                body.setFrame(Frame::new(0.0, 0.0, document.width, document.height).rect());
+            }
             let footer = local(frames.footer);
             self.footer.setFrame(footer.rect());
             self.footer_line
