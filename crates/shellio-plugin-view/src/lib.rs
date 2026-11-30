@@ -49,6 +49,10 @@ pub trait PluginView {
     fn set_theme(&mut self, theme: &AppTheme);
     fn set_active(&mut self, active: bool);
     fn set_focused(&mut self, focused: bool);
+    /// Последний ввод окна — клавиатура: нажатие клавиши ставит признак, щелчок мыши снимает.
+    /// Список рисует линию курсора строки только при нём. Тело узнаёт о смене один раз, новое
+    /// тело — при построении, если признак стоит. Вид без курсора строки метод не определяет.
+    fn set_keyboard(&mut self, _keyboard: bool) {}
     /// Переводит ввод в нужный компонент тела.
     fn focus_preferred(&self);
     /// Узлы тела для `ui.inspect`: id начинаются с `prefix`, кадры уже в точках окна.

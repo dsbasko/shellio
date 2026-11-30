@@ -1417,3 +1417,18 @@
   - Итог: оба отказа — от коммита владельца; строку статуса v2 и её значки строит план `status-line-v2` после этого плана. Тесты не ослаблялись, исключений нет. Бэклог `status-line-v2-breaks-recorded-window-coverage` отказ значков не называет — его закроет тот же план.
 - `make e2e` (`e2e-1.log`, 20:57–20:58, под `with-latin-input.sh`) — код 2 цели, итог сценариев 1: `single-instance.sh` — код 0 (`target/e2e/single-instance/20261130-205745-54302/`), `appkit.sh` — ошибка исполнения до первого пункта «предусловие: запущен оконный менеджер AeroSpace (pid 71386)» (`target/e2e/appkit/20261130-205819-58122/`), остальные сценарии не запускались. Исполнитель AeroSpace не выключает (правило «GUI-проверки до финала и окружение» плана `navigation-keymap`): перенятые `conform-*`, `conform-layout-empty-workbench` и пункты этапа 4 — `not_run`, обязательство — задаче 13.
 - `row.2 line_width` пустой рабочей области (передача задачи 8.1) — дефект продукта, вынесен задачей ➕ 10.1 (`cursor_shown` в `plugins/navigator/src/view.rs`).
+
+## Task 10.1: Навигатор (этап 4): линия курсора строки только после ввода с клавиатуры
+
+⚠️ Итерация 2026-11-30, 21:00–21:15 — признак клавиатуры хоста, рубеж, запись окна `p15` и оракул. Сырые данные — `target/runs/20261128-navigator-panel/task10-1/`.
+
+- Признак (`St.kbNav` прототипа: `keyboard.js:100` ставит на любой клавише с токеном, `shell.js:269` снимает на каждом `mousedown` в фазе захвата):
+  - `shellio-plugin-view`: метод `PluginView::set_keyboard` с пустой реализацией по умолчанию — виды без курсора строки не меняются.
+  - `Bodies` держит признак окна и копию, доставленную телу (`Live::keyboard`), как `filter_open`: каждое тело узнаёт о смене один раз, тело, построенное позже или заново, — в `sync`.
+  - `window_ui.rs`: ячейка `KEYBOARD` монитора; `note_input(true)` первым шагом `on_key_down` (до решения маршрутизатора, так первая `j` показывает линию вместе с ходом), `note_input(false)` первым шагом ветки `MouseDown` (до поглощения щелчка палитрой, метками и командной строкой). Доставка в `LayoutUi` откладывается только при смене признака; `render_layout` повторяет её, если `with_window` пропустил занятое окно.
+  - Навигатор: `cursor_shown(focused, keyboard, typing)`.
+- Паспорта: ни один паспорт не ждёт линии на строках тел (`row.*` с `line_width` есть только у плашек клавиш палитры); закрытия рецепта `layout-empty-workbench` — `panel close` CLI в `conformance.sh`, клавиш нет ни в прототипе, ни в продукте.
+- Рубеж `make check-fast PKGS="shellio-plugin-view plugin-navigator shellio"` (`check-fast-1.log`) — код 0.
+- Сверка (`make bundle` — `bundle-1.log`, оракул и `shellioctl` — `oracle-build.log`; `rec.sh` и `judge.sh` задачи 8.1, реестр — `conformance/registry.toml`, `judge-1.log`): `layout-all-zones` и `layout-empty-workbench` — по 16 расхождений, все `status.*` (коммит владельца `412016b7`); `row.2` сходится.
+- Живая проверка признака: `key code 38` (`j`) владельцу — `row.2 line_width` снова 1 (`judge-key.log`, `judge-key2.log`); клик System Events — нажатие AX, монитор событий его не видит, линия осталась (`judge-click.log`); настоящий щелчок `CGEvent` (`click.swift`) в колонку навигатора — линия снята, остаток только `status.*` (`judge-click2.log`).
+- Передачи: деревья правой зоны и списки центра и низа (задача 11) берут тот же признак; `docs/ux.md` (задача 55) и «Уточнено в P1.7» ADR-0008 (задача 58).

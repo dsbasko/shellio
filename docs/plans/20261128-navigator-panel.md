@@ -649,11 +649,15 @@
 **Files:**
 - Modify: `plugins/navigator/src/view.rs` (`cursor_shown`), `apps/shellio/src/window_ui.rs`, `crates/shellio-plugin-view/`
 
-- [ ] признак «ввод с клавиатуры» от хоста для списков: нажатие клавиши ставит, щелчок мыши снимает; линия курсора строки рисуется только при нём
-- [ ] тесты признака и линии курсора; запись окна `p15` в `layout-empty-workbench` против паспорта оракулом: `row.2` сходится
-- [ ] рубеж `make check-fast PKGS="shellio-plugin-view plugin-navigator shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 10.1».
+
+- [x] признак «ввод с клавиатуры» от хоста для списков: нажатие клавиши ставит, щелчок мыши снимает; линия курсора строки рисуется только при нём (`PluginView::set_keyboard`, `Bodies::set_keyboard`, ячейка `KEYBOARD` монитора окна, `cursor_shown(focused, keyboard, typing)`)
+- [x] тесты признака и линии курсора; запись окна `p15` в `layout-empty-workbench` против паспорта оракулом: `row.2` сходится (`keyboard_input_reaches_each_body_once_and_a_rebuilt_body_learns_it_again`, `cursor_is_shown_only_in_the_focused_panel_after_a_key_without_typing`; на записи расхождений вне `status.*` нет, `status.*` — коммит владельца `412016b7`; клавиша `j` возвращает линию, щелчок мыши снимает)
+- [x] рубеж `make check-fast PKGS="shellio-plugin-view plugin-navigator shellio"` (код 0)
 
 ### Task 11: Навигатор (этап 5): центр и низ за фабрикой
+
+Передача задачи 10.1: линию курсора строки вид рисует только при признаке клавиатуры хоста (`PluginView::set_keyboard`); деревья правой зоны и списки центра и низа берут тот же признак.
 
 Передача задачи 7.3: `Model::adapt` и тест `body_is_one_region_and_the_variant_follows_the_zone` называют шесть действий строки достижимыми прямо (`Via::Direct`) во всех зонах — обзор в центре и крошки внизу пересматривают достижимость вместе с контрактом `screen_accepts_every_declared_intent_in_every_zone`.
 
@@ -1038,6 +1042,8 @@
 
 **Files:**
 - Modify: `docs/ux.md`, `docs/build.md`, `docs/architecture.md`
+
+Передача задачи 10.1: `docs/ux.md` называет, что линия курсора строки списков видна только после клавиши и снимается щелчком мыши; «Уточнено в P1.7» ADR-0008 (задача 58) называет метод `PluginView::set_keyboard`.
 
 - [ ] `docs/ux.md`: навигатор, выбор, каталог, Home, уведомления, переключатель, `Space w n`, поток 2, пограничные пути
 - [ ] `docs/build.md`, пункт `make e2e`: седьмой сценарий `navigator.sh`, сцена `p17`, новые шаги и служебные команды; `docs/architecture.md`: `plugins/projects`, провайдеры поиска

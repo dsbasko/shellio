@@ -110,6 +110,9 @@ thread_local! {
     /// Номер последнего показанного сообщения строки статуса. Ячейка своя: обработчик монитора
     /// читает его, не заимствуя окно.
     static STATUS_SERIAL: Cell<u64> = const { Cell::new(0) };
+    /// Последний ввод окна — клавиатура (`St.kbNav` прототипа): ставит нажатие клавиши, снимает
+    /// щелчок мыши. Ячейка своя: обработчик монитора окно не заимствует.
+    static KEYBOARD: Cell<bool> = const { Cell::new(false) };
     /// Панель с фокусом видимого окна для решения о клавише. Пишет её отрисовка раскладки:
     /// обработчик монитора работает внутри AppKit и окно не заимствует.
     static KEY_PANEL: RefCell<Option<PanelFocus<ModeReceiver>>> = const { RefCell::new(None) };
@@ -903,6 +906,8 @@ impl OwnerWindow {
         };
         layout.set_button_keys(strip_keys());
         layout.set_empty_card(empty_card());
+        // Доставка признака клавиатуры могла пропустить занятое окно.
+        layout.set_keyboard(KEYBOARD.with(Cell::get));
         let visible = self.window.is_visible();
         let open = MIRROR.with(|mirror| {
             let mirror = mirror.borrow();
@@ -2148,6 +2153,7 @@ fn on_key_event(app: &App, event: MonitorEvent) -> Verdict {
         MonitorEvent::KeyUp { key_code } => with_router(|router| router.key_up(KeyCode(key_code))),
         MonitorEvent::FlagsChanged => with_router(|router| router.flags_changed()),
         MonitorEvent::MouseDown { window, location } => {
+            note_input(false);
             // Щелчок вне окна открытой палитры закрывает её и до слоя под ней не доходит.
             if palette_outside(window) {
                 defer(|_| close_overlay(OverlayKind::Palette));
@@ -2307,7 +2313,23 @@ fn current_focus(app: &App) -> (Focus<ModeReceiver>, bool) {
     (focus, in_filter)
 }
 
+/// Последний ввод окна сменился: тела панелей узнают об этом до действия самого события.
+fn note_input(keyboard: bool) {
+    if KEYBOARD.with(|slot| slot.replace(keyboard)) == keyboard {
+        return;
+    }
+    defer(|_| {
+        let keyboard = KEYBOARD.with(Cell::get);
+        with_window(|owner| {
+            if let Some(layout) = owner.layout.as_mut() {
+                layout.set_keyboard(keyboard);
+            }
+        });
+    });
+}
+
 fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
+    note_input(true);
     let seen = status_serial();
     let Some(snapshot) = KEYMAP.with(|slot| slot.borrow().clone()) else {
         defer(move |_| forget_status(seen));

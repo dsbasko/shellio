@@ -465,6 +465,8 @@ struct Live {
     input: bool,
     /// Тело знает, что строка фильтра хоста над ним открыта.
     filter_open: bool,
+    /// Тело знает, что последний ввод окна — клавиатура.
+    keyboard: bool,
 }
 
 #[derive(Default)]
@@ -553,6 +555,8 @@ pub struct Bodies {
     generation: u64,
     requests: SharedRequests,
     pages: SharedPages,
+    /// Последний ввод окна — клавиатура ([`PluginView::set_keyboard`]).
+    keyboard: bool,
 }
 
 fn raw(state: &State, panel: PanelId) -> &str {
@@ -661,6 +665,7 @@ impl Bodies {
                             focused: false,
                             input: false,
                             filter_open: false,
+                            keyboard: false,
                         });
                     }
                     None => {
@@ -672,6 +677,10 @@ impl Bodies {
             let Some(live) = hosted.live.as_mut() else {
                 continue;
             };
+            if live.keyboard != self.keyboard {
+                live.keyboard = self.keyboard;
+                live.body.view_mut().set_keyboard(self.keyboard);
+            }
             if live.data != data
                 && let Ok(value) = serde_json::from_str::<Value>(data)
             {
@@ -788,6 +797,22 @@ impl Bodies {
         {
             live.filter_open = open;
             live.body.view_mut().set_filter_open(open);
+        }
+    }
+
+    /// Последний ввод окна — клавиатура или мышь. Каждое построенное тело узнаёт о смене один раз,
+    /// тело, построенное позже, — в [`Bodies::sync`].
+    pub fn set_keyboard(&mut self, keyboard: bool) {
+        self.keyboard = keyboard;
+        for live in self
+            .panels
+            .values_mut()
+            .filter_map(|hosted| hosted.live.as_mut())
+        {
+            if live.keyboard != keyboard {
+                live.keyboard = keyboard;
+                live.body.view_mut().set_keyboard(keyboard);
+            }
         }
     }
 
@@ -937,6 +962,9 @@ mod tests {
         }
         fn set_filter_open(&mut self, open: bool) {
             self.say(format!("filter_open {open}"));
+        }
+        fn set_keyboard(&mut self, keyboard: bool) {
+            self.say(format!("keyboard {keyboard}"));
         }
         fn resolve_args(&self, action: &str) -> Option<Value> {
             (action == "demo-list.back").then(|| json!({}))
@@ -1323,6 +1351,43 @@ mod tests {
 
         let missing = id(250);
         assert_eq!(host.bodies.intent(missing, &down), None);
+    }
+
+    #[test]
+    fn keyboard_input_reaches_each_body_once_and_a_rebuilt_body_learns_it_again() {
+        let mut host = Host::new();
+        let panel = host.open_list(list("a", false));
+        host.sync();
+        // Мышь — исходное состояние тела: вызова нет.
+        host.bodies.set_keyboard(false);
+        assert_eq!(host.of(panel), Vec::<String>::new());
+        host.bodies.set_keyboard(true);
+        host.bodies.set_keyboard(true);
+        assert_eq!(host.of(panel), ["keyboard true"]);
+        host.bodies.set_keyboard(false);
+        assert_eq!(host.of(panel), ["keyboard false"]);
+
+        // Признак стоит, а тело построено заново: новое тело узнаёт его при доставке сцены.
+        host.bodies.set_keyboard(true);
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::StateNewer);
+        assert_eq!(host.of(panel), ["keyboard true", "close"]);
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::Ready);
+        let rebuilt = host.of(panel);
+        assert_eq!(
+            rebuilt
+                .iter()
+                .filter(|line| line.starts_with("keyboard"))
+                .collect::<Vec<_>>(),
+            ["keyboard true"]
+        );
+        // Повторная доставка сцены признак не повторяет.
+        assert_eq!(host.of(panel), Vec::<String>::new());
     }
 
     #[test]

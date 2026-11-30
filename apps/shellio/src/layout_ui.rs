@@ -442,6 +442,12 @@ impl LayoutUi {
         })
     }
 
+    /// Последний ввод окна — клавиатура или мышь: тела панелей рисуют курсор строки только после
+    /// клавиши.
+    pub fn set_keyboard(&mut self, keyboard: bool) {
+        self.bodies.set_keyboard(keyboard);
+    }
+
     /// Панель, чьё поле держит ввод: открытая строка фильтра или поле тела.
     pub fn typing(&self) -> Option<PanelId> {
         self.filter_typing().or_else(|| {

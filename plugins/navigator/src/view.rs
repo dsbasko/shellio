@@ -103,9 +103,10 @@ fn gapped(top: f64, typing: bool) -> (f64, f64) {
     (gap, top - gap)
 }
 
-/// Показан ли курсор клавиатуры: панель с фокусом, и ввод не держит строка фильтра.
-fn cursor_shown(focused: bool, typing: bool) -> bool {
-    focused && !typing
+/// Показан ли курсор клавиатуры: панель с фокусом, последний ввод окна — клавиатура, и ввод не
+/// держит строка фильтра (`focused && St.kbNav` и `.tree.kb` прототипа).
+fn cursor_shown(focused: bool, keyboard: bool, typing: bool) -> bool {
+    focused && keyboard && !typing
 }
 
 /// Часть тела, которую делят вид и обработчик нажатий дерева.
@@ -263,9 +264,10 @@ impl Shared {
 
 struct TreeView {
     shared: Rc<Shared>,
-    /// Панель с фокусом и открытая строка фильтра: курсор показан у панели с фокусом, пока ввод
-    /// не держит строка фильтра.
+    /// Панель с фокусом, последний ввод окна и открытая строка фильтра: курсор показан у панели
+    /// с фокусом после клавиши, пока ввод не держит строка фильтра.
     focused: bool,
+    keyboard: bool,
     typing: bool,
 }
 
@@ -337,6 +339,7 @@ impl TreeView {
         TreeView {
             shared,
             focused: false,
+            keyboard: false,
             typing: false,
         }
     }
@@ -344,7 +347,7 @@ impl TreeView {
     /// Курсор клавиатуры обоих деревьев: при вводе в строку фильтра его нет, как у `.tree.kb`
     /// прототипа.
     fn show_cursor(&self) {
-        let keyboard = cursor_shown(self.focused, self.typing);
+        let keyboard = cursor_shown(self.focused, self.keyboard, self.typing);
         self.shared.tree.set_keyboard(keyboard);
         self.shared.bottom.set_keyboard(keyboard);
     }
@@ -401,6 +404,11 @@ impl PluginView for TreeView {
 
     fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
+        self.show_cursor();
+    }
+
+    fn set_keyboard(&mut self, keyboard: bool) {
+        self.keyboard = keyboard;
         self.show_cursor();
     }
 
@@ -498,14 +506,18 @@ mod tests {
     }
 
     #[test]
-    fn cursor_is_shown_only_in_the_focused_panel_without_typing() {
-        assert!(cursor_shown(true, false));
+    fn cursor_is_shown_only_in_the_focused_panel_after_a_key_without_typing() {
+        assert!(cursor_shown(true, true, false));
         assert!(
-            !cursor_shown(true, true),
+            !cursor_shown(true, false, false),
+            "после щелчка мыши курсора нет"
+        );
+        assert!(
+            !cursor_shown(true, true, true),
             "при вводе в строку фильтра курсора нет"
         );
-        assert!(!cursor_shown(false, false));
-        assert!(!cursor_shown(false, true));
+        assert!(!cursor_shown(false, true, false));
+        assert!(!cursor_shown(false, false, false));
     }
 
     fn section(id: &str) -> TreeNode {
