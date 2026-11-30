@@ -66,13 +66,16 @@ impl Screen {
         self.refresh(lists);
     }
 
-    /// Выдача фильтра. Ответ старее уже принятого на тот же запрос не читается.
+    /// Выдача фильтра. Ответы приходят в порядке ядра, а не вызовов: ответ на прежний запрос
+    /// годную выдачу не заменяет, ответ старее уже принятого на тот же запрос не читается.
     pub fn set_hits(&mut self, lists: &mut Lists, hits: Hits) {
-        let older = self
-            .hits
-            .as_ref()
-            .is_some_and(|held| held.query == hits.query && held.revision > hits.revision);
-        if !older {
+        let query = lists.of(&self.projections).query().to_owned();
+        let catalog = self.projections.catalog;
+        let keep = self.hits.as_ref().is_some_and(|held| {
+            (held.answers(&query, catalog) && !hits.answers(&query, catalog))
+                || (held.query == hits.query && held.revision > hits.revision)
+        });
+        if !keep {
             self.hits = Some(hits);
         }
         self.refresh(lists);
@@ -440,6 +443,10 @@ mod tests {
         assert_eq!(screen.wanted(&mut lists), None);
         assert_eq!(ids(&screen), ["p:b", "s:outside", "p:z", "s:sessions"]);
         assert_eq!(screen.tree().selected.as_deref(), Some("p:b"));
+        // Опоздавший ответ на прежний запрос годную выдачу не заменяет.
+        screen.set_hits(&mut lists, hits("bb", 9, &["a"], &[]));
+        assert_eq!(screen.wanted(&mut lists), None);
+        assert_eq!(ids(&screen), ["p:b", "s:outside", "p:z", "s:sessions"]);
 
         // Правка каталога: выдача устарела, строки остаются до новой, более старый ответ отброшен.
         let mut newer = world();
