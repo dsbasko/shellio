@@ -1050,6 +1050,24 @@
   3. Пустая рабочая область; пункты `navigator.sh`; рубежи.
 - Пункты 1–6 открыты.
 
+⚠️ Итерация 2026-11-30, 10:04–10:12, двенадцатый срез — курсор на проекте вне списка, открытом из выдачи фильтра (остаток 1 прошлой записи, часть; пункт 1, часть; без видимых правок), коммит `c42667b7` и коммит плана с этой записью:
+
+- `plugins/navigator/src/tree.rs`: состояние списка помнит проект, который попросили открыть (`ListState::expect`). Его строка забирает курсор в `resolve`, как только появляется в строках модели: у проекта вне списка — строкой «Вне списка» с новым маршрутом, у участника списка и у уже текущего проекта — сразу. Курсор встаёт на строку проекта, а не его области, как у участника списка.
+- `plugins/navigator/src/screen.rs`: `Screen::sent` называет ожидаемый проект по полю `project` намерения `project.open` после снятия фильтра. Путь один для клавиши (`list_move`, `key`) и двойного щелчка (`press`).
+- Решения исполнителя (правило «курсор по `ProjectId`»; вопрос десятого среза закрыт):
+  - Ожидание снимают движение курсора (`step`, `left`, `right`), щелчок по строке (`set_cursor`), новый запрос фильтра и маршрут, пришедший к другому проекту. Отказ открытия следа не оставляет: позже проект курсор не берёт.
+  - Ожидание привязано к появлению строки, а не к смене маршрута: открытие уже текущего проекта вне списка маршрут не меняет, и ожидание по маршруту не снялось бы.
+  - Ожидание живёт в состоянии списка воркспейса: тело области открытого проекта строится заново (`PerWorkbench`) и получает курсор из того же состояния.
+  - Раскрытие и сворачивание щелчком по треугольнику (`toggle`) ожидание не снимает: курсор оно не двигает.
+- Разведка к вопросу о first responder (код не менялся, на окне не проверено): фокус панели щелчком ставит контейнер панели, а не смена first responder — `PanelView` ловит левое нажатие в своём `hitTest:` и зовёт `on_press` (`crates/shellio-appkit/src/panel_stub.rs:277`–`:327`), хост переводит его в `PanelAction::Focus` (`apps/shellio/src/layout_ui.rs:742`). По коду отказ дерева навигатора от first responder фокус щелчком не ломает; проба на окне — в срезе, который меняет дерево.
+- Тесты (`screen.rs`, 2): `opened_project_outside_the_list_takes_the_cursor_when_its_row_comes` (то же тело с новым маршрутом, новое тело над тем же состоянием, двойной щелчок, курсор после открытия маршруту не уступает), `awaited_project_is_dropped_by_a_move_a_query_and_another_route`. Прежний `opening_a_project_of_the_filter_clears_it_and_keeps_the_cursor` проходит без правок.
+- Проверки на дереве коммита `c42667b7`: `cargo test --locked -p plugin-navigator --lib` — код 0, 53 теста (`target/np-task4/slice12-test-1.log`); `cargo clippy --all-targets --locked -- -D warnings` и `cargo fmt --check` всего workspace — код 0 (`clippy-ws-21.log`, `fmt-21.log`); `cargo test --locked -p shellio-conformance` после правок плана — код 0 (`slice12-conformance-1.log`). Полный `make check` и `make e2e` не запускались: рубежи идут своими итерациями.
+- Остаток задачи, по срезу на итерацию:
+  1. Невидимый хвост за `tree_factory()`: first responder и клавиши дерева, ключи `ck` строк в `ui.inspect`, факт линии курсора в чтении, источник выдачи фильтра, поле имени, плашка фильтра, нижняя часть, кнопки с подписью, значки треугольника, отметки причин. Проба — порядком одиннадцатого среза (`probe.patch`, `live.sh`); правка `tree_list/view.rs` вне ветки стиля `Nav` требует `appkit.sh` до и после с сырыми чтениями.
+  2. Видимый срез одним куском: манифест и клавиши `panel.navigator`, включение `tree_factory()` в левой колонке, прототип, реестр, паспорта, `hints-f-label`.
+  3. Пустая рабочая область; пункты `navigator.sh`; рубежи.
+- Пункты 1–6 открыты.
+
 **Files:**
 - Modify: `plugins/navigator/src/`, `apps/shellio/src/bodies.rs`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-appkit/src/components/tree_list/`, `apps/shellio/src/key_actions.rs`, `scripts/e2e/keyboard.sh`, `scripts/e2e/navigator.sh`, `prototype/js/plugins/navigator.js`, `prototype/js/core/kit.js`, `prototype/js/core/shell.js`, `conformance/registry.toml`
 
