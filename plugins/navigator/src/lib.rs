@@ -4,7 +4,10 @@
 #![forbid(unsafe_code)]
 
 pub mod ask;
+pub mod face;
+pub mod lists;
 pub mod model;
+pub mod moves;
 pub mod tree;
 pub mod view;
 
