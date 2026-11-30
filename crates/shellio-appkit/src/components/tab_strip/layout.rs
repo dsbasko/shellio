@@ -108,7 +108,8 @@ fn middle(size: f64) -> f64 {
 }
 
 /// Части вкладки с заголовком шириной `title_width` и высотой `title_height`: значок типа,
-/// заголовок, точка статуса, кнопка закрытия.
+/// заголовок, точка статуса, кнопка закрытия. Ширина заголовка дробная, как набор прототипа:
+/// округление вверх копилось бы от вкладки к вкладке.
 pub fn tab_parts(
     title_width: f64,
     title_height: f64,
@@ -122,7 +123,6 @@ pub fn tab_parts(
         x += ICON + TAB_GAP;
         frame
     });
-    let title_width = title_width.ceil();
     let title = Frame::new(x, middle(title_height), title_width, title_height);
     x += title_width;
     let dot = dot.then(|| {
@@ -467,10 +467,43 @@ mod tests {
         assert!(side.close_overlay);
         assert_eq!(side.close.right(), side.width - CLOSE_OVERLAY_RIGHT);
         let plain = tab_parts(50.4, 16.0, false, false, false);
-        assert_eq!(
-            plain.width,
-            10.0 + 51.0 + 6.0,
-            "ширина заголовка вверх до точки"
+        assert_eq!(plain.title.width, 50.4, "ширина заголовка — ширина набора");
+        assert_eq!(plain.width, 10.0 + 50.4 + 6.0);
+    }
+
+    #[test]
+    fn fractional_title_widths_do_not_accumulate_along_the_strip() {
+        // Паспорт `navigator-center` на сцене `p17`: заголовки «Терминал», «Демо: поле»,
+        // «Навигатор» набором 60,601562, 69,664062 и 64,445312; полоса центра с 7, ширина 788.
+        let titles = [60.601_562, 69.664_062, 64.445_312];
+        let parts: Vec<TabParts> = titles
+            .iter()
+            .map(|&title| tab_parts(title, 15.0, true, false, true))
+            .collect();
+        let near = |actual: f64, expected: f64| (actual - expected).abs() < 1e-9;
+        let widths: Vec<f64> = parts.iter().map(|part| part.width).collect();
+        for (width, expected) in widths.iter().zip([119.601_562, 128.664_062, 123.445_312]) {
+            assert!(near(*width, expected), "вкладка {width} против {expected}");
+        }
+        for (part, title) in parts.iter().zip(titles) {
+            assert_eq!(part.title.width, title);
+            assert!(near(part.close.x, 30.0 + title + TAB_GAP));
+        }
+        let strip = layout(788.0, 34.0, &widths, None, THREE);
+        assert_eq!(strip.regime, Regime::Visible);
+        for (tab, expected) in strip.tabs.iter().zip([1.0, 122.601_562, 253.265_624]) {
+            assert!(
+                near(tab.x, expected),
+                "вкладка с {} против {expected}",
+                tab.x
+            );
+        }
+        assert_eq!(strip.content_width, tabs_width(&widths) + 2.0 * TABS_INSET);
+        let close = strip.clip.x + strip.tabs[2].x + parts[2].close.x;
+        assert!(
+            (7.0 + close - 364.718_75).abs() < 0.01,
+            "крестик третьей вкладки в окне {}, в паспорте 364,72",
+            7.0 + close
         );
     }
 

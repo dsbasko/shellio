@@ -20,7 +20,7 @@ use objc2_app_kit::{
     NSImageScaling, NSImageView, NSLineBreakMode, NSResponder, NSTextField, NSTrackingArea,
     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy,
 };
-use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSAlignmentOptions, NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction};
 use shellio_theme::{AppTheme, Motion};
 
@@ -425,7 +425,14 @@ impl TabStrip {
                     .and_then(|color| crate::style::rgba(&color));
                 nodes.push(part("icon", "TabIcon", icon).with_icon(&tab.icon, size, tint));
             }
-            nodes.push(part("label", "TabLabel", &tab_parts.title));
+            let mut label = inspect::typeset_node(
+                &format!("{tab_id}.label"),
+                "TabLabel",
+                &tab_id,
+                &tab_parts.title,
+            );
+            label.facts.visible &= shown;
+            nodes.push(label);
             if !tab_parts.close_box.isHidden() {
                 nodes.push(part("close", "TabClose", &tab_parts.close_box));
                 let cross: &NSView = &tab_parts.close;
@@ -1057,13 +1064,15 @@ impl StripView {
         };
         let presentation = state.presentation;
         let tabs = parts.tabs.borrow();
+        let font = tab_font(&theme);
         let measured: Vec<TabParts> = tabs
             .iter()
             .zip(&state.tabs)
             .map(|(view, tab)| {
+                // Поле округляет свой размер до точек экрана, а ширина вкладки — дробный набор.
                 let size = view.ivars().title.intrinsicContentSize();
                 layout::tab_parts(
-                    size.width,
+                    crate::style::typeset_width(&tab.title, &font),
                     size.height.ceil(),
                     presentation.shows_icons(),
                     tab.status.has_dot(),
@@ -1516,16 +1525,26 @@ impl TabView {
     /// Части вкладки по чистой раскладке.
     fn place(&self, tab_parts: &TabParts, underline: f64) {
         let parts = self.ivars();
+        // Вкладка начинается с дробной точки: значки встают на пиксели экрана, иначе их штрихи
+        // размываются.
+        let on_pixels = |frame: Frame| {
+            self.backingAlignedRect_options(
+                ns_rect(frame),
+                NSAlignmentOptions::AlignAllEdgesNearest,
+            )
+        };
         if let Some(icon) = tab_parts.icon {
-            parts.icon.setFrame(ns_rect(icon));
+            parts.icon.setFrame(on_pixels(icon));
         }
-        parts.title.setFrame(ns_rect(tab_parts.title));
+        parts
+            .title
+            .setFrame(crate::style::label_field_rect(self, tab_parts.title));
         parts
             .dot_slot
             .set(tab_parts.dot.unwrap_or(Frame::new(0.0, 0.0, 0.0, 0.0)));
         parts.close_frame.set(tab_parts.close);
         let close = tab_parts.close;
-        parts.close_box.setFrame(ns_rect(close));
+        parts.close_box.setFrame(on_pixels(close));
         parts.close.setFrame(ns_rect(Frame::new(
             CLOSE_INSET,
             CLOSE_INSET,
