@@ -48,7 +48,7 @@ SPIKE_PACKAGES := probe-appkit-shell probe-diff-view probe-ghostty-surface probe
 # Постоянный профиль make run-keep: вне настоящего каталога состояния и вне target/.
 RUN_PROFILE := $(if $(SHELLIO_CACHE_DIR),$(SHELLIO_CACHE_DIR),$(HOME)/.cache/shellio)/run-profile
 
-.PHONY: setup test-scripts conformance-tools passports run-gallery run-keep-reset run-prototype probe-appkit probe-appkit-demo probe-session probe-update probe-update-tcc-grant probe-diff probe-diff-demo probe-review probe-review-live probe-resources $(LOCKED_TARGETS) $(addprefix locked-,$(LOCKED_TARGETS))
+.PHONY: setup test-scripts clean clean-build clean-runs conformance-tools passports run-gallery run-keep-reset run-prototype probe-appkit probe-appkit-demo probe-session probe-update probe-update-tcc-grant probe-diff probe-diff-demo probe-review probe-review-live probe-resources $(LOCKED_TARGETS) $(addprefix locked-,$(LOCKED_TARGETS))
 
 # Под make -j цели одного вызова иначе столкнулись бы на собственной блокировке.
 .NOTPARALLEL:
@@ -250,6 +250,18 @@ locked-test-bundle:
 test-scripts:
 	scripts/ghostty/test-publish.sh
 	scripts/signing/test-identity.sh
+	scripts/clean/test-clean.sh
+
+# Уборка target/ (ADR-0042) вне блокировки набора: AGE обязателен, <число>h или <число>d; DRY_RUN=1 только
+# считает. clean-build отказывает кодом 3, пока идут cargo, rustc или ralphex.
+# clean — обе уборки с одним AGE: сначала clean-runs, она работает и при идущей сборке.
+clean: clean-runs clean-build
+
+clean-build:
+	scripts/clean/clean-build.sh $(if $(DRY_RUN),--dry-run) "$(AGE)"
+
+clean-runs:
+	scripts/clean/clean-runs.sh $(if $(DRY_RUN),--dry-run) "$(AGE)"
 
 # Пробы фазы 0 (ADR-0034) идут вне check. SCENARIOS — имена сценариев через пробел, пусто — все;
 # ARGS — флаги демонстрации.

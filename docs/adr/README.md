@@ -92,4 +92,5 @@
 | [0038](0038-shipped-nvim-config.md) | Управляемый nvim работает на поставляемой конфигурации shellio (уточнено при планировании 2026-11-25) | Accepted | P3.6-P3.9 |
 | [0039](0039-project-license.md) | Лицензия проекта: MIT | Accepted | нет |
 | [0040](0040-linux-platform.md) | Linux как вторая нативная платформа | Accepted, путь отрисовки терминала выбирает проба PL.0 | PL.0-PL.6 |
-| [0041](0041-execution-pace.md) | Задача плана помещается в одну итерацию, рубеж итерации `make check-fast`, тесты проб в `make check-spikes`, журнал исполнителя вне плана | Accepted | нет |
+| [0041](0041-execution-pace.md) | Задача плана помещается в одну итерацию, рубеж итерации `make check-fast`, тесты проб в `make check-spikes`, журнал исполнителя вне плана | Accepted, место сырых выводов уточнено ADR-0042 | нет |
+| [0042](0042-target-cleanup.md) | Уборка `target/` командами `make clean-build` и `make clean-runs` с обязательным возрастом, выводы исполнителя в `target/runs/` | Accepted | нет |
