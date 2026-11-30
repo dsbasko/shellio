@@ -119,6 +119,28 @@ mod tests {
     }
 
     #[test]
+    fn return_to_the_workspace_keeps_a_collapsed_current_project() {
+        let mut lists = Lists::default();
+        let work = world("work", "w1", &["work", "home"]);
+        let state = lists.of(&work);
+        assert!(state.is_expanded("p"));
+        state.toggle("p");
+        // Окно ушло в другой воркспейс: у проекций этого маршрута нет.
+        let away = Projections {
+            route: None,
+            ..work.clone()
+        };
+        assert!(!lists.of(&away).is_expanded("p"));
+        assert!(!lists.of(&work).is_expanded("p"));
+        // Новый маршрут раскрывает текущий проект снова.
+        assert!(
+            lists
+                .of(&world("work", "w2", &["work", "home"]))
+                .is_expanded("p")
+        );
+    }
+
+    #[test]
     fn deleted_workspace_is_forgotten() {
         let mut lists = Lists::default();
         lists.of(&world("work", "w1", &["work", "home"]));

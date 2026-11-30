@@ -108,8 +108,8 @@ pub enum Right {
     Expanded,
     /// Открыть область строки.
     Open(String),
-    /// Клавиша не занята: курсор на текущей области или строки нет, действует общий переход
-    /// между панелями.
+    /// Действовать не на что: курсор на области маршрута или строки нет. Клавиша остаётся в
+    /// панели, состояние не меняется.
     Pass,
 }
 
@@ -159,9 +159,10 @@ impl ListState {
 
     /// Сверяет состояние с проекциями перед сборкой строк: новый маршрут один раз раскрывает
     /// текущий проект, новый запрос сбрасывает курсор. Свёрнутый вручную текущий проект остаётся
-    /// свёрнутым до следующей смены маршрута.
+    /// свёрнутым до следующей смены маршрута. Проекции без маршрута (окно в другом воркспейсе)
+    /// сменой маршрута не считаются: возврат в воркспейс на прежний маршрут ничего не раскрывает.
     pub fn sync(&mut self, projections: &Projections) {
-        if self.seen_route != projections.route {
+        if projections.route.is_some() && self.seen_route != projections.route {
             self.seen_route.clone_from(&projections.route);
             if let Some(RouteView::Workbench { project, workbench }) = &projections.route {
                 self.expanded.insert(project.clone());
@@ -188,7 +189,7 @@ impl ListState {
         } else if let Some(hits) =
             hits.filter(|hits| hits.query == self.query() && hits.revision >= projections.catalog)
         {
-            filtered(projections, current, hits, &mut rows);
+            filtered(projections, current, hits, &self.expanded, &mut rows);
         }
         if let Some(RouteView::Workbench { workbench, .. }) = &projections.route {
             let title = projections
@@ -369,8 +370,15 @@ fn project_row(
     }
 }
 
-/// Под фильтром нет областей и строки текущего проекта вне списка: только совпадения.
-fn filtered(projections: &Projections, current: Option<&str>, hits: &Hits, rows: &mut Vec<Row>) {
+/// Под фильтром нет областей и строки текущего проекта вне списка: только совпадения. Шеврон
+/// совпадения показывает запомненное раскрытие, как без фильтра.
+fn filtered(
+    projections: &Projections,
+    current: Option<&str>,
+    hits: &Hits,
+    expanded: &BTreeSet<String>,
+    rows: &mut Vec<Row>,
+) {
     let live = |ids: &[String], listed: bool| -> Vec<Row> {
         ids.iter()
             .filter_map(|id| {
@@ -380,7 +388,7 @@ fn filtered(projections: &Projections, current: Option<&str>, hits: &Hits, rows:
                     .find(|project| project.id == *id)
             })
             .filter(|project| project.list_position.is_some() == listed)
-            .map(|project| project_row(project, current, None, false))
+            .map(|project| project_row(project, current, None, expanded.contains(&project.id)))
             .collect()
     };
     let inside = live(&hits.listed, true);
@@ -711,6 +719,17 @@ mod tests {
             ["b", "a", "§outside2", "d", "c", "§sessions:ветка w4"]
         );
         assert_eq!(state.resolve(&rows), Some(0));
+        // Шеврон совпадения показывает запомненное раскрытие: проект маршрута `c` раскрыт.
+        let open: Vec<&str> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Project {
+                    id, expanded: true, ..
+                } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(open, ["c"]);
         state.set_cursor(RowKey::Project("a".to_owned()));
         assert!(!state.can_order(&rows), "под фильтром порядок не меняется");
 
