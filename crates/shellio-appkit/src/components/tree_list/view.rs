@@ -44,7 +44,7 @@ use super::parts::{self, TreeKeys, TreePart};
 use super::row_layout::{self, Size, TreeRowInput, TreeRowPlan, TreeSlot, TreeStyle};
 use crate::Frame;
 use crate::app::App;
-use crate::components::text_field::{TextField, TextFieldIntent, TextFieldState};
+use crate::components::text_field::{FilterGround, TextField, TextFieldIntent, TextFieldState};
 use crate::components::virtual_list::model::{reveal, visible_rows};
 use crate::counters::{Live, counter};
 use crate::icon;
@@ -120,6 +120,9 @@ struct TreeModel {
     leading: bool,
     /// Панель дерева держит клавиатурный фокус: выбранная строка стиля `Nav` показывает курсор.
     keyboard: Cell<bool>,
+    /// Основание дерева: колонка навигатора или плитка панели. Строка с полем имени берёт его
+    /// заливку (`.tree-edit { background: var(--surface) }`, в плитке `--surface` — цвет панели).
+    ground: Cell<FilterGround>,
     /// Общие цвета: виды строк и ячеек читают их при отрисовке и выдаче.
     theme: Cell<AppTheme>,
     /// Растёт со сменой ячейки: вид строки с прежней эпохой перекрашивается при выдаче.
@@ -385,6 +388,7 @@ impl TreeList {
             style,
             leading,
             keyboard: Cell::new(false),
+            ground: Cell::new(FilterGround::Column),
             theme: Cell::new(*theme),
             epoch: Cell::new(0),
             shown: RefCell::new(None),
@@ -666,6 +670,25 @@ impl TreeList {
             }
         });
         self.outline.enumerateAvailableRowViewsUsingBlock(&block);
+    }
+
+    /// Основание дерева: строка с полем имени перекрашивается под него. Дерево создаётся один раз
+    /// и переезжает вместе с панелью, поэтому основание называет тот, кто ставит его на место.
+    pub fn set_ground(&self, ground: FilterGround) {
+        if self.view.rust().ground.replace(ground) == ground {
+            return;
+        }
+        let block = RcBlock::new(|row: NonNull<NSTableRowView>, _index: NSInteger| {
+            // SAFETY: AppKit передаёт живой вид строки на время вызова блока.
+            let row = unsafe { row.as_ref() };
+            row.setNeedsDisplay(true);
+        });
+        self.outline.enumerateAvailableRowViewsUsingBlock(&block);
+    }
+
+    /// Основание дерева.
+    pub fn ground(&self) -> FilterGround {
+        self.view.rust().ground.get()
     }
 
     /// Раскладка ячеек показанных строк заново.
@@ -1578,7 +1601,10 @@ define_class!(
         // нет, под ней видна подложка. В стиле `Nav` заливку получает запись маршрута.
         #[unsafe(method(drawBackgroundInRect:))]
         fn draw_background(&self, _dirty: NSRect) {
-            let Some((theme, style)) = self.paint_facts().map(|facts| (facts.0, facts.1)) else {
+            let Some((theme, style, ground)) = self
+                .paint_facts()
+                .map(|facts| (facts.0, facts.1, facts.3))
+            else {
                 return;
             };
             if style != TreeStyle::Nav {
@@ -1588,9 +1614,9 @@ define_class!(
                 return;
             };
             if edit {
-                // `.tree-edit`: заливка `surface` и линия режима ввода внутри полосы — поле строки
+                // `.tree-edit`: заливка основания и линия режима ввода внутри полосы — поле строки
                 // держит ввод.
-                layer::ns_color(theme.colors.surface).setFill();
+                layer::ns_color(ground.fill(&theme.colors)).setFill();
                 self.band(&theme, 0.0).fill();
                 let line = theme.metrics.line;
                 let ring = self.band(&theme, line / 2.0);
@@ -1621,7 +1647,7 @@ define_class!(
         // выбранная строка — курсор: линия внутри полосы при клавиатурном фокусе панели.
         #[unsafe(method(drawSelectionInRect:))]
         fn draw_selection(&self, _dirty: NSRect) {
-            let Some((theme, style, keyboard)) = self.paint_facts() else {
+            let Some((theme, style, keyboard, _)) = self.paint_facts() else {
                 return;
             };
             match style {
@@ -1701,10 +1727,15 @@ impl TreeRow {
         }
     }
 
-    fn paint_facts(&self) -> Option<(AppTheme, TreeStyle, bool)> {
-        self.ivars()
-            .owner
-            .call(|model| (model.theme.get(), model.style, model.keyboard.get()))
+    fn paint_facts(&self) -> Option<(AppTheme, TreeStyle, bool, FilterGround)> {
+        self.ivars().owner.call(|model| {
+            (
+                model.theme.get(),
+                model.style,
+                model.keyboard.get(),
+                model.ground.get(),
+            )
+        })
     }
 
     /// Вид строки ячейки, признак записи маршрута и признак строки с полем имени.
@@ -2162,13 +2193,17 @@ impl TreeCell {
             TreeRowKind::Note => return vec![row],
             TreeRowKind::Item => {
                 // Заливку и скругление полосы рисует вид строки: свойствами вида они не читаются.
-                if let Some(theme) = disclosure.ivars().owner.call(|model| model.theme.get()) {
+                if let Some((theme, ground)) = disclosure
+                    .ivars()
+                    .owner
+                    .call(|model| (model.theme.get(), model.ground.get()))
+                {
                     let style = row.style.get_or_insert_with(style::Style::default);
                     style.radius = Some(theme.metrics.radius.row);
                     let fill =
                         parts::band_fill(shown.look.kind, shown.look.current, self.is_hovered());
                     if shows_edit(&shown) {
-                        style.fill = style::rgba(&layer::ns_color(theme.colors.surface));
+                        style.fill = style::rgba(&layer::ns_color(ground.fill(&theme.colors)));
                         style.line_color =
                             style::rgba(&layer::ns_color(theme.mode_color(KeyMode::Input)));
                         style.line_width = Some(theme.metrics.line);

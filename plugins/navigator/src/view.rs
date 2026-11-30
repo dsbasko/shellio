@@ -6,11 +6,11 @@ use std::rc::{Rc, Weak};
 
 use serde_json::Value;
 use shellio_appkit::{
-    FocusLayer, Frame, InspectNode, Piece, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
-    TreeKeys, TreeList, TreeListIntent, TreeListState, TreeLook, TreeNode, TreeRowInput, TreeStyle,
-    tree_row_height,
+    FilterGround, FocusLayer, Frame, InspectNode, Piece, Surface, SurfaceFill, SurfaceRadius,
+    SurfaceSpec, TreeKeys, TreeList, TreeListIntent, TreeListState, TreeLook, TreeNode,
+    TreeRowInput, TreeStyle, tree_row_height,
 };
-use shellio_layout::Geometry;
+use shellio_layout::{Geometry, Zone};
 use shellio_plugin_api::{CatalogPage, PageRequest, Presentation, Projections, Refusal};
 use shellio_plugin_view::{
     Handled, KeyAnswer, PageReader, PanelSink, PluginView, ViewCtx, ViewFactory, ViewIntent,
@@ -103,6 +103,15 @@ fn parts(body: f64, bottom: Option<f64>) -> (f64, f64) {
 fn gapped(top: f64, typing: bool) -> (f64, f64) {
     let gap = if typing { FILTER_GAP.min(top) } else { 0.0 };
     (gap, top - gap)
+}
+
+/// Основание тела в зоне: левая зона — колонка навигатора, остальные — плитка панели
+/// (`.panel.flat` колонки и `--surface` плитки, равный цвету панели).
+fn ground(zone: Zone) -> FilterGround {
+    match zone {
+        Zone::Left => FilterGround::Column,
+        Zone::Right | Zone::Center | Zone::Bottom => FilterGround::Plate,
+    }
 }
 
 /// Показан ли курсор клавиатуры: панель с фокусом, последний ввод окна — клавиатура, и ввод не
@@ -376,6 +385,9 @@ impl PluginView for TreeView {
     /// пересобирает, поэтому вид меняется здесь.
     fn adapt(&mut self, geometry: &Geometry, presentation: &Presentation) {
         self.shared.size.set((geometry.width, geometry.height));
+        let ground = ground(geometry.zone);
+        self.shared.tree.set_ground(ground);
+        self.shared.bottom.set_ground(ground);
         self.shared.screen.borrow_mut().set_pane(
             &mut self.shared.lists.borrow_mut(),
             Pane::of(presentation.variant),
@@ -447,6 +459,9 @@ impl PluginView for TreeView {
     }
 
     fn intent(&mut self, intent: &ViewIntent) -> Handled {
+        if matches!(intent, ViewIntent::Filter { .. }) && !self.filterable() {
+            return Handled::No;
+        }
         let page = self.page();
         let ask = self.shared.screen.borrow_mut().intent(
             &mut self.shared.lists.borrow_mut(),
@@ -469,6 +484,11 @@ impl PluginView for TreeView {
         self.typing = open;
         self.show_cursor();
         self.shared.show();
+    }
+
+    /// Фильтр действует на дерево: обзору и крошкам фильтровать нечего.
+    fn filterable(&self) -> bool {
+        self.shared.screen.borrow().filterable()
     }
 
     /// Фильтр списка воркспейса снимает плашка запроса и меняет тело другой области: строка
@@ -511,6 +531,14 @@ mod tests {
         assert_eq!(page(20.0, 26.0), 1);
         assert_eq!(page(0.0, 26.0), 1);
         assert_eq!(page(260.0, 0.0), 1);
+    }
+
+    #[test]
+    fn name_field_takes_the_column_fill_on_the_left_and_the_plate_fill_elsewhere() {
+        assert_eq!(ground(Zone::Left), FilterGround::Column);
+        for zone in [Zone::Right, Zone::Center, Zone::Bottom] {
+            assert_eq!(ground(zone), FilterGround::Plate, "{zone:?}");
+        }
     }
 
     #[test]

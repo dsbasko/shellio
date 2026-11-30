@@ -298,6 +298,7 @@ impl Screen {
                 }
                 None => self.step(lists, *step, page),
             },
+            ViewIntent::Filter { .. } if !self.filterable() => None,
             ViewIntent::Filter { text } => {
                 lists.of(&self.projections).set_filter(text);
                 self.refresh(lists);
@@ -333,7 +334,7 @@ impl Screen {
                 let state = lists.of(&self.projections);
                 key_ask(state, &self.rows, &self.projections, key)
             }
-            Pane::Overview => self.header_ask(lists, key),
+            Pane::Overview => self.header_ask(key),
             // Внизу строки проекта нет: действует только возврат убранного проекта маршрута, к
             // остальному ведёт `zoom` — в центре строка проекта есть.
             Pane::Strip => match key {
@@ -349,14 +350,18 @@ impl Screen {
     }
 
     /// Клавиша строки в обзоре относится к открытому проекту, где бы ни стоял курсор: строка
-    /// проекта в обзоре одна. `J` и `K` при фильтре не действуют, как в дереве.
-    fn header_ask(&self, lists: &mut Lists, key: RowKeyAction) -> Option<Ask> {
+    /// проекта в обзоре одна. Фильтр списка обзор не показывает: оставленный в другой области, он
+    /// `J` и `K` не отключает — место считается по всему списку проекций.
+    fn header_ask(&self, key: RowKeyAction) -> Option<Ask> {
         let header = self.sight.as_ref()?.header()?;
-        let ordering = matches!(key, RowKeyAction::OrderUp | RowKeyAction::OrderDown);
-        if ordering && !lists.of(&self.projections).query().is_empty() {
-            return None;
-        }
         row_ask(header, &self.projections, key)
+    }
+
+    /// Вид показывает список, на который действует фильтр: дерево. Обзору и крошкам фильтровать
+    /// нечего («Клавиша действует на видимое»).
+    #[must_use]
+    pub fn filterable(&self) -> bool {
+        self.pane() == Pane::Tree
     }
 
     /// Действие строки под курсором, вызванное клавишей. `None` — к строке оно не относится.
@@ -1177,7 +1182,8 @@ mod tests {
     /// с видом этой зоны принимает каждое намерение объявленных признаков манифеста с исходом в
     /// своём состоянии, а каждое действие строки манифеста исполнимо в виде, через который
     /// представление называет его достижимым: прямо — в виде зоны, через `zoom` — в виде центра.
-    /// Вид отдаёт намерения хоста и действия строки экрану как есть и отвечает `Handled::Yes`.
+    /// Вид отдаёт намерения хоста и действия строки экрану как есть и отвечает `Handled::Yes`;
+    /// фильтр в обзоре и крошках он отклоняет — там его отклонение и проверяется.
     #[test]
     fn screen_accepts_every_declared_intent_in_every_zone() {
         use std::collections::BTreeSet;
@@ -1213,6 +1219,13 @@ mod tests {
             let page = if region.frame.height < 300.0 { 3 } else { 10 };
             let mut lists = Lists::default();
             let mut screen = paned(&mut lists, world(), Pane::of(presentation.variant));
+            // Обзору и крошкам фильтровать нечего: экран текст не берёт, вид отвечает
+            // `Handled::No`. Сбоку фильтр берётся всегда.
+            if matches!(intent, ViewIntent::Filter { .. }) && !screen.filterable() {
+                screen.intent(&mut lists, &filter("a"), page);
+                let declined = presentation.variant != SIDE && screen.query(&mut lists).is_empty();
+                return if declined { Handled::Yes } else { Handled::No };
+            }
             let before = screen.tree().selected.clone();
             screen.intent(&mut lists, intent, page);
             let taken = match intent {
@@ -1310,10 +1323,17 @@ mod tests {
             Some((Intent::ProjectOrder, json!({"project": "b", "to": 1})))
         );
         assert_eq!(ask_of(&mut screen, &mut lists, RowKeyAction::Restore), None);
-        // При фильтре порядок не меняется.
+        // Фильтр обзору не адресован: текст списка не меняется. Фильтр, оставленный в колонке,
+        // `J` и `K` обзора не отключает.
+        assert!(!screen.filterable());
         screen.intent(&mut lists, &filter("a"), 10);
-        assert_eq!(ask_of(&mut screen, &mut lists, RowKeyAction::OrderUp), None);
-        screen.intent(&mut lists, &filter(""), 10);
+        assert_eq!(screen.query(&mut lists), "");
+        lists.of(&world()).set_filter("a");
+        assert_eq!(
+            ask_of(&mut screen, &mut lists, RowKeyAction::OrderUp),
+            Some((Intent::ProjectOrder, json!({"project": "b", "to": 1})))
+        );
+        lists.of(&world()).set_filter("");
 
         // Поле имени — у строки проекта обзора.
         assert_eq!(

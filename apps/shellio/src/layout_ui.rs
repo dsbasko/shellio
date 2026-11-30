@@ -619,7 +619,8 @@ impl LayoutUi {
     /// ставит в неё ввод. `text` — текст фильтра: он уходит виду намерением и встаёт в строку;
     /// без него строка открывается с прежним текстом или с текстом фильтра вида, если вид его
     /// называет ([`opening_text`]). `None` — действовать не на что: рабочая область не открыта,
-    /// тело панели не показано или её плагин фильтр не объявил. В колонке навигатора строка
+    /// тело панели не показано или её плагин фильтр не объявил. `Handled::No` — вид фильтровать
+    /// нечего ([`PluginView::filterable`]). В колонке навигатора строка
     /// стоит над телом её панели, вид узнаёт о ней и оставляет под неё место.
     pub fn open_filter(&mut self, app: &App, text: Option<&str>) -> Option<Handled> {
         let scene = self.scene.as_ref()?;
@@ -629,6 +630,9 @@ impl LayoutUi {
         let panel = scene::intent_target(scene, &self.registry, &probe)?;
         if !self.bodies.active(panel) {
             return None;
+        }
+        if !self.bodies.view(panel)?.filterable() {
+            return Some(Handled::No);
         }
         if let Some(text) = text {
             let intent = ViewIntent::Filter {
@@ -900,6 +904,28 @@ impl LayoutUi {
         // Строка фильтра уходит вместе с контейнером своей панели.
         self.filters
             .retain(|panel, _| self.views.contains_key(panel));
+        // Вид, которому фильтровать нечего (панель ушла в зону, где список не показан), строку
+        // фильтра теряет: она закрывается, как по `Enter`, и фильтр остаётся.
+        let declined: Vec<PanelId> = self
+            .filters
+            .iter()
+            .filter(|&(&panel, row)| {
+                row.open
+                    && self
+                        .bodies
+                        .view(panel)
+                        .is_some_and(|view| !view.filterable())
+            })
+            .map(|(&panel, _)| panel)
+            .collect();
+        for panel in declined {
+            let text = self
+                .filters
+                .get(&panel)
+                .map(|row| row.field.state().value)
+                .unwrap_or_default();
+            self.filter_intent(panel, TextFieldIntent::Submitted(text));
+        }
         // Тело, построенное при открытой строке, о ней ещё не знает.
         for (&panel, row) in &self.filters {
             self.bodies.set_filter_open(panel, row.open);
