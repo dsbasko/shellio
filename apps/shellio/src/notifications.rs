@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use shellio_core::{
-    Change, Command, Event, ListSlot, Origin, ProjectId, Revision, State, TreeScope, WorkspaceId,
+    Change, Command, Event, ListSlot, Origin, Project, ProjectId, Revision, State, TreeScope,
+    WorkspaceId,
 };
 use shellio_plugin_api::Refusal;
 
@@ -313,8 +314,9 @@ impl Notifications {
     }
 
     /// Исполнить действие уведомления `id` по зеркалу `state`: уведомление уходит, команда
-    /// строится только по живой цели в воркспейсе уведомления. `Err` — сообщение строки статуса.
-    pub fn run(&mut self, id: NotificationId, state: &State) -> Result<Run, Refusal> {
+    /// строится только по живой цели в воркспейсе уведомления. `Ok(None)` — цели уже в нужном
+    /// состоянии, команды нет; `Err` — сообщение строки статуса.
+    pub fn run(&mut self, id: NotificationId, state: &State) -> Result<Option<Run>, Refusal> {
         let Some(index) = self.items.iter().position(|item| item.id == id) else {
             return Err(stale("Уведомления уже нет"));
         };
@@ -342,48 +344,62 @@ impl Notifications {
                 if !alive {
                     return Err(stale("Проект уже не убран из каталога"));
                 }
-                Ok(Run {
+                Ok(Some(Run {
                     command: Command::ProjectRestore {
                         projects: vec![project],
                         preview: false,
                     },
                     scope: TreeScope::Workspace(workspace),
                     echo: None,
-                })
+                }))
             }
             Action::Unhide { slots } => {
-                let projects: Vec<ProjectId> = slots
+                let alive: Vec<&Project> =
+                    slots.iter().filter_map(|slot| own(slot.project)).collect();
+                if alive.is_empty() {
+                    return Err(stale(GONE));
+                }
+                let projects: Vec<ProjectId> = alive
                     .iter()
-                    .map(|slot| slot.project)
-                    .filter(|&project| own(project).is_some_and(|r| r.list_position.is_none()))
+                    .filter(|record| record.list_position.is_none())
+                    .map(|record| record.id)
                     .collect();
+                // Проекты уже в нужном состоянии: отмене нечего менять, сообщения нет, как в прототипе.
                 if projects.is_empty() {
-                    return Err(stale("Проекты убраны из каталога. Сначала верните их."));
+                    return Ok(None);
                 }
                 let echo = self.expect(ListEdit::Show, workspace, &projects);
-                Ok(Run {
+                Ok(Some(Run {
                     command: Command::ProjectShow {
                         projects,
                         restore: Some(slots),
                     },
                     scope: TreeScope::Workspace(workspace),
                     echo: Some(echo),
-                })
+                }))
             }
             Action::Unshow { projects } => {
-                let projects: Vec<ProjectId> = projects
-                    .into_iter()
-                    .filter(|&project| own(project).is_some_and(|r| r.list_position.is_some()))
+                let alive: Vec<&Project> = projects
+                    .iter()
+                    .filter_map(|&project| own(project))
+                    .collect();
+                if alive.is_empty() {
+                    return Err(stale(GONE));
+                }
+                let projects: Vec<ProjectId> = alive
+                    .iter()
+                    .filter(|record| record.list_position.is_some())
+                    .map(|record| record.id)
                     .collect();
                 if projects.is_empty() {
-                    return Err(stale("Проекты убраны из каталога. Сначала верните их."));
+                    return Ok(None);
                 }
                 let echo = self.expect(ListEdit::Hide, workspace, &projects);
-                Ok(Run {
+                Ok(Some(Run {
                     command: Command::ProjectHide { projects },
                     scope: TreeScope::Workspace(workspace),
                     echo: Some(echo),
-                })
+                }))
             }
             Action::Go {
                 project,
@@ -395,11 +411,11 @@ impl Notifications {
                 if !alive {
                     return Err(stale("Проект уже не в этом воркспейсе"));
                 }
-                Ok(Run {
+                Ok(Some(Run {
                     command: Command::ProjectOpen { project },
                     scope: TreeScope::All,
                     echo: None,
-                })
+                }))
             }
         }
     }
@@ -744,6 +760,8 @@ fn parse_post(args: &Value) -> Result<Draft, Refusal> {
     Ok(Draft::new(tone, title).text(text.trim()))
 }
 
+const GONE: &str = "Проекты убраны из каталога. Сначала верните их.";
+
 fn stale(message: &str) -> Refusal {
     Refusal::new("id", "stale", message)
 }
@@ -922,7 +940,7 @@ mod tests {
         let item = stream.shown(ws(1)).unwrap();
         assert_eq!(item.title, "Проект «billing» скрыт из списка");
         assert_eq!(item.action_label(), Some("Показать"));
-        let run = stream.run(item.id, &state).unwrap();
+        let run = stream.run(item.id, &state).unwrap().unwrap();
         assert_eq!(
             run.command,
             Command::ProjectShow {
@@ -1010,13 +1028,13 @@ mod tests {
         );
         let here = stream.shown(ws(1)).unwrap().id;
         let there = stream.shown(ws(2)).unwrap().id;
-        let run = stream.run(here, &state).unwrap();
+        let run = stream.run(here, &state).unwrap().unwrap();
         let Command::ProjectShow { projects, .. } = run.command else {
             panic!("{:?}", run.command);
         };
         assert_eq!(projects, [pr(1), pr(3)]);
         assert_eq!(run.scope, TreeScope::Workspace(ws(1)));
-        let run = stream.run(there, &state).unwrap();
+        let run = stream.run(there, &state).unwrap().unwrap();
         let Command::ProjectShow { projects, restore } = run.command else {
             panic!("{:?}", run.command);
         };
@@ -1065,7 +1083,7 @@ mod tests {
             vec![removed],
         );
         let id = stream.shown(ws(1)).unwrap().id;
-        let run = stream.clone().run(id, &state).unwrap();
+        let run = stream.clone().run(id, &state).unwrap().unwrap();
         assert_eq!(
             run.command,
             Command::ProjectRestore {
@@ -1112,7 +1130,7 @@ mod tests {
         let id = item.id;
         // Пользователь побывал в другом воркспейсе: действие не истекло.
         stream.advance(None, 60_000);
-        let run = stream.clone().run(id, &state).unwrap();
+        let run = stream.clone().run(id, &state).unwrap().unwrap();
         assert_eq!(run.command, Command::ProjectOpen { project: pr(1) });
         assert_eq!(run.scope, TreeScope::All);
         // Проект ушёл дальше: цель проверяется по воркспейсу.
@@ -1198,7 +1216,7 @@ mod tests {
             vec![hide(1, 0), hide(2, 1)],
         );
         let id = stream.shown(ws(1)).unwrap().id;
-        let run = stream.run(id, &state).unwrap();
+        let run = stream.run(id, &state).unwrap().unwrap();
         let token = run.echo.unwrap();
         stream.settle(token, Some(Revision(2)), Revision(1));
         let show = |n, to| Change::ProjectPositionSet {
@@ -1225,7 +1243,7 @@ mod tests {
             vec![hide(1, 0), hide(2, 1)],
         );
         let id = stream.shown(ws(1)).unwrap().id;
-        let token = stream.run(id, &state).unwrap().echo.unwrap();
+        let token = stream.run(id, &state).unwrap().unwrap().echo.unwrap();
         stream.settle(token, None, Revision(3));
         feed(
             &mut stream,
@@ -1238,7 +1256,7 @@ mod tests {
 
         // Отклик пришёл раньше ответа или отмена ничего не изменила: ожидание снято ответом.
         let id = stream.shown(ws(1)).unwrap().id;
-        let token = stream.run(id, &state).unwrap().echo.unwrap();
+        let token = stream.run(id, &state).unwrap().unwrap().echo.unwrap();
         stream.settle(token, Some(Revision(4)), Revision(4));
         feed(
             &mut stream,
@@ -1267,6 +1285,78 @@ mod tests {
         let refusal = stream.run(id, &state).unwrap_err();
         assert_eq!(refusal.reason, "stale");
         assert!(stream.get(id).is_none());
+    }
+
+    #[test]
+    fn undo_of_targets_already_in_place_is_a_quiet_no_op() {
+        let (mut stream, mut state) = (Notifications::default(), world());
+        feed(
+            &mut stream,
+            &mut state,
+            1,
+            Some(Origin::Interface),
+            vec![hide(2, 1)],
+        );
+        // Проект снова показан галочкой выбора: одиночный показ «Показать» не снимает.
+        let show = Change::ProjectPositionSet {
+            project: pr(2),
+            workspace: ws(1),
+            from: None,
+            to: Some(2),
+        };
+        feed(
+            &mut stream,
+            &mut state,
+            2,
+            Some(Origin::Interface),
+            vec![show],
+        );
+        let id = stream.shown(ws(1)).unwrap().id;
+        assert_eq!(stream.run(id, &state), Ok(None));
+        assert!(stream.get(id).is_none());
+
+        // Массовый показ, затем оба скрыты по одному: «Отменить» показа нечего скрывать.
+        let show = |n, to| Change::ProjectPositionSet {
+            project: pr(n),
+            workspace: ws(1),
+            from: None,
+            to: Some(to),
+        };
+        feed(
+            &mut stream,
+            &mut state,
+            3,
+            Some(Origin::Interface),
+            vec![hide(1, 0), hide(3, 1)],
+        );
+        feed(
+            &mut stream,
+            &mut state,
+            4,
+            Some(Origin::Socket),
+            vec![show(1, 2), show(3, 3)],
+        );
+        let shown = stream
+            .list(ws(1))
+            .find(|item| item.bulk == Some(Bulk::Shown))
+            .unwrap()
+            .id;
+        feed(
+            &mut stream,
+            &mut state,
+            5,
+            Some(Origin::Interface),
+            vec![hide(1, 1)],
+        );
+        feed(
+            &mut stream,
+            &mut state,
+            6,
+            Some(Origin::Interface),
+            vec![hide(3, 1)],
+        );
+        assert_eq!(stream.run(shown, &state), Ok(None));
+        assert!(stream.echoes.is_empty(), "ожидания отклика нет");
     }
 
     #[test]
