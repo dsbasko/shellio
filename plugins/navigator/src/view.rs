@@ -106,6 +106,8 @@ struct Shared {
     bottom: TreeList,
     /// Ширина и высота тела.
     size: Cell<(f64, f64)>,
+    /// Поставленные кадры: ширина и высоты частей.
+    placed: Cell<Option<(f64, f64, f64)>>,
     sink: PanelSink,
 }
 
@@ -131,10 +133,14 @@ impl Shared {
     }
 
     /// Верхняя часть занимает тело до нижней, нижняя стоит у нижнего края. Без нижней части её
-    /// дерево получает пустой кадр.
+    /// дерево получает пустой кадр. Деревья ставятся заново только с новыми кадрами: постановка
+    /// переставляет вид в иерархии, а смена строк кадры обычно не меняет.
     fn layout(&self) {
         let (width, _) = self.size.get();
         let (top, bottom) = self.parts();
+        if self.placed.replace(Some((width, top, bottom))) == Some((width, top, bottom)) {
+            return;
+        }
         self.root
             .place(&self.tree, Frame::new(0.0, 0.0, width, top));
         self.root
@@ -218,6 +224,7 @@ impl TreeView {
                 tree,
                 bottom,
                 size: Cell::new((0.0, 0.0)),
+                placed: Cell::new(None),
                 sink: ctx.sink.clone(),
             }
         });

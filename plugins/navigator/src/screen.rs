@@ -313,6 +313,7 @@ mod tests {
     use std::rc::Rc;
 
     use serde_json::json;
+    use shellio_appkit::check_tree_list;
     use shellio_plugin_api::{ProjectNode, RouteView, WorkbenchNode};
 
     use super::*;
@@ -427,6 +428,8 @@ mod tests {
         assert_eq!([tree_ids(screen.tree()), bottom].concat(), ids(&screen));
         assert_eq!(screen.tree().label, LABEL);
         assert_eq!(screen.bottom().label, SESSIONS_LABEL);
+        assert_eq!(check_tree_list(screen.tree()), Ok(()));
+        assert_eq!(check_tree_list(screen.bottom()), Ok(()));
         // Курсор стоит в верхней части: выбора у нижнего дерева нет.
         assert_eq!(screen.bottom().selected, None);
 
@@ -441,6 +444,7 @@ mod tests {
         home.route = None;
         screen.project(&mut lists, home);
         assert!(screen.bottom().roots.is_empty());
+        assert_eq!(check_tree_list(screen.bottom()), Ok(()));
         assert_eq!(tree_ids(screen.tree()), ids(&screen));
         assert!(!ids(&screen).is_empty());
     }
