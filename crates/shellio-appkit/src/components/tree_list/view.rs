@@ -39,7 +39,8 @@ use super::model::{
     self, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode, TreeOp,
     TreeRowKind,
 };
-use super::row_layout::{self, Size, TreeRowInput, TreeSlot, TreeStyle};
+use super::parts::{self, TreeKeys, TreePart};
+use super::row_layout::{self, Size, TreeRowInput, TreeRowPlan, TreeSlot, TreeStyle};
 use crate::app::App;
 use crate::components::virtual_list::model::{reveal, visible_rows};
 use crate::counters::{Live, counter};
@@ -597,12 +598,48 @@ impl TreeList {
     }
 
     /// Дерево и его видимые строки для `ui.inspect`: дерево (`<id>`) с ролью и именем и кадром
-    /// видимой части, строки (`<id>.row.<id узла>`) с выбором, раскрытием и текстом ячейки.
+    /// видимой части, строки (`<id>.row.<id узла>`) с выбором, раскрытием и текстом ячейки. В
+    /// стиле `Nav` за строкой идут её показанные части: значок треугольника (`.chevron`), значок
+    /// (`.icon`), название (`.title`), отметка (`.mark`) и кнопки (`.action.<id действия>` со
+    /// значком `.icon`); у заголовка раздела — полоса без внешних полей (`.band`) с названием,
+    /// подписью (`.detail`) и кнопками.
     pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
+        self.inspect_rows(id, parent, None)
+    }
+
+    /// То же с ключами сверки списка тела (ADR-0037) у видимых узлов стиля `Nav`: строка —
+    /// `<тело>.row.{n}`, полоса заголовка раздела — `<тело>.section.{n}`, части — по их ключу.
+    /// `keys` проходит все строки дерева: следующее дерево того же тела продолжает номера.
+    pub fn inspect_keyed(
+        &self,
+        id: &str,
+        parent: Option<&str>,
+        keys: &mut TreeKeys,
+    ) -> Vec<InspectNode> {
+        self.inspect_rows(id, parent, Some(keys))
+    }
+
+    fn inspect_rows(
+        &self,
+        id: &str,
+        parent: Option<&str>,
+        keys: Option<&mut TreeKeys>,
+    ) -> Vec<InspectNode> {
         let scroll = self.view.view();
         let outline: &NSView = &self.outline;
         let facts = self.facts();
         let rows: Vec<TreeRowFacts> = facts.visible.clone();
+        let nav = self.view.rust().style == TreeStyle::Nav;
+        // Номер даёт место строки в дереве, а не на экране: счёт идёт и по прокрученным строкам.
+        let row_keys: Vec<Option<String>> = match keys {
+            Some(keys) if nav => (0..facts.count)
+                .map(|row| {
+                    self.item_at(row)
+                        .and_then(|item| keys.take(item.ivars().look.borrow().kind))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let mut tree = inspect::node(
             id,
             "TreeList",
@@ -635,7 +672,18 @@ impl TreeList {
             node.facts.selected = Some(row_view.isSelected());
             node.facts.expanded = row.expandable.then_some(row.expanded);
             node.facts.label = Some(row.text);
-            nodes.push(node);
+            let cell = row_view
+                .subviews()
+                .iter()
+                .find_map(|view| view.downcast::<TreeCell>().ok())
+                .filter(|_| nav);
+            match cell {
+                Some(cell) => {
+                    let key = row_keys.get(row.index).and_then(Option::as_deref);
+                    nodes.extend(cell.inspect_row(node, id, key));
+                }
+                None => nodes.push(node),
+            }
         }
         nodes
     }
@@ -1310,17 +1358,11 @@ define_class!(
             if style != TreeStyle::Nav {
                 return;
             }
-            // `.tree.sel` прототипа точнее `.tree:hover`: запись маршрута под указателем красится
-            // заливкой выделения.
-            let fill = match self.cell_facts() {
-                Some((_, true)) => Some(theme.colors.selection),
-                Some((TreeRowKind::Item, false)) if self.ivars().hover.get() => {
-                    Some(theme.colors.hover)
-                }
-                _ => None,
-            };
+            let fill = self.cell_facts().and_then(|(kind, current)| {
+                parts::band_fill(kind, current, self.ivars().hover.get())
+            });
             if let Some(fill) = fill {
-                layer::ns_color(fill).setFill();
+                layer::ns_color(band_color(&theme, fill)).setFill();
                 self.band(&theme, 0.0).fill();
             }
         }
@@ -1450,6 +1492,14 @@ impl TreeRow {
     }
 }
 
+/// Цвет заливки полосы строки стиля `Nav`.
+fn band_color(theme: &AppTheme, fill: parts::BandFill) -> Srgb8 {
+    match fill {
+        parts::BandFill::Selection => theme.colors.selection,
+        parts::BandFill::Hover => theme.colors.hover,
+    }
+}
+
 /// Высота строки проекта стиля `Nav`: оценка для дерева, высоту каждой строки даёт источник.
 fn nav_row_height() -> f64 {
     let input = TreeRowInput {
@@ -1483,6 +1533,8 @@ struct CellIvars {
     /// ячейки. Кнопка действия без значка скрыта.
     buttons: RefCell<Vec<Retained<IconButton>>>,
     shown: RefCell<CellShown>,
+    /// Раскладка, по которой подвиды поставлены в последний раз: по ней чтение называет части.
+    plan: RefCell<TreeRowPlan>,
 }
 
 define_class!(
@@ -1561,6 +1613,7 @@ impl TreeCell {
             disclosure,
             buttons: RefCell::new(Vec::new()),
             shown: RefCell::new(CellShown::default()),
+            plan: RefCell::new(TreeRowPlan::default()),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let cell: Retained<TreeCell> =
@@ -1719,6 +1772,135 @@ impl TreeCell {
                 .map(|(_, slot)| *slot);
             put(button, slot);
         }
+        ivars.plan.replace(plan);
+    }
+
+    /// Узел строки `row` и узлы её показанных частей в стиле `Nav`. `tree` — узел дерева, `key` —
+    /// ключ сверки строки или заголовка раздела; ключи получают только видимые узлы.
+    fn inspect_row(&self, mut row: InspectNode, tree: &str, key: Option<&str>) -> Vec<InspectNode> {
+        let ivars = self.ivars();
+        let shown = ivars.shown.borrow();
+        let plan = ivars.plan.borrow();
+        let disclosure = &ivars.disclosure;
+        let row_shown = row.facts.visible;
+        let key = key.filter(|_| row_shown);
+        let seen = |view: &NSView| {
+            let rect = view.visibleRect();
+            row_shown && rect.size.width > 0.0 && rect.size.height > 0.0
+        };
+        let mut nodes = Vec::new();
+        // Узел, который держит части: строка или полоса заголовка раздела.
+        let holder = match shown.look.kind {
+            TreeRowKind::Note => return vec![row],
+            TreeRowKind::Item => {
+                // Заливку и скругление полосы рисует вид строки: свойствами вида они не читаются.
+                if let Some(theme) = disclosure.ivars().owner.call(|model| model.theme.get()) {
+                    let style = row.style.get_or_insert_with(style::Style::default);
+                    style.radius = Some(theme.metrics.radius.row);
+                    let fill =
+                        parts::band_fill(shown.look.kind, shown.look.current, self.is_hovered());
+                    if let Some(fill) = fill {
+                        style.fill = style::rgba(&layer::ns_color(band_color(&theme, fill)));
+                    }
+                }
+                row.ck = key.map(str::to_owned);
+                let id = row.id.clone();
+                nodes.push(row);
+                id
+            }
+            TreeRowKind::Section => {
+                let id = format!("{}.band", row.id);
+                let bounds = self.bounds();
+                let band = NSRect::new(
+                    NSPoint::new(
+                        bounds.origin.x + plan.band.x,
+                        bounds.origin.y + plan.band.y_from_bottom(bounds.size.height),
+                    ),
+                    NSSize::new(plan.band.width, plan.band.height),
+                );
+                let part = objc2_foundation::NSIntersectionRect(band, self.visibleRect());
+                let mut node = inspect::node(&id, "TreeSection", Some(tree), self, None, None);
+                node.facts.frame = inspect::frame_of(self.convertRect_toView(part, None));
+                node.facts.visible &= row_shown && part.size.width > 0.0 && part.size.height > 0.0;
+                node.facts.role = None;
+                node.facts.label = None;
+                node.ck = key.filter(|_| node.facts.visible).map(str::to_owned);
+                nodes.push(row);
+                nodes.push(node);
+                id
+            }
+        };
+        let ink = disclosure
+            .ivars()
+            .ink
+            .get()
+            .and_then(|ink| style::rgba(&layer::ns_color(ink)));
+        let buttons = ivars.buttons.borrow();
+        for part in parts::row_parts(&shown.look, &plan, disclosure.ivars().expanded.get()) {
+            let view: &NSView = match &part {
+                TreePart::Chevron { .. } => disclosure,
+                TreePart::Icon { .. } => &ivars.icon,
+                TreePart::Title => &ivars.label,
+                TreePart::Detail => &ivars.sub,
+                TreePart::Mark => &ivars.trail,
+                TreePart::Action { index, .. } => match buttons.get(*index) {
+                    Some(button) => button,
+                    None => continue,
+                },
+            };
+            let id = format!("{holder}{}", part.id_suffix());
+            let part_key = key.map(|key| format!("{key}{}", part.key_suffix()));
+            let enabled = match &part {
+                TreePart::Action { index, .. } => {
+                    buttons.get(*index).map(|button| button.isEnabled())
+                }
+                _ => None,
+            };
+            let mut node = inspect::node(&id, part.class(), Some(&holder), view, enabled, None);
+            node.facts.visible &= seen(view);
+            node.ck = part_key.clone().filter(|_| node.facts.visible);
+            match &part {
+                TreePart::Chevron { icon } => {
+                    // Значок стоит по центру поля треугольника: кадр узла — место значка.
+                    let bounds = view.bounds();
+                    let slot =
+                        row_layout::chevron_slot(Size::new(bounds.size.width, bounds.size.height));
+                    let rect = NSRect::new(
+                        NSPoint::new(
+                            bounds.origin.x + slot.x,
+                            bounds.origin.y + slot.y_from_bottom(bounds.size.height),
+                        ),
+                        NSSize::new(slot.width, slot.height),
+                    );
+                    node.facts.frame = inspect::frame_of(view.convertRect_toView(rect, None));
+                    nodes.push(node.with_icon(icon, row_layout::NAV_CHEVRON_ICON, ink));
+                }
+                TreePart::Icon { name } => {
+                    nodes.push(node.with_icon(name, row_layout::NAV_ICON, ink));
+                }
+                TreePart::Title | TreePart::Detail | TreePart::Mark => nodes.push(node),
+                TreePart::Action { index, icon, .. } => {
+                    let shown = node.facts.visible;
+                    nodes.push(node);
+                    let image = buttons.get(*index).and_then(|button| {
+                        inspect::button_image(
+                            &format!("{id}{}", parts::ACTION_ICON),
+                            &id,
+                            button,
+                            icon,
+                        )
+                    });
+                    if let Some(mut image) = image {
+                        image.facts.visible &= shown;
+                        image.ck = part_key
+                            .map(|key| format!("{key}{}", parts::ACTION_ICON))
+                            .filter(|_| image.facts.visible);
+                        nodes.push(image);
+                    }
+                }
+            }
+        }
+        nodes
     }
 
     /// Строка ячейки под указателем: признак держит вид строки стиля `Nav`.

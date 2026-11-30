@@ -73,6 +73,8 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         // Метка `f` — плавающая плитка с заливкой, радиусом и тенью: свой текст она не несёт,
         // набранная часть и остаток — её дети-тексты.
         "span" if ck.starts_with("hints.item.") && numbered(".item.") => ElementKind::Plate,
+        // Кнопка строки списка тела — контрол, хотя прототип рисует её строчным элементом со значком.
+        "span" if ck.contains(".body.row.") && numbered(".action.") => ElementKind::Control,
         "span" | "em" | "strong" | "b" | "label" => ElementKind::Text,
         // Строка фильтра панели — контрол с подложкой, её поле — текст: значение или placeholder.
         "input" => ElementKind::Text,

@@ -73,6 +73,25 @@ pub const TEMPLATES: &[&str] = &[
     "zone.{zone}.part.{n}.body.empty.hint",
     "zone.{zone}.part.{n}.body.empty.action.{n}",
     "zone.{zone}.part.{n}.body.empty.action.{n}.label",
+    // Список тела панели: разделы и строки по порядку списка сверху вниз, каждые со своим счётом
+    // (прокрутка номера не меняет); кнопки — по порядку в строке; оставленный запрос фильтра.
+    "zone.{zone}.part.{n}.body.query",
+    "zone.{zone}.part.{n}.body.query.icon",
+    "zone.{zone}.part.{n}.body.query.label",
+    "zone.{zone}.part.{n}.body.query.clear",
+    "zone.{zone}.part.{n}.body.section.{n}",
+    "zone.{zone}.part.{n}.body.section.{n}.title",
+    "zone.{zone}.part.{n}.body.section.{n}.detail",
+    "zone.{zone}.part.{n}.body.section.{n}.action.{n}",
+    "zone.{zone}.part.{n}.body.section.{n}.action.{n}.icon",
+    "zone.{zone}.part.{n}.body.row.{n}",
+    "zone.{zone}.part.{n}.body.row.{n}.chevron",
+    "zone.{zone}.part.{n}.body.row.{n}.icon",
+    "zone.{zone}.part.{n}.body.row.{n}.title",
+    "zone.{zone}.part.{n}.body.row.{n}.mark",
+    "zone.{zone}.part.{n}.body.row.{n}.action.{n}",
+    "zone.{zone}.part.{n}.body.row.{n}.action.{n}.icon",
+    "zone.{zone}.part.{n}.body.row.{n}.input",
     // Строка фильтра хоста над телом панели.
     "zone.{zone}.part.{n}.filter",
     "zone.{zone}.part.{n}.filter.icon",
@@ -236,6 +255,117 @@ mod tests {
         ] {
             assert!(check_key(key).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn body_list_keys_are_sections_rows_and_the_left_query() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        for (tag, key, kind) in [
+            (
+                "button",
+                "zone.left.part.1.body.query",
+                ElementKind::Control,
+            ),
+            ("svg", "zone.left.part.1.body.query.icon", ElementKind::Icon),
+            (
+                "span",
+                "zone.left.part.1.body.query.label",
+                ElementKind::Text,
+            ),
+            (
+                "svg",
+                "zone.left.part.1.body.query.clear",
+                ElementKind::Icon,
+            ),
+            (
+                "div",
+                "zone.left.part.1.body.section.1",
+                ElementKind::Container,
+            ),
+            (
+                "span",
+                "zone.left.part.1.body.section.1.title",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "zone.left.part.1.body.section.2.detail",
+                ElementKind::Text,
+            ),
+            (
+                "button",
+                "zone.left.part.1.body.section.1.action.1",
+                ElementKind::Control,
+            ),
+            (
+                "svg",
+                "zone.left.part.1.body.section.2.action.2.icon",
+                ElementKind::Icon,
+            ),
+            (
+                "button",
+                "zone.right.part.2.body.row.1",
+                ElementKind::Control,
+            ),
+            (
+                "svg",
+                "zone.left.part.1.body.row.1.chevron",
+                ElementKind::Icon,
+            ),
+            (
+                "svg",
+                "zone.left.part.1.body.row.12.icon",
+                ElementKind::Icon,
+            ),
+            (
+                "span",
+                "zone.left.part.1.body.row.3.title",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "zone.left.part.1.body.row.3.mark",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "zone.left.part.1.body.row.3.action.1",
+                ElementKind::Control,
+            ),
+            (
+                "svg",
+                "zone.left.part.1.body.row.3.action.2.icon",
+                ElementKind::Icon,
+            ),
+            ("div", "zone.left.part.1.body.row.4", ElementKind::Container),
+            (
+                "input",
+                "zone.left.part.1.body.row.4.input",
+                ElementKind::Text,
+            ),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert!(glob_matches("zone.*.body.*", key), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+        }
+        for key in [
+            "zone.left.part.1.body.row",
+            "zone.left.part.1.body.row.0",
+            "zone.left.part.1.body.row.1.detail",
+            "zone.left.part.1.body.section.1.mark",
+            "zone.left.part.1.body.section.title",
+            "zone.left.part.1.row.1",
+            "zone.left.part.1.body.query.input",
+        ] {
+            assert!(check_key(key).is_err(), "{key}");
+        }
+        // Кнопкой становится только кнопка строки: подпись с номером в другом месте — текст.
+        assert_eq!(kind_of("span", "status.hint.1.key.2"), ElementKind::Text);
+        assert_eq!(
+            kind_of("span", "zone.left.part.1.body.empty.action.1"),
+            ElementKind::Text
+        );
     }
 
     #[test]

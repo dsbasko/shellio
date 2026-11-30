@@ -126,7 +126,7 @@ pub use components::tree_list::row_layout::{
     Size as TreeSize, TreeRowInput, TreeRowPaint, TreeRowPlan, TreeSlot, TreeStyle, TreeTitled,
     row_height as tree_row_height, row_plan as tree_row_plan,
 };
-pub use components::tree_list::{TreeList, TreeListFacts, TreeRowFacts};
+pub use components::tree_list::{TreeKeys, TreeList, TreeListFacts, TreeRowFacts};
 pub use components::virtual_list::model::{
     KeyPress, ListError, ListIntent, ListKey, ListOp, ListState, PressLog, Row, RowDiff, RowKind,
     RowOffsets, check as check_list, diff as list_diff, diff_rows, key_intent as list_key_intent,
