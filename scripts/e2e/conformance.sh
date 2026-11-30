@@ -1206,8 +1206,10 @@ world_plan() {
         my $got = project_of($space, $p->{name});
         if ($mode eq "shape") {
           fail("в tree нет проекта $p->{name} воркспейса «$w->{name}»") unless $got;
-          if ($p->{removed}) { push @remove, $got->{id} }
-          elsif (!$p->{listed}) { push @hide, $got->{id} }
+          # project add ставит проект в список, а project restore возвращает убранный туда, где он стоял:
+          # убранный проект вне списка сцены скрывается до project remove.
+          push @hide, $got->{id} unless $p->{listed};
+          push @remove, $got->{id} if $p->{removed};
           push @out, join("\t", "workbench", "new", "--target", $got->{id}, $_, "--workspace", $space->{id})
             for @{ $p->{workbenches} // [] };
         } elsif ($mode eq "route") {
