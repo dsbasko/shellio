@@ -126,7 +126,7 @@ kbd + kbd { margin-left: 3px; }
 
 /* Статус-бар */
 .status { height: var(--status); flex: none; display: flex; align-items: center; border-top: 1px solid var(--line); font-size: var(--t-sm); color: var(--text-2); padding-right: 6px; white-space: nowrap; }
-.mode { height: 25px; width: 112px; flex: none; display: grid; place-items: center; font-weight: 700; letter-spacing: .08em; font-size: var(--t-cap); background: var(--nav-chip); color: var(--nav-ink); }
+.mode { height: 25px; width: 56px; flex: none; display: grid; place-items: center; font-weight: 700; letter-spacing: .08em; font-size: var(--t-cap); background: var(--nav-chip); color: var(--nav-ink); }
 :root[data-mode="input"] .mode { background: var(--inp-chip); color: var(--inp-ink); }
 .hints { display: flex; align-items: center; gap: 14px; padding: 0 12px; color: var(--text-3); min-width: 0; overflow: hidden; }
 .hints .h { display: inline-flex; align-items: center; gap: 3px; flex: none; }
@@ -159,6 +159,26 @@ button.sb:active { background: var(--chrome-press); }
 .sb .e { color: var(--err); font-weight: 500; }
 .sb .r { color: var(--run); }
 .sb.num { font-variant-numeric: tabular-nums; }
+.sb-left { display: flex; align-items: center; gap: 2px; flex: none; padding: 0 4px 0 6px; border-right: 1px solid var(--line); }
+.sb-left .sb-opt { display: flex; }
+.sts { display: flex; align-items: center; gap: 7px; }
+.st-i { position: relative; display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; color: var(--text-2); }
+.st-i .st-b { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--status-bg, var(--bg)); display: grid; place-items: center; }
+.st-i.run { color: var(--run); } .st-i.wait { color: var(--warn); } .st-i.err { color: var(--err); } .st-i.ok { color: var(--ok); }
+.sb .ok-all { color: var(--ok); display: inline-flex; }
+.lim-w { color: var(--warn); font-weight: 500; } .lim-e { color: var(--err); font-weight: 500; }
+.sb.awake-off { color: var(--text-3); } .sb.awake-on { color: var(--text); }
+.lim-bar { height: 4px; border-radius: 2px; background: var(--line); margin: 4px 0 2px; overflow: hidden; }
+.lim-bar > i, .lim-mini > i { display: block; height: 100%; }
+.lim-bar > i.n, .lim-mini > i.n { background: var(--text-3); }
+.lim-bar > i.w, .lim-mini > i.w { background: var(--warn); }
+.lim-bar > i.e, .lim-mini > i.e { background: var(--err); }
+.sb.lim { gap: 6px; }
+.lim-logo { display: inline-flex; color: var(--text-2); }
+.lim-mini { width: 40px; height: 5px; border-radius: 3px; background: var(--line-2); overflow: hidden; flex: none; }
+.sb.lim.stale > :not(.lim-stale) { opacity: .55; }
+.lim-stale { display: inline-flex; color: var(--warn); }
+.lim-h { display: inline-flex; align-items: center; gap: 6px; }
 .vsep { width: 1px; height: 14px; background: var(--line); margin: 0 4px; flex: none; }
 
 /* Фокус клавиатуры */

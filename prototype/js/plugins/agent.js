@@ -230,7 +230,7 @@
   }
 
   S.plugin({
-    id: 'agent', title: 'Агент', icon: 'agent', placements: ['left', 'right', 'center', 'bottom'], defaultZone: 'center', cardinality: 'multi', minSize: { w: 320, h: 120 }, inputDefault: true,
+    id: 'agent', title: 'Агент', icon: 'agent', tabIcon: (p) => { const s = sel(p); return s && ['claude', 'codex'].includes(s.agent) ? s.agent : 'agent'; }, placements: ['left', 'right', 'center', 'bottom'], defaultZone: 'center', cardinality: 'multi', minSize: { w: 320, h: 120 }, inputDefault: true,
     init(p, o) { Object.assign(p.state, { sid: o.sid, details: false }); if (W.sessions[o.sid]) W.sessions[o.sid].background = false; },
     reopen(p) { const s = sel(p); if (s) s.background = false; },
     // Сведения в низкой панели стоят на месте терминала: ввод в невидимый терминал не уходит.

@@ -146,6 +146,11 @@ const P = {
   errc: '<circle cx="8" cy="8" r="6.2"/><path d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2"/>',
   idlec: '<circle cx="8" cy="8" r="6.2"/>',
   runc: '<circle cx="8" cy="8" r="6.2" stroke="var(--line-2)"/><path d="M8 1.8a6.2 6.2 0 0 1 6.2 6.2"/><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/>',
+  claude: '<path d="M8 1.8v4.4M8 9.8v4.4M1.8 8h4.4M9.8 8h4.4M3.6 3.6l3.1 3.1M9.3 9.3l3.1 3.1M12.4 3.6 9.3 6.7M6.7 9.3l-3.1 3.1"/>',
+  codex: '<path d="M8 1.9 13.3 5v6L8 14.1 2.7 11V5z"/><path d="m5.6 6.6 1.8 1.4-1.8 1.4M8.6 9.6h2"/>',
+  nvim: '<path d="M2.8 4.2 5.4 2.6v10.8L2.8 11.8z"/><path d="M13.2 4.2 10.6 2.6v10.8l2.6-1.6z"/><path d="M5.4 2.6l5.2 10.8"/>',
+  awake: '<path d="M3 6.5h8v3.2a3.5 3.5 0 0 1-3.5 3.5h-1A3.5 3.5 0 0 1 3 9.7z"/><path d="M11 7.5h.8a1.6 1.6 0 0 1 0 3.2H11"/><path d="M5.5 2.2v2M8.5 2.2v2"/>',
+  gauge: '<path d="M2.6 11.5a5.6 5.6 0 1 1 10.8 0"/><path d="M8 9.2 10.6 5.6"/><circle cx="8" cy="9.6" r="1" fill="currentColor" stroke="none"/>',
   scenes: '<rect x="2.5" y="2.5" width="11" height="8.5" rx="1.5"/><path d="M5 13.5h6"/><path d="m6.5 5 3 1.7-3 1.8z"/>',
 };
 

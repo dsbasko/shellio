@@ -9,7 +9,7 @@
     const st = def.tabStatus ? def.tabStatus(p) : null;
     const count = def.tabCount ? def.tabCount(p) : null;
     const side = zone === 'left' || zone === 'right';
-    return `<button type="button" class="${cx('tab', active === id && 'on')}" data-k="tab-${id}" data-tab="${id}" data-ck="${ck}">${side ? '' : icon(def.icon, 13, `${ck}.icon`)}<span class="tab-t" data-ck="${ck}.label">${title}</span>${count ? `<span class="cnt">${count}</span>` : ''}<span class="dot ${st || 'none'}"></span><span class="x" data-close="${id}" data-ck="${ck}.close">${icon('close', 10, `${ck}.close.icon`)}</span></button>`;
+    return `<button type="button" class="${cx('tab', active === id && 'on')}" data-k="tab-${id}" data-tab="${id}" data-ck="${ck}">${side ? '' : icon(def.tabIcon ? def.tabIcon(p) : def.icon, 13, `${ck}.icon`)}<span class="tab-t" data-ck="${ck}.label">${title}</span>${count ? `<span class="cnt">${count}</span>` : ''}<span class="dot ${st || 'none'}"></span><span class="x" data-close="${id}" data-ck="${ck}.close">${icon('close', 10, `${ck}.close.icon`)}</span></button>`;
   };
 
   const meterHtml = (p) => {
@@ -102,51 +102,16 @@
     </header>`;
   };
 
-  // Подсказки строки статуса из действующего keymap, не больше трёх (ADR-0023). В Навигации —
-  // свои подсказки панели, иначе «панели», «вкладки» и «поиск»; у панели с вводом «вкладки»
-  // заменяет «ввод».
-  const hintsHtml = () => {
-    const mode = S.mode();
-    const p = S.focused();
-    const def = p && S.plugins[p.plugin];
-    let n = 0;
-    const h = (keys, text) => { n += 1; const ck = `status.hint.${n}`; return `<span class="h" data-ck="${ck}">${K.kbd(keys, `${ck}.key`)}<em data-ck="${ck}.label">${text}</em></span>`; };
-    const opt = (keys, text) => (keys ? h(keys, text) : '');
-    if (St.pending.length) return `<span class="h">${K.kbd(St.pending.join(' '))}</span>`;
-    if (mode === 'input') {
-      if (S.isField(document.activeElement)) return h('Esc', 'навигация');
-      const target = def ? (def.inputTarget ? def.inputTarget(p) : (def.tabTitle ? def.tabTitle(p) : def.title)) : '';
-      const extra = def && def.inputHints ? def.inputHints(p).slice(0, 2) : [];
-      return `<span class="h"><em class="to">Клавиши идут в ${target}</em></span>${[[S.modeKey(), 'навигация'], ...extra].map(([k, v]) => h(k, v)).join('')}`;
-    }
-    // В сцене сверки возможности плагина и отсутствующие действия называет сцена.
-    const sc = St.sceneInputs;
-    const caps = sc && p ? sc.capabilities[p.plugin] : null;
-    const own = caps ? caps.hints.map((x) => [x.key, x.label])
-      : def && !def.inputDefault ? Object.values(def.actions || {}).filter((a) => a.hint && (!a.when || a.when(p))).map((a) => [[].concat(a.key)[0], String(a.hint === true ? a.title : typeof a.hint === 'function' ? a.hint(p) : a.hint).toLowerCase()]) : [];
-    if (own.length) return own.slice(0, 3).map(([k, v]) => h(k, v)).join('');
-    const typing = def && def.inputDefault && !(def.surfaceless && def.surfaceless(p));
-    const tabs = ['1', '2', '3'].map((d) => S.keyFor(`tab.${d}`, d)).filter(Boolean).join(' ');
-    const search = sc && sc.commandsAbsent.includes('palette') ? '' : S.keyFor('palette', 'Cmd-k');
-    return `${opt(S.navKeys(), 'панели')}${typing ? opt(S.keyFor('mode.input', 'i'), 'ввод') : opt(tabs, 'вкладки')}${opt(search, 'поиск')}`;
-  };
-
-  // Левая часть строки статуса общая у живой строки и у сцены сверки: плашка режима, затем
-  // сообщение либо набранный префикс и подсказки.
+  // Левая часть строки статуса общая у живой строки и у сцены сверки: плашка режима, чипы лимитов
+  // агентов, затем набранный префикс, сообщение или пустой слот (ADR-0043). Подсказок клавиш нет.
   const statusLeft = () => {
     const mode = S.mode();
     const msg = St.statusMessage || (St.scene && (St.scene.status || {}).message);
-    return `<button type="button" class="mode" data-cmd="mode.toggle" title="Переключить режим  ${S.modeKey()}" aria-label="Режим клавиатуры: ${mode === 'input' ? 'ввод' : 'навигация'}" data-ck="status.mode">${mode === 'input' ? 'ВВОД' : 'НАВИГАЦИЯ'}</button>
-      ${msg ? `<span class="sb-msg" role="status" data-ck="status.message">${msg}</span>` : `<div class="hints">${hintsHtml()}</div>`}`;
-  };
-
-  const agentsText = (agents) => {
-    const waiting = agents.filter((a) => a.state === 'waiting');
-    const running = agents.filter((a) => a.state === 'running').length;
-    if (waiting.length === 1) return { wait: true, text: `1 ${S.stateName(waiting[0])}` };
-    if (waiting.length > 1) return { wait: true, text: `${waiting.length} ждут` };
-    if (running) return { wait: false, text: S.fmt.plural(running, 'работает', 'работают', 'работают') };
-    return { wait: false, text: 'простаивают' };
+    const quick = `<div class="sb-left">${S.limitsHtml()}</div>`;
+    const pend = St.pending.length ? `<div class="hints"><span class="h">${K.kbd(St.pending.join(' '))}</span></div>` : '';
+    return `<button type="button" class="mode" data-cmd="mode.toggle" title="Переключить режим  ${S.modeKey()}" aria-label="Режим клавиатуры: ${mode === 'input' ? 'ввод' : 'навигация'}" data-ck="status.mode">${mode === 'input' ? 'ВВОД' : 'НАВИ'}</button>
+      ${St.scene ? '' : quick}
+      ${pend || (msg ? `<span class="sb-msg" role="status" data-ck="status.message">${msg}</span>` : '')}`;
   };
 
   const toastHtml = () => {
@@ -165,21 +130,16 @@
       ${sc.load ? `<div class="sb-right"><button type="button" class="sb num" data-cmd="status.resources" data-ck="status.load"><span class="lab" data-ck="status.load.label">shellio</span><span data-ck="status.load.value">${sc.load}</span></button></div>` : ''}
     </footer>`;
 
+  const statusesBtn = () => `<button type="button" class="sb" data-cmd="status.statuses" title="Статусы: агенты, CI, ревью  Space s" aria-label="Статусы: ${S.statusItems().map((x) => x.aria).join(', ') || 'всё спокойно'}"><span class="lab">Статусы</span>${S.statusIconsHtml()}</button>`;
+
   const statusbar = () => {
     if (St.scene) return sceneStatus(St.scene.status || {});
     const repo = S.repo();
     const L = S.layout();
-    const agents = S.agents();
     const wb = S.wb();
-    const pl = repo ? W.pipelines.filter((x) => x.repo === repo.id).sort((a, b) => b.id - a.id) : [];
-    const failed = wb ? W.pipelines.find((x) => x.state === 'failed' && S.project().repos.includes(x.repo)) : null;
-    const cur = pl[0];
     const t = S.totals();
-    const mrDrafts = Object.values(W.mrs).filter((m) => S.repoWs(m.repo) === St.route.ws).reduce((a, m) => a + m.drafts.length, 0);
     const update = W.update.state;
-    const ag = agentsText(agents);
     const sep = '<span class="vsep"></span>';
-    const glyph = (r) => (r.state === 'running' ? '<span class="r">◐</span>' : r.state === 'failed' ? '<span class="e">✕</span>' : r.state === 'ok' ? '<span class="c-ok">✓</span>' : '');
     const shown = S.shownToast();
     const sepOpt = '<span class="vsep sb-opt"></span>';
     return `<footer class="${cx('status', shown && 'has-toast', shown && (shown.action || S.toasts().length > 1) && 'has-act')}" data-k="status" data-ck="status">
@@ -189,9 +149,8 @@
         ${L.zoom ? `<button type="button" class="sb" data-cmd="zoom">${icon('expand', 13)}Вернуть раскладку</button>${sep}` : ''}
         ${update !== 'none' ? `<button type="button" class="sb" data-cmd="update">${icon('update', 13)}<span class="${update === 'blocked' ? 'w' : ''}">${update === 'blocked' ? 'Обновление ждёт сессий' : `Обновление ${W.update.version}`}</span></button>${sep}` : ''}
         ${wb ? `<button type="button" class="sb" data-cmd="status.branch" title="Ветка рабочей области: ${repo.id}">${icon('branch', 13)}${W.changes.detached ? `detached ${W.changes.head}` : wb.branch}</button>` : ''}
-        ${cur || failed ? `${sep}<button type="button" class="sb" data-cmd="pipelines" title="Открыть пайплайны"><span class="lab">CI</span>${cur ? `<span class="hit" data-cmd="pipelines.run" data-arg="${cur.id}" title="Открыть пайплайн #${cur.id}">${glyph(cur)}#${cur.id}</span>` : ''}${failed && (!cur || failed.id !== cur.id) ? `<span class="e" data-cmd="pipelines.failed" title="Открыть лог упавшего задания">✕ #${failed.id} ${failed.failed}</span>` : ''}</button>` : ''}
-        ${wb ? sep : ''}<button type="button" class="sb" data-cmd="${ag.wait ? 'agents.waiting' : wb ? 'agents.find' : 'status.none'}" title="${ag.wait ? 'Перейти к агенту, который ждёт' : 'Найти агента'}"><span class="lab">Агенты</span>${ag.wait ? `<span class="dot wait"></span><span class="w">${ag.text}</span>` : `<span>${ag.text}</span>`}</button>
-        ${mrDrafts ? `${sepOpt}<button type="button" class="sb sb-opt" data-cmd="review.drafts" title="Черновики ревью"><span class="lab">Ревью</span>${S.fmt.plural(mrDrafts, 'черновик', 'черновика', 'черновиков')}</button>` : ''}
+        ${wb ? sep : ''}${statusesBtn()}
+        ${sep}<button type="button" class="sb ${W.awake.active ? 'awake-on' : 'awake-off'}" data-cmd="status.awake" title="Не давать уснуть: ${{ on: 'вкл', auto: 'авто', off: 'выкл' }[W.awake.mode]}${W.awake.active ? ', удерживает' : ''}" aria-label="Не давать уснуть">${icon('awake', 14)}</button>
         ${sepOpt}<button type="button" class="sb num sb-opt" data-cmd="status.resources" title="Потребление shellio целиком"><span class="lab">shellio</span>${S.fmt.num(t.cpu)}% CPU · ${S.fmt.mem(t.mem)}</button>
       </div>
     </footer>`;

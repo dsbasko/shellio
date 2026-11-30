@@ -240,7 +240,7 @@
   }
 
   S.plugin({
-    id: 'editor', title: 'nvim', icon: 'file', placements: ['left', 'right', 'center', 'bottom'], defaultZone: 'center', cardinality: 'workbench', minSize: { w: 360, h: 150 }, inputDefault: true,
+    id: 'editor', title: 'nvim', icon: 'nvim', placements: ['left', 'right', 'center', 'bottom'], defaultZone: 'center', cardinality: 'workbench', minSize: { w: 360, h: 150 }, inputDefault: true,
     surfaceless: (p) => !live(p),
     inputTarget: () => 'nvim',
     init(p, opts = {}) {
