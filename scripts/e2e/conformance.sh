@@ -1458,6 +1458,13 @@ build_scene() {
   fi
   if [[ "$records" == 1 ]]; then
     stamp_world "$dir"
+    # Владелец запущен заново: раскладка сверяется со сценой ещё раз, чтения окна и раскладки — нового владельца.
+    if [[ -n "$wb" ]]; then
+      settle_layout "$profile" "$dir/scene" "$wb" 0 || fatal "подготовка: $WHY"
+      scene_plan verify "$dir/scene.layout.stdout" >"$dir/verify" || fatal "подготовка: сцена не сверена"
+      [[ ! -s "$dir/verify" ]] ||
+        fatal "подготовка: раскладка после повторного запуска расходится со сценой: $(oneline "$dir/verify")"
+    fi
   fi
   front_ok "$owner_pid" "$dir" || fatal "подготовка: $WHY"
   if ((probe)); then

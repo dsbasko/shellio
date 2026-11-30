@@ -9,7 +9,7 @@ use shellio_conformance::fields::{Field, is_ring};
 use shellio_conformance::passport::{Element, Passport};
 use shellio_conformance::registry::Registry;
 use shellio_e2e::conform::{
-    BUNDLED_FONTS, Mismatch, Product, Report, Snapshot, SnapshotKind, Staged, Tolerances,
+    BUNDLED_FONTS, Mismatch, Product, Report, Snapshot, SnapshotKind, Staged, Tolerances, coverage,
     free_strip, judge, snapshot_stage,
 };
 
@@ -965,6 +965,56 @@ fn body_exception_covers_content_without_pair_but_not_keys_outside_the_body() {
     let outside = extra("zone.center.part.1.tabs.extra");
     assert_eq!(outside.len(), 1);
     assert_eq!(outside[0].field, Field::Composition);
+}
+
+#[test]
+fn body_exception_covers_passport_content_that_the_product_lacks() {
+    // Тело в паспорте раньше вида продукта: элемент под ключом `…body.` без узла продукта
+    // исключение тела снимает у судьи и у покрытия ключами. Само тело и ключи части вне тела
+    // (строка фильтра) оно не снимает. Судится на карточке терминала: у исключения карточки
+    // навигатора та же запись — все поля, область «плагин и режим тела».
+    let state = "layout-all-zones";
+    let original = passport(state, "dark-normal");
+    let body = "zone.center.part.1.body";
+    let filter = "zone.center.part.1.filter";
+    let tree = mirror(&original);
+    let product = Product::parse(&tree.to_string()).expect("дерево продукта");
+    let lacking = |ck: &str| {
+        let mut passport = original.clone();
+        let mut element = passport
+            .elements
+            .iter()
+            .find(|e| e.ck == body)
+            .expect("тело части")
+            .clone();
+        element.ck = ck.to_owned();
+        element.parent = Some(body.to_owned());
+        passport.elements.push(element);
+        let judged = judge(&passport, &product, &registry(), state, TOLERANCES)
+            .expect("сверка")
+            .mismatches;
+        let keyed = coverage(&passport, &product, &registry(), state).expect("покрытие");
+        (judged, keyed)
+    };
+    assert_eq!(lacking("zone.center.part.1.body.row.1"), (vec![], vec![]));
+    assert_eq!(
+        lacking("zone.center.part.1.body.row.1.title"),
+        (vec![], vec![])
+    );
+    let (judged, keyed) = lacking(filter);
+    for found in [judged, keyed] {
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(
+            (found[0].ck.as_str(), found[0].field),
+            (filter, Field::Composition)
+        );
+    }
+    let mut bare = tree.clone();
+    remove(&mut bare, body);
+    assert_eq!(
+        fields(&run(state, &original, &bare), body),
+        [Field::Composition]
+    );
 }
 
 #[test]

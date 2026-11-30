@@ -1321,6 +1321,28 @@ fn p15_keeps_one_workspace_without_project_records() {
 }
 
 #[test]
+fn p15_takes_a_world_of_one_workspace_with_one_project_and_one_workbench() {
+    // Записи мира в `p15`: один воркспейс, проект с одной областью и фиксированным корнем,
+    // маршрут на эту область; время открытия проект не называет. Вид окна тот же.
+    let plain = Scene::parse("p15.json", P15).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(P15).unwrap();
+    value["world"] = json!({
+        "roots": "/private/tmp/shellio-conformance-p15/src",
+        "workspaces": [{"name": "Работа", "projects": [
+            {"name": "conformance-p", "listed": true, "workbenches": ["conformance-wb"]}
+        ]}],
+        "route": {"workspace": "Работа", "project": "conformance-p", "workbench": "conformance-wb"}
+    });
+    let scene = Scene::parse("p15.json", &value.to_string()).unwrap();
+    assert_eq!(scene.workspace(), "Работа");
+    let (workspace, project) = scene.world.project("conformance-p").unwrap();
+    assert_eq!(workspace.name, "Работа");
+    assert_eq!((project.listed, project.removed), (true, false));
+    assert_eq!(project.opened_ago_s, None);
+    assert_eq!(scene.composition(), plain.composition());
+}
+
+#[test]
 fn p17_world_matches_the_plan() {
     let scene = Scene::parse("p17.json", P17).unwrap();
     let names: Vec<_> = scene
