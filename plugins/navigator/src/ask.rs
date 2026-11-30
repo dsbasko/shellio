@@ -35,6 +35,50 @@ impl RowKeyAction {
     ];
 }
 
+/// Действие строки под курсором, вызванное клавишей контекста `panel.navigator` (ADR-0010,
+/// «Клавиши строки проекта»).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RowAction {
+    /// Клавиша, которую исполняет команда ядра.
+    Key(RowKeyAction),
+    /// `r`: поле имени в строке проекта. Команду шлёт поле.
+    Rename,
+}
+
+/// `x`: показать проект в списке или скрыть.
+pub const HIDE: &str = "navigator.hide";
+/// `r`: переименовать проект в строке.
+pub const RENAME: &str = "navigator.rename";
+/// `D`: убрать проект из каталога.
+pub const REMOVE: &str = "navigator.remove";
+/// `u`: вернуть убранный проект.
+pub const RESTORE: &str = "navigator.restore";
+/// `K`: выше в списке.
+pub const LIST_UP: &str = "navigator.list_up";
+/// `J`: ниже в списке.
+pub const LIST_DOWN: &str = "navigator.list_down";
+
+/// Клавиши строки проекта по умолчанию и имена их действий, в порядке таблицы ADR-0010. `Enter`,
+/// `l` и `h` — общий набор `LIST_KEYS`, `/` — `panel.filter`; `a` и `m` привязывают задачи их
+/// поверхностей.
+pub const ROW_KEYS: [(&str, &str, RowAction); 6] = [
+    ("x", HIDE, RowAction::Key(RowKeyAction::ToggleListed)),
+    ("r", RENAME, RowAction::Rename),
+    ("D", REMOVE, RowAction::Key(RowKeyAction::Remove)),
+    ("J", LIST_DOWN, RowAction::Key(RowKeyAction::OrderDown)),
+    ("K", LIST_UP, RowAction::Key(RowKeyAction::OrderUp)),
+    ("u", RESTORE, RowAction::Key(RowKeyAction::Restore)),
+];
+
+/// Действие строки по имени действия keymap. `None` — имя не из [`ROW_KEYS`].
+#[must_use]
+pub fn row_action(name: &str) -> Option<RowAction> {
+    ROW_KEYS
+        .iter()
+        .find(|(_, action, _)| *action == name)
+        .map(|(_, _, row)| *row)
+}
+
 /// Намерение строки: имя из закрытого списка и поля команды без `cmd`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ask {
@@ -383,6 +427,32 @@ mod tests {
         );
         assert_eq!(state.query(), "a");
         assert_eq!(state.cursor(), Some(&RowKey::Project("d".into())));
+    }
+
+    #[test]
+    fn row_keys_name_actions_of_the_plugin_once_each() {
+        let mut keys: Vec<&str> = ROW_KEYS.iter().map(|(key, _, _)| *key).collect();
+        assert_eq!(keys, ["x", "r", "D", "J", "K", "u"]);
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), ROW_KEYS.len());
+        for (_, name, row) in ROW_KEYS {
+            assert!(name.starts_with("navigator."), "{name}");
+            assert_eq!(row_action(name), Some(row));
+        }
+        // `Enter` исполняет движение списка, а не действие строки; команды ядра — не имена keymap
+        // навигатора.
+        let named: Vec<RowAction> = ROW_KEYS.iter().map(|(_, _, row)| *row).collect();
+        for key in RowKeyAction::ALL {
+            assert_eq!(
+                named.contains(&RowAction::Key(key)),
+                key != RowKeyAction::Open,
+                "{key:?}"
+            );
+        }
+        assert!(named.contains(&RowAction::Rename));
+        assert_eq!(row_action("project.remove"), None);
+        assert_eq!(row_action("navigator.open"), None);
     }
 
     #[test]

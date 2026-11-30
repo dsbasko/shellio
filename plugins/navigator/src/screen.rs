@@ -7,7 +7,7 @@ use shellio_appkit::TreeListState;
 use shellio_plugin_api::{Intent, Projections};
 use shellio_plugin_view::{ListMove, ViewIntent};
 
-use crate::ask::{Ask, Rename, RowKeyAction, key_ask, rename, row_ask};
+use crate::ask::{Ask, Rename, RowAction, RowKeyAction, key_ask, rename, row_ask};
 use crate::face::{Face, cut, face};
 use crate::lists::Lists;
 use crate::moves::list_move;
@@ -37,6 +37,15 @@ pub struct TallyWanted {
 pub struct RenameField {
     pub project: String,
     pub title: String,
+}
+
+/// Что сделало действие строки под курсором ([`Screen::act`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Acted {
+    /// Намерение для хоста.
+    Ask(Ask),
+    /// Открыто поле имени: команды нет.
+    Field,
 }
 
 /// Экран навигатора одного тела. Состояние списка живёт в [`Lists`] по воркспейсу: его делят
@@ -242,6 +251,15 @@ impl Screen {
         let state = lists.of(&self.projections);
         let ask = key_ask(state, &self.rows, &self.projections, key);
         self.sent(lists, ask)
+    }
+
+    /// Действие строки под курсором, вызванное клавишей. `None` — к строке оно не относится.
+    /// Поле имени команду не шлёт: её шлёт ввод в поле.
+    pub fn act(&mut self, lists: &mut Lists, action: RowAction) -> Option<Acted> {
+        match action {
+            RowAction::Key(key) => self.key(lists, key).map(Acted::Ask),
+            RowAction::Rename => self.rename_begin(lists).map(|_| Acted::Field),
+        }
     }
 
     /// Нажатие в дереве: щелчок ставит курсор, треугольник раскрывает и сворачивает проект,
@@ -947,6 +965,53 @@ mod tests {
         // «Действия» команды ядра не несут, курсор от них не уходит.
         assert_eq!(screen.press(&mut lists, &action("p:c", ACTION_MORE)), None);
         assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+    }
+
+    #[test]
+    fn key_actions_act_on_the_row_under_the_cursor() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        screen.press(&mut lists, &select("p:c"));
+        let asked = |screen: &mut Screen, lists: &mut Lists, key| match screen
+            .act(lists, RowAction::Key(key))
+        {
+            Some(Acted::Ask(ask)) => Some((ask.intent, ask.args)),
+            Some(Acted::Field) => panic!("клавиша команды поле не открывает"),
+            None => None,
+        };
+        assert_eq!(
+            asked(&mut screen, &mut lists, RowKeyAction::ToggleListed),
+            Some((Intent::ProjectHide, json!({"projects": ["c"]})))
+        );
+        assert_eq!(
+            asked(&mut screen, &mut lists, RowKeyAction::OrderUp),
+            Some((Intent::ProjectOrder, json!({"project": "c", "to": 2})))
+        );
+        // Последний участник ниже не идёт, проект в списке не возвращают: действие к строке
+        // не относится.
+        assert_eq!(
+            asked(&mut screen, &mut lists, RowKeyAction::OrderDown),
+            None
+        );
+        assert_eq!(asked(&mut screen, &mut lists, RowKeyAction::Restore), None);
+        assert_eq!(
+            asked(&mut screen, &mut lists, RowKeyAction::Remove),
+            Some((Intent::ProjectRemove, json!({"projects": ["c"]})))
+        );
+
+        // Поле имени открывается на строке проекта и команды не шлёт.
+        assert_eq!(
+            screen.act(&mut lists, RowAction::Rename),
+            Some(Acted::Field)
+        );
+        assert_eq!(screen.renaming(), Some("c"));
+        assert_eq!(edit_rows(screen.tree()), ["p:c"]);
+        screen.rename_cancel();
+
+        // На строке области действий строки проекта нет.
+        screen.press(&mut lists, &select("w:b2"));
+        assert_eq!(screen.act(&mut lists, RowAction::Rename), None);
+        assert_eq!(asked(&mut screen, &mut lists, RowKeyAction::Remove), None);
     }
 
     fn edit_rows(state: &TreeListState) -> Vec<&str> {

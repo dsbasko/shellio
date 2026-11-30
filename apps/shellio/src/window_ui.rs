@@ -21,7 +21,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
-use shellio::bodies::{self, Failure, PageTicket, Ticket};
+use shellio::bodies::{self, Failure, KeyOutcome, KeyRefusal, PageTicket, Ticket};
 use shellio::causes_cache::{self, CausesCache};
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
@@ -2579,7 +2579,11 @@ fn run_action_with(
             })
             .flatten();
             match request {
-                Some(Ok((panel, request))) => {
+                Some(Ok((_, KeyOutcome::Local))) => note_receipt(
+                    source.map(|source| Sent::action(name, source)),
+                    Ending::Done,
+                ),
+                Some(Ok((panel, KeyOutcome::Request(request)))) => {
                     let routed = MIRROR.with(|mirror| {
                         let mirror = mirror.borrow();
                         let state = mirror.as_ref().map(Mirror::state);
@@ -2598,6 +2602,9 @@ fn run_action_with(
                         Err(refusal) => refused(&refusal.message),
                     }
                 }
+                // Клавиша к строке под курсором не относится: сообщения нет, как у клавиши без
+                // привязки.
+                Some(Err(KeyRefusal::NotApplicable)) => not_applicable(),
                 Some(Err(refusal)) => refused(&refusal.text(name)),
                 None => not_applicable(),
             }

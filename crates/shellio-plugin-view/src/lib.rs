@@ -24,7 +24,7 @@ pub use body::Body;
 pub use intent::{Handled, IntentRefusal, ListMove, ViewIntent, check_intents};
 pub use neutral::{NeutralFactory, neutral_card};
 pub use pages::{PageDone, PageReader};
-pub use sink::{Done, PanelRequest, PanelSink};
+pub use sink::{Done, KeyAnswer, PanelRequest, PanelSink};
 pub use work::{ViewWork, WorkToken};
 
 /// Фабрика вида плагина. Живёт на главном потоке в таблице фабрик хоста.
@@ -53,6 +53,12 @@ pub trait PluginView {
     fn focus_preferred(&self);
     /// Узлы тела для `ui.inspect`: id начинаются с `prefix`, кадры уже в точках окна.
     fn inspect(&self, prefix: &str) -> Vec<InspectNode>;
+    /// То же с ключами сверки (ADR-0037): `ck` — ключ тела панели (`<часть>.body`), от него вид
+    /// строит ключи своих узлов. Без ключа тело в состав сверки не входит. Вид без собственных
+    /// ключей метод не определяет.
+    fn inspect_keyed(&self, prefix: &str, _ck: Option<&str>) -> Vec<InspectNode> {
+        self.inspect(prefix)
+    }
     /// Намерение панели от хоста. Вид плагина без признаков `list_keys` и `filter` намерений не
     /// получает и метод не определяет.
     fn intent(&mut self, _intent: &ViewIntent) -> Handled {
@@ -61,6 +67,12 @@ pub trait PluginView {
     /// `args` действия манифеста `action`, вызванного клавишей без своих `args`: их знает только
     /// вид. `None` — вид аргументов дать не может, действие не выполняется.
     fn resolve_args(&self, _action: &str) -> Option<Value> {
+        None
+    }
+    /// Действие манифеста `action`, вызванное клавишей без своих `args`, чью цель — строку под
+    /// курсором — знает только вид. Хост спрашивает вид раньше [`PluginView::resolve_args`].
+    /// `None` — вид действие сам не исполняет: оно идёт данным панели командой `panel.command`.
+    fn key(&self, _action: &str) -> Option<KeyAnswer> {
         None
     }
     /// Снимает подписки вида. Работу по токенам [`ViewWork`] хост отменяет сам до этого вызова.

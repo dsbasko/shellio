@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use shellio::bodies::{
-    self, Bodies, Build, KeyRefusal, PageTicket, SharedPages, SharedRequests, Shell, Ticket,
+    self, Bodies, Build, KeyOutcome, KeyRefusal, PageTicket, SharedPages, SharedRequests, Shell,
+    Ticket,
 };
 use shellio::key_router::PanelFocus;
 use shellio::plugins::{self, Factories};
@@ -514,7 +515,7 @@ impl LayoutUi {
         &self,
         name: &str,
         args: Option<Value>,
-    ) -> Result<(PanelId, PanelRequest), KeyRefusal> {
+    ) -> Result<(PanelId, KeyOutcome), KeyRefusal> {
         let (panel, _) = self.mode_target().ok_or(KeyRefusal::NoBody)?;
         self.bodies
             .key_request(panel, name, args)
@@ -529,7 +530,7 @@ impl LayoutUi {
         panel: PanelId,
         name: &str,
         args: Option<Value>,
-    ) -> Result<PanelRequest, KeyRefusal> {
+    ) -> Result<KeyOutcome, KeyRefusal> {
         let placed = self
             .scene
             .as_ref()
@@ -963,6 +964,7 @@ impl LayoutUi {
                 let node = view.inspect(&panel_id(*panel), Some(&parent));
                 let host =
                     host_ck(slot.host, zoomed).filter(|_| slot.shown() && node.facts.visible);
+                let body_ck = host.as_ref().map(|host| format!("{host}.body"));
                 // Своей плитки у колонки навигатора нет: место части — контейнер её панели, а
                 // тело — производный узел того же кадра.
                 let (node, body) = match (slot.host, host) {
@@ -990,7 +992,7 @@ impl LayoutUi {
                 nodes.push(component);
                 nodes.extend(body.map(window_ui::component));
                 if let Some(body) = self.bodies.view(*panel) {
-                    nodes.extend(body_nodes(*panel, body));
+                    nodes.extend(body_nodes(*panel, body, body_ck.as_deref()));
                 }
             }
             for (panel, row) in &self.filters {
@@ -1756,9 +1758,10 @@ fn icon(registry: &Registry, plugin: &str) -> &'static str {
 }
 
 /// Узлы тела панели для `ui.inspect`: id начинаются с `layout.panel.<PanelId>.`, кадры тело уже
-/// отдаёт в точках окна, поэтому перевод один — тот же, что у остальных узлов окна.
-fn body_nodes(panel: PanelId, body: &dyn PluginView) -> Vec<ComponentView> {
-    body.inspect(&format!("{}.", panel_id(panel)))
+/// отдаёт в точках окна, поэтому перевод один — тот же, что у остальных узлов окна. `ck` — ключ
+/// сверки тела: от него вид строит ключи своих узлов.
+fn body_nodes(panel: PanelId, body: &dyn PluginView, ck: Option<&str>) -> Vec<ComponentView> {
+    body.inspect_keyed(&format!("{}.", panel_id(panel)), ck)
         .into_iter()
         .map(window_ui::component)
         .collect()
@@ -2069,6 +2072,28 @@ mod tests {
                 "под развёрнутой панелью ключа нет"
             );
             keys.push(format!("{base}.body"));
+            // Ключи списка тела: их строит вид от ключа тела (`TreeList::inspect_keyed`).
+            keys.push(shellio_appkit::TreeKeys::new(format!("{base}.body")).query());
+            for suffix in [
+                ".query.icon",
+                ".query.label",
+                ".query.clear",
+                ".section.1",
+                ".section.1.title",
+                ".section.1.detail",
+                ".section.2.action.1",
+                ".section.2.action.1.icon",
+                ".row.1",
+                ".row.1.chevron",
+                ".row.1.icon",
+                ".row.1.title",
+                ".row.1.mark",
+                ".row.1.action.1",
+                ".row.1.action.2.icon",
+                ".row.12.input",
+            ] {
+                keys.push(format!("{base}.body{suffix}"));
+            }
             for suffix in ["", ".label", ".expand", ".expand.label"] {
                 keys.push(stub_ck(&format!("{base}.body.stub"), suffix).unwrap());
             }
@@ -2363,6 +2388,11 @@ mod tests {
                 node(&format!("{prefix}list"), &body, nested),
             ]
         }
+        fn inspect_keyed(&self, prefix: &str, ck: Option<&str>) -> Vec<InspectNode> {
+            let mut nodes = self.inspect(prefix);
+            nodes[1].ck = ck.map(|ck| format!("{ck}.row.1"));
+            nodes
+        }
         fn close_view(&mut self) {}
     }
 
@@ -2378,7 +2408,7 @@ mod tests {
         };
         let (first, second) = (panel(1), panel(2));
         let ids = |panel| -> Vec<String> {
-            body_nodes(panel, &body)
+            body_nodes(panel, &body, None)
                 .into_iter()
                 .map(|node| node.id)
                 .collect()
@@ -2394,7 +2424,7 @@ mod tests {
             ids(first).iter().all(|id| !ids(second).contains(id)),
             "id узлов двух панелей одного плагина не совпадают"
         );
-        let nodes = body_nodes(second, &body);
+        let nodes = body_nodes(second, &body, None);
         assert_eq!(
             nodes[0].parent.as_deref(),
             Some(format!("layout.panel.{second}").as_str()),
@@ -2404,12 +2434,32 @@ mod tests {
     }
 
     #[test]
+    fn body_builds_the_keys_of_its_nodes_from_the_key_of_the_body() {
+        let body = FakeBody {
+            frame: Frame::new(0.0, 40.0, 222.0, 600.0),
+            offset: (0.0, 0.0),
+        };
+        let keys = |ck| -> Vec<Option<String>> {
+            body_nodes(panel(1), &body, ck)
+                .into_iter()
+                .map(|node| node.ck)
+                .collect()
+        };
+        assert_eq!(
+            keys(Some("zone.left.part.1.body")),
+            [None, Some("zone.left.part.1.body.row.1".to_owned())],
+            "ключ самого тела ставит хост, ключи узлов под ним — вид"
+        );
+        assert_eq!(keys(None), [None, None], "без ключа тела ключей узлов нет");
+    }
+
+    #[test]
     fn nested_node_keeps_its_window_frame_without_a_second_shift() {
         let body = FakeBody {
             frame: Frame::new(900.0, 40.0, 280.0, 600.0),
             offset: (112.0, 36.0),
         };
-        let nodes = body_nodes(panel(1), &body);
+        let nodes = body_nodes(panel(1), &body, None);
         let (outer, nested) = (&nodes[0].frame, &nodes[1].frame);
         assert_eq!(
             (outer.x, outer.y),

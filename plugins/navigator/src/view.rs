@@ -7,22 +7,23 @@ use std::rc::{Rc, Weak};
 use serde_json::Value;
 use shellio_appkit::{
     FocusLayer, Frame, InspectNode, Piece, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
-    TreeList, TreeListIntent, TreeListState, TreeLook, TreeNode, TreeRowInput, TreeStyle,
+    TreeKeys, TreeList, TreeListIntent, TreeListState, TreeLook, TreeNode, TreeRowInput, TreeStyle,
     tree_row_height,
 };
 use shellio_layout::Geometry;
 use shellio_plugin_api::{CatalogPage, PageRequest, Presentation, Projections, Refusal};
 use shellio_plugin_view::{
-    Handled, NeutralFactory, PageReader, PanelSink, PluginView, ViewCtx, ViewFactory, ViewIntent,
+    Handled, KeyAnswer, NeutralFactory, PageReader, PanelSink, PluginView, ViewCtx, ViewFactory,
+    ViewIntent,
 };
 use shellio_theme::AppTheme;
 
-use crate::ask::Ask;
+use crate::ask::{Ask, row_action};
 use crate::face::bottom_height;
 use crate::fetch::{Answer, Reader, TallyReader};
 use crate::lists::Lists;
 use crate::model::MANIFEST;
-use crate::screen::Screen;
+use crate::screen::{Acted, Screen};
 
 /// Фабрика тела панели на главном потоке.
 #[must_use]
@@ -376,20 +377,23 @@ impl PluginView for TreeView {
     fn focus_preferred(&self) {}
 
     fn inspect(&self, prefix: &str) -> Vec<InspectNode> {
+        self.inspect_keyed(prefix, None)
+    }
+
+    /// Один счёт ключей идёт через оба дерева: «Сессии» продолжают номера строк и разделов
+    /// верхней части.
+    fn inspect_keyed(&self, prefix: &str, ck: Option<&str>) -> Vec<InspectNode> {
         let parent = prefix.strip_suffix('.').unwrap_or(prefix);
         let body = format!("{prefix}body");
+        let mut keys = ck.map(TreeKeys::new);
+        let mut rows = |tree: &TreeList, id: String| match keys.as_mut() {
+            Some(keys) => tree.inspect_keyed(&id, Some(&body), keys),
+            None => tree.inspect(&id, Some(&body)),
+        };
         let mut nodes = self.shared.root.inspect(&body, Some(parent));
-        nodes.extend(
-            self.shared
-                .tree
-                .inspect(&format!("{prefix}tree"), Some(&body)),
-        );
+        nodes.extend(rows(&self.shared.tree, format!("{prefix}tree")));
         if !self.shared.screen.borrow().bottom().roots.is_empty() {
-            nodes.extend(
-                self.shared
-                    .bottom
-                    .inspect(&format!("{prefix}sessions"), Some(&body)),
-            );
+            nodes.extend(rows(&self.shared.bottom, format!("{prefix}sessions")));
         }
         nodes
     }
@@ -405,6 +409,23 @@ impl PluginView for TreeView {
         match intent {
             ViewIntent::List(_) | ViewIntent::Filter { .. } => Handled::Yes,
         }
+    }
+
+    /// Действие строки под курсором: намерение уходит хосту ответом, а не через `PanelSink`, —
+    /// квитанцию клавиши хост пишет под именем действия.
+    fn key(&self, action: &str) -> Option<KeyAnswer> {
+        let action = row_action(action)?;
+        let acted = self
+            .shared
+            .screen
+            .borrow_mut()
+            .act(&mut self.shared.lists.borrow_mut(), action);
+        self.shared.show();
+        Some(match acted {
+            Some(Acted::Ask(ask)) => KeyAnswer::Request(ask.request()),
+            Some(Acted::Field) => KeyAnswer::Local,
+            None => KeyAnswer::NotApplicable,
+        })
     }
 
     fn close_view(&mut self) {}

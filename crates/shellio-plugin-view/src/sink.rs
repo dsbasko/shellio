@@ -20,6 +20,18 @@ pub enum PanelRequest {
     Intent { intent: Intent, args: Value },
 }
 
+/// Ответ вида на действие манифеста, вызванное клавишей ([`crate::PluginView::key`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeyAnswer {
+    /// Запрос хосту вместо `panel.command`: область и цель проверяет хост, квитанция клавиши
+    /// пишется под именем действия.
+    Request(PanelRequest),
+    /// Вид исполнил действие сам, запроса нет.
+    Local,
+    /// К строке под курсором действие не относится.
+    NotApplicable,
+}
+
 /// Исход запроса на главном потоке: успех или отказ, ранний `busy` — тоже отказ. Хост вызывает его,
 /// только если тело живо и запрос у тела последний.
 pub type Done = Box<dyn FnOnce(Result<(), Refusal>)>;

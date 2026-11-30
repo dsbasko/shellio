@@ -26,8 +26,8 @@ use shellio_core::{
 use shellio_layout::{Geometry, Layout};
 use shellio_plugin_api::{PAGE_LIMIT, PageRequest, Presentation, Projections, Refusal, Registry};
 use shellio_plugin_view::{
-    Body, Done, Handled, ListMove, PageDone, PageReader, PanelRequest, PanelSink, PluginView,
-    ViewIntent,
+    Body, Done, Handled, KeyAnswer, ListMove, PageDone, PageReader, PanelRequest, PanelSink,
+    PluginView, ViewIntent,
 };
 
 use crate::intents::{self, Routed};
@@ -363,6 +363,17 @@ pub enum KeyRefusal {
     NoBody,
     /// Привязка `args` не несёт, а вид панели их не дал.
     NoArgs,
+    /// Вид панели действие знает, но к строке под курсором оно не относится.
+    NotApplicable,
+}
+
+/// Исход действия плагина, вызванного клавишей.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeyOutcome {
+    /// Запрос хосту: `panel.command` действия или запрос, которым ответил вид.
+    Request(PanelRequest),
+    /// Вид исполнил действие сам, команды нет.
+    Local,
 }
 
 impl KeyRefusal {
@@ -371,6 +382,9 @@ impl KeyRefusal {
         match self {
             KeyRefusal::NoBody => format!("«{action}» не выполнено: панель не показана"),
             KeyRefusal::NoArgs => format!("«{action}» не выполнено: панель не дала аргументы"),
+            KeyRefusal::NotApplicable => {
+                format!("«{action}» не выполнено: к строке под курсором не относится")
+            }
         }
     }
 }
@@ -759,31 +773,35 @@ impl Bodies {
         live.active.then(|| live.body.view_mut().intent(intent))
     }
 
-    /// Запрос действия `name` плагина панели `panel`, вызванного клавишей. `args` привязки идут
-    /// как есть; без них аргументы даёт вид панели ([`PluginView::resolve_args`]). Пример `args`
-    /// манифеста не подставляется: вид аргументов не дал — действие не выполняется.
+    /// Исход действия `name` плагина панели `panel`, вызванного клавишей. `args` привязки идут
+    /// как есть. Без них действие сначала получает вид ([`PluginView::key`]): цель — строку под
+    /// курсором — знает только он, и ответ вида заменяет `panel.command`. Вид, который действие
+    /// сам не исполняет, даёт аргументы ([`PluginView::resolve_args`]). Пример `args` манифеста не
+    /// подставляется: вид аргументов не дал — действие не выполняется.
     pub fn key_request(
         &self,
         panel: PanelId,
         name: &str,
         args: Option<Value>,
-    ) -> Result<PanelRequest, KeyRefusal> {
+    ) -> Result<KeyOutcome, KeyRefusal> {
         let live = self
             .live(panel)
             .filter(|live| live.active)
             .ok_or(KeyRefusal::NoBody)?;
+        let view = live.body.view();
         let args = match args {
             Some(args) => args,
-            None => live
-                .body
-                .view()
-                .resolve_args(name)
-                .ok_or(KeyRefusal::NoArgs)?,
+            None => match view.key(name) {
+                Some(KeyAnswer::Request(request)) => return Ok(KeyOutcome::Request(request)),
+                Some(KeyAnswer::Local) => return Ok(KeyOutcome::Local),
+                Some(KeyAnswer::NotApplicable) => return Err(KeyRefusal::NotApplicable),
+                None => view.resolve_args(name).ok_or(KeyRefusal::NoArgs)?,
+            },
         };
-        Ok(PanelRequest::Command {
+        Ok(KeyOutcome::Request(PanelRequest::Command {
             name: name.to_owned(),
             args,
-        })
+        }))
     }
 
     /// Виды всех построенных тел, включая припаркованные.
@@ -901,6 +919,20 @@ mod tests {
         }
         fn resolve_args(&self, action: &str) -> Option<Value> {
             (action == "demo-list.back").then(|| json!({}))
+        }
+        fn key(&self, action: &str) -> Option<KeyAnswer> {
+            match action {
+                "demo-list.row" => Some(KeyAnswer::Request(PanelRequest::Intent {
+                    intent: Intent::ProjectRemove,
+                    args: json!({ "projects": ["p"] }),
+                })),
+                "demo-list.field" => {
+                    self.say("key field".to_owned());
+                    Some(KeyAnswer::Local)
+                }
+                "demo-list.nothing" => Some(KeyAnswer::NotApplicable),
+                _ => None,
+            }
         }
         fn close_view(&mut self) {
             self.say("close".to_owned());
@@ -1277,9 +1309,11 @@ mod tests {
         let mut host = Host::new();
         let panel = host.open_list(list("a", false));
         host.sync();
-        let request = |name: &str, args| PanelRequest::Command {
-            name: name.to_owned(),
-            args,
+        let request = |name: &str, args| {
+            KeyOutcome::Request(PanelRequest::Command {
+                name: name.to_owned(),
+                args,
+            })
         };
         assert_eq!(
             host.bodies.key_request(panel, "demo-list.back", None),
@@ -1302,6 +1336,42 @@ mod tests {
             host.bodies.key_request(id(250), "demo-list.back", None),
             Err(KeyRefusal::NoBody)
         );
+    }
+
+    #[test]
+    fn key_action_of_the_row_under_the_cursor_is_answered_by_the_view() {
+        let mut host = Host::new();
+        let panel = host.open_list(list("a", false));
+        host.sync();
+        // Ответ вида заменяет `panel.command`: запрос идёт хосту как есть.
+        assert_eq!(
+            host.bodies.key_request(panel, "demo-list.row", None),
+            Ok(KeyOutcome::Request(PanelRequest::Intent {
+                intent: Intent::ProjectRemove,
+                args: json!({ "projects": ["p"] }),
+            }))
+        );
+        assert_eq!(
+            host.bodies.key_request(panel, "demo-list.field", None),
+            Ok(KeyOutcome::Local)
+        );
+        assert_eq!(host.of(panel), ["key field"]);
+        let refused = host.bodies.key_request(panel, "demo-list.nothing", None);
+        assert_eq!(refused, Err(KeyRefusal::NotApplicable));
+        assert_eq!(
+            KeyRefusal::NotApplicable.text("demo-list.nothing"),
+            "«demo-list.nothing» не выполнено: к строке под курсором не относится"
+        );
+        // `args` привязки идут данным панели: вид о строке не спрашивают.
+        assert_eq!(
+            host.bodies
+                .key_request(panel, "demo-list.row", Some(json!({}))),
+            Ok(KeyOutcome::Request(PanelRequest::Command {
+                name: "demo-list.row".to_owned(),
+                args: json!({}),
+            }))
+        );
+        assert_eq!(host.of(panel), Vec::<String>::new());
     }
 
     #[test]
