@@ -121,6 +121,10 @@ pub use components::tree_list::model::{
     expand as tree_list_expand, key_intent as tree_list_key_intent,
     set_expanded as tree_list_set_expanded,
 };
+pub use components::tree_list::row_layout::{
+    Size as TreeSize, TreeRowInput, TreeRowPaint, TreeRowPlan, TreeSlot, TreeStyle, TreeTitled,
+    row_height as tree_row_height, row_plan as tree_row_plan,
+};
 pub use components::tree_list::{TreeList, TreeListFacts, TreeRowFacts};
 pub use components::virtual_list::model::{
     KeyPress, ListError, ListIntent, ListKey, ListOp, ListState, PressLog, Row, RowDiff, RowKind,

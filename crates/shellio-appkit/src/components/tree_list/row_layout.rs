@@ -1,0 +1,656 @@
+//! Геометрия строки `TreeList`: высота по виду строки, места её частей и краска состояний.
+//!
+//! Чистая часть: вид меряет тексты, спрашивает раскладку и кладёт подвиды по её местам. Стиль
+//! `Plain` повторяет прежнюю строку дерева, стиль `Nav` — строки навигатора прототипа (`.tree`,
+//! `.sect`, `.nav-none` в `prototype/css/app.css`).
+
+use super::model::{TreeLook, TreeRowKind};
+
+/// Строка `.tree`: высота, поля, промежуток частей, сдвиг уровня.
+const NAV_ROW: f64 = 26.0;
+const NAV_PAD: f64 = 8.0;
+const NAV_GAP: f64 = 7.0;
+const NAV_LEVEL: f64 = 36.0;
+/// `.tree-chev`: поле 16×20 с полями −2 по сторонам, в потоке занимает 12.
+const NAV_CHEVRON: Size = Size::new(16.0, 20.0);
+const NAV_CHEVRON_PULL: f64 = 2.0;
+const NAV_ICON: f64 = 14.0;
+/// `.tree-more`: кнопка строки.
+const NAV_ACTION: f64 = 20.0;
+/// `.sect`: высота, поля сверху (обычное и у первой строки части) и снизу, промежутки.
+const SECTION_ROW: f64 = 22.0;
+const SECTION_TOP: f64 = 14.0;
+const SECTION_TOP_LEADING: f64 = 2.0;
+const SECTION_BOTTOM: f64 = 2.0;
+const SECTION_GAP: f64 = 6.0;
+const SECTION_ACTION_GAP: f64 = 2.0;
+/// `.nav-none`: поля текста.
+const NOTE_PAD_X: f64 = 8.0;
+const NOTE_PAD_Y: f64 = 6.0;
+/// Прежняя строка дерева: поле треугольника, отступ текста от него и правый отступ.
+const PLAIN_DISCLOSURE: f64 = 16.0;
+const PLAIN_TEXT_GAP: f64 = 2.0;
+const PLAIN_TEXT_INSET: f64 = 6.0;
+
+/// Стиль строк дерева.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeStyle {
+    /// Строка высотой токена `row`: треугольник и текст, оформление узла не рисуется.
+    #[default]
+    Plain,
+    /// Строки навигатора прототипа: значок, отметка, кнопки, заголовки разделов и тексты.
+    Nav,
+}
+
+/// Размер измеренной части.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Size {
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Size {
+    pub const fn new(width: f64, height: f64) -> Size {
+        Size { width, height }
+    }
+}
+
+/// Кнопка с подписью под текстом строки `Note`: размер и отступ от предыдущей части. Отступ знает
+/// вид: кнопка прототипа отступает на 8, ссылка — на 4.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TreeTitled {
+    pub size: Size,
+    pub gap: f64,
+}
+
+/// То, что вид знает о строке помимо оформления узла.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TreeRowInput {
+    pub style: TreeStyle,
+    /// Уровень узла в дереве: корень — 0.
+    pub level: usize,
+    /// У узла есть треугольник раскрытия.
+    pub expandable: bool,
+    /// Ширина строки.
+    pub width: f64,
+    /// Высота строки стиля `Plain` — токен `row`.
+    pub row: f64,
+    /// Первая строка своей части или строка сразу за плашкой фильтра: заголовок раздела встаёт
+    /// без большого поля сверху.
+    pub leading: bool,
+    /// Строка выбрана: у навигатора это строка курсора.
+    pub selected: bool,
+    /// Дерево в панели с фокусом при клавиатурной навигации: курсор показан.
+    pub keyboard: bool,
+    /// Строка под указателем.
+    pub hover: bool,
+    /// Измеренный текст: ширина одной строкой и высота (у `Note` — с переносом по ширине).
+    pub text: Size,
+    /// Измеренные подпись раздела и отметка.
+    pub sub: Size,
+    pub trail: Size,
+}
+
+/// Место части в строке. `y` — от верхнего края строки.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TreeSlot {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl TreeSlot {
+    /// Начало по вертикали от нижнего края строки высотой `row` — для вида без переворота оси.
+    pub fn y_from_bottom(&self, row: f64) -> f64 {
+        row - self.y - self.height
+    }
+}
+
+/// Краска состояний строки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TreeRowPaint {
+    /// Заливка выделения полосы строки.
+    pub fill: bool,
+    /// Линия курсора в один пиксель внутри полосы.
+    pub ring: bool,
+    /// Текст средним весом.
+    pub medium: bool,
+}
+
+/// Раскладка строки.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TreeRowPlan {
+    /// Высота строки вместе с её внешними полями.
+    pub height: f64,
+    /// Полоса строки без внешних полей: в ней заливка и линия курсора.
+    pub band: TreeSlot,
+    pub chevron: Option<TreeSlot>,
+    pub icon: Option<TreeSlot>,
+    pub text: TreeSlot,
+    pub sub: Option<TreeSlot>,
+    pub trail: Option<TreeSlot>,
+    /// Показанные кнопки: номер в `TreeLook::actions` и место. Скрытой кнопки в списке нет.
+    pub actions: Vec<(usize, TreeSlot)>,
+    pub paint: TreeRowPaint,
+}
+
+/// Раскладка строки с оформлением `look`. `titled` — измеренные кнопки с подписью строки `Note` в
+/// порядке `look.actions`; у других строк не читается.
+pub fn row_plan(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) -> TreeRowPlan {
+    match input.style {
+        TreeStyle::Plain => plain(input),
+        TreeStyle::Nav => match look.kind {
+            TreeRowKind::Item => nav_item(look, input),
+            TreeRowKind::Section => section(look, input),
+            TreeRowKind::Note => note(look, input, titled),
+        },
+    }
+}
+
+/// Высота строки без измерения её однострочных частей: её спрашивает источник дерева.
+pub fn row_height(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) -> f64 {
+    row_plan(look, input, titled).height
+}
+
+fn middle(band: &TreeSlot, x: f64, size: Size) -> TreeSlot {
+    TreeSlot {
+        x,
+        y: band.y + (band.height - size.height) / 2.0,
+        width: size.width,
+        height: size.height,
+    }
+}
+
+/// Прежняя строка: середина считается от нижнего края вниз до целого, как в виде без переворота.
+fn plain(input: &TreeRowInput) -> TreeRowPlan {
+    let row = input.row;
+    let band = TreeSlot {
+        x: 0.0,
+        y: 0.0,
+        width: input.width,
+        height: row,
+    };
+    let centered = |x: f64, size: Size| TreeSlot {
+        x,
+        y: row - size.height - ((row - size.height) / 2.0).floor(),
+        width: size.width,
+        height: size.height,
+    };
+    let left = PLAIN_DISCLOSURE + PLAIN_TEXT_GAP;
+    TreeRowPlan {
+        height: row,
+        band,
+        chevron: input
+            .expandable
+            .then(|| centered(0.0, Size::new(PLAIN_DISCLOSURE, PLAIN_DISCLOSURE))),
+        icon: None,
+        text: centered(
+            left,
+            Size::new(
+                (input.width - left - PLAIN_TEXT_INSET).max(0.0),
+                input.text.height,
+            ),
+        ),
+        sub: None,
+        trail: None,
+        actions: Vec::new(),
+        paint: TreeRowPaint {
+            fill: input.selected,
+            ring: false,
+            medium: false,
+        },
+    }
+}
+
+/// Строка `.tree`: треугольник, значок, название; справа отметка и кнопки. Кнопка без закрепления
+/// видна под указателем и под курсором, отметка при этом уступает ей место.
+fn nav_item(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
+    let band = TreeSlot {
+        x: 0.0,
+        y: 0.0,
+        width: input.width,
+        height: NAV_ROW,
+    };
+    let ring = input.selected && input.keyboard;
+    let hot = input.hover || ring;
+    let mut x = NAV_PAD + NAV_LEVEL * input.level as f64;
+    let chevron = input.expandable.then(|| {
+        let slot = middle(&band, x - NAV_CHEVRON_PULL, NAV_CHEVRON);
+        x += NAV_CHEVRON.width - 2.0 * NAV_CHEVRON_PULL + NAV_GAP;
+        slot
+    });
+    let icon = look.icon.as_ref().map(|_| {
+        let slot = middle(&band, x, Size::new(NAV_ICON, NAV_ICON));
+        x += NAV_ICON + NAV_GAP;
+        slot
+    });
+    let mut right = input.width - NAV_PAD;
+    let mut actions = Vec::new();
+    for (index, action) in look.actions.iter().enumerate().rev() {
+        if !(hot || action.pinned) {
+            continue;
+        }
+        right -= NAV_ACTION;
+        actions.push((
+            index,
+            middle(&band, right, Size::new(NAV_ACTION, NAV_ACTION)),
+        ));
+        right -= NAV_GAP;
+    }
+    actions.reverse();
+    let trail = look.trail.as_ref().map(|_| {
+        right -= input.trail.width;
+        let slot = middle(&band, right, input.trail);
+        right -= NAV_GAP;
+        slot
+    });
+    let text = middle(
+        &band,
+        x,
+        Size::new(
+            (right - x).max(0.0).min(input.text.width),
+            input.text.height,
+        ),
+    );
+    TreeRowPlan {
+        height: NAV_ROW,
+        band,
+        chevron,
+        icon,
+        text,
+        sub: None,
+        trail,
+        actions,
+        paint: TreeRowPaint {
+            fill: look.current,
+            ring,
+            medium: look.current,
+        },
+    }
+}
+
+/// Заголовок `.sect`: текст, подпись, кнопки у правого края. Кнопки без закрепления видны под
+/// указателем: курсора у заголовка нет.
+fn section(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
+    let top = if input.leading {
+        SECTION_TOP_LEADING
+    } else {
+        SECTION_TOP
+    };
+    let band = TreeSlot {
+        x: 0.0,
+        y: top,
+        width: input.width,
+        height: SECTION_ROW,
+    };
+    let mut right = input.width - NAV_PAD;
+    let mut actions = Vec::new();
+    for (index, action) in look.actions.iter().enumerate().rev() {
+        if !(input.hover || action.pinned) {
+            continue;
+        }
+        if !actions.is_empty() {
+            right -= SECTION_ACTION_GAP;
+        }
+        right -= NAV_ACTION;
+        actions.push((
+            index,
+            middle(&band, right, Size::new(NAV_ACTION, NAV_ACTION)),
+        ));
+    }
+    if !actions.is_empty() {
+        right -= SECTION_GAP;
+    }
+    actions.reverse();
+    let text = middle(
+        &band,
+        NAV_PAD,
+        Size::new(
+            input.text.width.min((right - NAV_PAD).max(0.0)),
+            input.text.height,
+        ),
+    );
+    let sub = look.sub.as_ref().map(|_| {
+        let x = text.x + text.width + SECTION_GAP;
+        middle(
+            &band,
+            x,
+            Size::new(input.sub.width.min((right - x).max(0.0)), input.sub.height),
+        )
+    });
+    TreeRowPlan {
+        height: top + SECTION_ROW + SECTION_BOTTOM,
+        band,
+        chevron: None,
+        icon: None,
+        text,
+        sub,
+        trail: None,
+        actions,
+        paint: TreeRowPaint::default(),
+    }
+}
+
+/// Текст `.nav-none`: текст с переносом, под ним кнопки с подписью одна под другой.
+fn note(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) -> TreeRowPlan {
+    let text = TreeSlot {
+        x: NOTE_PAD_X,
+        y: NOTE_PAD_Y,
+        width: (input.width - 2.0 * NOTE_PAD_X).max(0.0),
+        height: input.text.height,
+    };
+    let mut y = text.y + text.height;
+    let actions = (0..look.actions.len())
+        .zip(titled)
+        .map(|(index, part)| {
+            y += part.gap;
+            let slot = TreeSlot {
+                x: NOTE_PAD_X,
+                y,
+                width: part.size.width.min(text.width),
+                height: part.size.height,
+            };
+            y += part.size.height;
+            (index, slot)
+        })
+        .collect();
+    let height = y + NOTE_PAD_Y;
+    TreeRowPlan {
+        height,
+        band: TreeSlot {
+            x: 0.0,
+            y: 0.0,
+            width: input.width,
+            height,
+        },
+        chevron: None,
+        icon: None,
+        text,
+        sub: None,
+        trail: None,
+        actions,
+        paint: TreeRowPaint::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::tree_list::model::TreeRowAction;
+
+    fn action(id: &str, pinned: bool) -> TreeRowAction {
+        TreeRowAction {
+            id: id.to_owned(),
+            icon: Some("more".to_owned()),
+            title: None,
+            tip: id.to_owned(),
+            pinned,
+        }
+    }
+
+    fn nav(level: usize, expandable: bool) -> TreeRowInput {
+        TreeRowInput {
+            style: TreeStyle::Nav,
+            level,
+            expandable,
+            width: 240.0,
+            row: 24.0,
+            text: Size::new(60.0, 16.0),
+            trail: Size::new(50.0, 14.0),
+            sub: Size::new(40.0, 14.0),
+            ..TreeRowInput::default()
+        }
+    }
+
+    fn project() -> TreeLook {
+        TreeLook {
+            icon: Some("folder".to_owned()),
+            actions: vec![action("quick", false), action("more", false)],
+            chevron: true,
+            ..TreeLook::default()
+        }
+    }
+
+    #[test]
+    fn plain_row_keeps_the_former_frames_of_the_cell() {
+        for (row, label) in [(24.0, 17.0), (26.0, 16.0), (25.0, 16.0)] {
+            let input = TreeRowInput {
+                expandable: true,
+                width: 200.0,
+                row,
+                selected: true,
+                keyboard: true,
+                hover: true,
+                text: Size::new(300.0, label),
+                ..TreeRowInput::default()
+            };
+            // Оформление стиль `Plain` не рисует: строка галереи прежняя и с ним.
+            let plan = row_plan(&project(), &input, &[]);
+            assert_eq!(plan.height, row);
+            let chevron = plan.chevron.unwrap();
+            assert_eq!(
+                (chevron.x, chevron.width, chevron.height),
+                (0.0, 16.0, 16.0)
+            );
+            assert_eq!(chevron.y_from_bottom(row), ((row - 16.0) / 2.0_f64).floor());
+            assert_eq!((plan.text.x, plan.text.width), (18.0, 200.0 - 18.0 - 6.0));
+            assert_eq!(
+                plan.text.y_from_bottom(row),
+                ((row - label) / 2.0_f64).floor()
+            );
+            assert!(plan.icon.is_none() && plan.trail.is_none() && plan.actions.is_empty());
+            assert_eq!(
+                plan.paint,
+                TreeRowPaint {
+                    fill: true,
+                    ring: false,
+                    medium: false
+                }
+            );
+        }
+        let leaf = row_plan(
+            &TreeLook::default(),
+            &TreeRowInput {
+                width: 10.0,
+                row: 24.0,
+                ..TreeRowInput::default()
+            },
+            &[],
+        );
+        assert!(leaf.chevron.is_none());
+        assert_eq!(leaf.text.width, 0.0);
+    }
+
+    #[test]
+    fn nav_rows_follow_the_levels_of_the_prototype() {
+        let plan = row_plan(&project(), &nav(0, true), &[]);
+        assert_eq!(plan.height, 26.0);
+        let chevron = plan.chevron.unwrap();
+        assert_eq!(
+            (chevron.x, chevron.y, chevron.width, chevron.height),
+            (6.0, 3.0, 16.0, 20.0)
+        );
+        let icon = plan.icon.unwrap();
+        assert_eq!((icon.x, icon.y, icon.width), (27.0, 6.0, 14.0));
+        assert_eq!(
+            (plan.text.x, plan.text.y, plan.text.width),
+            (48.0, 5.0, 60.0)
+        );
+
+        // Область — второй уровень без треугольника: `.tree.l2` начинается с 44.
+        let workbench = TreeLook {
+            icon: Some("branch".to_owned()),
+            ..TreeLook::default()
+        };
+        let plan = row_plan(&workbench, &nav(1, false), &[]);
+        assert!(plan.chevron.is_none());
+        assert_eq!(plan.icon.unwrap().x, 44.0);
+        assert_eq!(plan.text.x, 65.0);
+    }
+
+    #[test]
+    fn buttons_show_under_the_pointer_or_the_cursor_and_push_the_trail() {
+        let look = TreeLook {
+            trail: Some("Вне списка".to_owned()),
+            ..project()
+        };
+        let quiet = row_plan(&look, &nav(0, true), &[]);
+        assert!(quiet.actions.is_empty());
+        assert_eq!(quiet.trail.unwrap().x, 240.0 - 8.0 - 50.0);
+        assert!(!quiet.paint.ring);
+
+        // Выбор без клавиатурного фокуса курсора не показывает.
+        let unfocused = TreeRowInput {
+            selected: true,
+            ..nav(0, true)
+        };
+        assert_eq!(row_plan(&look, &unfocused, &[]), quiet);
+
+        let hover = TreeRowInput {
+            hover: true,
+            ..nav(0, true)
+        };
+        let cursor = TreeRowInput {
+            selected: true,
+            keyboard: true,
+            ..nav(0, true)
+        };
+        let hot = row_plan(&look, &hover, &[]);
+        assert_eq!(
+            hot.actions
+                .iter()
+                .map(|(index, slot)| (*index, slot.x))
+                .collect::<Vec<_>>(),
+            [(0, 185.0), (1, 212.0)]
+        );
+        assert_eq!(hot.trail.unwrap().x, 185.0 - 7.0 - 50.0);
+        let ringed = row_plan(&look, &cursor, &[]);
+        assert_eq!(ringed.actions, hot.actions);
+        assert!(ringed.paint.ring && !ringed.paint.fill);
+
+        // Закреплённая кнопка видна и в покое; текст сжимается до оставшегося места.
+        let pinned = TreeLook {
+            actions: vec![action("quick", false), action("more", true)],
+            ..look.clone()
+        };
+        let narrow = TreeRowInput {
+            width: 150.0,
+            ..nav(0, true)
+        };
+        let plan = row_plan(&pinned, &narrow, &[]);
+        assert_eq!(plan.actions.len(), 1);
+        assert_eq!(plan.actions[0].0, 1);
+        let trail = plan.trail.unwrap();
+        assert_eq!(trail.x, 150.0 - 8.0 - 20.0 - 7.0 - 50.0);
+        assert_eq!(plan.text.width, trail.x - 7.0 - 48.0);
+    }
+
+    #[test]
+    fn route_record_is_filled_apart_from_the_cursor() {
+        let current = TreeLook {
+            current: true,
+            ..TreeLook::default()
+        };
+        let plan = row_plan(&current, &nav(1, false), &[]);
+        assert_eq!(
+            plan.paint,
+            TreeRowPaint {
+                fill: true,
+                ring: false,
+                medium: true
+            }
+        );
+        let cursor = TreeRowInput {
+            selected: true,
+            keyboard: true,
+            ..nav(1, false)
+        };
+        let plan = row_plan(&current, &cursor, &[]);
+        assert!(plan.paint.fill && plan.paint.ring);
+    }
+
+    #[test]
+    fn section_carries_its_margins_the_caption_and_the_buttons() {
+        let look = TreeLook {
+            kind: TreeRowKind::Section,
+            sub: Some("4 из 45".to_owned()),
+            actions: vec![action("add", true)],
+            ..TreeLook::default()
+        };
+        let plan = row_plan(&look, &nav(0, false), &[]);
+        assert_eq!(plan.height, 14.0 + 22.0 + 2.0);
+        assert_eq!((plan.band.y, plan.band.height), (14.0, 22.0));
+        assert_eq!((plan.text.x, plan.text.y), (8.0, 14.0 + 3.0));
+        assert_eq!(plan.sub.unwrap().x, 8.0 + 60.0 + 6.0);
+        assert_eq!(plan.actions.len(), 1);
+        assert_eq!(plan.actions[0].1.x, 240.0 - 8.0 - 20.0);
+        assert_eq!(plan.paint, TreeRowPaint::default());
+
+        let leading = TreeRowInput {
+            leading: true,
+            ..nav(0, false)
+        };
+        let plan = row_plan(&look, &leading, &[]);
+        assert_eq!((plan.height, plan.band.y), (2.0 + 22.0 + 2.0, 2.0));
+
+        // Кнопки «Сессий» видны только под указателем, две кнопки стоят через 2.
+        let sessions = TreeLook {
+            kind: TreeRowKind::Section,
+            actions: vec![action("agent", false), action("terminal", false)],
+            ..TreeLook::default()
+        };
+        assert!(row_plan(&sessions, &nav(0, false), &[]).actions.is_empty());
+        let hover = TreeRowInput {
+            hover: true,
+            ..nav(0, false)
+        };
+        let plan = row_plan(&sessions, &hover, &[]);
+        assert_eq!(
+            plan.actions
+                .iter()
+                .map(|(index, slot)| (*index, slot.x))
+                .collect::<Vec<_>>(),
+            [(0, 190.0), (1, 212.0)]
+        );
+    }
+
+    #[test]
+    fn note_stacks_its_buttons_under_the_wrapped_text() {
+        let look = TreeLook {
+            kind: TreeRowKind::Note,
+            actions: vec![action("add", true), action("catalog", true)],
+            ..TreeLook::default()
+        };
+        let input = TreeRowInput {
+            text: Size::new(224.0, 36.0),
+            ..nav(0, false)
+        };
+        let titled = [
+            TreeTitled {
+                size: Size::new(120.0, 24.0),
+                gap: 8.0,
+            },
+            TreeTitled {
+                size: Size::new(400.0, 18.0),
+                gap: 4.0,
+            },
+        ];
+        let plan = row_plan(&look, &input, &titled);
+        assert_eq!(
+            (plan.text.x, plan.text.y, plan.text.width),
+            (8.0, 6.0, 224.0)
+        );
+        let (first, second) = (plan.actions[0].1, plan.actions[1].1);
+        assert_eq!((first.y, first.width), (6.0 + 36.0 + 8.0, 120.0));
+        assert_eq!((second.y, second.width), (first.y + 24.0 + 4.0, 224.0));
+        assert_eq!(plan.height, second.y + 18.0 + 6.0);
+        assert_eq!(row_height(&look, &input, &titled), plan.height);
+
+        let bare = TreeLook {
+            kind: TreeRowKind::Note,
+            ..TreeLook::default()
+        };
+        assert_eq!(row_plan(&bare, &input, &[]).height, 6.0 + 36.0 + 6.0);
+    }
+}
