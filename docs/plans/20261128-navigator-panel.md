@@ -560,13 +560,37 @@
 
 Передача задачи 7.5: щелчок по строке выдачи при открытой строке фильтра оставляет строку хоста открытой (передача задачи 7.1); строки дерева — не цели меток (бэклог `navigator-rows-are-not-hint-targets`).
 
-**Files:**
-- Modify: `apps/shellio/src/layout_ui.rs`, `apps/shellio/src/window_ui.rs`, `prototype/js/core/shell.js`, `conformance/registry.toml`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 8».
 
-- [ ] пустая рабочая область по разделу «`layout-empty-workbench`»: «Здесь пока ничего нет», «Терминал» открывает заполнитель `terminal`, «Агент» и «nvim» недоступны с объяснением по `capabilities_absent`, кнопка нижней зоны включена
-- [ ] правка прототипа «Пустая рабочая область», полный `make passports`
-- [ ] тесты обработчиков трёх действий
-- [ ] рубеж `make check-fast PKGS="shellio shellio-conformance"`
+⚠️ Решение исполнителя: задача разделена — здесь невидимая часть (вид пустого состояния за фабрикой, карточка и обработчики трёх действий), проводка в окно, правка прототипа и пересъём — задача 8.1; основание — вид, проводка и пересъём в итерацию не помещаются (ADR-0041), невидимая часть идёт раньше видимой («Development Approach»); журнал, раздел «Task 8», «Деление».
+
+⚠️ Открытый выбор задачи 8.1 — плашки клавиш у недоступных «Агент» и «nvim»: по умолчанию прототип сохраняет `Space a` и `Space e` и добавляет только недоступность (строка «Пустая рабочая область» таблицы правок, продукт отличается от прототипа только по записанному исключению); `empty_workbench::card` и тест `card_lists_three_actions_with_the_key_of_the_available_one` сейчас дают недоступным кнопкам карточку без плашек — в таблице keymap продукта этих действий нет — и меняются вместе с решением; там же, «Клавиши».
+
+⚠️ Правка вне списка файлов: `crates/shellio-appkit/src/empty_state.rs`, `lib.rs`, `piece.rs`, `panel_stub.rs` и `apps/shellio/src/empty_workbench.rs`, `lib.rs`; рубеж расширен на `shellio-appkit` — сырой AppKit живёт только в `shellio-appkit`; файлы списка задачи не менялись; там же.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/empty_state.rs`, `crates/shellio-appkit/src/panel_stub.rs`, `apps/shellio/src/empty_workbench.rs`
+
+- [x] ➕ вид пустого состояния за фабрикой: компонент `EmptyState` (`.empty` прототипа: значок, заголовок, пояснение, кнопки с плашками клавиш, недоступная кнопка с объяснением в подсказке и AX-help) и раскладка `empty_layout`; вид окна не меняется (тесты раскладки по числам паспорта `layout-empty-workbench`; на окне вид не строился — сверка в задаче 8.1)
+- [x] ➕ карточка пустой рабочей области и обработчики трёх действий: «Терминал» — действие keymap `panel.open.terminal`, «Агент» и «nvim» — недоступны с объяснением, действие не вызывается (`empty_workbench::card`, `Choice::handle`)
+- [x] тесты обработчиков трёх действий (`terminal_runs_the_keymap_action_that_opens_the_terminal_panel`, `agent_is_unavailable_with_its_reason`, `nvim_is_unavailable_with_its_reason`, карточка и клавиша без привязки)
+- [x] рубеж `make check-fast PKGS="shellio shellio-conformance"` (➕ `shellio-appkit`; код 0)
+
+### Task 8.1: ➕ Навигатор (этап 4): пустая рабочая область в окне, прототип и пересъём
+
+Передача задачи 8: вид — `shellio_appkit::EmptyState` (`Piece::Empty`), карточка — `empty_workbench::card(keymap)`, нажатие — `Choice::at(index)` и `handle()`: `Handled::Action(имя)` исполняет общий обработчик действий окна (`run_action`), `Unavailable` не вызывается. Вид на окне ни разу не строился: кадры, шрифты и узлы `ui.inspect` (`<id>`, `.icon`, `.title`, `.hint`, `.action.<n>`, `.action.<n>.label`, `.action.<n>.key.<k>`) судит запись окна.
+
+Передача задачи 8: паспорт ждёт плитку центра без вкладок — `zone.center` → `part.1` (заливка панели, линия, радиус 7, вуаль `::after`) → `.body` → `.body.empty.*`, состав `center: [{tabs: [], body: "empty"}]`; продукт сейчас ставит `EmptyNote` с ключом `workbench.empty` на `frames.no_panels` (`Scene::note`, ветка `NO_PANELS`; ветка `NO_WORKBENCH` остаётся). Кнопка нижней зоны в паспорте нажата (`!L.hidden.bottom`, `shell.js:97`), правило продукта — `Scene::zone_buttons`.
+
+Передача задачи 8: сцена `p15` состояния `layout-empty-workbench` не называет `capabilities_absent` — без `plugin.agent` и `plugin.nvim` в ней правка прототипа кнопки в паспорте недоступными не сделает; плашки клавиш кнопок ключей сверки не имеют — строка «ключи трёх действий» таблицы правок может значить `data-ck` плашек (`K.kbd` принимает `ck`, шаблона `…empty.action.{n}.key` в `keys.rs` нет, узлы `.action.<n>.key.<k>` вида готовы); плашка `Space` — 41,5 в прототипе, `key_width` продукта округляет вверх. Порядок без второго пересъёма: черновик прототипа и сцены на копии, быстрый съём одного состояния, продукт, запись окна и оракул по черновику, затем полный `make passports` (журнал, раздел «Task 8», «Передача»).
+
+**Files:**
+- Modify: `apps/shellio/src/layout_ui.rs`, `apps/shellio/src/window_ui.rs`, `apps/shellio/src/scene.rs`, `prototype/js/core/shell.js`, `conformance/scenes/p15.json`, `conformance/registry.toml`, `conformance/passports/`
+
+- [ ] пустая рабочая область по разделу «`layout-empty-workbench`»: «Здесь пока ничего нет» в плитке видимого центра, «Терминал» открывает заполнитель `terminal`, «Агент» и «nvim» недоступны с объяснением по `capabilities_absent`, кнопка нижней зоны включена; узлы и ключи `ui.inspect`, состав для сверки
+- [ ] правка прототипа «Пустая рабочая область» вместе с `capabilities_absent` сцены `p15`, полный `make passports`; перенятые паспорта меняют только штамп, кроме `layout-empty-workbench`
+- [ ] запись окна `p15` в состоянии `layout-empty-workbench` против паспорта оракулом: расхождений нет; неустранённое — `fail` с передачей задаче 10; ожидания пустой области в `scripts/e2e/plugins.sh` и `layout.sh` сверены
+- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-e2e"`
 
 ### Task 9: Навигатор (этап 4): пункты `navigator.sh`
 

@@ -5,7 +5,8 @@
 //! маршрутизатора клавиш — [`key_router`], перевод действий таблицы в исполнение — [`key_actions`],
 //! правило точек истории переходов — [`history`], поставщик причин из фикстуры профиля —
 //! [`causes_fixture`], причины окна — [`causes_cache`], проекции воркспейса для видов и провайдеров
-//! поиска — [`projections`].
+//! поиска — [`projections`], карточка и обработчики действий пустой рабочей области —
+//! [`empty_workbench`].
 
 #![forbid(unsafe_code)]
 
@@ -13,6 +14,7 @@ pub mod bodies;
 pub mod calibration;
 pub mod causes_cache;
 pub mod causes_fixture;
+pub mod empty_workbench;
 pub mod gallery;
 pub mod hint_targets;
 pub mod history;

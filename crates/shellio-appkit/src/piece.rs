@@ -14,6 +14,7 @@ use crate::components::tab_strip::TabStrip;
 use crate::components::text_field::TextField;
 use crate::components::tree_list::TreeList;
 use crate::components::virtual_list::VirtualList;
+use crate::empty_state::EmptyState;
 use crate::key_sink::KeySink;
 use crate::marker::GenerationMarker;
 use crate::panel_stub::{EmptyNote, ExpandStub, NeutralCard, PanelView};
@@ -40,6 +41,7 @@ pub enum Piece<'a> {
     Card(&'a NeutralCard),
     Stub(&'a ExpandStub),
     Note(&'a EmptyNote),
+    Empty(&'a EmptyState),
     Status(&'a StatusLine),
     Calibration(&'a CalibrationSheet),
     KeySink(&'a KeySink),
@@ -63,6 +65,7 @@ impl Piece<'_> {
             Piece::Card(card) => card.ns_view(),
             Piece::Stub(stub) => stub.ns_view(),
             Piece::Note(note) => note.ns_view(),
+            Piece::Empty(empty) => empty.ns_view(),
             Piece::Status(line) => line.ns_view(),
             Piece::KeySink(sink) => sink.ns_view(),
         }
@@ -168,6 +171,12 @@ impl<'a> From<&'a ExpandStub> for Piece<'a> {
 impl<'a> From<&'a EmptyNote> for Piece<'a> {
     fn from(note: &'a EmptyNote) -> Self {
         Piece::Note(note)
+    }
+}
+
+impl<'a> From<&'a EmptyState> for Piece<'a> {
+    fn from(empty: &'a EmptyState) -> Self {
+        Piece::Empty(empty)
     }
 }
 

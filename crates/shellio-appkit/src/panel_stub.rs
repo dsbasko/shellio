@@ -512,7 +512,7 @@ fn font(size: f64, medium: bool) -> Retained<NSFont> {
     NSFont::systemFontOfSize_weight(size, weight)
 }
 
-fn label(mtm: MainThreadMarker) -> Retained<NSTextField> {
+pub(crate) fn label(mtm: MainThreadMarker) -> Retained<NSTextField> {
     let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
     label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     label.setAccessibilityElement(false);
@@ -700,18 +700,23 @@ fn line_lift(line: f64, natural: f64) -> f64 {
     ((line - natural) / 2.0).max(0.0)
 }
 
-/// Текст заглушки с переносом по словам: строки высотой [`LINE`] по центру, набор по середине
-/// строки (`.stub { text-align: center }` и межстрочный интервал прототипа).
-fn stub_text(text: &str, font: &NSFont, color: &NSColor) -> Retained<NSAttributedString> {
+/// Текст по центру с переносом по словам: строки высотой `line`, набор по середине строки
+/// (`text-align: center` и межстрочный интервал прототипа).
+pub(crate) fn centered_text(
+    text: &str,
+    font: &NSFont,
+    color: &NSColor,
+    line: f64,
+) -> Retained<NSAttributedString> {
     let text = NSMutableAttributedString::from_nsstring(&NSString::from_str(text));
     let range = NSRange::new(0, text.length());
     let paragraph = NSMutableParagraphStyle::new();
-    paragraph.setMinimumLineHeight(LINE);
-    paragraph.setMaximumLineHeight(LINE);
+    paragraph.setMinimumLineHeight(line);
+    paragraph.setMaximumLineHeight(line);
     paragraph.setAlignment(NSTextAlignment::Center);
     paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
     let natural = NSLayoutManager::new().defaultLineHeightForFont(font);
-    let lift = NSNumber::new_f64(line_lift(LINE, natural));
+    let lift = NSNumber::new_f64(line_lift(line, natural));
     // SAFETY: имена атрибутов — неизменяемые константы AppKit, значения — те, что они требуют:
     // стиль абзаца, шрифт, цвет и число; диапазон лежит в тексте.
     unsafe {
@@ -885,7 +890,12 @@ impl ExpandStub {
         // Шрифт и цвет поля читает `ui.inspect`, набор несёт их в атрибутах.
         text.setFont(Some(&small));
         text.setTextColor(Some(&color));
-        text.setAttributedStringValue(&stub_text(&model.card.borrow().text(), &small, &color));
+        text.setAttributedStringValue(&centered_text(
+            &model.card.borrow().text(),
+            &small,
+            &color,
+            LINE,
+        ));
     }
 
     fn apply_theme(&self) {
@@ -1220,7 +1230,7 @@ impl NoteView {
 }
 
 /// Вид со своим слоем, который перерисовывается только по `setNeedsDisplay`.
-fn layered(view: &NSView) {
+pub(crate) fn layered(view: &NSView) {
     view.setWantsLayer(true);
     view.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::OnSetNeedsDisplay);
 }
@@ -1347,7 +1357,7 @@ mod tests {
     fn stub_text_is_set_in_lines_of_the_prototype_height() {
         // SAFETY: вес шрифта — неизменяемая константа AppKit.
         let font = NSFont::systemFontOfSize_weight(12.0, unsafe { NSFontWeightRegular });
-        let text = stub_text("Терминал: здесь тесно", &font, &NSColor::blackColor());
+        let text = centered_text("Терминал: здесь тесно", &font, &NSColor::blackColor(), LINE);
         assert_eq!(text.string().to_string(), "Терминал: здесь тесно");
         assert!((style::text_line_height(&text, &font) - LINE).abs() < f64::EPSILON);
         assert_eq!(line_lift(18.0, 15.0), 1.5);
