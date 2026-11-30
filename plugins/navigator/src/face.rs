@@ -3,6 +3,8 @@
 //! `prototype/js/plugins/navigator.js` (ADR-0037). Вид боковой зоны рисует строки по этому
 //! описанию и сам текстов не знает.
 
+use shellio_plugin_api::{CauseKindView, Projections};
+
 use crate::ask::RowKeyAction;
 use crate::tree::{FILTER_LIMIT, Mark, Row, Section};
 
@@ -13,6 +15,8 @@ pub const BOTTOM_SHARE: f64 = 0.4;
 pub const RENAME_LABEL: &str = "Имя проекта";
 /// Подсказка кнопки действий строки проекта.
 pub const MORE_TIP: &str = "Действия";
+/// Подсказка плашки оставленного фильтра.
+pub const CLEAR_TIP: &str = "Сбросить фильтр";
 /// Подсказка кнопки `+` раздела «Проекты».
 pub const ADD_TIP: &str = "Выбрать проекты для списка (a)";
 
@@ -26,6 +30,50 @@ pub struct Quick {
     pub tip: &'static str,
     /// Клавиша строки с тем же исходом.
     pub key: RowKeyAction,
+}
+
+/// Отметки внимания у правого края строки проекта (`.flags` прототипа).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flags {
+    /// Точка «агент ждёт».
+    pub waiting: bool,
+    /// Знак «✕»: запуск упал.
+    pub failed: bool,
+}
+
+/// Отметки внимания строки по причинам проекций. Источник — причины `agent_waiting` и
+/// `run_failed` проекта, а не сессии, пайплайны и MR мира прототипа. Причина называет проект, а
+/// не область, поэтому отметку несёт только строка проекта, и только как у `projectTrail`
+/// прототипа: текстовая отметка («Вне списка», «Убран») её заменяет, раскрытый проект с областями
+/// её не показывает.
+#[must_use]
+pub fn flags(row: &Row, projections: &Projections) -> Flags {
+    let Row::Project {
+        id,
+        mark: None,
+        expanded,
+        ..
+    } = row
+    else {
+        return Flags::default();
+    };
+    let opened = *expanded
+        && projections
+            .project(id)
+            .is_some_and(|project| !project.workbenches.is_empty());
+    if opened {
+        return Flags::default();
+    }
+    let has = |kind: CauseKindView| {
+        projections
+            .causes
+            .iter()
+            .any(|cause| cause.project == *id && cause.kind == kind)
+    };
+    Flags {
+        waiting: has(CauseKindView::AgentWaiting),
+        failed: has(CauseKindView::RunFailed),
+    }
 }
 
 /// Кнопки заголовка раздела.
@@ -418,5 +466,94 @@ mod tests {
         assert!((bottom_height(600.0, 28.0) - 28.0).abs() < f64::EPSILON);
         assert!((bottom_height(600.0, 400.0) - 240.0).abs() < f64::EPSILON);
         assert!(bottom_height(0.0, 28.0).abs() < f64::EPSILON);
+    }
+
+    fn cause(project: &str, kind: CauseKindView) -> shellio_plugin_api::CauseView {
+        shellio_plugin_api::CauseView {
+            id: format!("{project}-{kind:?}"),
+            kind,
+            project: project.to_owned(),
+            title: String::new(),
+            related: Vec::new(),
+        }
+    }
+
+    fn node(id: &str, workbenches: &[&str]) -> shellio_plugin_api::ProjectNode {
+        shellio_plugin_api::ProjectNode {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            list_position: Some(0),
+            last_opened_at: None,
+            roots: Vec::new(),
+            workbenches: workbenches
+                .iter()
+                .map(|id| shellio_plugin_api::WorkbenchNode {
+                    id: (*id).to_owned(),
+                    title: (*id).to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn flags_come_from_the_attention_causes_of_the_project_row() {
+        let projections = Projections {
+            projects: vec![node("a", &["a1"]), node("b", &[]), node("c", &["c1"])],
+            causes: vec![
+                cause("a", CauseKindView::AgentWaiting),
+                cause("a", CauseKindView::RunFailed),
+                cause("b", CauseKindView::RunFailed),
+                // Препятствия отметок не дают.
+                cause("c", CauseKindView::Assignment),
+                cause("c", CauseKindView::ExternalWrite),
+                cause("c", CauseKindView::LiveSession),
+            ],
+            ..Projections::default()
+        };
+        let row = |id: &str, mark, expanded| Row::Project {
+            id: id.into(),
+            title: id.into(),
+            listed: true,
+            mark,
+            expanded,
+            current: false,
+        };
+        let both = Flags {
+            waiting: true,
+            failed: true,
+        };
+        assert_eq!(flags(&row("a", None, false), &projections), both);
+        // Раскрытый проект с областями отметку не показывает, без областей — показывает.
+        assert_eq!(flags(&row("a", None, true), &projections), Flags::default());
+        assert_eq!(
+            flags(&row("b", None, true), &projections),
+            Flags {
+                waiting: false,
+                failed: true,
+            }
+        );
+        assert_eq!(
+            flags(&row("c", None, false), &projections),
+            Flags::default()
+        );
+        // Текстовая отметка «Вне списка» и «Убран» занимает место отметок.
+        for mark in [Mark::Unlisted, Mark::Removed] {
+            assert_eq!(
+                flags(&row("a", Some(mark), false), &projections),
+                Flags::default()
+            );
+        }
+        // Причина называет проект, а не область: строка области отметки не несёт.
+        let workbench = Row::Workbench {
+            id: "a1".into(),
+            title: "a1".into(),
+            project: "a".into(),
+            current: false,
+        };
+        assert_eq!(flags(&workbench, &projections), Flags::default());
+        assert_eq!(
+            flags(&Row::Section(Section::Outside { total: 1 }), &projections),
+            Flags::default()
+        );
     }
 }

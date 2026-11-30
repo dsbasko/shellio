@@ -11,7 +11,9 @@ use crate::ask::{Ask, Rename, RowKeyAction, key_ask, rename, row_ask};
 use crate::face::{Face, cut, face};
 use crate::lists::Lists;
 use crate::moves::list_move;
-use crate::outline::{ACTION_QUICK, SESSIONS_LABEL, node_key, outline};
+use crate::outline::{
+    ACTION_CLEAR, ACTION_QUICK, Extras, QUERY_ID, SESSIONS_LABEL, node_key, outline_with,
+};
 use crate::tree::{Hits, Mark, Row, RowKey, Tally};
 
 /// Выдача фильтра, которой экрану не хватает: запрос и ревизия каталога, не старее которой она
@@ -56,6 +58,8 @@ pub struct Screen {
     bottom: TreeListState,
     /// Проект, имя которого сейчас правится.
     renaming: Option<String>,
+    /// Строка фильтра хоста открыта над этим телом: запрос показывает она, плашки запроса нет.
+    typing: bool,
 }
 
 impl Screen {
@@ -70,6 +74,7 @@ impl Screen {
             tree: TreeListState::default(),
             bottom: TreeListState::default(),
             renaming: None,
+            typing: false,
         };
         screen.refresh(lists);
         screen
@@ -133,10 +138,20 @@ impl Screen {
         // Каждая часть сверяется со своим прошлым состоянием: при тех же строках её корни
         // переиспользуются, и дерево части не перезагружается.
         let (top, bottom) = self.shown.split_at(cut(&self.shown));
-        self.tree = outline(top, state.cursor(), Some(&self.tree));
+        // Оставленный фильтр — плашка со сбросом над строками верхней части (`.nav-filter`).
+        let query = state.query();
+        let extras = Extras {
+            query: (!self.typing && !query.is_empty()).then_some(query),
+            projections: Some(&self.projections),
+        };
+        self.tree = outline_with(top, state.cursor(), Some(&self.tree), extras);
+        let extras = Extras {
+            query: None,
+            ..extras
+        };
         self.bottom = TreeListState {
             label: SESSIONS_LABEL.to_owned(),
-            ..outline(bottom, state.cursor(), Some(&self.bottom))
+            ..outline_with(bottom, state.cursor(), Some(&self.bottom), extras)
         };
         let gone = self
             .renaming
@@ -211,6 +226,13 @@ impl Screen {
         }
     }
 
+    /// Строка фильтра хоста над этим телом открылась или закрылась. Пока она открыта, запрос
+    /// показывает она; оставленный фильтр показывает плашка со сбросом.
+    pub fn set_typing(&mut self, lists: &mut Lists, typing: bool) {
+        self.typing = typing;
+        self.refresh(lists);
+    }
+
     /// Клавиша строки под курсором.
     pub fn key(&mut self, lists: &mut Lists, key: RowKeyAction) -> Option<Ask> {
         self.refresh(lists);
@@ -244,6 +266,12 @@ impl Screen {
                     Face::Section { .. } | Face::Note { .. } => None,
                 });
                 (id, Some(quick?))
+            }
+            TreeListIntent::Action { id, action } if id == QUERY_ID && action == ACTION_CLEAR => {
+                // Плашка запроса снимает фильтр списка воркспейса; курсор сбрасывает новый запрос.
+                lists.of(&self.projections).set_filter("");
+                self.refresh(lists);
+                return None;
             }
             TreeListIntent::Action { .. } => return None,
         };
@@ -947,5 +975,123 @@ mod tests {
         assert_eq!(second.tree().selected.as_deref(), Some("w:b1"));
         second.refresh(&mut lists);
         assert_eq!(second.tree().selected.as_deref(), Some("w:b2"));
+    }
+
+    fn waiting(project: &str) -> shellio_plugin_api::CauseView {
+        shellio_plugin_api::CauseView {
+            id: format!("cause-{project}"),
+            kind: shellio_plugin_api::CauseKindView::AgentWaiting,
+            project: project.to_owned(),
+            title: String::new(),
+            related: Vec::new(),
+        }
+    }
+
+    fn root_ids(state: &TreeListState) -> Vec<&str> {
+        state.roots.iter().map(|node| node.id.as_str()).collect()
+    }
+
+    #[test]
+    fn left_filter_is_a_chip_above_the_rows_and_its_press_clears_the_filter() {
+        use shellio_appkit::TreeRowKind;
+
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        assert!(!root_ids(screen.tree()).contains(&QUERY_ID), "фильтра нет");
+
+        screen.intent(&mut lists, &filter(" b "), 3);
+        screen.set_hits(&mut lists, hits("b", 5, &["b"], &["z"]));
+        // Плашка — первая строка верхнего дерева с запросом без краевых пробелов; в строки
+        // модели и в нижнее дерево она не входит.
+        assert_eq!(
+            root_ids(screen.tree()),
+            [QUERY_ID, "p:b", "s:outside", "p:z"]
+        );
+        let chip = &screen.tree().roots[0];
+        assert_eq!(chip.text, "b");
+        assert_eq!(chip.look.kind, TreeRowKind::Query);
+        assert_eq!(chip.look.actions[0].id, ACTION_CLEAR);
+        assert_eq!(chip.look.actions[0].icon.as_deref(), Some("close"));
+        assert_eq!(chip.look.actions[0].tip, "Сбросить фильтр");
+        assert_eq!(root_ids(screen.bottom()), ["s:sessions"]);
+        assert_eq!(ids(&screen), ["p:b", "s:outside", "p:z", "s:sessions"]);
+        check_tree_list(screen.tree()).unwrap();
+        // Курсор плашку пропускает.
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:b"));
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Top), 3);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:b"));
+
+        // Пока открыта строка фильтра хоста, запрос показывает она.
+        screen.set_typing(&mut lists, true);
+        assert_eq!(root_ids(screen.tree()), ["p:b", "s:outside", "p:z"]);
+        screen.set_typing(&mut lists, false);
+        assert_eq!(root_ids(screen.tree())[0], QUERY_ID);
+
+        // Тело другой области воркспейса показывает ту же плашку: фильтр живёт по воркспейсу.
+        let other = Screen::new(&mut lists, world());
+        assert_eq!(root_ids(other.tree())[0], QUERY_ID);
+
+        // Чужая кнопка с тем же действием фильтр не снимает.
+        let stray = TreeListIntent::Action {
+            id: "p:b".into(),
+            action: ACTION_CLEAR.into(),
+        };
+        assert_eq!(screen.press(&mut lists, &stray), None);
+        assert_eq!(root_ids(screen.tree())[0], QUERY_ID);
+
+        // Нажатие плашки снимает фильтр воркспейса без команды ядра: строки прежние, выдача
+        // больше не нужна.
+        let clear = TreeListIntent::Action {
+            id: QUERY_ID.into(),
+            action: ACTION_CLEAR.into(),
+        };
+        assert_eq!(screen.press(&mut lists, &clear), None);
+        assert_eq!(screen.wanted(&mut lists), None);
+        assert_eq!(
+            ids(&screen),
+            [
+                "s:projects",
+                "p:a",
+                "p:b",
+                "w:b1",
+                "w:b2",
+                "p:c",
+                "s:sessions"
+            ]
+        );
+        assert_eq!(root_ids(screen.tree())[0], "s:projects");
+    }
+
+    #[test]
+    fn attention_causes_mark_the_rows_of_collapsed_projects() {
+        use shellio_appkit::TreeFlag;
+
+        let mut lists = Lists::default();
+        let mut world = world();
+        world.causes = vec![waiting("a"), waiting("b")];
+        let mut screen = Screen::new(&mut lists, world.clone());
+        let flags = |screen: &Screen, id: &str| {
+            screen
+                .tree()
+                .roots
+                .iter()
+                .find(|node| node.id == id)
+                .map(|node| node.look.flags.clone())
+        };
+        // `a` свёрнут — отметка есть; `b` раскрыт маршрутом и показывает области — отметки нет.
+        assert_eq!(flags(&screen, "p:a"), Some(vec![TreeFlag::Waiting]));
+        assert_eq!(flags(&screen, "p:b"), Some(Vec::new()));
+        assert_eq!(flags(&screen, "p:c"), Some(Vec::new()));
+        // Свёрнутый `b` отметку получает, причина ушла — отметка ушла.
+        let toggle = TreeListIntent::Toggle {
+            id: "p:b".into(),
+            expand: false,
+        };
+        screen.press(&mut lists, &toggle);
+        assert_eq!(flags(&screen, "p:b"), Some(vec![TreeFlag::Waiting]));
+        world.causes.clear();
+        screen.project(&mut lists, world);
+        assert_eq!(flags(&screen, "p:a"), Some(Vec::new()));
+        assert_eq!(flags(&screen, "p:b"), Some(Vec::new()));
     }
 }

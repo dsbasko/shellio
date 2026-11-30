@@ -36,8 +36,8 @@ use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRange, NSRect, NSSize, 
 use shellio_theme::{AppTheme, Srgb8};
 
 use super::model::{
-    self, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode, TreeOp,
-    TreeRowKind,
+    self, TreeFlag, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode,
+    TreeOp, TreeRowKind,
 };
 use super::parts::{self, TreeKeys, TreePart};
 use super::row_layout::{self, Size, TreeRowInput, TreeRowPlan, TreeSlot, TreeStyle};
@@ -175,12 +175,19 @@ impl TreeModel {
     /// Узел — первая строка дерева: заголовок раздела встаёт без большого поля сверху. Читается у
     /// модели, а не у `NSOutlineView`: высоту строки дерево спрашивает посреди своей раскладки.
     fn is_leading(&self, item: &TreeItem) -> bool {
-        self.leading
-            && self
-                .roots
-                .borrow()
-                .first()
-                .is_some_and(|first| std::ptr::eq::<TreeItem>(&**first, item))
+        if !self.leading {
+            return false;
+        }
+        let roots = self.roots.borrow();
+        let is = |root: Option<&Retained<TreeItem>>| {
+            root.is_some_and(|root| std::ptr::eq::<TreeItem>(&**root, item))
+        };
+        // Заголовок сразу за плашкой запроса большого поля тоже не получает
+        // (`.nav-top > .nav-filter + .sect`).
+        let after_query = roots
+            .first()
+            .is_some_and(|first| first.ivars().look.borrow().kind == TreeRowKind::Query);
+        is(roots.first()) || (after_query && is(roots.get(1)))
     }
 
     /// Высота строки узла в стиле `Nav` при ширине дерева `width`.
@@ -196,7 +203,7 @@ impl TreeModel {
                     row_layout::note_text_width(width),
                 ),
             ),
-            TreeRowKind::Item | TreeRowKind::Section => Size::default(),
+            TreeRowKind::Item | TreeRowKind::Section | TreeRowKind::Query => Size::default(),
         };
         let input = TreeRowInput {
             style: TreeStyle::Nav,
@@ -1477,9 +1484,30 @@ impl TreeRow {
         })
     }
 
+    /// Полоса плашки запроса: строка без поля снизу. У других строк полоса — вся строка.
+    fn query_band(&self) -> Option<NSRect> {
+        let bounds = self.bounds();
+        self.subviews().iter().find_map(|view| {
+            let cell = view.downcast_ref::<TreeCell>()?;
+            if cell.ivars().shown.borrow().look.kind != TreeRowKind::Query {
+                return None;
+            }
+            let band = cell.ivars().plan.borrow().band;
+            let y = if self.isFlipped() {
+                band.y
+            } else {
+                band.y_from_bottom(bounds.size.height)
+            };
+            Some(NSRect::new(
+                NSPoint::new(bounds.origin.x + band.x, bounds.origin.y + y),
+                NSSize::new(band.width, band.height),
+            ))
+        })
+    }
+
     /// Полоса строки со скруглением токена `radius.row`, сжатая на `inset` с каждой стороны.
     fn band(&self, theme: &AppTheme, inset: f64) -> Retained<NSBezierPath> {
-        let bounds = self.bounds();
+        let bounds = self.query_band().unwrap_or_else(|| self.bounds());
         let rect = NSRect::new(
             NSPoint::new(bounds.origin.x + inset, bounds.origin.y + inset),
             NSSize::new(
@@ -1527,6 +1555,8 @@ struct CellIvars {
     /// Подпись заголовка раздела и отметка у правого края: только в стиле `Nav`.
     sub: Retained<NSTextField>,
     trail: Retained<NSTextField>,
+    /// Точка отметки внимания у правого края: только в стиле `Nav`.
+    dot: Retained<NSView>,
     icon: Retained<NSImageView>,
     disclosure: Retained<TreeDisclosure>,
     /// Кнопки строки стиля `Nav` по порядку `TreeLook::actions`: создаются по нужде и остаются у
@@ -1576,6 +1606,17 @@ define_class!(
     }
 );
 
+/// Знак отказа отметки внимания (`.f-err` прототипа).
+const FAILED_MARK: &str = "✕";
+
+/// Отметки внимания строки стиля `Nav`: их показывает только обычная строка.
+fn shown_flags(shown: &CellShown) -> Option<&[TreeFlag]> {
+    (shown.style == TreeStyle::Nav
+        && shown.look.kind == TreeRowKind::Item
+        && !shown.look.flags.is_empty())
+    .then_some(&shown.look.flags[..])
+}
+
 /// Размер подписи одной строкой, до целых точек вверх.
 fn measured(field: &NSTextField) -> Size {
     let size = field.fittingSize();
@@ -1609,6 +1650,7 @@ impl TreeCell {
             label: label(mtm),
             sub: label(mtm),
             trail: label(mtm),
+            dot: NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO),
             icon: NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO),
             disclosure,
             buttons: RefCell::new(Vec::new()),
@@ -1624,6 +1666,9 @@ impl TreeCell {
         cell.addSubview(&ivars.label);
         cell.addSubview(&ivars.sub);
         cell.addSubview(&ivars.trail);
+        // Точка отметки входит в ячейку с первой отметкой: ячейки без отметок её не несут.
+        ivars.dot.setWantsLayer(true);
+        ivars.dot.setHidden(true);
         ivars.icon.setHidden(true);
         ivars.sub.setHidden(true);
         ivars.trail.setHidden(true);
@@ -1672,7 +1717,7 @@ impl TreeCell {
             if let Some(icon) = &action.icon {
                 button.describe(
                     icon,
-                    row_layout::NAV_ICON,
+                    row_layout::action_icon(shown.look.kind),
                     &action.tip,
                     &action.tip,
                     &action.tip,
@@ -1707,6 +1752,13 @@ impl TreeCell {
         let part = |text: &Option<String>, field: &NSTextField| {
             text.as_ref().map(|_| measured(field)).unwrap_or_default()
         };
+        // Отметки внимания занимают место отметки, когда текстовой отметки нет: знак отказа
+        // показывает та же подпись.
+        let flags = shown_flags(&shown).filter(|_| shown.look.trail.is_none());
+        let failed = flags
+            .filter(|flags| flags.contains(&TreeFlag::Failed))
+            .map(|_| measured(&ivars.trail))
+            .unwrap_or_default();
         let input = TreeRowInput {
             style: shown.style,
             level: shown.level,
@@ -1740,7 +1792,10 @@ impl TreeCell {
                 _ => measured(&ivars.label),
             },
             sub: part(&shown.look.sub, &ivars.sub),
-            trail: part(&shown.look.trail, &ivars.trail),
+            trail: match flags {
+                Some(flags) => row_layout::flags_size(flags, failed),
+                None => part(&shown.look.trail, &ivars.trail),
+            },
         };
         let plan = row_layout::row_plan(&shown.look, &input, &[]);
         let put = |view: &NSView, slot: Option<TreeSlot>| {
@@ -1756,7 +1811,21 @@ impl TreeCell {
         put(&ivars.icon, plan.icon);
         put(&ivars.label, Some(plan.text));
         put(&ivars.sub, plan.sub);
-        put(&ivars.trail, plan.trail);
+        match (flags, plan.trail) {
+            (Some(flags), Some(trail)) => {
+                let (dot, mark) = row_layout::flag_slots(flags, &trail, failed);
+                // SAFETY: надвид точки читается на главном потоке у живого вида.
+                if dot.is_some() && unsafe { ivars.dot.superview() }.is_none() {
+                    self.addSubview(&ivars.dot);
+                }
+                put(&ivars.dot, dot);
+                put(&ivars.trail, mark);
+            }
+            (_, trail) => {
+                ivars.dot.setHidden(true);
+                put(&ivars.trail, trail);
+            }
+        }
         for (index, button) in ivars.buttons.borrow().iter().enumerate() {
             let slot = plan
                 .actions
@@ -1808,7 +1877,8 @@ impl TreeCell {
                 nodes.push(row);
                 id
             }
-            TreeRowKind::Section => {
+            TreeRowKind::Section | TreeRowKind::Query => {
+                let query = shown.look.kind == TreeRowKind::Query;
                 let id = format!("{}.band", row.id);
                 let bounds = self.bounds();
                 let band = NSRect::new(
@@ -1819,7 +1889,19 @@ impl TreeCell {
                     NSSize::new(plan.band.width, plan.band.height),
                 );
                 let part = objc2_foundation::NSIntersectionRect(band, self.visibleRect());
-                let mut node = inspect::node(&id, "TreeSection", Some(tree), self, None, None);
+                let class = if query { "TreeQuery" } else { "TreeSection" };
+                let mut node = inspect::node(&id, class, Some(tree), self, None, None);
+                if query
+                    && let Some(theme) = disclosure.ivars().owner.call(|model| model.theme.get())
+                {
+                    // Заливку и скругление плашки рисует вид строки, как у обычной строки.
+                    let style = node.style.get_or_insert_with(style::Style::default);
+                    style.radius = Some(theme.metrics.radius.row);
+                    let fill = parts::band_fill(shown.look.kind, false, self.is_hovered());
+                    if let Some(fill) = fill {
+                        style.fill = style::rgba(&layer::ns_color(band_color(&theme, fill)));
+                    }
+                }
                 node.facts.frame = inspect::frame_of(self.convertRect_toView(part, None));
                 node.facts.visible &= row_shown && part.size.width > 0.0 && part.size.height > 0.0;
                 node.facts.role = None;
@@ -1843,7 +1925,12 @@ impl TreeCell {
                 TreePart::Title => &ivars.label,
                 TreePart::Detail => &ivars.sub,
                 TreePart::Mark => &ivars.trail,
+                TreePart::Label => &ivars.label,
                 TreePart::Action { index, .. } => match buttons.get(*index) {
+                    Some(button) => button,
+                    None => continue,
+                },
+                TreePart::Clear { .. } => match buttons.first() {
                     Some(button) => button,
                     None => continue,
                 },
@@ -1876,9 +1963,47 @@ impl TreeCell {
                     nodes.push(node.with_icon(icon, row_layout::NAV_CHEVRON_ICON, ink));
                 }
                 TreePart::Icon { name } => {
-                    nodes.push(node.with_icon(name, row_layout::NAV_ICON, ink));
+                    let side = match shown.look.kind {
+                        TreeRowKind::Query => row_layout::QUERY_ICON,
+                        TreeRowKind::Item | TreeRowKind::Section | TreeRowKind::Note => {
+                            row_layout::NAV_ICON
+                        }
+                    };
+                    nodes.push(node.with_icon(name, side, ink));
                 }
-                TreePart::Title | TreePart::Detail | TreePart::Mark => nodes.push(node),
+                TreePart::Mark => {
+                    // Группа отметок внимания — точка и знак: кадр узла — место группы.
+                    if let (Some(_), Some(trail)) = (
+                        shown_flags(&shown).filter(|_| shown.look.trail.is_none()),
+                        plan.trail,
+                    ) {
+                        let bounds = self.bounds();
+                        let rect = NSRect::new(
+                            NSPoint::new(
+                                bounds.origin.x + trail.x,
+                                bounds.origin.y + trail.y_from_bottom(bounds.size.height),
+                            ),
+                            NSSize::new(trail.width, trail.height),
+                        );
+                        node.facts.frame = inspect::frame_of(self.convertRect_toView(rect, None));
+                        node.facts.visible = row_shown;
+                        node.ck = part_key.filter(|_| node.facts.visible);
+                    }
+                    nodes.push(node);
+                }
+                TreePart::Title | TreePart::Detail | TreePart::Label => nodes.push(node),
+                TreePart::Clear { icon } => {
+                    // Знак сброса — значок кнопки: узел несёт кадр и цвет картинки.
+                    let image = buttons
+                        .first()
+                        .and_then(|button| inspect::button_image(&id, &holder, button, icon));
+                    if let Some(mut image) = image {
+                        image.class = part.class();
+                        image.facts.visible &= node.facts.visible;
+                        image.ck = part_key.filter(|_| image.facts.visible);
+                        nodes.push(image);
+                    }
+                }
                 TreePart::Action { index, icon, .. } => {
                     let shown = node.facts.visible;
                     nodes.push(node);
@@ -1930,7 +2055,9 @@ impl TreeCell {
             // Текст без выбора переносится по ширине строки, остальные строки — в одну строку.
             ivars.label.setLineBreakMode(match shown.look.kind {
                 TreeRowKind::Note => NSLineBreakMode::ByWordWrapping,
-                TreeRowKind::Item | TreeRowKind::Section => NSLineBreakMode::ByTruncatingTail,
+                TreeRowKind::Item | TreeRowKind::Section | TreeRowKind::Query => {
+                    NSLineBreakMode::ByTruncatingTail
+                }
             });
         }
         match (shown.style, shown.look.kind) {
@@ -1978,6 +2105,21 @@ impl TreeCell {
                     .setTextColor(Some(&layer::ns_color(colors.text_3)));
                 ivars.label.setFont(Some(&font(sizes.small, regular)));
             }
+            (TreeStyle::Nav, TreeRowKind::Query) => {
+                // `.nav-filter`: текст и оба значка цветом `text_2`, кегль `small`.
+                let ink = colors.text_2;
+                ivars.label.setTextColor(Some(&layer::ns_color(ink)));
+                ivars.label.setFont(Some(&font(sizes.small, regular)));
+                ivars.disclosure.ivars().ink.set(Some(ink));
+                let image = icon::colored(
+                    row_layout::QUERY_ICON_NAME,
+                    row_layout::QUERY_ICON,
+                    ink,
+                    ink,
+                    &NSString::from_str(""),
+                );
+                ivars.icon.setImage(Some(&image));
+            }
         }
         if shown.style == TreeStyle::Nav {
             ivars
@@ -1987,14 +2129,32 @@ impl TreeCell {
                 .sub
                 .setTextColor(Some(&layer::ns_color(colors.text_2)));
             ivars.sub.setFont(Some(&font(sizes.caption, medium)));
-            ivars.trail.setStringValue(&NSString::from_str(
-                shown.look.trail.as_deref().unwrap_or(""),
-            ));
-            ivars
-                .trail
-                .setTextColor(Some(&layer::ns_color(colors.text_3)));
-            ivars.trail.setFont(Some(&font(sizes.meta, regular)));
-            let tint = layer::ns_color(colors.text_3);
+            // Отметки внимания `.flags`: знак отказа — вес 600 цветом ошибки, точка — цветом
+            // ожидания. Текстовая отметка их заменяет.
+            let flags = shown_flags(&shown).filter(|_| shown.look.trail.is_none());
+            let failed = flags.is_some_and(|flags| flags.contains(&TreeFlag::Failed));
+            let (mark, ink, weight) = if failed {
+                (FAILED_MARK, colors.status_error, semibold)
+            } else {
+                (
+                    shown.look.trail.as_deref().unwrap_or(""),
+                    colors.text_3,
+                    regular,
+                )
+            };
+            ivars.trail.setStringValue(&NSString::from_str(mark));
+            ivars.trail.setTextColor(Some(&layer::ns_color(ink)));
+            ivars.trail.setFont(Some(&font(sizes.meta, weight)));
+            if let Some(dot) = ivars.dot.layer() {
+                layer::without_actions(|| {
+                    layer::set_fill(&dot, colors.status_warn);
+                    layer::set_radius(&dot, row_layout::FLAG_DOT / 2.0);
+                });
+            }
+            let tint = layer::ns_color(match shown.look.kind {
+                TreeRowKind::Query => colors.text_2,
+                TreeRowKind::Item | TreeRowKind::Section | TreeRowKind::Note => colors.text_3,
+            });
             for button in ivars.buttons.borrow().iter() {
                 button.setContentTintColor(Some(&tint));
             }

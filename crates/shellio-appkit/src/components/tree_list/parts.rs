@@ -17,8 +17,12 @@ pub(super) enum TreePart {
     Title,
     /// Подпись заголовка раздела.
     Detail,
-    /// Отметка у правого края строки.
+    /// Отметка у правого края строки: текст или группа отметок внимания.
     Mark,
+    /// Текст плашки запроса.
+    Label,
+    /// Знак сброса плашки запроса: имя значка.
+    Clear { icon: String },
     /// Кнопка: номер в `TreeLook::actions`, id действия и имя значка.
     Action {
         index: usize,
@@ -35,6 +39,8 @@ impl TreePart {
             TreePart::Title => "TreeTitle",
             TreePart::Detail => "TreeDetail",
             TreePart::Mark => "TreeMark",
+            TreePart::Label => "TreeLabel",
+            TreePart::Clear { .. } => "TreeClear",
             TreePart::Action { .. } => "TreeAction",
         }
     }
@@ -56,6 +62,8 @@ impl TreePart {
             TreePart::Title => ".title".to_owned(),
             TreePart::Detail => ".detail".to_owned(),
             TreePart::Mark => ".mark".to_owned(),
+            TreePart::Label => ".label".to_owned(),
+            TreePart::Clear { .. } => ".clear".to_owned(),
             TreePart::Action { index, .. } => format!(".action.{}", index + 1),
         }
     }
@@ -71,9 +79,12 @@ pub(super) enum BandFill {
 }
 
 /// Заливка полосы строки вида `kind`. `.tree.sel` точнее `.tree:hover`: запись маршрута под
-/// указателем красится заливкой выделения. Заголовок раздела и текст под указателем не красятся.
+/// указателем красится заливкой выделения. Плашка запроса под указателем красится, как строка
+/// (`.nav-filter:hover`), заголовок раздела и текст под указателем не красятся.
 pub(super) fn band_fill(kind: TreeRowKind, current: bool, hover: bool) -> Option<BandFill> {
     match (kind, current, hover) {
+        (TreeRowKind::Query, _, true) => Some(BandFill::Hover),
+        (TreeRowKind::Query, _, false) => None,
         (_, true, _) => Some(BandFill::Selection),
         (TreeRowKind::Item, false, true) => Some(BandFill::Hover),
         _ => None,
@@ -89,6 +100,22 @@ pub(super) fn row_parts(look: &TreeLook, plan: &TreeRowPlan, expanded: bool) -> 
     let mut parts = Vec::new();
     match look.kind {
         TreeRowKind::Note => return parts,
+        TreeRowKind::Query => {
+            if plan.icon.is_some() {
+                parts.push(TreePart::Icon {
+                    name: row_layout::QUERY_ICON_NAME.to_owned(),
+                });
+            }
+            parts.push(TreePart::Label);
+            // Знак сброса — значок первого действия плашки.
+            if let (Some(_), Some(icon)) = (
+                plan.actions.first(),
+                look.actions.first().and_then(|action| action.icon.as_ref()),
+            ) {
+                parts.push(TreePart::Clear { icon: icon.clone() });
+            }
+            return parts;
+        }
         TreeRowKind::Item => {
             if plan.chevron.is_some() {
                 parts.push(TreePart::Chevron {
@@ -151,7 +178,8 @@ impl TreeKeys {
         format!("{}.query", self.base)
     }
 
-    /// Ключ следующей строки вида `kind`. Текст без выбора ключа и номера не получает.
+    /// Ключ следующей строки вида `kind`. Текст без выбора ключа и номера не получает, плашка
+    /// запроса получает ключ запроса и в счёт строк не входит.
     pub(super) fn take(&mut self, kind: TreeRowKind) -> Option<String> {
         match kind {
             TreeRowKind::Item => {
@@ -163,6 +191,7 @@ impl TreeKeys {
                 Some(format!("{}.section.{}", self.base, self.sections))
             }
             TreeRowKind::Note => None,
+            TreeRowKind::Query => Some(self.query()),
         }
     }
 }
@@ -448,6 +477,76 @@ mod tests {
         assert_eq!(
             format!("{section}{}", TreePart::Detail.key_suffix()),
             "zone.left.part.1.body.section.1.detail"
+        );
+    }
+
+    #[test]
+    fn query_chip_is_its_icon_label_and_clear_mark_under_the_query_key() {
+        // Те же ключи шаблонами `shellio-conformance`: `body.query` с `.icon`, `.label`, `.clear`.
+        let look = TreeLook {
+            kind: TreeRowKind::Query,
+            actions: vec![action("clear", Some("close"), true)],
+            ..TreeLook::default()
+        };
+        let plan = row_plan(&look, &input(false, false), &[]);
+        let parts = row_parts(&look, &plan, false);
+        assert_eq!(
+            suffixes(&parts),
+            [
+                part("TreeIcon", ".icon", ".icon"),
+                part("TreeLabel", ".label", ".label"),
+                part("TreeClear", ".clear", ".clear"),
+            ]
+        );
+        assert_eq!(
+            parts[0],
+            TreePart::Icon {
+                name: "filter".to_owned()
+            }
+        );
+        // Плашка получает ключ запроса и в счёт строк и разделов не входит.
+        let mut keys = TreeKeys::new("zone.left.part.1.body");
+        assert_eq!(
+            keys.take(TreeRowKind::Query).as_deref(),
+            Some("zone.left.part.1.body.query")
+        );
+        assert_eq!(
+            keys.take(TreeRowKind::Item).as_deref(),
+            Some("zone.left.part.1.body.row.1")
+        );
+        assert_eq!(
+            keys.take(TreeRowKind::Section).as_deref(),
+            Some("zone.left.part.1.body.section.1")
+        );
+        // Без действия знака сброса нет.
+        let bare = TreeLook {
+            kind: TreeRowKind::Query,
+            ..TreeLook::default()
+        };
+        let plan = row_plan(&bare, &input(false, false), &[]);
+        assert_eq!(row_parts(&bare, &plan, false).len(), 2);
+        // Под указателем плашка красится, как строка; признак записи маршрута её не красит.
+        assert_eq!(
+            band_fill(TreeRowKind::Query, false, true),
+            Some(BandFill::Hover)
+        );
+        assert_eq!(band_fill(TreeRowKind::Query, true, false), None);
+    }
+
+    #[test]
+    fn flags_are_the_mark_of_the_row() {
+        use super::super::model::TreeFlag;
+        let look = TreeLook {
+            flags: vec![TreeFlag::Waiting, TreeFlag::Failed],
+            ..TreeLook::default()
+        };
+        let plan = row_plan(&look, &input(false, false), &[]);
+        assert_eq!(
+            suffixes(&row_parts(&look, &plan, false)),
+            [
+                part("TreeTitle", ".title", ".title"),
+                part("TreeMark", ".mark", ".mark"),
+            ]
         );
     }
 }

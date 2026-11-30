@@ -4,9 +4,12 @@
 
 use std::rc::Rc;
 
-use shellio_appkit::{TreeListState, TreeLook, TreeNode, TreeRowAction, TreeRowKind};
+use shellio_appkit::{TreeFlag, TreeListState, TreeLook, TreeNode, TreeRowAction, TreeRowKind};
+use shellio_plugin_api::Projections;
 
-use crate::face::{ADD_TIP, Face, MORE_TIP, NoteAction, SectionActions, face};
+use crate::face::{
+    ADD_TIP, CLEAR_TIP, Face, Flags, MORE_TIP, NoteAction, SectionActions, face, flags,
+};
 use crate::tree::{Row, RowKey, Section};
 
 /// AX-имя дерева.
@@ -21,6 +24,11 @@ pub const ACTION_ADD: &str = "add";
 pub const ACTION_AGENT: &str = "agent";
 pub const ACTION_TERMINAL: &str = "terminal";
 pub const ACTION_CATALOG: &str = "catalog";
+/// Сброс оставленного фильтра: действие плашки запроса.
+pub const ACTION_CLEAR: &str = "clear";
+
+/// Id узла плашки оставленного фильтра.
+pub const QUERY_ID: &str = "q:filter";
 
 const PROJECT: &str = "p:";
 const WORKBENCH: &str = "w:";
@@ -67,7 +75,35 @@ fn icon_action(id: &str, icon: &str, tip: &str, pinned: bool) -> TreeRowAction {
     }
 }
 
-fn node(row: &Row) -> TreeNode {
+/// Добавления вида сверх строк модели.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Extras<'a> {
+    /// Оставленный запрос фильтра: плашка со сбросом первой строкой дерева (`.nav-filter`
+    /// прототипа). Курсор её пропускает.
+    pub query: Option<&'a str>,
+    /// Проекции, по причинам которых строки проектов получают отметки внимания.
+    pub projections: Option<&'a Projections>,
+}
+
+fn query_node(query: &str) -> TreeNode {
+    TreeNode::leaf(QUERY_ID, query).with_look(TreeLook {
+        kind: TreeRowKind::Query,
+        actions: vec![icon_action(ACTION_CLEAR, "close", CLEAR_TIP, true)],
+        ..TreeLook::default()
+    })
+}
+
+fn flag_list(flags: Flags) -> Vec<TreeFlag> {
+    [
+        flags.waiting.then_some(TreeFlag::Waiting),
+        flags.failed.then_some(TreeFlag::Failed),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn node(row: &Row, flags: Flags) -> TreeNode {
     let id = node_id(row);
     match face(row) {
         Face::Section {
@@ -108,6 +144,7 @@ fn node(row: &Row) -> TreeNode {
                 kind: TreeRowKind::Item,
                 icon: Some(icon.to_owned()),
                 trail: trail.map(str::to_owned),
+                flags: flag_list(flags),
                 actions,
                 current: selected,
                 chevron: chevron.is_some(),
@@ -146,10 +183,24 @@ pub fn outline(
     cursor: Option<&RowKey>,
     previous: Option<&TreeListState>,
 ) -> TreeListState {
-    let mut roots: Vec<TreeNode> = Vec::new();
+    outline_with(rows, cursor, previous, Extras::default())
+}
+
+/// То же с добавлениями вида `extras`: плашкой оставленного запроса и отметками внимания.
+#[must_use]
+pub fn outline_with(
+    rows: &[Row],
+    cursor: Option<&RowKey>,
+    previous: Option<&TreeListState>,
+    extras: Extras<'_>,
+) -> TreeListState {
+    let mut roots: Vec<TreeNode> = extras.query.map(query_node).into_iter().collect();
     let mut expanded: Vec<String> = Vec::new();
     for row in rows {
-        let next = node(row);
+        let marks = extras
+            .projections
+            .map_or_else(Flags::default, |projections| flags(row, projections));
+        let next = node(row, marks);
         match row {
             Row::Workbench { .. } => match roots.last_mut().filter(|last| last.look.chevron) {
                 Some(parent) => {

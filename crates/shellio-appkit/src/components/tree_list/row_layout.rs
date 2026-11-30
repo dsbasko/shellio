@@ -4,7 +4,7 @@
 //! `Plain` повторяет прежнюю строку дерева, стиль `Nav` — строки навигатора прототипа (`.tree`,
 //! `.sect`, `.nav-none` в `prototype/css/app.css`).
 
-use super::model::{TreeLook, TreeRowKind};
+use super::model::{TreeFlag, TreeLook, TreeRowKind};
 
 /// Строка `.tree`: высота, поля, промежуток частей, сдвиг уровня.
 const NAV_ROW: f64 = 26.0;
@@ -28,6 +28,20 @@ const SECTION_ACTION_GAP: f64 = 2.0;
 const NOTE_PAD_X: f64 = 8.0;
 const NOTE_PAD_Y: f64 = 6.0;
 /// Прежняя строка дерева: поле треугольника, отступ текста от него и правый отступ.
+/// Плашка оставленного запроса `.nav-filter` (`prototype/css/app.css:559`): высота 24, поле снизу
+/// 2, промежуток 6, значок 12, знак сброса 11.
+const QUERY_ROW: f64 = 24.0;
+const QUERY_BOTTOM: f64 = 2.0;
+const QUERY_GAP: f64 = 6.0;
+pub(super) const QUERY_ICON: f64 = 12.0;
+pub(super) const QUERY_CLEAR: f64 = 11.0;
+/// Имя значка плашки запроса в наборе прототипа.
+pub(super) const QUERY_ICON_NAME: &str = "filter";
+
+/// Отметки внимания `.flags` (`prototype/css/app.css:89`, `:111`): точка 7, промежуток 6.
+pub(super) const FLAG_DOT: f64 = 7.0;
+const FLAG_GAP: f64 = 6.0;
+
 const PLAIN_DISCLOSURE: f64 = 16.0;
 const PLAIN_TEXT_GAP: f64 = 2.0;
 const PLAIN_TEXT_INSET: f64 = 6.0;
@@ -145,6 +159,7 @@ pub fn row_plan(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) ->
             TreeRowKind::Item => nav_item(look, input),
             TreeRowKind::Section => section(look, input),
             TreeRowKind::Note => note(look, input, titled),
+            TreeRowKind::Query => query(look, input),
         },
     }
 }
@@ -280,7 +295,7 @@ fn nav_item(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
         right -= NAV_GAP;
     }
     actions.reverse();
-    let trail = look.trail.as_ref().map(|_| {
+    let trail = (look.trail.is_some() || !look.flags.is_empty()).then(|| {
         right -= input.trail.width;
         let slot = middle(&band, right, input.trail);
         right -= NAV_GAP;
@@ -371,6 +386,94 @@ fn section(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
         actions,
         paint: TreeRowPaint::default(),
     }
+}
+
+/// Плашка `.nav-filter`: значок, текст запроса и знак сброса у правого края. Знак — первое
+/// действие строки; без него текст идёт до правого поля.
+fn query(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
+    let band = TreeSlot {
+        x: 0.0,
+        y: 0.0,
+        width: input.width,
+        height: QUERY_ROW,
+    };
+    let icon = middle(&band, NAV_PAD, Size::new(QUERY_ICON, QUERY_ICON));
+    let mut right = input.width - NAV_PAD;
+    let actions = look
+        .actions
+        .first()
+        .map(|_| {
+            right -= QUERY_CLEAR;
+            let slot = middle(&band, right, Size::new(QUERY_CLEAR, QUERY_CLEAR));
+            right -= QUERY_GAP;
+            (0, slot)
+        })
+        .into_iter()
+        .collect();
+    let x = icon.x + icon.width + QUERY_GAP;
+    let text = middle(
+        &band,
+        x,
+        Size::new(
+            (right - x).max(0.0).min(input.text.width),
+            input.text.height,
+        ),
+    );
+    TreeRowPlan {
+        height: QUERY_ROW + QUERY_BOTTOM,
+        band,
+        chevron: None,
+        icon: Some(icon),
+        text,
+        sub: None,
+        trail: None,
+        actions,
+        paint: TreeRowPaint::default(),
+    }
+}
+
+/// Сторона значка кнопки строки вида `kind`: знак сброса плашки запроса мельче кнопки строки.
+pub(super) fn action_icon(kind: TreeRowKind) -> f64 {
+    match kind {
+        TreeRowKind::Query => QUERY_CLEAR,
+        TreeRowKind::Item | TreeRowKind::Section | TreeRowKind::Note => NAV_ICON,
+    }
+}
+
+/// Размер группы отметок внимания: точка и знак отказа размером `failed` через промежуток.
+pub(super) fn flags_size(flags: &[TreeFlag], failed: Size) -> Size {
+    let dot = flags.contains(&TreeFlag::Waiting);
+    let mark = flags.contains(&TreeFlag::Failed);
+    let width = match (dot, mark) {
+        (true, true) => FLAG_DOT + FLAG_GAP + failed.width,
+        (true, false) => FLAG_DOT,
+        (false, true) => failed.width,
+        (false, false) => 0.0,
+    };
+    let height = if mark {
+        failed.height.max(FLAG_DOT)
+    } else if dot {
+        FLAG_DOT
+    } else {
+        0.0
+    };
+    Size::new(width, height)
+}
+
+/// Места точки и знака отказа в месте группы `trail`: точка слева, знак за ней, как в прототипе.
+pub(super) fn flag_slots(
+    flags: &[TreeFlag],
+    trail: &TreeSlot,
+    failed: Size,
+) -> (Option<TreeSlot>, Option<TreeSlot>) {
+    let dot = flags
+        .contains(&TreeFlag::Waiting)
+        .then(|| middle(trail, trail.x, Size::new(FLAG_DOT, FLAG_DOT)));
+    let mark = flags.contains(&TreeFlag::Failed).then(|| {
+        let x = dot.map_or(trail.x, |dot| dot.x + dot.width + FLAG_GAP);
+        middle(trail, x, failed)
+    });
+    (dot, mark)
 }
 
 /// Текст `.nav-none`: текст с переносом, под ним кнопки с подписью одна под другой.
@@ -750,5 +853,89 @@ mod tests {
         );
         assert_eq!(note_text_width(240.0), 224.0);
         assert_eq!(note_text_width(10.0), 0.0);
+    }
+
+    #[test]
+    fn query_chip_is_a_band_with_the_icon_the_text_and_the_clear_mark() {
+        let look = TreeLook {
+            kind: TreeRowKind::Query,
+            actions: vec![action("clear", true)],
+            ..TreeLook::default()
+        };
+        let input = TreeRowInput {
+            style: TreeStyle::Nav,
+            width: 222.0,
+            text: Size::new(300.0, 16.0),
+            ..TreeRowInput::default()
+        };
+        let plan = row_plan(&look, &input, &[]);
+        // `.nav-filter`: 24 и поле снизу 2, значок 12 с поля 8, знак сброса 11 у правого поля.
+        assert_eq!(plan.height, 26.0);
+        assert_eq!((plan.band.y, plan.band.height), (0.0, 24.0));
+        let icon = plan.icon.expect("значок");
+        assert_eq!(
+            (icon.x, icon.y, icon.width, icon.height),
+            (8.0, 6.0, 12.0, 12.0)
+        );
+        let (index, clear) = plan.actions[0];
+        assert_eq!(index, 0);
+        assert_eq!(
+            (clear.x, clear.y, clear.width, clear.height),
+            (203.0, 6.5, 11.0, 11.0)
+        );
+        // Текст запроса усечён до знака сброса.
+        assert_eq!((plan.text.x, plan.text.width), (26.0, 171.0));
+        assert_eq!(plan.chevron, None);
+        // Без действия текст идёт до правого поля.
+        let bare = TreeLook {
+            kind: TreeRowKind::Query,
+            ..TreeLook::default()
+        };
+        let plan = row_plan(&bare, &input, &[]);
+        assert!(plan.actions.is_empty());
+        assert_eq!(plan.text.width, 188.0);
+        assert_eq!(action_icon(TreeRowKind::Query), 11.0);
+        assert_eq!(action_icon(TreeRowKind::Item), 14.0);
+    }
+
+    #[test]
+    fn flags_take_the_trail_of_the_row_as_a_dot_and_a_mark() {
+        let failed = Size::new(9.0, 14.0);
+        let both = [TreeFlag::Waiting, TreeFlag::Failed];
+        assert_eq!(flags_size(&both, failed), Size::new(22.0, 14.0));
+        assert_eq!(
+            flags_size(&[TreeFlag::Waiting], failed),
+            Size::new(7.0, 7.0)
+        );
+        assert_eq!(flags_size(&[TreeFlag::Failed], failed), failed);
+        assert_eq!(flags_size(&[], failed), Size::default());
+        let look = TreeLook {
+            flags: both.to_vec(),
+            ..TreeLook::default()
+        };
+        let input = TreeRowInput {
+            style: TreeStyle::Nav,
+            width: 222.0,
+            text: Size::new(40.0, 16.0),
+            trail: flags_size(&both, failed),
+            ..TreeRowInput::default()
+        };
+        let plan = row_plan(&look, &input, &[]);
+        // Группа стоит у правого поля строки и в покое, как `.meta`.
+        let trail = plan.trail.expect("место отметок");
+        assert_eq!((trail.x, trail.width), (192.0, 22.0));
+        let (dot, mark) = flag_slots(&both, &trail, failed);
+        let (dot, mark) = (dot.expect("точка"), mark.expect("знак"));
+        assert_eq!(
+            (dot.x, dot.y, dot.width, dot.height),
+            (192.0, 9.5, 7.0, 7.0)
+        );
+        assert_eq!((mark.x, mark.y, mark.width), (205.0, 6.0, 9.0));
+        // Одна отметка занимает начало группы.
+        let (dot, mark) = flag_slots(&[TreeFlag::Failed], &trail, failed);
+        assert_eq!(dot, None);
+        assert_eq!(mark.map(|slot| slot.x), Some(192.0));
+        // Без отметок и текста места у правого края нет.
+        assert_eq!(row_plan(&TreeLook::default(), &input, &[]).trail, None);
     }
 }

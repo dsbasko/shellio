@@ -19,6 +19,18 @@ pub enum TreeRowKind {
     Section,
     /// Текст без выбора: пустое состояние, итог выдачи.
     Note,
+    /// Оставленный запрос фильтра над списком: плашка с текстом запроса. Выбор её пропускает,
+    /// щелчок по ней — её первое действие (сброс).
+    Query,
+}
+
+/// Отметка внимания у правого края строки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TreeFlag {
+    /// Точка «ждёт».
+    Waiting,
+    /// Знак «✕» отказа.
+    Failed,
 }
 
 /// Кнопка строки.
@@ -46,6 +58,8 @@ pub struct TreeLook {
     pub sub: Option<String>,
     /// Отметка у правого края.
     pub trail: Option<String>,
+    /// Отметки внимания у правого края. Текстовая отметка `trail` их заменяет.
+    pub flags: Vec<TreeFlag>,
     pub actions: Vec<TreeRowAction>,
     /// Запись, открытая в окне: выделена независимо от выбора.
     pub current: bool,
@@ -604,14 +618,25 @@ pub enum TreeListIntent {
     Action { id: String, action: String },
 }
 
-/// Намерение щелчка по строке узла `id`: обычная строка выбирается, заголовок раздела, текст без
-/// выбора и узел, которого в дереве нет, щелчок не принимают.
+/// Намерение щелчка по строке узла `id`: обычная строка выбирается, плашка запроса исполняет своё
+/// первое действие, заголовок раздела, текст без выбора и узел, которого в дереве нет, щелчок не
+/// принимают.
 pub fn click_intent(state: &TreeListState, id: &str) -> Option<TreeListIntent> {
-    find(&state.roots, id)
-        .filter(|node| node.is_selectable())
-        .map(|node| TreeListIntent::Select {
+    let node = find(&state.roots, id)?;
+    match node.look.kind {
+        TreeRowKind::Item => Some(TreeListIntent::Select {
             id: node.id.clone(),
-        })
+        }),
+        TreeRowKind::Query => node
+            .look
+            .actions
+            .first()
+            .map(|action| TreeListIntent::Action {
+                id: node.id.clone(),
+                action: action.id.clone(),
+            }),
+        TreeRowKind::Section | TreeRowKind::Note => None,
+    }
 }
 
 /// Намерение кнопки `action` строки узла `id`: кнопка должна быть в оформлении узла.
@@ -871,6 +896,35 @@ mod tests {
         assert_eq!(click_intent(&state, "s"), None, "заголовок раздела");
         assert_eq!(click_intent(&state, "n"), None, "текст без выбора");
         assert_eq!(click_intent(&state, "gone"), None);
+        // Плашка запроса выбора не получает: щелчок по ней — её первое действие.
+        let chip = TreeListState::new(
+            "t",
+            vec![
+                TreeNode::leaf("q", "pay").with_look(TreeLook {
+                    kind: TreeRowKind::Query,
+                    actions: vec![TreeRowAction {
+                        id: "clear".to_owned(),
+                        ..state.roots[1].look.actions[0].clone()
+                    }],
+                    ..TreeLook::default()
+                }),
+                TreeNode::leaf("bare", "pay").with_look(TreeLook {
+                    kind: TreeRowKind::Query,
+                    ..TreeLook::default()
+                }),
+            ],
+            [],
+            None,
+        );
+        assert_eq!(
+            click_intent(&chip, "q"),
+            Some(TreeListIntent::Action {
+                id: "q".to_owned(),
+                action: "clear".to_owned(),
+            })
+        );
+        assert_eq!(click_intent(&chip, "bare"), None, "плашка без действия");
+        assert!(!chip.roots[0].is_selectable());
         assert_eq!(
             action_intent(&state, "p", "hide"),
             Some(TreeListIntent::Action {
