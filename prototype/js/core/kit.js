@@ -15,11 +15,11 @@ window.K = {};
 
   K.icon = icon;
 
-  K.status = (kind, label) => {
+  K.status = (kind, label, ck) => {
     const glyph = kind === 'run'
       ? '<svg class="st-spin" width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="4.5" stroke="currentColor" stroke-opacity=".25" stroke-width="1.6"/><path d="M6 1.5A4.5 4.5 0 0 1 10.5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
       : '';
-    return `<span class="st st-${kind || 'idle'}">${glyph}${label ? `<span class="st-t">${label}</span>` : ''}</span>`;
+    return `<span class="st st-${kind || 'idle'}"${ck ? ` data-ck="${ck}"` : ''}>${glyph}${label ? `<span class="st-t">${label}</span>` : ''}</span>`;
   };
 
   const KEY = { Esc: 'esc', Enter: '⏎', Up: '↑', Down: '↓', Left: '←', Right: '→' };
@@ -54,13 +54,15 @@ window.K = {};
 
   K.iconBtn = (name, o = {}) => K.btn('', { ...o, icon: name, kind: cx('flat', o.kind) });
 
-  K.chip = (label, o = {}) => `<span class="${cx('chip', o.tone)}"${data({ k: o.k })}>${o.icon ? icon(o.icon, 12) : ''}<span>${label}</span>${o.remove ? `<button type="button" class="chip-x" data-do="${o.remove}" data-arg="${esc(o.arg == null ? '' : o.arg)}">${icon('close', 10)}</button>` : ''}</span>`;
+  K.chip = (label, o = {}) => `<span class="${cx('chip', o.tone)}"${data({ k: o.k, ck: o.ck })}>${o.icon ? icon(o.icon, 12) : ''}<span${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${label}</span>${o.remove ? `<button type="button" class="chip-x" data-do="${o.remove}" data-arg="${esc(o.arg == null ? '' : o.arg)}">${icon('close', 10)}</button>` : ''}</span>`;
 
   K.ctx = (left, right = '') => `<div class="ctx"><div class="ctx-l">${left}</div><div class="ctx-r">${right}</div></div>`;
 
-  K.crumbs = (items) => `<span class="crumb">${items.map((t) => `<span>${t}</span>`).join('<i>/</i>')}</span>`;
+  // ck — ключ сверки строки крошек: крошки `<ck>.<n>`, разделитель перед крошкой n + 1 — `<ck>.sep.<n>`.
+  K.crumbs = (items, ck) => `<span class="crumb"${ck ? ` data-ck="${ck}"` : ''}>${items.map((t, i) => `${i ? `<i${ck ? ` data-ck="${ck}.sep.${i}"` : ''}>/</i>` : ''}<span${ck ? ` data-ck="${ck}.${i + 1}"` : ''}>${t}</span>`).join('')}</span>`;
 
-  K.sec = (title, trail = '') => `<div class="sec"><span class="sec-t">${title}</span><span class="sec-r">${trail}</span></div>`;
+  // ck — ключ сверки заголовка: название `<ck>.title`, непустая правая часть `<ck>.detail`.
+  K.sec = (title, trail = '', ck) => `<div class="sec"><span class="sec-t"${ck ? ` data-ck="${ck}.title"` : ''}>${title}</span><span class="sec-r"${ck && trail !== '' ? ` data-ck="${ck}.detail"` : ''}>${trail}</span></div>`;
 
   // Заголовок группы со счётчиком и действием справа.
   K.grp = (title, n, action = '') => `<div class="sec"><span class="sec-t">${title}</span>${n != null ? `<span class="n">${n}</span>` : ''}${action}</div>`;
@@ -92,7 +94,8 @@ window.K = {};
   K.job = (o) => `<div class="${cx('job', o.state === 'failed' && 'fail', o.on && 'on', o.kb && 'kb')}" role="button"${data(o)}>${jobIcon(o.state, 16)}${o.name}${o.retry ? `<button type="button" class="retry" aria-label="Перезапустить задание" title="${o.retryOff ? 'Нет аккаунта в этом воркспейсе' : 'Перезапустить задание'}" data-do="${o.retry}" data-arg="${esc(o.name)}"${o.retryOff ? ' disabled' : ''}>${icon('retry', 12)}</button>` : ''}</div>`;
   K.graph = (stages) => `<div class="graph">${stages.map((s, i) => `${i ? '<div class="link" aria-hidden="true"></div>' : ''}<div class="stage"><div class="stage-t">${s.title}</div>${s.jobs.map(K.job).join('')}</div>`).join('')}</div>`;
 
-  K.row = (o) => `<div class="${cx('row', o.on && 'on', o.quiet && 'quiet', o.dim && 'dim', o.indent && `in-${o.indent}`, o.tall && 'tall')}"${data(o)}${o.on ? ' data-cur="1"' : ''}>${o.lead || ''}${o.st ? `<span class="row-g">${K.status(o.st)}</span>` : o.icon ? `<span class="row-g">${icon(o.icon, 15)}</span>` : ''}<span class="row-m"><span class="${cx('row-t', o.mono && 'mono')}"${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${o.title}</span>${o.sub ? `<span class="row-s">${o.sub}</span>` : ''}</span>${o.trail != null ? `<span class="row-r">${o.trail}</span>` : ''}</div>`;
+  // Ключ сверки строки (`o.ck`) несёт сама строка, её части — `<ключ>.<часть>`.
+  K.row = (o) => `<div class="${cx('row', o.on && 'on', o.quiet && 'quiet', o.dim && 'dim', o.indent && `in-${o.indent}`, o.tall && 'tall')}"${data(o)}${o.on ? ' data-cur="1"' : ''}>${o.lead || ''}${o.st ? `<span class="row-g">${K.status(o.st, '', o.ck && `${o.ck}.status`)}</span>` : o.icon ? `<span class="row-g">${icon(o.icon, 15, o.ck && `${o.ck}.icon`)}</span>` : ''}<span class="row-m"><span class="${cx('row-t', o.mono && 'mono')}"${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${o.title}</span>${o.sub ? `<span class="row-s"${o.ck ? ` data-ck="${o.ck}.sub"` : ''}>${o.sub}</span>` : ''}</span>${o.trail != null ? `<span class="row-r"${o.ck && o.trail !== '' ? ` data-ck="${o.ck}.trail"` : ''}>${o.trail}</span>` : ''}</div>`;
 
   K.check = (state, o = {}) => `<span class="${cx('check', state === true && 'on', state === 'mixed' && 'mixed')}"${data(o)}>${state === true ? icon('check', 10) : state === 'mixed' ? '<i></i>' : ''}</span>`;
 
@@ -116,7 +119,8 @@ window.K = {};
     ? `<textarea class="${cx('field', o.mono && 'mono')}" rows="${o.rows}" data-bind="${o.bind}" placeholder="${esc(o.placeholder || '')}"${o.ro ? ' readonly' : ''}>${esc(o.value || '')}</textarea>`
     : `<input class="${cx('field', o.mono && 'mono')}" data-bind="${o.bind}" placeholder="${esc(o.placeholder || '')}" value="${esc(o.value || '')}"${o.ro ? ' readonly' : ''}>`;
 
-  K.cols = (items, cls = '') => `<div class="cols ${cls}">${items.filter(Boolean).map((c, i) => `${i ? '<div class="div-v"></div>' : ''}<div class="col" style="${c.w ? `flex:0 0 ${c.w}` : 'flex:1 1 0'}">${c.html}</div>`).join('')}</div>`;
+  // ck — ключ сверки тела: линия между колонками i и i + 1 — `<ck>.divider.<i>`.
+  K.cols = (items, cls = '', ck) => `<div class="cols ${cls}">${items.filter(Boolean).map((c, i) => `${i ? `<div class="div-v"${ck ? ` data-ck="${ck}.divider.${i}"` : ''}></div>` : ''}<div class="col" style="${c.w ? `flex:0 0 ${c.w}` : 'flex:1 1 0'}">${c.html}</div>`).join('')}</div>`;
   K.stack = (items, cls = '') => `<div class="stack ${cls}">${items.filter(Boolean).join('')}</div>`;
   K.scroll = (html, cls = '') => `<div class="scroll ${cls}">${html}</div>`;
   K.foot = (left, right = '') => `<div class="foot"><div class="foot-l">${left}</div><div class="foot-r">${right}</div></div>`;

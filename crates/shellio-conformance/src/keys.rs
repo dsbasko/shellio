@@ -92,6 +92,31 @@ pub const TEMPLATES: &[&str] = &[
     "zone.{zone}.part.{n}.body.row.{n}.action.{n}",
     "zone.{zone}.part.{n}.body.row.{n}.action.{n}.icon",
     "zone.{zone}.part.{n}.body.row.{n}.input",
+    // Обзор проекта в центре: название с плашкой и кнопкой, поле имени, строка под названием,
+    // линии колонок, заметки и части строк; заголовки и строки — счёт списка выше, сквозной через
+    // колонки.
+    "zone.{zone}.part.{n}.body.title",
+    "zone.{zone}.part.{n}.body.chip",
+    "zone.{zone}.part.{n}.body.chip.label",
+    "zone.{zone}.part.{n}.body.button",
+    "zone.{zone}.part.{n}.body.button.label",
+    "zone.{zone}.part.{n}.body.input",
+    "zone.{zone}.part.{n}.body.sub",
+    "zone.{zone}.part.{n}.body.divider.{n}",
+    "zone.{zone}.part.{n}.body.note.{n}",
+    "zone.{zone}.part.{n}.body.row.{n}.status",
+    "zone.{zone}.part.{n}.body.row.{n}.label",
+    "zone.{zone}.part.{n}.body.row.{n}.sub",
+    "zone.{zone}.part.{n}.body.row.{n}.trail",
+    // Строка крошек внизу: крошки и разделители, плашки и кнопки по порядку в строке.
+    "zone.{zone}.part.{n}.body.crumbs",
+    "zone.{zone}.part.{n}.body.crumbs.{n}",
+    "zone.{zone}.part.{n}.body.crumbs.sep.{n}",
+    "zone.{zone}.part.{n}.body.chip.{n}",
+    "zone.{zone}.part.{n}.body.chip.{n}.label",
+    "zone.{zone}.part.{n}.body.button.{n}",
+    "zone.{zone}.part.{n}.body.button.{n}.label",
+    "zone.{zone}.part.{n}.body.button.{n}.icon",
     // Строка фильтра хоста над телом панели.
     "zone.{zone}.part.{n}.filter",
     "zone.{zone}.part.{n}.filter.icon",
@@ -366,6 +391,115 @@ mod tests {
             kind_of("span", "zone.left.part.1.body.empty.action.1"),
             ElementKind::Text
         );
+    }
+
+    #[test]
+    fn overview_and_crumb_keys_are_parts_of_the_body() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        for (tag, key, kind) in [
+            ("span", "zone.center.part.1.body.title", ElementKind::Text),
+            ("span", "zone.center.part.1.body.chip", ElementKind::Plate),
+            (
+                "span",
+                "zone.center.part.1.body.chip.label",
+                ElementKind::Text,
+            ),
+            (
+                "button",
+                "zone.center.part.1.body.button",
+                ElementKind::Control,
+            ),
+            (
+                "span",
+                "zone.center.part.1.body.button.label",
+                ElementKind::Text,
+            ),
+            ("input", "zone.center.part.1.body.input", ElementKind::Text),
+            ("span", "zone.center.part.1.body.sub", ElementKind::Text),
+            (
+                "div",
+                "zone.center.part.1.body.divider.1",
+                ElementKind::Container,
+            ),
+            ("span", "zone.center.part.1.body.note.1", ElementKind::Text),
+            (
+                "span",
+                "zone.center.part.1.body.row.2.status",
+                ElementKind::Container,
+            ),
+            (
+                "svg",
+                "zone.center.part.1.body.row.3.icon",
+                ElementKind::Icon,
+            ),
+            (
+                "span",
+                "zone.center.part.1.body.row.3.label",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "zone.center.part.1.body.row.3.sub",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "zone.center.part.1.body.row.3.trail",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "zone.bottom.part.1.body.crumbs",
+                ElementKind::Container,
+            ),
+            (
+                "span",
+                "zone.bottom.part.1.body.crumbs.3",
+                ElementKind::Text,
+            ),
+            (
+                "i",
+                "zone.bottom.part.1.body.crumbs.sep.2",
+                ElementKind::Text,
+            ),
+            ("span", "zone.bottom.part.1.body.chip.1", ElementKind::Plate),
+            (
+                "span",
+                "zone.bottom.part.1.body.chip.1.label",
+                ElementKind::Text,
+            ),
+            (
+                "button",
+                "zone.bottom.part.1.body.button.4",
+                ElementKind::Control,
+            ),
+            (
+                "span",
+                "zone.bottom.part.1.body.button.1.label",
+                ElementKind::Text,
+            ),
+            (
+                "svg",
+                "zone.bottom.part.1.body.button.4.icon",
+                ElementKind::Icon,
+            ),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert!(glob_matches("zone.*.body.*", key), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+        }
+        for key in [
+            "zone.center.part.1.body.divider",
+            "zone.center.part.1.body.note",
+            "zone.bottom.part.1.body.crumbs.sep",
+            "zone.bottom.part.1.body.chip.0",
+            "zone.bottom.part.1.body.button.1.key",
+        ] {
+            assert!(check_key(key).is_err(), "{key}");
+        }
+        // Плашка и строка крошек вне тела — прежние правила.
+        assert_eq!(kind_of("span", "status.mode"), ElementKind::Text);
     }
 
     #[test]

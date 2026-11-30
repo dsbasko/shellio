@@ -75,7 +75,16 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "span" if ck.starts_with("hints.item.") && numbered(".item.") => ElementKind::Plate,
         // Кнопка строки списка тела — контрол, хотя прототип рисует её строчным элементом со значком.
         "span" if ck.contains(".body.row.") && numbered(".action.") => ElementKind::Control,
-        "span" | "em" | "strong" | "b" | "label" => ElementKind::Text,
+        // Плашка тела («Убран») — с заливкой и радиусом, её подпись — ребёнок-текст.
+        "span" if ck.contains(".body.") && (last == "chip" || numbered(".chip.")) => {
+            ElementKind::Plate
+        }
+        // Строка крошек и точка статуса строки тела своего текста не несут.
+        "span" if ck.contains(".body.") && matches!(last, "crumbs" | "status") => {
+            ElementKind::Container
+        }
+        // Разделитель крошек прототип рисует элементом `i`.
+        "span" | "em" | "strong" | "b" | "i" | "label" => ElementKind::Text,
         // Строка фильтра панели — контрол с подложкой, её поле — текст: значение или placeholder.
         "input" => ElementKind::Text,
         "div" if last == "filter" => ElementKind::Control,

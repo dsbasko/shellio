@@ -69,6 +69,9 @@ RESTORE_HINT="Вернуть проект (u)"
 EMPTY_TITLE="Здесь пока ничего нет"
 AGENT_LATER="Агенты появятся позже"
 NVIM_LATER="Встроенный nvim появится позже"
+NAV_STUB="Навигатор: здесь тесно"
+# Ширина min_size навигатора (MinSize::DEFAULT манифеста): уже неё — заглушка «Развернуть».
+NAV_MIN_W=200
 
 # Окно обычного режима (план P1.4, «Матрица приёмки»).
 WINDOW_W=1180
@@ -84,7 +87,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=4
+DONE_STAGE=5
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -1546,6 +1549,100 @@ item_nav_cursor() {
   conclude "$item" "курсор на omega остался после скрытия beta и переноса gamma в другой воркспейс из CLI"
 }
 
+# Проект и область маршрута по query.tree: «название проекта<TAB>название области»; пусто — не прочитаны.
+route_titles() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" tree --all || return 0
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{value};
+    binmode STDOUT, ":utf8"; my $wb = $v->{route}{workbench} // "";
+    for my $w (@{ $v->{workspaces} }) { for my $p (@{ $w->{projects} }) { for my $b (@{ $p->{workbenches} // [] }) {
+      if ($b->{id} eq $wb) { print "$p->{title}\t$b->{title}\n"; exit 0 } } } }' <"$1.stdout" 2>/dev/null || true
+}
+
+# Часть зоны, где активна панель навигатора NAV, по кадрам query.layout: «зона.номер ширина высота stub».
+nav_part() {
+  /usr/bin/perl -MJSON::PP -e 'my ($panel) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{value};
+    for my $p (@{ $v->{frames}{parts} // [] }) {
+      next unless ($p->{active} // "") eq $panel;
+      printf "%s.%d %s %s %s\n", $p->{zone}, $p->{index}, $p->{body}{width}, $p->{body}{height}, $p->{stub} ? "true" : "false";
+      exit 0;
+    }
+    exit 1' "$NAV" <"$1"
+}
+
+# Вид навигатора по зоне (ui.inspect), последний аргумент — файл чтения.
+# Справа — дерево с видимыми строками, без обзора и крошек.
+zone_tree() {
+  [[ -n "$(tree_ids "$1" || true)" ]] &&
+    [[ "$(comp "$1" "layout.panel.$NAV.overview" visible 2>/dev/null || echo нет)" != true ]] &&
+    [[ "$(comp "$1" "layout.panel.$NAV.strip" visible 2>/dev/null || echo нет)" != true ]]
+}
+# В центре — обзор проекта маршрута с его названием, строк дерева нет.
+zone_overview() {
+  [[ "$(comp "$2" "layout.panel.$NAV.overview" visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$2" "layout.panel.$NAV.overview.title" label 2>/dev/null || echo нет)" == "$1" &&
+    -z "$(tree_ids "$2" || true)" ]]
+}
+# Внизу — крошки «воркспейс / проект / область» маршрута, строк дерева нет.
+zone_strip() {
+  [[ "$(comp "$3" "layout.panel.$NAV.strip" visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$3" "layout.panel.$NAV.strip.crumbs.2" label 2>/dev/null || echo нет)" == "$1" &&
+    "$(comp "$3" "layout.panel.$NAV.strip.crumbs.3" label 2>/dev/null || echo нет)" == "$2" &&
+    -z "$(tree_ids "$3" || true)" ]]
+}
+# Заглушка «Развернуть» части place: видима, с подписью навигатора и кнопкой.
+zone_stub() {
+  [[ "$(comp "$2" "layout.part.$1.stub" visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$2" "layout.part.$1.stub" label 2>/dev/null || echo нет)" == "$NAV_STUB" &&
+    "$(comp "$2" "layout.part.$1.stub.expand" visible 2>/dev/null || echo нет)" == true ]]
+}
+
+# Навигатор переносится в правую, центральную и нижнюю зоны: справа дерево, в центре обзор открытого проекта, внизу
+# крошки маршрута; внизу место уже min_size — заглушка «Развернуть». В конце лишние части закрываются, навигатор
+# возвращается в колонку.
+item_nav_zones() {
+  local item=nav-zones dir="$run/nav-zones" titles project bench zone part placed n extra extras=()
+  failures=()
+  log "== $item"
+  nav_focus "$dir" "$item"
+  titles="$(route_titles "$dir/route")"
+  project="${titles%%$'\t'*}"
+  bench="${titles#*$'\t'}"
+  [[ -n "$titles" && "$project" != "$titles" ]] || fatal "условие пункта: маршрут не прочитан: $(oneline "$dir/route.stdout")"
+  for zone in right center bottom; do
+    core_cmd "$profile" "$dir/move-$zone" panel move "$NAV" --zone "$zone" --workspace "$ws" ||
+      fatal "условие пункта: $WHY"
+    case "$zone" in
+      right) wait_ui "$dir/$zone" "дерево навигатора справа без обзора и крошек" zone_tree ;;
+      center) wait_ui "$dir/$zone" "обзор проекта $project в центре без строк дерева" zone_overview "$project" ;;
+      bottom) wait_ui "$dir/$zone" "крошки $project / $bench внизу без строк дерева" zone_strip "$project" "$bench" ;;
+    esac || failures+=("$zone: $WHY")
+  done
+  # Изменение размера не сжимает место ниже min_size, перенос в новую часть место не проверяет (ADR-0009): терминалы
+  # встают частями рядом с навигатором, пока его место не станет уже min_size.
+  placed=""
+  for n in 1 2 3 4 5 6; do
+    ctl "$profile" "$dir/parts-$n" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || fatal "$item: query.layout не прочитан"
+    placed="$(nav_part "$dir/parts-$n.stdout")" || fatal "$item: часть навигатора внизу не найдена в кадрах query.layout"
+    awk -v w="$NAV_MIN_W" '$2 >= w { exit 1 }' <<<"$placed" && break
+    core_cmd "$profile" "$dir/open-$n" panel open terminal --zone bottom --workspace "$ws" || fatal "условие пункта: $WHY"
+    extra="$(jv "$dir/open-$n.stdout" ok.value.panel)" || fatal "условие пункта: panel open не назвал панель"
+    extras+=("$extra")
+    core_cmd "$profile" "$dir/part-$n" panel move-part "$extra" --to "$NAV" --edge after --workspace "$ws" ||
+      fatal "условие пункта: $WHY"
+  done
+  printf '%s\n' "$placed" >"$dir/stub.part"
+  read -r part _ _ _ <<<"$placed"
+  awk -v w="$NAV_MIN_W" '$2 >= w || $4 != "true" { exit 1 }' <<<"$placed" ||
+    failures+=("ниже min_size: часть $placed, ожидались ширина тела меньше $NAV_MIN_W и stub")
+  wait_ui "$dir/stub" "заглушка «${NAV_STUB}» части $part" zone_stub "$part" || failures+=("заглушка: $WHY")
+  for extra in ${extras[@]+"${extras[@]}"}; do
+    core_cmd "$profile" "$dir/close-$extra" panel close "$extra" --workspace "$ws" || fatal "$item: $WHY"
+  done
+  core_cmd "$profile" "$dir/back" panel move "$NAV" --zone left --workspace "$ws" || fatal "$item: возврат в колонку: $WHY"
+  wait_ui "$dir/left" "дерево навигатора в колонке" zone_tree || fatal "$item: навигатор не вернулся в колонку: $WHY"
+  conclude "$item" "справа дерево, в центре обзор $project, внизу крошки $project / $bench, ниже min_size — заглушка «Развернуть»; навигатор вернулся в колонку"
+}
+
 # Кнопки окна по AX: «описание<TAB>подсказка<TAB>доступность» по строке.
 AX_BUTTONS_JS='function run(argv) {
   const se = Application("System Events");
@@ -1677,6 +1774,7 @@ item_nav_rename
 item_nav_remove_current
 item_nav_filter
 item_nav_cursor
+item_nav_zones
 record nav-collapse not_run "необязательный: у навигатора нет действия, которое сворачивает или раскрывает больше одного корня (клавиши строки и list.* действуют на один узел); групповую свёртку умеет только модель TreeList, замер 100 корней — приёмочный проход"
 item_empty_workbench
 if [[ -n "$owner_pid" ]]; then
