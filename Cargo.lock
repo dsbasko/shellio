@@ -821,6 +821,7 @@ dependencies = [
  "shellio-layout",
  "shellio-plugin-api",
  "shellio-plugin-view",
+ "shellio-theme",
 ]
 
 [[package]]

@@ -13,6 +13,7 @@ shellio-appkit = { path = "../../crates/shellio-appkit" }
 shellio-layout = { path = "../../crates/shellio-layout" }
 shellio-plugin-api = { path = "../../crates/shellio-plugin-api" }
 shellio-plugin-view = { path = "../../crates/shellio-plugin-view" }
+shellio-theme = { path = "../../crates/shellio-theme" }
 
 [lints]
 workspace = true
