@@ -147,6 +147,12 @@ fn column_filter_frame(body: Rect, size: (f64, f64)) -> Rect {
     scene::relative(scene::filter_rect(Host::Navigator, body, size), body)
 }
 
+/// Открытую строку фильтра закрывает её вид, которому фильтровать нечего (`filterable` вида;
+/// `None` — тела нет, строку уберёт сцена).
+fn declines_row(open: bool, filterable: Option<bool>) -> bool {
+    open && filterable == Some(false)
+}
+
 /// Место строки фильтра: плитка части или контейнер панели колонки навигатора.
 enum FilterPlace<'a> {
     Plate(&'a Plate),
@@ -910,11 +916,10 @@ impl LayoutUi {
             .filters
             .iter()
             .filter(|&(&panel, row)| {
-                row.open
-                    && self
-                        .bodies
-                        .view(panel)
-                        .is_some_and(|view| !view.filterable())
+                declines_row(
+                    row.open,
+                    self.bodies.view(panel).map(PluginView::filterable),
+                )
             })
             .map(|(&panel, _)| panel)
             .collect();
@@ -2163,6 +2168,14 @@ mod tests {
             ..body
         };
         assert_eq!(column_filter_frame(short, (205.0, 26.0)).height, 20.0);
+    }
+
+    #[test]
+    fn open_filter_row_is_closed_only_by_a_view_that_has_nothing_to_filter() {
+        assert!(declines_row(true, Some(false)));
+        assert!(!declines_row(true, Some(true)));
+        assert!(!declines_row(true, None), "без тела строку убирает сцена");
+        assert!(!declines_row(false, Some(false)));
     }
 
     #[test]
