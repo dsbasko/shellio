@@ -7,7 +7,8 @@
 # Бандл по умолчанию — target/bundle/shellio.app, его собирает и проверяет цель make e2e. shellioctl сценарий
 # собирает сам (release, --locked). Профили — новые каталоги /tmp/shellio-e2e.*. Подготовка — штатный CLI:
 # два воркспейса, пять проектов и четыре рабочие области основного профиля; сцену пункта готовит сам пункт. Пункты
-# идут на одном владельце по порядку матрицы, каждый ставит нужное ему состояние сам.
+# идут на одном профиле по порядку матрицы, каждый ставит нужное ему состояние сам; notify-list перезапускает
+# владельца на том же профиле ради пустого потока уведомлений.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -20,7 +21,9 @@
 #
 # Пункт добавляет задача плана, которая строит его поверхность: до неё пункт получает not_run «пункт этапа N» и
 # необязателен (STAGE и DONE_STAGE). Клавишу пункт судит по имени действия keymap в ui.receipts, нажатие в теле
-# панели — по имени команды ядра с источником button там же; набор текста идёт по латинской раскладке.
+# панели — по имени команды ядра с источником button там же; набор текста идёт по латинской раскладке. Кнопки
+# строки статуса нажимаются AXPress по описанию, поток уведомлений читается ui.notifications; пункты, которые судят
+# уведомления, останавливают часы потока (ui notifications hold) до событий и пускают их после.
 #
 # Сигналы и уборка адресуют только PID, полученные через hello сокетов прогона и сверенные с бинарём бандла
 # прогона. Внешние условия опрашиваются с крайним сроком, фиксированных пауз вместо условия нет.
@@ -61,6 +64,7 @@ K_U=32
 K_ENTER=36
 K_ESC=53
 K_SLASH=44
+K_DOWN=125
 
 # Тексты интерфейса, которые судят пункты.
 MARK_UNLISTED="Вне списка"
@@ -70,6 +74,9 @@ EMPTY_TITLE="Здесь пока ничего нет"
 AGENT_LATER="Агенты появятся позже"
 NVIM_LATER="Встроенный nvim появится позже"
 NAV_STUB="Навигатор: здесь тесно"
+RESTORE_ACTION="Вернуть проект"
+SHOW_ACTION="Показать"
+LIST_TITLE="Уведомления"
 # Ширина min_size навигатора (MinSize::DEFAULT манифеста): уже неё — заглушка «Развернуть».
 NAV_MIN_W=200
 
@@ -78,8 +85,8 @@ WINDOW_W=1180
 WINDOW_H=720
 
 # Пункты матрицы по порядку плана и этап плана navigator-panel, который доводит пункт и делает его обязательным;
-# 0 — необязательный. Пункт более позднего этапа может судиться раньше своей частью (nav-show-hide без выбора,
-# nav-remove-current без уведомления): он необязателен до своего этапа.
+# 0 — необязательный. Пункт более позднего этапа может судиться раньше своей частью (nav-show-hide без выбора):
+# он необязателен до своего этапа.
 ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter nav-cursor nav-zones nav-collapse
   empty-workbench picker-toggle picker-limit clone-unavailable add-folders scan-folder root-taken-offer move-sheet
   move-follow cli-move-notify forget-bulk bulk-remove workspace-popover home projects-per-workspace projects-zones
@@ -87,7 +94,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=5
+DONE_STAGE=6
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -1194,6 +1201,122 @@ receipts_count() {
   }
 }
 
+# --- уведомления ---
+
+# Часы потока уведомлений: notify_hold <каталог> on|off; отказ — ошибка исполнения: без остановки пункт судил бы
+# поток, который уходит по времени.
+notify_hold() {
+  ui_cmd "$profile" "$1/hold-$2" ui notifications hold "$2" || fatal "часы уведомлений ($2): $WHY"
+}
+
+# Поток активного воркспейса (ui.notifications) в <prefix>.stdout; иначе WHY.
+notes_read() {
+  WHY=""
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" ui notifications list || {
+    WHY="ui.notifications не прочитан: $(oneline "$1.stdout") $(oneline "$1.stderr")"
+    return 1
+  }
+}
+
+# Поле показанного уведомления потока: shown_note <файл> <поле>; «нет» — показанного уведомления или поля нет.
+shown_note() {
+  local id
+  id="$(jv "$1" ok.ui.notifications.shown 2>/dev/null || echo null)"
+  if [[ "$id" == null ]]; then
+    echo нет
+    return 0
+  fi
+  jv "$1" "ok.ui.notifications.items[id=$id].$2" 2>/dev/null || echo нет
+}
+
+# Проверки потока для wait_notes: последний аргумент — файл чтения.
+notes_count() {
+  [[ "$(jv "$2" 'ok.ui.notifications.items[#]' 2>/dev/null || echo нет)" == "$1" ]]
+}
+# Показано уведомление с этим заголовком и подписью действия (null — без действия).
+shown_is() {
+  [[ "$(shown_note "$3" title)" == "$1" && "$(shown_note "$3" action)" == "$2" ]]
+}
+# В потоке n уведомлений и показано это: count_shown <n> <заголовок> <действие> <файл>.
+count_shown() {
+  notes_count "$1" "$4" && shown_is "$2" "$3" "$4"
+}
+
+# Опрос ui.notifications до истинности проверки: wait_notes <prefix> <что ждём> <проверка> [аргумент…]; файл
+# чтения добавляется последним аргументом проверки. Иначе WHY.
+wait_notes() {
+  local prefix="$1" what="$2" deadline
+  shift 2
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if notes_read "$prefix" && "$@" "$prefix.stdout"; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс ui.notifications не показал: $what ($(oneline "$prefix.stdout"))"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Подпись узла ui.inspect по ключу сверки: ck_label <файл> <ключ>; «нет» — узла нет.
+ck_label() {
+  jv "$1" "ok.ui.inspect.components[ck=$2].label" 2>/dev/null || echo нет
+}
+# Уведомление в слоте строки статуса: заголовок и подпись действия («нет» — части нет).
+toast_is() {
+  [[ "$(ck_label "$3" status.toast.title)" == "$1" && "$(ck_label "$3" status.toast.action)" == "$2" ]]
+}
+# Уведомление в слоте со счётчиком: toast_more <заголовок> <действие> <подпись счётчика> <файл>.
+toast_more() {
+  toast_is "$1" "$2" "$4" && [[ "$(ck_label "$4" status.toast.more)" == "$3" ]]
+}
+
+# AXPress кнопки окна по описанию с записью в журнал клавиш: ax_press <каталог> <описание>; иначе WHY.
+ax_press() {
+  printf '%s AXPress «%s»\n' "$(now_ms)" "$2" >>"$1/keys.log"
+  osascript -l JavaScript -e "$AX_PRESS_JS" "$owner_pid" "$2" >>"$1/keys.log" 2>&1 || {
+    WHY="«${2}» не нажата по AX: $(tail -n 1 "$1/keys.log")"
+    return 1
+  }
+}
+
+# Поповер «Уведомления» (ui.overlay): строки новые сверху, курсор. ui.overlay — в <prefix>.stdout.
+overlay_read() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" ui overlay
+}
+# Поле поповера ui.overlay: pop <файл> <путь от popover>; «нет» — поповера или поля нет.
+pop() {
+  jv "$1" "ok.ui.overlay.popover.$2" 2>/dev/null || echo нет
+}
+# Проверки поповера для wait_overlay: последний аргумент — файл чтения.
+pop_is() {
+  [[ "$(pop "$3" "$1")" == "$2" ]]
+}
+pop_closed() {
+  [[ "$(jv "$1" ok.ui.overlay.pid 2>/dev/null || echo нет)" != нет && "$(pop "$1" owner)" == нет ]]
+}
+
+# Опрос ui.overlay до истинности проверки: wait_overlay <prefix> <что ждём> <проверка> [аргумент…]. Иначе WHY.
+wait_overlay() {
+  local prefix="$1" what="$2" deadline
+  shift 2
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if overlay_read "$prefix" && "$@" "$prefix.stdout"; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс ui.overlay не показал: $what ($(oneline "$prefix.stdout"))"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
 # Панель навигатора открытой рабочей области — в NAV, фокус раскладки на ней, режим навигации, фильтра нет.
 # Иначе ошибка исполнения: без фокуса у навигатора клавиши пункта ему не дойдут.
 nav_focus() {
@@ -1406,7 +1529,7 @@ item_nav_rename() {
   [[ "$OUTCOME" == name_taken ]] || failures+=("занятое имя beta: исход $OUTCOME, ожидался name_taken")
   title="$(title_of "$dir/title-2" "$P_D")"
   [[ "$title" == omega ]] || failures+=("после занятого имени в каталоге «${title}», ожидалось прежнее omega")
-  conclude "$item" "r, omega, Enter — project.rename от button, имя omega в каталоге; занятое beta — отказ name_taken, имя прежнее (сообщение об отказе — уведомления этапа 6, задача 18)"
+  conclude "$item" "r, omega, Enter — project.rename от button, имя omega в каталоге; занятое beta — отказ name_taken, имя прежнее (сообщение об отказе — задача 18.1)"
 }
 
 # Один круг переименования: r, поле с прежним именем, набор нового, Enter; квитанция project.rename — в OUTCOME и
@@ -1431,8 +1554,9 @@ field_is() {
     "$(comp "$2" "$field" first_responder 2>/dev/null || echo нет)" == true ]]
 }
 
-# D на текущем beta: «Убран» с подсказкой u, вид прежний, u возвращает; снова D и уход в alpha — строки beta нет.
-# Возврат через уведомление — этап 6.
+# D на текущем beta: «Убран» с подсказкой u, вид прежний, u возвращает; снова D и уход в alpha — строки beta нет,
+# кнопка «Вернуть проект» уведомления в строке статуса возвращает beta на прежнее место. Часы потока стоят от
+# второго D до возврата: клавиши ухода дольше времени уведомления в слоте.
 item_nav_remove_current() {
   local item=nav-remove-current dir="$run/nav-remove-current" before after listed pos
   failures=()
@@ -1466,15 +1590,55 @@ item_nav_remove_current() {
   else
     failures+=("$WHY")
   fi
+  notify_hold "$dir" on
   if press "$dir" remove-2 navigator.remove "$K_D" shift; then
     enter_project "$dir" leave "$P_A" "$A2"
     nav_focus "$dir" "$item"
-    wait_ui "$dir/left" "строки beta нет после ухода" no_row "p:$P_B" || failures+=("$WHY")
+    if wait_ui "$dir/left" "строки beta нет после ухода" no_row "p:$P_B"; then
+      restore_by_toast "$dir" "$pos"
+    else
+      failures+=("$WHY")
+    fi
   else
     failures+=("$WHY")
   fi
-  core_cmd "$profile" "$dir/restore-b" project restore "$P_B" --workspace "$ws" || fatal "$item: возврат beta: $WHY"
-  conclude "$item" "D на текущем beta — «${MARK_REMOVED}» с «${RESTORE_HINT}», маршрут, раскладка и фокус прежние; u вернул beta на место $pos; после второго D и ухода в alpha строки beta нет (возврат через уведомление — этап 6)"
+  notify_hold "$dir" off
+  if [[ "$(pos_in "$(catalog "$dir/removed-end" removed)" beta)" != нет ]]; then
+    core_cmd "$profile" "$dir/restore-b" project restore "$P_B" --workspace "$ws" || fatal "$item: возврат beta: $WHY"
+  fi
+  conclude "$item" "D на текущем beta — «${MARK_REMOVED}» с «${RESTORE_HINT}», маршрут, раскладка и фокус прежние; u вернул beta на место $pos; после второго D и ухода в alpha строки beta нет, «${RESTORE_ACTION}» уведомления в строке статуса (notification.run от button) вернул её на место $pos"
+}
+
+# Возврат beta кнопкой «Вернуть проект» показанного уведомления строки статуса: restore_by_toast <каталог> <место>.
+# Квитанция notification.run от button, beta снова в списке на прежнем месте и строкой без отметки. Расхождения — в
+# failures.
+restore_by_toast() {
+  local dir="$1" pos="$2" title="Проект «beta» убран из каталога" got
+  wait_notes "$dir/notes-left" "показано «${title}» с «${RESTORE_ACTION}»" shown_is "$title" "$RESTORE_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_ui "$dir/toast-left" "в строке статуса «${title}» с «${RESTORE_ACTION}»" toast_is "$title" "$RESTORE_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  receipts_last "$dir/toast-run.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  ax_press "$dir" "$RESTORE_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  if ! wait_receipts "$dir/toast-run" "$BEFORE" 1; then
+    failures+=("«${RESTORE_ACTION}»: $WHY")
+    return 0
+  fi
+  got="$(rc "$dir/toast-run.stdout" 0 action) от $(rc "$dir/toast-run.stdout" 0 source), отказ $(rc "$dir/toast-run.stdout" 0 error)"
+  [[ "$got" == "notification.run от button, отказ нет" ]] ||
+    failures+=("«${RESTORE_ACTION}»: квитанция «${got}», ожидалась «notification.run от button» без отказа")
+  wait_ui "$dir/toast-restored" "строка beta без отметки после возврата из уведомления" no_mark "p:$P_B" ||
+    failures+=("$WHY")
+  [[ "$(pos_in "$(catalog "$dir/listed-toast" listed)" beta)" == "$pos" ]] ||
+    failures+=("после «${RESTORE_ACTION}» beta в списке на месте $(pos_in "$(catalog "$dir/listed-toast" listed)" beta), а не $pos")
 }
 quick_is() {
   [[ "$(row_part "$2" "$1" action.quick)" == "$RESTORE_HINT" ]]
@@ -1764,6 +1928,102 @@ item_empty_workbench() {
   conclude "$item" "«Терминал» открыл терминал в центре (panel.open от button, created), «Агент» и «nvim» недоступны в ui.inspect и AX с объяснением и квитанций не дали"
 }
 
+# Уведомление с действием, затем без действия: в строке статуса остаётся уведомление с действием и «+1», «+1»
+# открывает «Уведомления» новыми сверху, строка исполняет действие по живой цели, повтор того же уведомления
+# отклонён как устаревший. Поток воркспейса пунктов пуст после перезапуска владельца на том же профиле: события
+# прошлых пунктов дали уведомления, а запуск их не даёт. Часы потока стоят от первого события до конца пункта.
+item_notify_list() {
+  local item=notify-list dir="$run/notify-list"
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/remove-e" project remove "$P_E" --workspace "$ws" || fatal "условие пункта: $WHY"
+  quit_owner "$profile" "$dir" "$owner_pid"
+  owner_pid=""
+  launch_normal "$profile" "$dir/relaunch"
+  owner_pid="$OWNER_PID"
+  notes_read "$dir/notes-empty" || fatal "условие пункта: $WHY"
+  [[ "$(jv "$dir/notes-empty.stdout" ok.ui.notifications.workspace || echo нет)" == "$ws" ]] ||
+    fatal "условие пункта: активный воркспейс после перезапуска не воркспейс пунктов: $(oneline "$dir/notes-empty.stdout")"
+  notes_count 0 "$dir/notes-empty.stdout" ||
+    fatal "условие пункта: поток после перезапуска не пуст: $(oneline "$dir/notes-empty.stdout")"
+  notify_hold "$dir" on
+  notify_steps "$dir"
+  notify_hold "$dir" off
+  conclude "$item" "скрытие alpha («${SHOW_ACTION}»), затем возврат epsilon без действия: в строке статуса скрытие с «${SHOW_ACTION}» и «+1»; «+1» (notifications.open от button) открыл «${LIST_TITLE}» — возврат, затем скрытие; Enter на строке скрытия — notification.run от key, alpha снова в списке; повтор того же уведомления — refused stale"
+}
+
+# Шаги notify-list по порядку; первое расхождение, после которого следующий шаг не судится, обрывает их.
+notify_steps() {
+  local dir="$1" hidden="Проект «alpha» скрыт из списка" plain="Проект «epsilon» возвращён" id got
+  core_cmd "$profile" "$dir/hide-a" project hide "$P_A" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_notes "$dir/notes-1" "показано «${hidden}» с «${SHOW_ACTION}»" shown_is "$hidden" "$SHOW_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  id="$(jv "$dir/notes-1.stdout" ok.ui.notifications.shown)"
+  core_cmd "$profile" "$dir/restore-e" project restore "$P_E" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_notes "$dir/notes-2" "два уведомления, показано «${hidden}»" count_shown 2 "$hidden" "$SHOW_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  got="$(jv "$dir/notes-2.stdout" ok.ui.notifications.shown) $(jv "$dir/notes-2.stdout" ok.ui.notifications.more)"
+  got="$got|$(jv "$dir/notes-2.stdout" 'ok.ui.notifications.items[1].title')|$(jv "$dir/notes-2.stdout" 'ok.ui.notifications.items[1].action')"
+  [[ "$got" == "$id 1|$plain|null" ]] ||
+    failures+=("поток после возврата: «${got}», ожидалось «$id 1|$plain|null» (показано скрытие, +1, новое — без действия)")
+  wait_ui "$dir/slot" "в строке статуса «${hidden}» с «${SHOW_ACTION}» и «+1»" toast_more "$hidden" "$SHOW_ACTION" +1 || {
+    failures+=("$WHY")
+    return 0
+  }
+  to_front "$dir" || fatal "$item: $WHY"
+  receipts_last "$dir/more.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  ax_press "$dir" "Все уведомления: 2" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_receipts "$dir/more" "$BEFORE" 1 || {
+    failures+=("«+1»: $WHY")
+    return 0
+  }
+  got="$(rc "$dir/more.stdout" 0 action) от $(rc "$dir/more.stdout" 0 source)"
+  [[ "$got" == "notifications.open от button" ]] ||
+    failures+=("«+1»: квитанция «${got}», ожидалась «notifications.open от button»")
+  wait_overlay "$dir/list" "поповер «${LIST_TITLE}»" pop_is owner notifications || {
+    failures+=("$WHY")
+    return 0
+  }
+  got="$(pop "$dir/list.stdout" title)|$(pop "$dir/list.stdout" 'rows[#]')"
+  got="$got|$(pop "$dir/list.stdout" 'rows[0].title') $(pop "$dir/list.stdout" 'rows[0].action')"
+  got="$got|$(pop "$dir/list.stdout" 'rows[1].id') $(pop "$dir/list.stdout" 'rows[1].title') $(pop "$dir/list.stdout" 'rows[1].trail') $(pop "$dir/list.stdout" 'rows[1].action')"
+  [[ "$got" == "$LIST_TITLE|2|$plain false|$id $hidden $SHOW_ACTION true" ]] ||
+    failures+=("список: «${got}», ожидалось «$LIST_TITLE|2|$plain false|$id $hidden $SHOW_ACTION true»")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_DOWN" || fatal "$item: Down не отправлен"
+  wait_overlay "$dir/cursor" "курсор списка на строке $id" pop_is cursor "$id" || {
+    failures+=("$WHY")
+    return 0
+  }
+  receipts_last "$dir/run.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_receipts "$dir/run" "$BEFORE" 1 || {
+    failures+=("Enter на строке: $WHY")
+    return 0
+  }
+  got="$(rc "$dir/run.stdout" 0 action) от $(rc "$dir/run.stdout" 0 source), отказ $(rc "$dir/run.stdout" 0 error)"
+  [[ "$got" == "notification.run от key, отказ нет" ]] ||
+    failures+=("Enter на строке: квитанция «${got}», ожидалась «notification.run от key» без отказа")
+  wait_overlay "$dir/closed" "поповер закрыт" pop_closed || failures+=("$WHY")
+  wait_notes "$dir/notes-3" "одно уведомление «${plain}»" count_shown 1 "$plain" null ||
+    failures+=("$WHY")
+  [[ "$(pos_in "$(catalog "$dir/listed" listed)" alpha)" =~ ^[0-9]+$ ]] ||
+    failures+=("alpha после действия не в списке: $(catalog "$dir/listed" listed)")
+  ctl "$profile" "$dir/again" --json --timeout "$CTL_TIMEOUT_MS" ui notifications run "$id" || true
+  got="$(jv "$dir/again.stdout" ok.ui.notification.outcome || echo нет) $(jv "$dir/again.stdout" ok.ui.notification.reason || echo нет)"
+  [[ "$got" == "refused stale" ]] ||
+    failures+=("повтор уведомления $id: «${got}», ожидалось «refused stale»: $(oneline "$dir/again.stdout") $(oneline "$dir/again.stderr")")
+}
+
 prepare
 preconditions
 setup_main
@@ -1777,6 +2037,7 @@ item_nav_cursor
 item_nav_zones
 record nav-collapse not_run "необязательный: у навигатора нет действия, которое сворачивает или раскрывает больше одного корня (клавиши строки и list.* действуют на один узел); групповую свёртку умеет только модель TreeList, замер 100 корней — приёмочный проход"
 item_empty_workbench
+item_notify_list
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"
