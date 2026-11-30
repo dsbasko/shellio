@@ -242,7 +242,8 @@ impl Screen {
     }
 
     /// Намерение уходит хосту. Открытие проекта из выдачи фильтра снимает фильтр до открытия,
-    /// курсор остаётся на открытом проекте.
+    /// курсор остаётся на открытом проекте: у проекта вне списка строка появится с новым
+    /// маршрутом, до неё список ждёт этот проект.
     fn sent(&mut self, lists: &mut Lists, ask: Option<Ask>) -> Option<Ask> {
         if ask.as_ref().is_some_and(|ask| ask.clear_filter) {
             let state = lists.of(&self.projections);
@@ -252,6 +253,14 @@ impl Screen {
             if let Some(cursor) = cursor {
                 state.set_cursor(cursor);
             }
+        }
+        let opened = ask
+            .as_ref()
+            .filter(|ask| ask.intent == Intent::ProjectOpen)
+            .and_then(|ask| ask.args.get("project"))
+            .and_then(|project| project.as_str());
+        if let Some(project) = opened {
+            lists.of(&self.projections).expect(project);
         }
         self.refresh(lists);
         ask
@@ -500,6 +509,104 @@ mod tests {
         assert_eq!(screen.wanted(&mut lists), None);
         assert_eq!(screen.tree().selected.as_deref(), Some("p:c"));
         assert_eq!(ids(&screen).len(), 7);
+    }
+
+    /// Мир после открытия проекта `z` вне списка: маршрут на его области `z1`.
+    fn world_at_z() -> Projections {
+        let mut world = world();
+        world.route = Some(RouteView::Workbench {
+            project: "z".into(),
+            workbench: "z1".into(),
+        });
+        world.projects[3] = project("z", None, &["z1"]);
+        world
+    }
+
+    /// Экран, на котором проект `z` открыт клавишей из выдачи фильтра: маршрут ещё прежний.
+    fn asked_to_open_z(lists: &mut Lists) -> Screen {
+        let mut screen = Screen::new(lists, world());
+        screen.intent(lists, &filter("z"), 3);
+        screen.set_hits(lists, hits("z", 5, &[], &["z"]));
+        let open = screen
+            .intent(lists, &ViewIntent::List(ListMove::Activate), 3)
+            .unwrap();
+        assert_eq!(open.intent, Intent::ProjectOpen);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+        screen
+    }
+
+    #[test]
+    fn opened_project_outside_the_list_takes_the_cursor_when_its_row_comes() {
+        // То же тело получает новый маршрут.
+        let mut lists = Lists::default();
+        let mut screen = asked_to_open_z(&mut lists);
+        screen.project(&mut lists, world_at_z());
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:z"));
+        assert_eq!(ids(&screen).last().map(String::as_str), Some("s:sessions"));
+
+        // Тело области открытого проекта строится заново над тем же состоянием списка.
+        let mut lists = Lists::default();
+        asked_to_open_z(&mut lists);
+        let body = Screen::new(&mut lists, world_at_z());
+        assert_eq!(body.tree().selected.as_deref(), Some("p:z"));
+
+        // Двойной щелчок по совпадению вне списка.
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        screen.intent(&mut lists, &filter("z"), 3);
+        screen.set_hits(&mut lists, hits("z", 5, &[], &["z"]));
+        let open = screen
+            .press(&mut lists, &TreeListIntent::Activate { id: "p:z".into() })
+            .unwrap();
+        assert!(open.clear_filter);
+        screen.project(&mut lists, world_at_z());
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:z"));
+
+        // Курсор, поставленный после открытия, новому маршруту не уступает.
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Up), 3);
+        let moved = screen.tree().selected.clone();
+        assert_ne!(moved.as_deref(), Some("p:z"));
+        screen.project(&mut lists, world_at_z());
+        assert_eq!(screen.tree().selected, moved);
+    }
+
+    #[test]
+    fn awaited_project_is_dropped_by_a_move_a_query_and_another_route() {
+        // Движение курсора до прихода маршрута.
+        let mut lists = Lists::default();
+        let mut screen = asked_to_open_z(&mut lists);
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Down), 3);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:b"));
+        screen.project(&mut lists, world_at_z());
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:b"));
+
+        // Щелчок по другой строке.
+        let mut lists = Lists::default();
+        let mut screen = asked_to_open_z(&mut lists);
+        screen.press(&mut lists, &select("p:c"));
+        screen.project(&mut lists, world_at_z());
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:c"));
+
+        // Новый запрос фильтра.
+        let mut lists = Lists::default();
+        let mut screen = asked_to_open_z(&mut lists);
+        screen.intent(&mut lists, &filter("c"), 3);
+        screen.intent(&mut lists, &filter(""), 3);
+        screen.project(&mut lists, world_at_z());
+        assert_ne!(screen.tree().selected.as_deref(), Some("p:z"));
+
+        // Маршрут пришёл к другому проекту: открытие не состоялось, позже проект курсор не берёт.
+        let mut lists = Lists::default();
+        let mut screen = asked_to_open_z(&mut lists);
+        let mut elsewhere = world();
+        elsewhere.route = Some(RouteView::Workbench {
+            project: "a".into(),
+            workbench: "a1".into(),
+        });
+        screen.project(&mut lists, elsewhere);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+        screen.project(&mut lists, world_at_z());
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
     }
 
     #[test]

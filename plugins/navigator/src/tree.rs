@@ -131,6 +131,8 @@ pub struct ListState {
     filter: String,
     seen_route: Option<RouteView>,
     seen_query: String,
+    /// Проект, который попросили открыть: его строка получит курсор, когда появится.
+    awaited: Option<String>,
 }
 
 impl ListState {
@@ -156,6 +158,14 @@ impl ListState {
 
     pub fn set_cursor(&mut self, key: RowKey) {
         self.cursor = Some(key);
+        self.awaited = None;
+    }
+
+    /// Проект попросили открыть. У проекта вне списка строки нет, пока открытие не сменит
+    /// маршрут: курсор перейдёт на неё, когда она появится. Ожидание снимают движение курсора,
+    /// новый запрос фильтра и маршрут к другому проекту — отказ открытия следа не оставляет.
+    pub fn expect(&mut self, project: &str) {
+        self.awaited = Some(project.to_owned());
     }
 
     /// Щелчок по шеврону: раскрыть или свернуть проект.
@@ -172,6 +182,13 @@ impl ListState {
     pub fn sync(&mut self, projections: &Projections) {
         if projections.route.is_some() && self.seen_route != projections.route {
             self.seen_route.clone_from(&projections.route);
+            let arrived = match &projections.route {
+                Some(RouteView::Workbench { project, .. }) => Some(project),
+                Some(RouteView::Home) | None => None,
+            };
+            if self.awaited.as_ref() != arrived {
+                self.awaited = None;
+            }
             if let Some(RouteView::Workbench { project, workbench }) = &projections.route {
                 self.expanded.insert(project.clone());
                 if self.cursor.is_none() {
@@ -183,6 +200,7 @@ impl ListState {
             self.seen_query = self.query().to_owned();
             self.cursor = None;
             self.index = 0;
+            self.awaited = None;
         }
     }
 
@@ -277,8 +295,15 @@ impl ListState {
 
     /// Номер строки курсора. Исчезнувшая строка отдаёт курсор строке на её месте, заголовок —
     /// следующей строке с ключом, а без неё — последней. Пока строк с ключом нет (выдача фильтра
-    /// ещё не пришла), курсор остаётся на своей записи.
+    /// ещё не пришла), курсор остаётся на своей записи. Строка ожидаемого проекта забирает курсор.
     pub fn resolve(&mut self, rows: &[Row]) -> Option<usize> {
+        let arrived = self.awaited.as_ref().is_some_and(|project| {
+            rows.iter()
+                .any(|row| matches!(row, Row::Project { id, .. } if id == project))
+        });
+        if arrived {
+            self.cursor = self.awaited.take().map(RowKey::Project);
+        }
         let found = self
             .cursor
             .as_ref()
@@ -295,6 +320,7 @@ impl ListState {
 
     /// `j` и `k`: к следующей строке с ключом в сторону `delta`. На краю курсор остаётся.
     pub fn step(&mut self, rows: &[Row], delta: isize) {
+        self.awaited = None;
         let Some(from) = self.resolve(rows) else {
             return;
         };
@@ -311,6 +337,7 @@ impl ListState {
 
     /// `l`: раскрывает проект и не сворачивает его, на области открывает её.
     pub fn right(&mut self, rows: &[Row]) -> Right {
+        self.awaited = None;
         match self.resolve(rows).map(|at| &rows[at]) {
             Some(Row::Project { id, .. }) => {
                 self.expanded.insert(id.clone());
@@ -326,6 +353,7 @@ impl ListState {
 
     /// `h`: с области — к её проекту, на проекте — свернуть.
     pub fn left(&mut self, rows: &[Row]) {
+        self.awaited = None;
         match self.resolve(rows).map(|at| &rows[at]) {
             Some(Row::Workbench { project, .. }) => {
                 self.cursor = Some(RowKey::Project(project.clone()));
