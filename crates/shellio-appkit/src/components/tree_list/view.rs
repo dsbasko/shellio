@@ -21,7 +21,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
     NSAccessibility, NSBezierPath, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
@@ -807,6 +807,8 @@ struct OutlineIvars {
     style: TreeStyle,
     /// Ширина, для которой посчитаны высоты строк стиля `Nav`.
     width: Cell<f64>,
+    /// Пересчёт высот строк уже стоит в цикле главного потока.
+    heights_due: Cell<bool>,
 }
 
 define_class!(
@@ -851,12 +853,13 @@ define_class!(
             if ivars.style != TreeStyle::Nav || ivars.width.replace(size.width) == size.width {
                 return;
             }
-            let rows = usize::try_from(self.numberOfRows()).unwrap_or(0);
-            if rows > 0 {
-                self.noteHeightOfRowsWithIndexesChanged(&NSIndexSet::indexSetWithIndexesInRange(
-                    NSRange::new(0, rows),
-                ));
+            // Размер дереву ставит и оно само посреди своей раскладки: пересчёт высот оттуда
+            // AppKit считает повторным входом. Он идёт следующим блоком цикла главного потока.
+            if ivars.heights_due.replace(true) {
+                return;
             }
+            let outline = self.retain();
+            App::at(self.mtm()).perform_in_loop(move |_| outline.note_heights());
         }
 
         // SAFETY: селектор, аргумент и результат — как у `frameOfOutlineCellAtRow:` NSOutlineView.
@@ -880,6 +883,7 @@ impl TreeOutline {
             owner,
             style,
             width: Cell::new(0.0),
+            heights_due: Cell::new(false),
         });
         // SAFETY: назначенный инициализатор NSOutlineView, ivars уже заданы.
         let outline: Retained<TreeOutline> =
@@ -916,6 +920,17 @@ impl TreeOutline {
         outline.setAllowsMultipleSelection(false);
         outline.setUsesAlternatingRowBackgroundColors(false);
         outline
+    }
+
+    /// Высоты всех строк считаются заново: у текста без выбора высота зависит от ширины.
+    fn note_heights(&self) {
+        self.ivars().heights_due.set(false);
+        let rows = usize::try_from(self.numberOfRows()).unwrap_or(0);
+        if rows > 0 {
+            self.noteHeightOfRowsWithIndexesChanged(&NSIndexSet::indexSetWithIndexesInRange(
+                NSRange::new(0, rows),
+            ));
+        }
     }
 
     fn is_key_focus(&self) -> bool {
