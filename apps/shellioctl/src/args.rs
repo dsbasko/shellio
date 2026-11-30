@@ -103,6 +103,7 @@ pub const USAGE: &str = "\
   ui cmdline run <текст>
   ui notifications <list|open>
   ui notifications run <id>
+  ui notifications hold <on|off>
   window close
   app quit
   gallery cell <light|dark|auto> <normal|increased|auto>
@@ -174,6 +175,9 @@ ui move-lock — служебный вход тестов у владельца 
 воркспейса — sheet_open; sheet читает ui window.
 ui drop — служебный вход тестов у владельца с явным SHELLIO_STATE_DIR: путь проходит тот же
 обработчик, что папка, перетащенная в окно; исход читает ui receipts (источник drop).
+ui notifications hold — служебный вход тестов у владельца с явным SHELLIO_STATE_DIR: on
+останавливает часы потока уведомлений, и уведомления не уходят, off снова их пускает; поток
+читает ui notifications list.
 folder open открывает папку проектом: с --workspace — в этом воркспейсе, с --all — в активном.
 --json печатает кадры ответа построчно, --timeout задаёт срок вызова (по умолчанию 5000 мс).
 Вызовы gallery — служебные входы тестов, только у владельца в режиме --gallery; auto у gallery cell
@@ -1737,7 +1741,19 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 [verb, ..] if verb == "run" => {
                     Err(usage(format!("{call} run: ожидается один id уведомления")))
                 }
-                _ => Err(usage(format!("{call}: ожидается list, open или run <id>"))),
+                [verb, state] if verb == "hold" => match state.as_str() {
+                    "on" => Ok(Action::Ui(UiRequest::NotificationsHold { on: true })),
+                    "off" => Ok(Action::Ui(UiRequest::NotificationsHold { on: false })),
+                    _ => Err(usage(format!(
+                        "{call} hold: ожидается on или off, получено «{state}»"
+                    ))),
+                },
+                [verb, ..] if verb == "hold" => {
+                    Err(usage(format!("{call} hold: ожидается on или off")))
+                }
+                _ => Err(usage(format!(
+                    "{call}: ожидается list, open, run <id> или hold <on|off>"
+                ))),
             }
         }
         "ui filter" => {
@@ -3874,6 +3890,14 @@ mod tests {
             Action::Ui(UiRequest::NotificationRun { id: 12 })
         );
         assert_eq!(
+            action_of(&["ui", "notifications", "hold", "on"]),
+            Action::Ui(UiRequest::NotificationsHold { on: true })
+        );
+        assert_eq!(
+            action_of(&["ui", "notifications", "hold", "off"]),
+            Action::Ui(UiRequest::NotificationsHold { on: false })
+        );
+        assert_eq!(
             action_of(&["ui", "latency", "reset"]),
             Action::Ui(UiRequest::Latency { ticks: false })
         );
@@ -3916,8 +3940,14 @@ mod tests {
             (&["ui", "cmdline"], "open, close или run"),
             (&["ui", "cmdline", "run"], "один текст"),
             (&["ui", "cmdline", "run", "a", "b"], "один текст"),
-            (&["ui", "notifications"], "list, open или run"),
-            (&["ui", "notifications", "close"], "list, open или run"),
+            (&["ui", "notifications"], "list, open, run <id> или hold"),
+            (
+                &["ui", "notifications", "close"],
+                "list, open, run <id> или hold",
+            ),
+            (&["ui", "notifications", "hold"], "on или off"),
+            (&["ui", "notifications", "hold", "yes"], "on или off"),
+            (&["ui", "notifications", "hold", "on", "off"], "on или off"),
             (&["ui", "notifications", "run"], "один id"),
             (&["ui", "notifications", "run", "1", "2"], "один id"),
             (&["ui", "notifications", "run", "toast1"], "число"),

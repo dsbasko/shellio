@@ -1466,6 +1466,10 @@ build_scene() {
         fatal "подготовка: раскладка после повторного запуска расходится со сценой: $(oneline "$dir/verify")"
     fi
   fi
+  # Часы потока уведомлений стоят у владельца сцены до его завершения: уведомления шагов мира живут, пока снимаются
+  # все ячейки, как у прототипа, таймеры которого без явного шага не ходят.
+  ctl "$profile" "$dir/hold" --json --timeout "$CTL_TIMEOUT_MS" ui notifications hold on ||
+    fatal "подготовка: ui notifications hold on: $(oneline "$dir/hold.stdout") $(oneline "$dir/hold.stderr")"
   front_ok "$owner_pid" "$dir" || fatal "подготовка: $WHY"
   if ((probe)); then
     number="$(jv "$dir/scene.window.stdout" ok.ui.window.window_number)" || fatal "подготовка: в ui.window нет window_number"
@@ -1617,8 +1621,9 @@ recipe_plan() {
         }
         exit 0;
       }
-      # Шаги мира идут один раз до ячеек: перенос проекта из CLI, регистрация проектов фикстуры и причина.
+      # Шаги мира идут один раз до ячеек: перенос и возврат проекта из CLI, регистрация проектов фикстуры и причина.
       if ($op eq "move_project_cli") { print "!world move\n"; exit 0 }
+      if ($op eq "restore_project_cli") { print "!world restore\n"; exit 0 }
       if ($op eq "register_projects") { print "!world register\n"; exit 0 }
       if ($op eq "set_cause") { print "!world cause\n"; exit 0 }
       # Нажатие контрола и ввод в поле повторяются в каждой ячейке после её осей.
@@ -2820,8 +2825,9 @@ palette_snapshot() {
   done
 }
 
-# Шаг мира рецепта штатным CLI: move — перенос проекта шага в воркспейс шага (project move), register — поиск в
-# каталоге фикстуры шага (project scan) в воркспейсе маршрута, cause — причина сцены ставится или снимается
+# Шаг мира рецепта штатным CLI: move — перенос проекта шага в воркспейс шага (project move), restore — возврат
+# убранного проекта шага в каталог (project restore), register — поиск в каталоге фикстуры шага (project scan) в
+# воркспейсе маршрута, cause — причина сцены ставится или снимается
 # служебной causes set. Записи названы именами сцены. Отказ — причина в WHY
 # и род в STEP_KIND: fail — продукт отказал в команде, broken — ошибка исполнения.
 world_step() {
@@ -2850,6 +2856,29 @@ world_step() {
         return 1
       fi
       core_cmd "$profile" "$prefix" project move "$project" --to "$target" --all || {
+        [[ "$(jv "$prefix.stdout" err.code 2>/dev/null || true)" == "" ]] || STEP_KIND=fail
+        return 1
+      }
+      ;;
+    restore)
+      name="$(recipe_plan field "$recipe" "$n" project 2>"$prefix.stderr")" || {
+        WHY="поле шага возврата не прочитано: $(oneline "$prefix.stderr")"
+        return 1
+      }
+      # tree убранных проектов не показывает: id берётся из раздела removed каталога воркспейса маршрута.
+      ctl "$profile" "$prefix.removed" --json --timeout "$CTL_TIMEOUT_MS" project list --section removed \
+        --workspace "$ws" || {
+        WHY="project list --section removed: $(oneline "$prefix.removed.stdout") $(oneline "$prefix.removed.stderr")"
+        return 1
+      }
+      project="$(/usr/bin/perl -MJSON::PP -e 'my ($file, $name) = @ARGV; open my $fh, "<", $file or exit 1;
+        local $/; my $v = JSON::PP->new->utf8->decode(<$fh>); utf8::decode($name);
+        my ($row) = grep { $_->{title} eq $name } @{ $v->{ok}{value}{rows} // [] }; exit 1 unless $row;
+        print "$row->{id}\n"' "$prefix.removed.stdout" "$name")" || {
+        WHY="убранного проекта «$name» нет в разделе removed воркспейса $ws"
+        return 1
+      }
+      core_cmd "$profile" "$prefix" project restore "$project" --all || {
         [[ "$(jv "$prefix.stdout" err.code 2>/dev/null || true)" == "" ]] || STEP_KIND=fail
         return 1
       }

@@ -929,6 +929,7 @@ fn recipe_surface_and_world_steps_parse() {
         r#"{"scene": "p17", "steps": [
             {"op": "register_projects", "fixture": "scan-300"},
             {"op": "move_project_cli", "project": "billing-core", "to": "Личное"},
+            {"op": "restore_project_cli", "project": "cms-admin-old"},
             {"op": "set_cause", "cause": "agent-waiting", "on": true},
             {"op": "set_cause", "cause": "agent-waiting", "on": false},
             {"op": "press_control", "ck": "chrome.workspace"},
@@ -946,6 +947,9 @@ fn recipe_surface_and_world_steps_parse() {
             Step::MoveProjectCli {
                 project: "billing-core".to_owned(),
                 to: "Личное".to_owned(),
+            },
+            Step::RestoreProjectCli {
+                project: "cms-admin-old".to_owned(),
             },
             Step::SetCause {
                 cause: "agent-waiting".to_owned(),
@@ -974,6 +978,7 @@ fn recipe_surface_and_world_steps_parse() {
         [
             "register_projects",
             "move_project_cli",
+            "restore_project_cli",
             "set_cause",
             "set_cause",
             "press_control",
@@ -983,7 +988,7 @@ fn recipe_surface_and_world_steps_parse() {
     );
     // Изменения мира идут один раз до ячеек, нажатие и ввод повторяются в каждой ячейке.
     let world: Vec<_> = recipe.steps.iter().map(Step::changes_world).collect();
-    assert_eq!(world, [true, true, true, true, false, false, false]);
+    assert_eq!(world, [true, true, true, true, true, false, false, false]);
     for step in &recipe.steps {
         let wire = serde_json::to_value(step).unwrap();
         assert_eq!(wire["op"], step.op());
@@ -1023,6 +1028,15 @@ fn recipe_rejects_malformed_surface_and_world_steps() {
         (
             r#"{"op": "move_project_cli", "project": "a", "to": " Личное"}"#,
             "move_project_cli",
+        ),
+        (r#"{"op": "restore_project_cli"}"#, "project"),
+        (
+            r#"{"op": "restore_project_cli", "project": ""}"#,
+            "restore_project_cli",
+        ),
+        (
+            r#"{"op": "restore_project_cli", "project": "cms-admin-old", "on": true}"#,
+            "on",
         ),
         (r#"{"op": "register_projects"}"#, "fixture"),
         (
@@ -1283,6 +1297,7 @@ fn recipe_world_steps_name_records_of_the_scene() {
         r#"{"op": "move_project_cli", "project": "billing-core", "to": "Личное"}"#,
         r#"{"op": "set_cause", "cause": "agent-waiting", "on": true}"#,
         r#"{"op": "register_projects", "fixture": "scan-300"}"#,
+        r#"{"op": "restore_project_cli", "project": "cms-admin-old"}"#,
     ] {
         assert!(expected(step).is_ok(), "{step}");
     }
@@ -1307,10 +1322,38 @@ fn recipe_world_steps_name_records_of_the_scene() {
             r#"{"op": "register_projects", "fixture": "scan-9"}"#,
             "scan-9",
         ),
+        (
+            r#"{"op": "restore_project_cli", "project": "ledger"}"#,
+            "ledger",
+        ),
+        (
+            r#"{"op": "restore_project_cli", "project": "billing-core"}"#,
+            "не убран",
+        ),
     ] {
         let reason = expected(step).unwrap_err();
         assert!(reason.contains(word), "{step}: {reason}");
     }
+    // Уведомление возврата идёт в поток воркспейса проекта: проект другого воркспейса прототип
+    // показал бы в потоке маршрута.
+    let elsewhere = Scene::parse(
+        "w.json",
+        &WORLD_SCENE.replace(
+            r#"{"name": "dotfiles", "listed": true, "workbenches": ["main"]}"#,
+            r#"{"name": "dotfiles", "listed": true, "workbenches": ["main"]},
+               {"name": "old-notes", "removed": true}"#,
+        ),
+    )
+    .unwrap();
+    let reason = Recipe::parse(
+        "r.json",
+        r#"{"scene": "w", "steps": [{"op": "restore_project_cli", "project": "old-notes"}],
+           "post": {"parts": {"center": 1}}}"#,
+    )
+    .unwrap()
+    .expected(&elsewhere)
+    .unwrap_err();
+    assert!(reason.contains("маршрута «Работа»"), "{reason}");
     let p15 = Scene::parse("p15.json", P15).unwrap();
     let no_roots = Recipe::parse(
         "r.json",

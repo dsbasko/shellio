@@ -1,0 +1,8 @@
+{
+  "id": 71,
+  "ui": {
+    "ui.notifications.hold": {
+      "on": true
+    }
+  }
+}

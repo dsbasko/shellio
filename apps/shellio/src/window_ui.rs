@@ -3793,6 +3793,10 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
             move_lock(projects, on)?;
             with_window(|owner| owner.accepted_named(name))
         }
+        UiRequest::NotificationsHold { on } => with_window(|owner| {
+            NOTIFICATIONS.with(|stream| stream.borrow_mut().hold(on));
+            owner.accepted_named(name)
+        }),
         UiRequest::Drop { path } => {
             let delivered = with_window(|owner| owner.window.drop_path(&path));
             match delivered {

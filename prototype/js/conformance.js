@@ -316,6 +316,15 @@
       S.projMoveDo([s.project], to.id, { cli: true });
       if (W.projects[s.project].ws !== to.id) throw new Error(`проект ${s.project} не перенесён в ${s.to}`);
     },
+    // Возврат убранного проекта командой CLI: уведомление «возвращён» в потоке воркспейса маршрута.
+    restore_project_cli: (s) => {
+      const pr = W.projects[s.project];
+      if (!pr || !pr.removedAt) throw new Error(`убранного проекта ${s.project} в мире нет`);
+      S.projRestore(s.project);
+      if (pr.removedAt) throw new Error(`проект ${s.project} не возвращён`);
+      const title = `Проект «${pr.title}» возвращён`;
+      if (!S.toasts().some((t) => t.title === title && !t.action)) throw new Error(`уведомления «${title}» в потоке маршрута нет`);
+    },
     // Регистрация проектов фикстуры сцены: итог поиска в подготовленном каталоге без показа в списке.
     register_projects: (s) => {
       const world = S.st.scene.world;

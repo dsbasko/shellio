@@ -96,6 +96,10 @@ pub enum UiRequest {
     /// `notification.run`: исполнить действие уведомления `id` после повторной проверки цели, как
     /// нажатие строки списка. Имени keymap нет.
     NotificationRun { id: u64 },
+    /// `ui.notifications.hold`: остановить (`on`) или снова пустить часы потока уведомлений у
+    /// владельца с явным `SHELLIO_STATE_DIR`. Остановленные часы держат уведомления живыми, пока
+    /// сверка снимает ячейки. Поток читает `ui.notifications`.
+    NotificationsHold { on: bool },
 }
 
 /// Категория выдачи палитры на проводе и в CLI.
@@ -365,6 +369,7 @@ impl UiRequest {
             Self::Drop { .. } => "ui.drop",
             Self::Notifications => "ui.notifications",
             Self::NotificationRun { .. } => "notification.run",
+            Self::NotificationsHold { .. } => "ui.notifications.hold",
         }
     }
 
@@ -391,7 +396,8 @@ impl UiRequest {
             | Self::CmdlineRun { .. }
             | Self::MoveLock { .. }
             | Self::Drop { .. }
-            | Self::NotificationRun { .. } => true,
+            | Self::NotificationRun { .. }
+            | Self::NotificationsHold { .. } => true,
         }
     }
 
@@ -419,7 +425,8 @@ impl UiRequest {
                         | Self::PaletteOpen { .. }
                         | Self::OverlayClose(_)
                         | Self::MoveLock { .. }
-                        | Self::Drop { .. },
+                        | Self::Drop { .. }
+                        | Self::NotificationsHold { .. },
                     UiReply::Accepted(_)
                 )
                 | (Self::Cell { .. }, UiReply::Cell(_))
@@ -515,6 +522,12 @@ struct DropArgs {
 #[serde(deny_unknown_fields)]
 struct NotificationRunArgs {
     id: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotificationsHoldArgs {
+    on: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -644,6 +657,8 @@ enum WireUiRequest {
     NotificationsOpen(NoArgs),
     #[serde(rename = "notification.run")]
     NotificationRun(NotificationRunArgs),
+    #[serde(rename = "ui.notifications.hold")]
+    NotificationsHold(NotificationsHoldArgs),
     #[serde(rename = "ui.overlay")]
     Overlay(NoArgs),
     #[serde(rename = "palette.open")]
@@ -784,6 +799,9 @@ impl From<WireUiRequest> for UiRequest {
             WireUiRequest::NotificationRun(NotificationRunArgs { id }) => {
                 Self::NotificationRun { id }
             }
+            WireUiRequest::NotificationsHold(NotificationsHoldArgs { on }) => {
+                Self::NotificationsHold { on }
+            }
             WireUiRequest::Overlay(NoArgs {}) => Self::Overlay,
             WireUiRequest::PaletteOpen(PaletteOpenArgs {
                 query: None,
@@ -909,6 +927,9 @@ impl From<UiRequest> for WireUiRequest {
             UiRequest::Notifications => Self::Notifications(NoArgs {}),
             UiRequest::Command(UiCommand::NotificationsOpen) => Self::NotificationsOpen(NoArgs {}),
             UiRequest::NotificationRun { id } => Self::NotificationRun(NotificationRunArgs { id }),
+            UiRequest::NotificationsHold { on } => {
+                Self::NotificationsHold(NotificationsHoldArgs { on })
+            }
             UiRequest::Overlay => Self::Overlay(NoArgs {}),
             UiRequest::Command(UiCommand::OverlayOpen(kind)) => match kind {
                 OverlayKind::Palette => Self::PaletteOpen(PaletteOpenArgs {

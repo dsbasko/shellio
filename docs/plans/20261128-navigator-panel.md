@@ -912,11 +912,23 @@
 **Files:**
 - Modify: `crates/shellio-conformance/src/recipe.rs`, `prototype/js/conformance.js`, `scripts/e2e/conformance.sh`, `apps/shellio/src/`
 
-- [ ] способ получить в обоих интерпретаторах два уведомления, одно с действием, и удержать их живыми на время съёмки всех ячеек (шаг рецепта или шаги мира, часы потока на время съёмки); вид продукта не меняется
-- [ ] тесты шага и разбора рецепта
-- [ ] рубеж `make check-fast PKGS="shellio-conformance shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 17.2».
+
+⚠️ Решение исполнителя: пара — шаги мира `move_project_cli` (имеющийся, «Перейти») и новый `restore_project_cli` (возврат убранного проекта воркспейса маршрута, «Проект «X» возвращён» без действия), а не общий шаг «уведомление»: действие продукт строит только по событию ядра, тексты, тон и действие у интерпретаторов совпадают; там же, «Пара».
+
+⚠️ Решение исполнителя: часы потока останавливает служебный `ui.notifications.hold {on}` (только явный `SHELLIO_STATE_DIR`, CLI `ui notifications hold on|off`), `conformance.sh` зовёт его при сборке сцены до шагов рецепта, часы стоят до завершения владельца; прототипу остановка не нужна — его таймеры без явного шага не ходят; там же, «Часы».
+
+⚠️ Решение исполнителя: у `ui.notifications.hold` нет чтения состояния часов — вход служебный и односторонний, итог (уведомления живы во всех ячейках) судит сверка `notification-list` задачи 17.3; id убранного проекта шаг `restore` берёт из `project list --section removed`, а не из `tree`, который убранных не показывает; там же, «Продукт» и «Чтения остановки нет».
+
+⚠️ Правка вне списка файлов: провод и эталон `ui.notifications.hold` (`crates/shellio-control`), CLI (`apps/shellioctl/src/args.rs`), ADR-0007 и ADR-0037, полный `make passports` (только штамп); рубеж расширен на `shellio-control shellioctl`; там же, «Правки вне списка файлов» и «Пересъём».
+
+- [x] способ получить в обоих интерпретаторах два уведомления, одно с действием, и удержать их живыми на время съёмки всех ячеек (шаг рецепта или шаги мира, часы потока на время съёмки); вид продукта не меняется (`move_project_cli` и `restore_project_cli`; `Notifications::hold`, `ui.notifications.hold` в `build_scene`)
+- [x] тесты шага и разбора рецепта (`recipe_surface_and_world_steps_parse`, `recipe_rejects_malformed_surface_and_world_steps`, `recipe_world_steps_name_records_of_the_scene` с новым шагом; модель — `held_clock_keeps_both_alive_until_released`, `cli_move_and_restore_give_one_action_and_one_plain`; провод, CLI, допуск `admit_ui`)
+- [x] рубеж `make check-fast PKGS="shellio-conformance shellio shellio-control shellioctl"` (код 0)
 
 ### Task 17.3: ➕ Уведомления (этап 6): видимый срез в строке статуса
+
+Передача задачи 17.2: рецепт `notification-list` — `move_project_cli` проекта воркспейса маршрута вне маршрута (например `api-gateway` → «Личное») и `restore_project_cli` `cms-admin-old`; часы владельца сцены уже стоят (`ui.notifications.hold` в `build_scene`), окно ведёт `advance` через поток, и остановка действует без правок окна.
 
 Передача задачи 17.1: окно ставит `StatusLine::set_toast(Some(&StatusToast))` (id уведомления — `NotificationId.0`) и снимает `None`; кнопка действия — `on_toast_action(|id| …)`, счётчик — `on_toast_more`, источник поповера — `toast_more_anchor()`. Базовая линия точки и раскладка на окне ещё не сверены с паспортом.
 

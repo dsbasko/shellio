@@ -273,6 +273,8 @@ pub struct Notifications {
     items: Vec<Notification>,
     next: u64,
     echoes: Vec<Echo>,
+    /// Часы потока стоят: служебный `ui.notifications.hold` на время съёмки сверки.
+    held: bool,
 }
 
 impl Notifications {
@@ -370,7 +372,11 @@ impl Notifications {
 
     /// Прошло `elapsed` мс, слот строки статуса показывал уведомление `on_screen`. Уведомление без
     /// действия уходит по времени с появления, с действием — по времени в слоте.
+    /// Пока часы стоят (`hold(true)`), время не идёт и уведомления не уходят.
     pub fn advance(&mut self, on_screen: Option<NotificationId>, elapsed: u64) {
+        if self.held {
+            return;
+        }
         for item in &mut self.items {
             item.age = item.age.saturating_add(elapsed);
             if Some(item.id) == on_screen {
@@ -381,6 +387,12 @@ impl Notifications {
             Some(_) => item.on_screen < ACTION_TTL_MS,
             None => item.age < PLAIN_TTL_MS,
         });
+    }
+
+    /// Остановить (`true`) или снова пустить часы потока. Остановленные часы держат уведомления
+    /// живыми, пока сверка снимает ячейки (ADR-0037, «Рецепт и постусловия»).
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
     }
 
     /// Убрать уведомление. `false` — его уже нет.
@@ -1026,6 +1038,80 @@ mod tests {
         assert!(stream.get(plain).is_some());
         stream.advance(None, 1);
         assert!(stream.get(plain).is_none());
+    }
+
+    #[test]
+    fn held_clock_keeps_both_alive_until_released() {
+        let mut stream = Notifications::default();
+        stream.hold(true);
+        let acted = stream.post(
+            ws(1),
+            Draft::new(Tone::Info, "перенесён").act(
+                "Перейти",
+                Action::Go {
+                    project: pr(1),
+                    workspace: ws(2),
+                },
+            ),
+        );
+        let plain = stream.post(ws(1), Draft::new(Tone::Ok, "возвращён"));
+        stream.advance(Some(acted), 10 * ACTION_TTL_MS);
+        stream.advance(None, 10 * PLAIN_TTL_MS);
+        assert!(stream.get(acted).is_some());
+        assert!(stream.get(plain).is_some());
+        // Время остановки не засчитывается: пущенные часы идут с прежнего места.
+        stream.hold(false);
+        stream.advance(Some(acted), PLAIN_TTL_MS - 1);
+        assert!(stream.get(plain).is_some());
+        stream.advance(Some(acted), 1);
+        assert!(stream.get(plain).is_none());
+        assert!(stream.get(acted).is_some());
+    }
+
+    /// Пара сцены сверки `notification-list`: перенос из CLI и возврат убранного проекта.
+    #[test]
+    fn cli_move_and_restore_give_one_action_and_one_plain() {
+        let (mut stream, mut state) = (Notifications::default(), world());
+        state.projects.get_mut(&pr(4)).unwrap().removed_at = Some(shellio_core::UnixMillis(1));
+        feed(
+            &mut stream,
+            &mut state,
+            1,
+            Some(Origin::Socket),
+            vec![Change::ProjectMoved {
+                project: pr(3),
+                from: ws(1),
+                to: ws(2),
+                position: None,
+            }],
+        );
+        feed(
+            &mut stream,
+            &mut state,
+            2,
+            Some(Origin::Socket),
+            vec![Change::ProjectRestored {
+                project: pr(4),
+                workspace: ws(1),
+            }],
+        );
+        assert_eq!(
+            titles(&stream, ws(1)),
+            [
+                "Проект «atlas» перенесён в «Личное»",
+                "Проект «docs» возвращён"
+            ]
+        );
+        let shown = stream.shown(ws(1)).unwrap();
+        assert_eq!(shown.action_label(), Some("Перейти"));
+        assert_eq!(
+            shown.text,
+            "Команда из shellioctl не переключает воркспейс."
+        );
+        assert_eq!(stream.more(ws(1)), 1);
+        let plain = stream.list(ws(1)).last().unwrap();
+        assert_eq!((plain.tone, plain.action_label()), (Tone::Ok, None));
+        assert!(plain.text.is_empty());
     }
 
     #[test]

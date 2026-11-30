@@ -150,6 +150,12 @@ pub enum Step {
         project: String,
         to: String,
     },
+    /// Возврат убранного проекта воркспейса маршрута в каталог из CLI. Проект назван стабильным
+    /// именем записи сцены. Уведомление «Проект «X» возвращён» без действия попадает в поток
+    /// воркспейса маршрута.
+    RestoreProjectCli {
+        project: String,
+    },
     /// Регистрация проектов подготовленного каталога: имя фикстуры мира сцены.
     RegisterProjects {
         fixture: String,
@@ -184,6 +190,7 @@ impl Step {
             Step::PressControl { .. } => "press_control",
             Step::SetField { .. } => "set_field",
             Step::MoveProjectCli { .. } => "move_project_cli",
+            Step::RestoreProjectCli { .. } => "restore_project_cli",
             Step::RegisterProjects { .. } => "register_projects",
             Step::SetCause { .. } => "set_cause",
         }
@@ -193,11 +200,16 @@ impl Step {
     pub fn changes_world(&self) -> bool {
         matches!(
             self,
-            Step::MoveProjectCli { .. } | Step::RegisterProjects { .. } | Step::SetCause { .. }
+            Step::MoveProjectCli { .. }
+                | Step::RestoreProjectCli { .. }
+                | Step::RegisterProjects { .. }
+                | Step::SetCause { .. }
         )
     }
 
-    /// Имена записей шага есть в мире сцены: проект, воркспейс назначения и причина.
+    /// Имена записей шага есть в мире сцены: проект, воркспейс назначения и причина. Возвращаемый
+    /// проект убран и лежит в воркспейсе маршрута: уведомление возврата идёт в поток воркспейса
+    /// проекта, а прототип ставит его в поток маршрута.
     fn check_names(&self, scene: &Scene) -> Result<(), String> {
         let op = self.op();
         match self {
@@ -211,6 +223,22 @@ impl Step {
                 }
                 if &from.name == to {
                     return Err(format!("шаг {op}: проект «{project}» уже в «{to}»"));
+                }
+                Ok(())
+            }
+            Step::RestoreProjectCli { project } => {
+                let (workspace, record) = scene
+                    .world
+                    .project(project)
+                    .ok_or_else(|| format!("шаг {op}: проекта «{project}» в сцене нет"))?;
+                if !record.removed {
+                    return Err(format!("шаг {op}: проект «{project}» не убран"));
+                }
+                if workspace.name != scene.workspace() {
+                    return Err(format!(
+                        "шаг {op}: проект «{project}» не в воркспейсе маршрута «{}»",
+                        scene.workspace()
+                    ));
                 }
                 Ok(())
             }
@@ -237,6 +265,9 @@ impl Step {
             Step::MoveProjectCli { project, to } if !named(project) || !named(to) => Err(format!(
                 "шаг {op}: проект «{project}» или воркспейс «{to}» не назван"
             )),
+            Step::RestoreProjectCli { project } if !named(project) => {
+                Err(format!("шаг {op}: проект «{project}» не назван"))
+            }
             Step::RegisterProjects { fixture }
                 if !named(fixture) || fixture.contains('/') || fixture.starts_with('.') =>
             {

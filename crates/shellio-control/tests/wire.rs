@@ -294,6 +294,7 @@ fn request_golden_static(request: &Request) -> &'static str {
             "request.ui.notifications_open"
         }
         RequestBody::Ui(UiRequest::NotificationRun { .. }) => "request.ui.notification_run",
+        RequestBody::Ui(UiRequest::NotificationsHold { .. }) => "request.ui.notifications_hold",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
             GalleryCommand::Motion(_) => "request.ui.gallery_motion",
@@ -491,6 +492,11 @@ fn requests() -> Vec<Request> {
             RequestBody::Ui(UiRequest::Command(UiCommand::NotificationsOpen)),
         ),
         request(70, RequestBody::Ui(UiRequest::NotificationRun { id: 3 })),
+        // `navigator-panel`, задача 17.2: часы потока на время съёмки сверки.
+        request(
+            71,
+            RequestBody::Ui(UiRequest::NotificationsHold { on: true }),
+        ),
         // `prototype-conformance`, задача 7: ячейка обычного окна.
         request(
             43,
