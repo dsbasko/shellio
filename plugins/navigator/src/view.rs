@@ -1,4 +1,5 @@
-//! Фабрика вида. Тело панели — дерево навигатора ([`tree_factory`]), собранное над [`Screen`].
+//! Фабрика вида. Тело панели — дерево навигатора ([`tree_factory`]), собранное над [`Screen`]. В
+//! центре то же дерево показывает обзор открытого проекта, в нижней зоне — крошки и области.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -22,6 +23,7 @@ use crate::fetch::{Answer, Reader, TallyReader};
 use crate::lists::Lists;
 use crate::model::MANIFEST;
 use crate::screen::{Acted, Screen};
+use crate::zones::Pane;
 
 /// Фабрика тела панели на главном потоке.
 #[must_use]
@@ -370,9 +372,15 @@ impl PluginView for TreeView {
         Piece::from(&self.shared.root)
     }
 
-    fn adapt(&mut self, geometry: &Geometry, _presentation: &Presentation) {
+    /// Зона выбирает вид тела: дерево, обзор проекта или крошки. Перенос панели тело не
+    /// пересобирает, поэтому вид меняется здесь.
+    fn adapt(&mut self, geometry: &Geometry, presentation: &Presentation) {
         self.shared.size.set((geometry.width, geometry.height));
-        self.shared.layout();
+        self.shared.screen.borrow_mut().set_pane(
+            &mut self.shared.lists.borrow_mut(),
+            Pane::of(presentation.variant),
+        );
+        self.shared.show();
     }
 
     fn update(&mut self, _state: &Value) {}

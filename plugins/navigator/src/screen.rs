@@ -7,14 +7,15 @@ use shellio_appkit::TreeListState;
 use shellio_plugin_api::{Intent, Projections};
 use shellio_plugin_view::{ListMove, ViewIntent};
 
-use crate::ask::{Ask, Rename, RowAction, RowKeyAction, key_ask, rename, row_ask};
+use crate::ask::{Ask, Rename, RowAction, RowKeyAction, key_ask, rename, restore_current, row_ask};
 use crate::face::{Face, cut, face};
 use crate::lists::Lists;
 use crate::moves::list_move;
 use crate::outline::{
-    ACTION_CLEAR, ACTION_QUICK, Extras, QUERY_ID, SESSIONS_LABEL, node_key, outline_with,
+    ACTION_CLEAR, ACTION_QUICK, Extras, QUERY_ID, SESSIONS_LABEL, node_id, node_key, outline_with,
 };
-use crate::tree::{Hits, Mark, Row, RowKey, Tally};
+use crate::tree::{Hits, ListState, Mark, Row, RowKey, Tally};
+use crate::zones::{ACTION_RESTORE, Pane, Sight, overview, strip};
 
 /// Выдача фильтра, которой экрану не хватает: запрос и ревизия каталога, не старее которой она
 /// должна быть.
@@ -69,6 +70,14 @@ pub struct Screen {
     renaming: Option<String>,
     /// Строка фильтра хоста открыта над этим телом: запрос показывает она, плашки запроса нет.
     typing: bool,
+    /// Вид тела по зоне.
+    pane: Pane,
+    /// Обзор или крошки вида зоны. `None` — тело показывает дерево.
+    sight: Option<Sight>,
+    /// Курсор обзора и крошек. Он свой у тела: состояние списка воркспейса — это дерево.
+    aside: ListState,
+    /// Пустая нижняя часть тела без дерева.
+    empty: TreeListState,
 }
 
 impl Screen {
@@ -84,9 +93,31 @@ impl Screen {
             bottom: TreeListState::default(),
             renaming: None,
             typing: false,
+            pane: Pane::Tree,
+            sight: None,
+            aside: ListState::default(),
+            empty: TreeListState::default(),
         };
         screen.refresh(lists);
         screen
+    }
+
+    /// Вид тела по зоне: его выбирает представление модели.
+    pub fn set_pane(&mut self, lists: &mut Lists, pane: Pane) {
+        if self.pane != pane {
+            self.pane = pane;
+            self.refresh(lists);
+        }
+    }
+
+    /// Показанный вид тела: центр без открытого проекта показывает дерево.
+    #[must_use]
+    pub fn pane(&self) -> Pane {
+        if self.sight.is_some() {
+            self.pane
+        } else {
+            Pane::Tree
+        }
     }
 
     /// Новые проекции воркспейса тела.
@@ -145,10 +176,18 @@ impl Screen {
             self.shown.clone_from(&self.rows);
         }
         // Поле имени закрывается вместе со своей строкой.
-        let gone = self
-            .renaming
-            .as_ref()
-            .is_some_and(|project| !self.rows.iter().any(|row| renamable(row) == Some(project)));
+        // Строка открытого проекта обзора есть и тогда, когда дерево его не показывает.
+        let header = |project: &String| {
+            self.pane == Pane::Overview
+                && self.projections.removed_current.is_none()
+                && self
+                    .projections
+                    .current()
+                    .is_some_and(|current| current.id == *project)
+        };
+        let gone = self.renaming.as_ref().is_some_and(|project| {
+            !header(project) && !self.rows.iter().any(|row| renamable(row) == Some(project))
+        });
         if gone {
             self.renaming = None;
         }
@@ -172,19 +211,42 @@ impl Screen {
             label: SESSIONS_LABEL.to_owned(),
             ..outline_with(bottom, state.cursor(), Some(&self.bottom), extras)
         };
+        self.sight = self.sight();
+    }
+
+    /// Обзор или крошки по виду зоны и курсор на них. Курсор сначала встаёт на область маршрута.
+    fn sight(&mut self) -> Option<Sight> {
+        let previous = self.sight.as_ref().map(|sight| &sight.state);
+        let mut sight = match self.pane {
+            Pane::Tree => None,
+            Pane::Overview => overview(&self.projections, None, self.renaming.as_deref(), previous),
+            Pane::Strip => Some(strip(&self.projections, None, previous)),
+        }?;
+        self.aside.sync(&self.projections);
+        self.aside.resolve(&sight.rows);
+        sight.state.selected = self
+            .aside
+            .cursor()
+            .and_then(|key| sight.row(key))
+            .map(node_id);
+        Some(sight)
     }
 
     /// Состояние дерева верхней части: показанные строки до заголовка «Сессии».
     #[must_use]
     pub fn tree(&self) -> &TreeListState {
-        &self.tree
+        self.sight.as_ref().map_or(&self.tree, |sight| &sight.state)
     }
 
     /// Состояние дерева нижней части: заголовок «Сессии» и строки за ним. Без корней нижней
     /// части нет.
     #[must_use]
     pub fn bottom(&self) -> &TreeListState {
-        &self.bottom
+        if self.sight.is_some() {
+            &self.empty
+        } else {
+            &self.bottom
+        }
     }
 
     /// Показанные строки.
@@ -229,7 +291,13 @@ impl Screen {
     /// ответ — намерение для хоста, если оно есть. `page` — число строк, видимых в теле.
     pub fn intent(&mut self, lists: &mut Lists, intent: &ViewIntent, page: usize) -> Option<Ask> {
         match intent {
-            ViewIntent::List(step) => self.step(lists, *step, page),
+            ViewIntent::List(step) => match self.sight.as_ref().map(|sight| sight.rows.clone()) {
+                Some(rows) => {
+                    let ask = list_move(&mut self.aside, &rows, &self.projections, *step, page);
+                    self.sent(lists, ask)
+                }
+                None => self.step(lists, *step, page),
+            },
             ViewIntent::Filter { text } => {
                 lists.of(&self.projections).set_filter(text);
                 self.refresh(lists);
@@ -260,9 +328,35 @@ impl Screen {
     /// Клавиша строки под курсором.
     pub fn key(&mut self, lists: &mut Lists, key: RowKeyAction) -> Option<Ask> {
         self.refresh(lists);
-        let state = lists.of(&self.projections);
-        let ask = key_ask(state, &self.rows, &self.projections, key);
+        let ask = match self.pane() {
+            Pane::Tree => {
+                let state = lists.of(&self.projections);
+                key_ask(state, &self.rows, &self.projections, key)
+            }
+            Pane::Overview => self.header_ask(lists, key),
+            // Внизу строки проекта нет: действует только возврат убранного проекта маршрута, к
+            // остальному ведёт `zoom` — в центре строка проекта есть.
+            Pane::Strip => match key {
+                RowKeyAction::Restore => restore_current(&self.projections),
+                RowKeyAction::Open
+                | RowKeyAction::ToggleListed
+                | RowKeyAction::Remove
+                | RowKeyAction::OrderUp
+                | RowKeyAction::OrderDown => None,
+            },
+        };
         self.sent(lists, ask)
+    }
+
+    /// Клавиша строки в обзоре относится к открытому проекту, где бы ни стоял курсор: строка
+    /// проекта в обзоре одна. `J` и `K` при фильтре не действуют, как в дереве.
+    fn header_ask(&self, lists: &mut Lists, key: RowKeyAction) -> Option<Ask> {
+        let header = self.sight.as_ref()?.header()?;
+        let ordering = matches!(key, RowKeyAction::OrderUp | RowKeyAction::OrderDown);
+        if ordering && !lists.of(&self.projections).query().is_empty() {
+            return None;
+        }
+        row_ask(header, &self.projections, key)
     }
 
     /// Действие строки под курсором, вызванное клавишей. `None` — к строке оно не относится.
@@ -306,6 +400,11 @@ impl Screen {
                 self.refresh(lists);
                 return None;
             }
+            // «Вернуть» у крошек убранного проекта маршрута.
+            TreeListIntent::Action { action, .. } if action == ACTION_RESTORE => {
+                let ask = restore_current(&self.projections);
+                return self.sent(lists, ask);
+            }
             TreeListIntent::Action { .. } => return None,
             // Поле имени: `Enter` шлёт новое имя, пустое имя оставляет поле открытым.
             TreeListIntent::Commit { text, .. } => {
@@ -326,14 +425,20 @@ impl Screen {
             }
         };
         let key_of_row = self.row(id).and_then(Row::key)?;
-        lists.of(&self.projections).set_cursor(key_of_row);
+        let aside = self.sight.is_some();
+        if aside {
+            self.aside.set_cursor(key_of_row);
+        } else {
+            lists.of(&self.projections).set_cursor(key_of_row);
+        }
         self.refresh(lists);
         let key = key?;
         let ask = self
             .row(id)
             .and_then(|row| row_ask(row, &self.projections, key))
             .map(|mut ask| {
-                let filtered = !lists.of(&self.projections).query().is_empty();
+                // Фильтр снимает только открытие проекта из выдачи дерева.
+                let filtered = !aside && !lists.of(&self.projections).query().is_empty();
                 ask.clear_filter = ask.intent == Intent::ProjectOpen && filtered;
                 ask
             });
@@ -343,8 +448,12 @@ impl Screen {
     /// Открывает поле имени проекта под курсором. Убранный проект не переименовывается.
     pub fn rename_begin(&mut self, lists: &mut Lists) -> Option<RenameField> {
         self.refresh(lists);
-        let state = lists.of(&self.projections);
-        let row = state.project_at(&self.rows)?;
+        let row = match self.pane() {
+            Pane::Tree => lists.of(&self.projections).project_at(&self.rows)?,
+            // В обзоре имя правится у строки открытого проекта, внизу поля имени нет.
+            Pane::Overview => self.sight.as_ref()?.header()?,
+            Pane::Strip => return None,
+        };
         let project = renamable(row)?.clone();
         let Row::Project { title, .. } = row else {
             return None;
@@ -374,6 +483,7 @@ impl Screen {
         let outcome = self
             .rows
             .iter()
+            .chain(self.sight.iter().flat_map(|sight| &sight.rows))
             .find(|row| renamable(row) == Some(&project))
             .map_or(Rename::Unchanged, |row| rename(row, text));
         if outcome != Rename::Empty {
@@ -405,9 +515,13 @@ impl Screen {
     /// Строка модели по id узла дерева.
     fn row(&self, id: &str) -> Option<&Row> {
         let key = node_key(id)?;
-        self.rows
-            .iter()
-            .find(|row| row.key().as_ref() == Some(&key))
+        match &self.sight {
+            Some(sight) => sight.row(&key),
+            None => self
+                .rows
+                .iter()
+                .find(|row| row.key().as_ref() == Some(&key)),
+        }
     }
 
     /// Намерение уходит хосту. Открытие проекта из выдачи фильтра снимает фильтр до открытия,
@@ -1026,16 +1140,50 @@ mod tests {
         assert_eq!(asked(&mut screen, &mut lists, RowKeyAction::Remove), None);
     }
 
+    /// Намерение клавиши строки: имя и поля.
+    fn ask_of(
+        screen: &mut Screen,
+        lists: &mut Lists,
+        key: RowKeyAction,
+    ) -> Option<(Intent, serde_json::Value)> {
+        match screen.act(lists, RowAction::Key(key)) {
+            Some(Acted::Ask(ask)) => Some((ask.intent, ask.args)),
+            Some(Acted::Field) => panic!("клавиша команды поле не открывает"),
+            None => None,
+        }
+    }
+
+    /// Узлы дерева по порядку показа вместе с детьми.
+    fn node_ids(state: &TreeListState) -> Vec<String> {
+        fn walk(nodes: &[shellio_appkit::TreeNode], out: &mut Vec<String>) {
+            for node in nodes {
+                out.push(node.id.clone());
+                walk(&node.children, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&state.roots, &mut out);
+        out
+    }
+
+    /// Экран с видом зоны.
+    fn paned(lists: &mut Lists, projections: Projections, pane: Pane) -> Screen {
+        let mut screen = Screen::new(lists, projections);
+        screen.set_pane(lists, pane);
+        screen
+    }
+
     /// Контракт намерений вида (ADR-0008, «Уточнено в P1.6 (планирование)»): в каждой зоне экран
-    /// принимает каждое намерение объявленных признаков манифеста с исходом в своём состоянии, а
-    /// каждое действие строки манифеста исполнимо на какой-то строке. Вид с деревом отдаёт
-    /// намерения хоста и действия строки экрану как есть и отвечает `Handled::Yes`.
+    /// с видом этой зоны принимает каждое намерение объявленных признаков манифеста с исходом в
+    /// своём состоянии, а каждое действие строки манифеста исполнимо в виде, через который
+    /// представление называет его достижимым: прямо — в виде зоны, через `zoom` — в виде центра.
+    /// Вид отдаёт намерения хоста и действия строки экрану как есть и отвечает `Handled::Yes`.
     #[test]
     fn screen_accepts_every_declared_intent_in_every_zone() {
         use std::collections::BTreeSet;
 
         use shellio_layout::{Geometry, Zone};
-        use shellio_plugin_api::PanelModel;
+        use shellio_plugin_api::{PanelModel, Via};
         use shellio_plugin_view::{Handled, check_intents};
 
         use crate::ask::ROW_KEYS;
@@ -1064,7 +1212,7 @@ mod tests {
             };
             let page = if region.frame.height < 300.0 { 3 } else { 10 };
             let mut lists = Lists::default();
-            let mut screen = Screen::new(&mut lists, world());
+            let mut screen = paned(&mut lists, world(), Pane::of(presentation.variant));
             let before = screen.tree().selected.clone();
             screen.intent(&mut lists, intent, page);
             let taken = match intent {
@@ -1087,23 +1235,33 @@ mod tests {
         assert!(moved > 0, "движения списка меняют курсор");
 
         // Действия строки: каждое имя манифеста исполнимо на строке живого проекта или на строке
-        // «Убран», и представление каждой зоны называет его достижимым.
+        // «Убран» того вида, через который представление зоны называет его достижимым.
         let mut gone = world();
         let removed = gone.projects.remove(1);
         gone.removed_current = Some(removed);
         for (_, (zone, width, height)) in cases {
             let presentation = Model.adapt(&Geometry::of(zone, width, height), &());
             for (key, name, action) in ROW_KEYS {
-                assert!(
-                    presentation.reach.iter().any(|reach| reach.action == name),
-                    "{zone:?}: «{name}» не названо достижимым"
-                );
+                let Some(reach) = presentation.reach.iter().find(|reach| reach.action == name)
+                else {
+                    panic!("{zone:?}: «{name}» не названо достижимым");
+                };
+                // `zoom` показывает панель в геометрии центра.
+                let pane = match reach.via {
+                    Via::Direct => Pane::of(presentation.variant),
+                    Via::Zoom => Pane::of(
+                        Model
+                            .adapt(&Geometry::of(Zone::Center, width, height), &())
+                            .variant,
+                    ),
+                    Via::Drill => panic!("{zone:?}: «{name}» вглубь, а вглубь вида нет"),
+                };
                 let acted = [world(), gone.clone()].into_iter().any(|projections| {
                     let mut lists = Lists::default();
-                    let rows = ids(&Screen::new(&mut lists, projections.clone()));
+                    let rows = node_ids(paned(&mut lists, projections.clone(), pane).tree());
                     rows.iter().any(|id| {
                         let mut lists = Lists::default();
-                        let mut screen = Screen::new(&mut lists, projections.clone());
+                        let mut screen = paned(&mut lists, projections.clone(), pane);
                         screen.press(&mut lists, &select(id));
                         screen.act(&mut lists, action).is_some()
                     })
@@ -1114,6 +1272,134 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn center_shows_the_overview_and_its_keys_act_on_the_open_project() {
+        let mut lists = Lists::default();
+        let mut screen = paned(&mut lists, world(), Pane::Overview);
+        assert_eq!(screen.pane(), Pane::Overview);
+        assert_eq!(screen.tree().label, crate::zones::OVERVIEW_LABEL);
+        assert!(screen.bottom().roots.is_empty(), "в центре «Сессий» нет");
+        // Курсор начинает с области маршрута и ходит по проекту и его областям.
+        assert_eq!(screen.tree().selected.as_deref(), Some("w:b1"));
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Down), 10);
+        assert_eq!(screen.tree().selected.as_deref(), Some("w:b2"));
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Top), 10);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:b"));
+        let ask = screen.intent(&mut lists, &ViewIntent::List(ListMove::Bottom), 10);
+        assert_eq!(ask, None);
+        let ask = screen.intent(&mut lists, &ViewIntent::List(ListMove::Activate), 10);
+        assert_eq!(
+            ask.map(|ask| (ask.intent, ask.args)),
+            Some((Intent::WorkbenchOpen, json!({"workbench": "b2"})))
+        );
+        // Курсор дерева воркспейса обзор не трогает.
+        assert_eq!(
+            lists.of(&world()).cursor(),
+            Some(&RowKey::Workbench("b1".into()))
+        );
+
+        // Клавиши строки относятся к открытому проекту, где бы ни стоял курсор.
+        assert_eq!(
+            ask_of(&mut screen, &mut lists, RowKeyAction::ToggleListed),
+            Some((Intent::ProjectHide, json!({"projects": ["b"]})))
+        );
+        assert_eq!(
+            ask_of(&mut screen, &mut lists, RowKeyAction::OrderUp),
+            Some((Intent::ProjectOrder, json!({"project": "b", "to": 1})))
+        );
+        assert_eq!(ask_of(&mut screen, &mut lists, RowKeyAction::Restore), None);
+        // При фильтре порядок не меняется.
+        screen.intent(&mut lists, &filter("a"), 10);
+        assert_eq!(ask_of(&mut screen, &mut lists, RowKeyAction::OrderUp), None);
+        screen.intent(&mut lists, &filter(""), 10);
+
+        // Поле имени — у строки проекта обзора.
+        assert_eq!(
+            screen.act(&mut lists, RowAction::Rename),
+            Some(Acted::Field)
+        );
+        assert_eq!(edit_rows(screen.tree()), ["p:b"]);
+        let commit = TreeListIntent::Commit {
+            id: "p:b".into(),
+            text: "новое".into(),
+        };
+        assert_eq!(
+            screen
+                .press(&mut lists, &commit)
+                .map(|ask| (ask.intent, ask.args)),
+            Some((
+                Intent::ProjectRename,
+                json!({"project": "b", "title": "новое"})
+            ))
+        );
+        assert!(edit_rows(screen.tree()).is_empty());
+
+        // Без открытого проекта центр показывает дерево.
+        let mut home = world();
+        home.route = Some(RouteView::Home);
+        let screen = paned(&mut lists, home, Pane::Overview);
+        assert_eq!(screen.pane(), Pane::Tree);
+        assert_eq!(screen.tree().label, crate::outline::LABEL);
+    }
+
+    #[test]
+    fn bottom_shows_the_crumbs_and_only_restore_acts_there() {
+        let mut lists = Lists::default();
+        let mut screen = paned(&mut lists, world(), Pane::Strip);
+        assert_eq!(screen.pane(), Pane::Strip);
+        assert_eq!(
+            node_ids(screen.tree()),
+            [crate::zones::CRUMBS_ID, "w:b1", "w:b2"]
+        );
+        assert_eq!(screen.tree().selected.as_deref(), Some("w:b1"));
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Down), 3);
+        let ask = screen.press(&mut lists, &TreeListIntent::Activate { id: "w:b2".into() });
+        assert_eq!(
+            ask.map(|ask| (ask.intent, ask.args)),
+            Some((Intent::WorkbenchOpen, json!({"workbench": "b2"})))
+        );
+        for key in RowKeyAction::ALL {
+            assert_eq!(ask_of(&mut screen, &mut lists, key), None, "{key:?}");
+        }
+        assert_eq!(screen.act(&mut lists, RowAction::Rename), None);
+
+        // Убранный проект маршрута возвращают клавиша `u` и кнопка «Вернуть» у крошек.
+        let mut gone = world();
+        let removed = gone.projects.remove(1);
+        gone.removed_current = Some(removed);
+        let mut screen = paned(&mut lists, gone, Pane::Strip);
+        let restore = Some((Intent::ProjectRestore, json!({"projects": ["b"]})));
+        assert_eq!(
+            ask_of(&mut screen, &mut lists, RowKeyAction::Restore),
+            restore
+        );
+        let pressed = screen.press(
+            &mut lists,
+            &TreeListIntent::Action {
+                id: crate::zones::CRUMBS_ID.into(),
+                action: crate::zones::ACTION_RESTORE.into(),
+            },
+        );
+        assert_eq!(pressed.map(|ask| (ask.intent, ask.args)), restore);
+    }
+
+    #[test]
+    fn moving_the_panel_switches_the_pane_and_back() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        let tree = screen.tree().clone();
+        screen.set_pane(&mut lists, Pane::Overview);
+        assert_ne!(screen.tree(), &tree);
+        screen.set_pane(&mut lists, Pane::Strip);
+        assert_eq!(screen.tree().label, crate::zones::STRIP_LABEL);
+        screen.set_pane(&mut lists, Pane::Tree);
+        assert_eq!(screen.tree(), &tree);
+        assert!(
+            !screen.bottom().roots.is_empty(),
+            "сбоку «Сессии» снова внизу"
+        );
     }
 
     fn edit_rows(state: &TreeListState) -> Vec<&str> {

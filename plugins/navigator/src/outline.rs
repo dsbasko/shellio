@@ -108,7 +108,10 @@ fn flag_list(flags: Flags) -> Vec<TreeFlag> {
     .collect()
 }
 
-fn node(row: &Row, flags: Flags, renaming: bool) -> TreeNode {
+/// Узел строки с отметками `flags`; `renaming` — строка проекта показывает поле имени. Обзор и
+/// крошки строят строки проекта и областей тем же узлом, что и дерево.
+#[must_use]
+pub fn row_node(row: &Row, flags: Flags, renaming: bool) -> TreeNode {
     let id = node_id(row);
     match face(row) {
         Face::Section {
@@ -208,7 +211,7 @@ pub fn outline_with(
             .map_or_else(Flags::default, |projections| flags(row, projections));
         let renaming =
             matches!(row, Row::Project { id, .. } if extras.renaming == Some(id.as_str()));
-        let next = node(row, marks, renaming);
+        let next = row_node(row, marks, renaming);
         match row {
             Row::Workbench { .. } => match roots.last_mut().filter(|last| last.look.chevron) {
                 Some(parent) => {

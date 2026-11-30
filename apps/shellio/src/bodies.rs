@@ -1550,6 +1550,58 @@ mod tests {
         assert_eq!(host.bodies.built().last(), Some(&(panel, 1)));
     }
 
+    /// Навигатор переезжает из колонки в правую зону, центр и нижнюю зону: тело то же, вариант
+    /// представления меняется по зоне (дерево, обзор, крошки), а ниже `min_size` тело неактивно
+    /// под заглушкой и возвращается без пересборки.
+    #[test]
+    fn navigator_moved_across_zones_keeps_its_body_and_follows_the_zone() {
+        let mut host = Host::new();
+        let navigator = host.fixture.navigator;
+        host.sync();
+        assert_eq!(
+            host.bodies.variant(navigator),
+            Some(plugin_navigator::model::SIDE)
+        );
+        for (zone, variant) in [
+            (Zone::Right, plugin_navigator::model::SIDE),
+            (Zone::Center, plugin_navigator::model::FULL),
+            (Zone::Bottom, plugin_navigator::model::BAR),
+        ] {
+            host.layout(|layout| layout.move_to_zone(navigator, zone, true).unwrap());
+            let calls = host.of(navigator);
+            assert!(
+                calls
+                    .iter()
+                    .any(|call| call.starts_with(&format!("adapt {zone:?} "))
+                        && call.ends_with(variant)),
+                "{zone:?}: {calls:?}"
+            );
+            assert!(
+                !calls.iter().any(|call| call.starts_with("build")),
+                "{calls:?}"
+            );
+            assert_eq!(host.bodies.variant(navigator), Some(variant));
+        }
+        // Низкое окно: тело нижней зоны меньше `min_size` навигатора, на его месте заглушка.
+        let wide = host.viewport;
+        host.viewport = Viewport {
+            height: 160,
+            ..wide
+        };
+        let scene = host.scene();
+        assert!(scene.bench.as_ref().unwrap().views[&navigator].stub);
+        assert!(host.of(navigator).contains(&"active false".to_owned()));
+        host.viewport = wide;
+        assert!(host.of(navigator).contains(&"active true".to_owned()));
+        assert_eq!(
+            host.bodies
+                .built()
+                .into_iter()
+                .find(|(panel, _)| *panel == navigator),
+            Some((navigator, 1))
+        );
+    }
+
     #[test]
     fn update_comes_only_with_new_data_and_changes_the_presentation_in_place() {
         let mut host = Host::new();

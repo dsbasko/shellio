@@ -13,6 +13,7 @@ pub mod outline;
 pub mod screen;
 pub mod tree;
 pub mod view;
+pub mod zones;
 
 use shellio_plugin_api::Entry;
 

@@ -9,7 +9,7 @@ use shellio_plugin_api::{
     Region, SizeVariants, VariantTable, Via, ZoneSet,
 };
 
-use crate::ask::ROW_KEYS;
+use crate::ask::{RESTORE, ROW_KEYS};
 
 pub const MANIFEST: Manifest = Manifest {
     id: "navigator",
@@ -112,6 +112,17 @@ pub enum Command {
 
 pub struct Model;
 
+/// Достижимость действия строки проекта в зоне. Сбоку оно действует на строку под курсором дерева,
+/// в центре — на строку открытого проекта обзора. Внизу строки проекта нет: прямо действует только
+/// возврат убранного проекта маршрута, остальное — через `zoom`, который показывает обзор.
+fn reach(zone: Zone, action: &str) -> Via {
+    match zone {
+        Zone::Left | Zone::Right | Zone::Center => Via::Direct,
+        Zone::Bottom if action == RESTORE => Via::Direct,
+        Zone::Bottom => Via::Zoom,
+    }
+}
+
 impl PanelModel for Model {
     type State = ();
     type Args = Args;
@@ -170,12 +181,11 @@ impl PanelModel for Model {
                     height: geometry.height,
                 },
             }],
-            // Дерево стоит в теле каждой зоны: действие строки под курсором достижимо прямо.
             reach: COMMANDS
                 .iter()
                 .map(|spec| Reach {
                     action: spec.name,
-                    via: Via::Direct,
+                    via: reach(geometry.zone, spec.name),
                 })
                 .collect(),
         }
@@ -184,8 +194,12 @@ impl PanelModel for Model {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use serde_json::json;
-    use shellio_plugin_api::{DynModel, Entry, Registry, Step};
+    use shellio_layout::SizeClass;
+    use shellio_layout::contract::{Fixture, Outcome, fixtures};
+    use shellio_plugin_api::{DynModel, Entry, Registry, Step, contract};
 
     use super::*;
 
@@ -273,6 +287,87 @@ mod tests {
         assert!(model().migrate(0, "null").is_err());
     }
 
+    /// Метрики раскладки для фикстур: плагин от ядра не зависит.
+    const METRICS: shellio_layout::LayoutMetrics = shellio_layout::LayoutMetrics {
+        titlebar: 40,
+        tabbar: 34,
+        gap: 6,
+        line: 1,
+        status_bar: 26,
+        drop_edge: 24,
+        side_pad: 8,
+    };
+
+    /// Тело каждого класса размера не ниже `min_size`.
+    const SIZES: [(SizeClass, f64, f64); 4] = [
+        (SizeClass::Narrow, 300.0, 400.0),
+        (SizeClass::Regular, 700.0, 400.0),
+        (SizeClass::Wide, 1200.0, 400.0),
+        (SizeClass::ShortBar, 600.0, 200.0),
+    ];
+
+    #[test]
+    fn layout_fixtures_and_all_sixteen_pairs_pass_the_contract() {
+        let model = model();
+        let mut all = fixtures(&METRICS);
+        let from_layout = all.len();
+        for zone in Zone::ALL {
+            for (size, width, height) in SIZES {
+                let geometry = Geometry::of(zone, width, height);
+                assert_eq!(geometry.size, size, "{zone:?}");
+                all.push(Fixture {
+                    name: "pair",
+                    geometry,
+                });
+            }
+        }
+        let report = contract::check(&model, "null", &all, &VARIANTS);
+        assert!(report.passed(), "{report}");
+        let adapted: HashSet<(Zone, SizeClass)> = report
+            .entries
+            .iter()
+            .filter(|entry| entry.outcome == Outcome::Adapted)
+            .map(|entry| (entry.geometry.zone, entry.geometry.size))
+            .collect();
+        assert_eq!(adapted.len(), 16, "{adapted:?}");
+        for zone in Zone::ALL {
+            let reached = report.entries[..from_layout]
+                .iter()
+                .any(|entry| entry.geometry.zone == zone && entry.outcome == Outcome::Adapted);
+            assert!(reached, "{zone:?}");
+        }
+    }
+
+    #[test]
+    fn body_at_min_size_is_adapted_and_a_point_less_is_the_stub() {
+        let MinSize { width, height } = MANIFEST.min_size;
+        let model = model();
+        for zone in Zone::ALL {
+            let cases = [
+                Fixture {
+                    name: "min-size",
+                    geometry: Geometry::of(zone, width, height),
+                },
+                Fixture {
+                    name: "narrower",
+                    geometry: Geometry::of(zone, width - 1.0, height),
+                },
+                Fixture {
+                    name: "shorter",
+                    geometry: Geometry::of(zone, width, height - 1.0),
+                },
+            ];
+            let report = contract::check(&model, "null", &cases, &VARIANTS);
+            let outcomes: Vec<&Outcome> =
+                report.entries.iter().map(|entry| &entry.outcome).collect();
+            assert_eq!(
+                outcomes,
+                [&Outcome::Adapted, &Outcome::Stub, &Outcome::Stub],
+                "{zone:?}\n{report}"
+            );
+        }
+    }
+
     #[test]
     fn body_is_one_region_and_the_variant_follows_the_zone() {
         let model = model();
@@ -293,7 +388,10 @@ mod tests {
                 .collect();
             let expected: Vec<(&str, Via)> = ROW_KEYS
                 .iter()
-                .map(|(_, name, _)| (*name, Via::Direct))
+                .map(|(_, name, _)| {
+                    let direct = zone != Zone::Bottom || *name == RESTORE;
+                    (*name, if direct { Via::Direct } else { Via::Zoom })
+                })
                 .collect();
             assert_eq!(reach, expected, "{zone:?}");
             let [region] = presentation.regions.as_slice() else {
