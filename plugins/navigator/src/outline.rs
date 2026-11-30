@@ -114,23 +114,23 @@ fn node(row: &Row) -> TreeNode {
                 ..TreeLook::default()
             })
         }
-        Face::Note { text, action } => TreeNode::leaf(&id, &text).with_look(TreeLook {
+        Face::Note { text, actions } => TreeNode::leaf(&id, &text).with_look(TreeLook {
             kind: TreeRowKind::Note,
-            actions: action
+            actions: actions
+                .into_iter()
                 .map(|action| {
                     let (id, title) = match action {
-                        NoteAction::Add { title } => (ACTION_ADD, title),
+                        NoteAction::Add { title } => (ACTION_ADD, title.to_owned()),
                         NoteAction::Catalog { title } => (ACTION_CATALOG, title),
                     };
                     TreeRowAction {
                         id: id.to_owned(),
                         icon: None,
-                        title: Some(title.to_owned()),
-                        tip: title.to_owned(),
+                        title: Some(title.clone()),
+                        tip: title,
                         pinned: true,
                     }
                 })
-                .into_iter()
                 .collect(),
             ..TreeLook::default()
         }),
@@ -313,6 +313,54 @@ mod tests {
 
         let (rows, list) = listed(&world(Vec::new(), None), None, "");
         same(&rows, list.cursor());
+    }
+
+    #[test]
+    fn empty_workspace_note_carries_the_button_and_the_link_of_removed_projects() {
+        let rows = |removed: u32| {
+            vec![
+                Row::Section(Section::Projects { counter: None }),
+                Row::Empty {
+                    registered: false,
+                    removed,
+                },
+            ]
+        };
+        let bare = same(&rows(0), None);
+        let titles = |state: &TreeListState| -> Vec<(String, Option<String>)> {
+            let note = state
+                .roots
+                .iter()
+                .find(|node| node.id == "n:empty")
+                .unwrap();
+            note.look
+                .actions
+                .iter()
+                .map(|action| (action.id.clone(), action.title.clone()))
+                .collect()
+        };
+        assert_eq!(
+            titles(&bare),
+            [(ACTION_ADD.to_owned(), Some("Добавить проект".to_owned()))]
+        );
+
+        let linked = outline(&rows(2), None, Some(&bare));
+        assert_eq!(check_tree_list(&linked), Ok(()));
+        assert_eq!(
+            titles(&linked),
+            [
+                (ACTION_ADD.to_owned(), Some("Добавить проект".to_owned())),
+                (
+                    ACTION_CATALOG.to_owned(),
+                    Some("Убранные в каталоге · 2".to_owned())
+                ),
+            ]
+        );
+        // Число входит в узел: с новым числом корни другие, и дерево строку перерисует.
+        assert!(!Rc::ptr_eq(&bare.roots, &linked.roots));
+        let again = outline(&rows(2), None, Some(&linked));
+        assert!(Rc::ptr_eq(&linked.roots, &again.roots));
+        assert_ne!(outline(&rows(3), None, Some(&linked)).roots, linked.roots);
     }
 
     #[test]

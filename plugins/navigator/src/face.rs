@@ -39,12 +39,12 @@ pub enum SectionActions {
 }
 
 /// Действие под текстом пустого состояния.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteAction {
     /// Кнопка выбора проектов с подписью и клавишей `a`.
     Add { title: &'static str },
-    /// Ссылка «Открыть каталог».
-    Catalog { title: &'static str },
+    /// Ссылка на каталог: «Открыть каталог» или «Убранные в каталоге · N».
+    Catalog { title: String },
 }
 
 /// Описание строки для вида.
@@ -70,10 +70,10 @@ pub enum Face {
         /// Область маршрута окна.
         selected: bool,
     },
-    /// Текст без курсора.
+    /// Текст без курсора и действия под ним по порядку: кнопка, затем ссылка.
     Note {
         text: String,
-        action: Option<NoteAction>,
+        actions: Vec<NoteAction>,
     },
 }
 
@@ -88,8 +88,7 @@ pub fn chevron_tip(expanded: bool) -> &'static str {
 }
 
 /// Ссылка пустого воркспейса на убранные проекты каталога. Без убранных ссылки нет.
-#[must_use]
-pub fn removed_link(removed: u32) -> Option<String> {
+fn removed_link(removed: u32) -> Option<String> {
     (removed > 0).then(|| format!("Убранные в каталоге · {removed}"))
 }
 
@@ -161,27 +160,35 @@ pub fn face(row: &Row) -> Face {
             more: false,
             selected: *current,
         },
-        Row::Empty { registered: true } => Face::Note {
+        Row::Empty {
+            registered: true, ..
+        } => Face::Note {
             text: "В списке пока нет проектов.".to_owned(),
-            action: Some(NoteAction::Add {
+            actions: vec![NoteAction::Add {
                 title: "Выбрать проекты",
-            }),
+            }],
         },
-        Row::Empty { registered: false } => Face::Note {
+        Row::Empty {
+            registered: false,
+            removed,
+        } => Face::Note {
             text: "В этом воркспейсе пока нет проектов.".to_owned(),
-            action: Some(NoteAction::Add {
+            actions: [NoteAction::Add {
                 title: "Добавить проект",
-            }),
+            }]
+            .into_iter()
+            .chain(removed_link(*removed).map(|title| NoteAction::Catalog { title }))
+            .collect(),
         },
         Row::NoHits => Face::Note {
             text: "Ничего не найдено".to_owned(),
-            action: None,
+            actions: Vec::new(),
         },
         Row::Cap { total } => Face::Note {
             text: format!("Показано {FILTER_LIMIT} из {total}"),
-            action: Some(NoteAction::Catalog {
-                title: "Открыть каталог",
-            }),
+            actions: vec![NoteAction::Catalog {
+                title: "Открыть каталог".to_owned(),
+            }],
         },
     }
 }
@@ -331,41 +338,63 @@ mod tests {
     #[test]
     fn notes_tell_an_empty_list_from_an_empty_workspace() {
         assert_eq!(
-            face(&Row::Empty { registered: true }),
+            // Убранные есть и при проектах вне списка, но ссылка — только у пустого воркспейса.
+            face(&Row::Empty {
+                registered: true,
+                removed: 2
+            }),
             Face::Note {
                 text: "В списке пока нет проектов.".into(),
-                action: Some(NoteAction::Add {
+                actions: vec![NoteAction::Add {
                     title: "Выбрать проекты"
-                }),
+                }],
+            }
+        );
+        let add = NoteAction::Add {
+            title: "Добавить проект",
+        };
+        assert_eq!(
+            face(&Row::Empty {
+                registered: false,
+                removed: 0
+            }),
+            Face::Note {
+                text: "В этом воркспейсе пока нет проектов.".into(),
+                actions: vec![add.clone()],
             }
         );
         assert_eq!(
-            face(&Row::Empty { registered: false }),
+            face(&Row::Empty {
+                registered: false,
+                removed: 3
+            }),
             Face::Note {
                 text: "В этом воркспейсе пока нет проектов.".into(),
-                action: Some(NoteAction::Add {
-                    title: "Добавить проект"
-                }),
+                actions: vec![
+                    add,
+                    NoteAction::Catalog {
+                        title: "Убранные в каталоге · 3".into()
+                    }
+                ],
             }
         );
         assert_eq!(
             face(&Row::NoHits),
             Face::Note {
                 text: "Ничего не найдено".into(),
-                action: None,
+                actions: Vec::new(),
             }
         );
         assert_eq!(
             face(&Row::Cap { total: 300 }),
             Face::Note {
                 text: "Показано 100 из 300".into(),
-                action: Some(NoteAction::Catalog {
-                    title: "Открыть каталог"
-                }),
+                actions: vec![NoteAction::Catalog {
+                    title: "Открыть каталог".into()
+                }],
             }
         );
         assert_eq!(removed_link(0), None);
-        assert_eq!(removed_link(3).as_deref(), Some("Убранные в каталоге · 3"));
         assert_eq!(
             (chevron_tip(true), chevron_tip(false)),
             ("Свернуть", "Раскрыть")

@@ -5,8 +5,8 @@
 
 use shellio_plugin_api::{CatalogPage, PAGE_LIMIT, PageOrder, PageRequest, PageSection};
 
-use crate::screen::Wanted;
-use crate::tree::{FILTER_LIMIT, Hits};
+use crate::screen::{TallyWanted, Wanted};
+use crate::tree::{FILTER_LIMIT, Hits, Tally};
 
 fn request(query: &str, section: PageSection, offset: u32) -> PageRequest {
     PageRequest {
@@ -196,6 +196,59 @@ impl Reader {
             Some(Step::Done(hits)) => Answer::Hits(hits),
             Some(Step::Wait) | None => Answer::Idle,
         }
+    }
+}
+
+/// Страница, по итогам которой читается число убранных: итоги каталога от раздела, запроса и
+/// размера страницы не зависят, поэтому берётся одна строка раздела «Убранные».
+fn tally_request() -> PageRequest {
+    PageRequest {
+        section: PageSection::Removed,
+        order: PageOrder::Name,
+        query: None,
+        offset: 0,
+        limit: 1,
+    }
+}
+
+/// Читатель числа убранных проектов одного тела: одна страница на ожидание. Чтения помечены
+/// поколением, как у [`Reader`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TallyReader {
+    generation: u64,
+    asked: Option<TallyWanted>,
+}
+
+impl TallyReader {
+    /// Сверка с тем, чего ждёт экран. Новое ожидание — его поколение и страница. То же ожидание
+    /// второй раз не читается, в том числе когда экран его число не принял. Без ожидания чтение
+    /// бросается.
+    pub fn want(&mut self, wanted: Option<TallyWanted>) -> Option<(u64, PageRequest)> {
+        if self.asked == wanted {
+            return None;
+        }
+        self.asked = wanted;
+        self.asked.as_ref()?;
+        self.generation = self.generation.wrapping_add(1);
+        Some((self.generation, tally_request()))
+    }
+
+    /// Исход чтения поколения `generation`: страница или отказ (`None`). Отказ бросает чтение:
+    /// следующая сверка с тем же ожиданием начнёт его заново.
+    pub fn answer(&mut self, generation: u64, page: Option<&CatalogPage>) -> Option<Tally> {
+        if generation != self.generation {
+            return None;
+        }
+        let Some(page) = page else {
+            self.asked = None;
+            return None;
+        };
+        self.asked.as_ref()?;
+        (page.request == tally_request()).then(|| Tally {
+            workspace: page.workspace.clone(),
+            removed: page.totals.removed,
+            revision: page.revision,
+        })
     }
 }
 
@@ -390,6 +443,134 @@ mod tests {
             reader.answer(first, Some(&page(&listed, 5, Vec::new(), 0))),
             Answer::Idle
         );
+    }
+
+    fn tally_wanted(workspace: &str, catalog: u64) -> TallyWanted {
+        TallyWanted {
+            workspace: workspace.to_owned(),
+            catalog,
+        }
+    }
+
+    fn tally_page(
+        request: &PageRequest,
+        workspace: &str,
+        revision: u64,
+        removed: u32,
+    ) -> CatalogPage {
+        CatalogPage {
+            revision,
+            workspace: workspace.to_owned(),
+            request: request.clone(),
+            rows: Vec::new(),
+            totals: PageTotals {
+                removed,
+                ..PageTotals::default()
+            },
+        }
+    }
+
+    #[test]
+    fn tally_is_one_page_per_want_and_an_abandoned_generation_is_ignored() {
+        let mut reader = TallyReader::default();
+        assert_eq!(reader.want(None), None);
+        let Some((first, request)) = reader.want(Some(tally_wanted("w", 5))) else {
+            panic!("чтение начато");
+        };
+        assert_eq!(
+            (request.section, request.query.as_deref(), request.limit),
+            (PageSection::Removed, None, 1)
+        );
+        // То же ожидание второй раз не читается.
+        assert_eq!(reader.want(Some(tally_wanted("w", 5))), None);
+
+        // Каталог сменился, затем сменился воркспейс на той же ревизии: каждое читается заново.
+        let Some((second, _)) = reader.want(Some(tally_wanted("w", 6))) else {
+            panic!("чтение начато заново");
+        };
+        let Some((third, again)) = reader.want(Some(tally_wanted("v", 6))) else {
+            panic!("чтение другого воркспейса");
+        };
+        assert_eq!(request, again);
+        assert!(first != second && second != third);
+        // Опоздавшие ответы брошенных чтений числа не дают.
+        assert_eq!(
+            reader.answer(first, Some(&tally_page(&request, "w", 5, 9))),
+            None
+        );
+        assert_eq!(
+            reader.answer(second, Some(&tally_page(&request, "w", 6, 9))),
+            None
+        );
+        // Страница другого запроса числом не считается.
+        let (_, [listed, _]) = Fetch::start(wanted("pay", 6));
+        assert_eq!(
+            reader.answer(third, Some(&tally_page(&listed, "v", 6, 9))),
+            None
+        );
+
+        assert_eq!(
+            reader.answer(third, Some(&tally_page(&request, "v", 7, 2))),
+            Some(Tally {
+                workspace: "v".to_owned(),
+                removed: 2,
+                revision: 7,
+            })
+        );
+        // Экран число принял и больше не ждёт; то же ожидание позже читается заново.
+        assert_eq!(reader.want(None), None);
+        assert!(reader.want(Some(tally_wanted("v", 6))).is_some());
+    }
+
+    #[test]
+    fn tally_refusal_drops_the_read_and_the_same_want_starts_again() {
+        let mut reader = TallyReader::default();
+        let Some((first, request)) = reader.want(Some(tally_wanted("w", 5))) else {
+            panic!("чтение начато");
+        };
+        assert_eq!(reader.answer(first, None), None);
+        // Ответ, пришедший после отказа того же поколения, не читается.
+        assert_eq!(
+            reader.answer(first, Some(&tally_page(&request, "w", 5, 1))),
+            None
+        );
+        let Some((second, _)) = reader.want(Some(tally_wanted("w", 5))) else {
+            panic!("чтение начато заново");
+        };
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn tally_of_the_reader_gives_the_screen_its_link() {
+        let projections = Projections {
+            workspace: "w".into(),
+            catalog: 5,
+            ..Projections::default()
+        };
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, projections);
+        let mut reader = TallyReader::default();
+        let Some((generation, request)) = reader.want(screen.tally_wanted()) else {
+            panic!("экран ждёт число убранных");
+        };
+        let Some(tally) = reader.answer(generation, Some(&tally_page(&request, "w", 5, 3))) else {
+            panic!("число прочитано");
+        };
+        screen.set_tally(&mut lists, tally);
+        let note = screen.tree().roots.iter().find(|node| node.id == "n:empty");
+        let titles: Vec<Option<String>> = note
+            .into_iter()
+            .flat_map(|node| node.look.actions.iter())
+            .map(|action| action.title.clone())
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                Some("Добавить проект".to_owned()),
+                Some("Убранные в каталоге · 3".to_owned())
+            ]
+        );
+        assert_eq!(reader.want(screen.tally_wanted()), None);
     }
 
     #[test]

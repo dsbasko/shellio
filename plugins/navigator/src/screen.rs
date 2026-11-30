@@ -12,13 +12,21 @@ use crate::face::{Face, cut, face};
 use crate::lists::Lists;
 use crate::moves::list_move;
 use crate::outline::{ACTION_QUICK, SESSIONS_LABEL, node_key, outline};
-use crate::tree::{Hits, Mark, Row, RowKey};
+use crate::tree::{Hits, Mark, Row, RowKey, Tally};
 
 /// Выдача фильтра, которой экрану не хватает: запрос и ревизия каталога, не старее которой она
 /// должна быть.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wanted {
     pub query: String,
+    pub catalog: u64,
+}
+
+/// Число убранных проектов, которого экрану не хватает: воркспейс и ревизия каталога, не старее
+/// которой оно должно быть.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TallyWanted {
+    pub workspace: String,
     pub catalog: u64,
 }
 
@@ -35,6 +43,8 @@ pub struct RenameField {
 pub struct Screen {
     projections: Projections,
     hits: Option<Hits>,
+    /// Число убранных проектов воркспейса для ссылки пустого состояния.
+    tally: Option<Tally>,
     /// Строки модели: на них действуют клавиши и нажатия.
     rows: Vec<Row>,
     /// Показанные строки. Пока выдача фильтра не пришла, это последние годные строки: список
@@ -54,6 +64,7 @@ impl Screen {
         let mut screen = Self {
             projections,
             hits: None,
+            tally: None,
             rows: Vec::new(),
             shown: Vec::new(),
             tree: TreeListState::default(),
@@ -85,10 +96,35 @@ impl Screen {
         self.refresh(lists);
     }
 
+    /// Число убранных проектов воркспейса. Число другого воркспейса и число старее принятого не
+    /// читаются. Пока свежее не пришло, ссылка показывает прежнее число этого воркспейса.
+    pub fn set_tally(&mut self, lists: &mut Lists, tally: Tally) {
+        let workspace = self.projections.workspace.as_str();
+        let keep = tally.workspace != workspace
+            || self
+                .tally
+                .as_ref()
+                .is_some_and(|held| held.workspace == workspace && held.revision > tally.revision);
+        if !keep {
+            self.tally = Some(tally);
+        }
+        self.refresh(lists);
+    }
+
     /// Сверяет экран с состоянием списка воркспейса: его могло изменить тело другой области.
     pub fn refresh(&mut self, lists: &mut Lists) {
         let state = lists.of(&self.projections);
         self.rows = state.rows(&self.projections, self.hits.as_ref());
+        let known = self
+            .tally
+            .as_ref()
+            .filter(|tally| tally.workspace == self.projections.workspace)
+            .map_or(0, |tally| tally.removed);
+        for row in &mut self.rows {
+            if let Row::Empty { removed, .. } = row {
+                *removed = known;
+            }
+        }
         state.resolve(&self.rows);
         let waiting = wanted(state.query(), &self.projections, self.hits.as_ref()).is_some();
         if !waiting {
@@ -135,6 +171,31 @@ impl Screen {
     pub fn wanted(&self, lists: &mut Lists) -> Option<Wanted> {
         let state = lists.of(&self.projections);
         wanted(state.query(), &self.projections, self.hits.as_ref())
+    }
+
+    /// Число убранных, которое вид должен прочитать. Читается только для строки пустого
+    /// воркспейса: ссылка на убранные есть только у неё. `None` — строки нет или число годно.
+    #[must_use]
+    pub fn tally_wanted(&self) -> Option<TallyWanted> {
+        let empty = self.rows.iter().any(|row| {
+            matches!(
+                row,
+                Row::Empty {
+                    registered: false,
+                    ..
+                }
+            )
+        });
+        let workspace = self.projections.workspace.as_str();
+        let catalog = self.projections.catalog;
+        let fresh = self
+            .tally
+            .as_ref()
+            .is_some_and(|tally| tally.answers(workspace, catalog));
+        (empty && !fresh).then(|| TallyWanted {
+            workspace: workspace.to_owned(),
+            catalog,
+        })
     }
 
     /// Намерение панели от хоста: движение списка или текст фильтра. Экран принимает каждое,
@@ -369,6 +430,121 @@ mod tests {
         ViewIntent::Filter {
             text: text.to_owned(),
         }
+    }
+
+    fn tally(workspace: &str, removed: u32, revision: u64) -> Tally {
+        Tally {
+            workspace: workspace.to_owned(),
+            removed,
+            revision,
+        }
+    }
+
+    /// Подписи действий строки пустого состояния.
+    fn note_titles(screen: &Screen) -> Vec<String> {
+        screen
+            .tree()
+            .roots
+            .iter()
+            .filter(|node| node.id == "n:empty")
+            .flat_map(|node| node.look.actions.iter())
+            .filter_map(|action| action.title.clone())
+            .collect()
+    }
+
+    #[test]
+    fn empty_workspace_asks_for_its_removed_projects_and_links_them() {
+        let empty = |workspace: &str, catalog: u64| Projections {
+            workspace: workspace.into(),
+            catalog,
+            ..Projections::default()
+        };
+        let wanted = |workspace: &str, catalog: u64| {
+            Some(TallyWanted {
+                workspace: workspace.to_owned(),
+                catalog,
+            })
+        };
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, empty("w", 5));
+        assert_eq!(ids(&screen), ["s:projects", "n:empty"]);
+        assert_eq!(note_titles(&screen), ["Добавить проект"]);
+        assert_eq!(screen.tally_wanted(), wanted("w", 5));
+
+        // Число другого воркспейса не читается.
+        screen.set_tally(&mut lists, tally("other", 9, 7));
+        assert_eq!(note_titles(&screen), ["Добавить проект"]);
+        assert_eq!(screen.tally_wanted(), wanted("w", 5));
+
+        screen.set_tally(&mut lists, tally("w", 2, 5));
+        assert_eq!(
+            note_titles(&screen),
+            ["Добавить проект", "Убранные в каталоге · 2"]
+        );
+        assert_eq!(screen.tally_wanted(), None);
+        assert_eq!(check_tree_list(screen.tree()), Ok(()));
+        // Ответ старее принятого число не меняет.
+        screen.set_tally(&mut lists, tally("w", 7, 4));
+        assert_eq!(
+            note_titles(&screen),
+            ["Добавить проект", "Убранные в каталоге · 2"]
+        );
+
+        // Каталог сменился: прежнее число показано, пока не пришло свежее.
+        screen.project(&mut lists, empty("w", 6));
+        assert_eq!(
+            note_titles(&screen),
+            ["Добавить проект", "Убранные в каталоге · 2"]
+        );
+        assert_eq!(screen.tally_wanted(), wanted("w", 6));
+        // Движение списка и клавиша строки на строке без записи экран не ломают.
+        assert_eq!(
+            screen.intent(&mut lists, &ViewIntent::List(ListMove::Down), 3),
+            None
+        );
+        assert_eq!(screen.key(&mut lists, RowKeyAction::Open), None);
+        screen.set_tally(&mut lists, tally("w", 0, 6));
+        assert_eq!(note_titles(&screen), ["Добавить проект"]);
+        assert_eq!(screen.tally_wanted(), None);
+
+        // Тело перешло в другой воркспейс: число прежнего в нём не показано.
+        screen.set_tally(&mut lists, tally("w", 4, 7));
+        screen.project(&mut lists, empty("v", 7));
+        assert_eq!(note_titles(&screen), ["Добавить проект"]);
+        assert_eq!(screen.tally_wanted(), wanted("v", 7));
+    }
+
+    #[test]
+    fn removed_projects_are_read_only_for_the_empty_workspace() {
+        let mut lists = Lists::default();
+        // Открытая область: убранные не читаются.
+        let screen = Screen::new(&mut lists, world());
+        assert_eq!(screen.tally_wanted(), None);
+
+        // Проекты есть, список пуст: «Выбрать проекты» без ссылки и без чтения.
+        let unlisted = Projections {
+            workspace: "u".into(),
+            catalog: 5,
+            projects: vec![project("z", None, &[])],
+            ..Projections::default()
+        };
+        let mut screen = Screen::new(&mut lists, unlisted.clone());
+        assert_eq!(note_titles(&screen), ["Выбрать проекты"]);
+        assert_eq!(screen.tally_wanted(), None);
+        screen.set_tally(&mut lists, tally("u", 3, 5));
+        assert_eq!(note_titles(&screen), ["Выбрать проекты"]);
+
+        // Под фильтром строки пустого воркспейса нет, и число не читается.
+        let mut screen = Screen::new(
+            &mut lists,
+            Projections {
+                projects: Vec::new(),
+                ..unlisted
+            },
+        );
+        assert!(screen.tally_wanted().is_some());
+        screen.intent(&mut lists, &filter("a"), 3);
+        assert_eq!(screen.tally_wanted(), None);
     }
 
     fn ids(screen: &Screen) -> Vec<String> {

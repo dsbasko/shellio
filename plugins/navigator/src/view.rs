@@ -19,7 +19,7 @@ use shellio_theme::AppTheme;
 
 use crate::ask::Ask;
 use crate::face::bottom_height;
-use crate::fetch::{Answer, Reader};
+use crate::fetch::{Answer, Reader, TallyReader};
 use crate::lists::Lists;
 use crate::model::MANIFEST;
 use crate::screen::Screen;
@@ -113,6 +113,8 @@ struct Shared {
     pages: PageReader,
     /// Чтение выдачи фильтра страницами каталога.
     reader: RefCell<Reader>,
+    /// Чтение числа убранных проектов для ссылки пустого воркспейса.
+    tally: RefCell<TallyReader>,
     /// Эта же часть для исходов чтений.
     me: Weak<Shared>,
 }
@@ -132,7 +134,7 @@ impl Shared {
     }
 
     /// Экран ждёт выдачу фильтра: её страницы читаются у каталога. Пока она не пришла, показаны
-    /// последние годные строки.
+    /// последние годные строки. Число убранных для ссылки пустого воркспейса читается так же.
     fn fetch(&self) {
         let wanted = self.screen.borrow().wanted(&mut self.lists.borrow_mut());
         let started = self.reader.borrow_mut().want(wanted);
@@ -140,6 +142,34 @@ impl Shared {
             for request in first {
                 self.read(generation, request);
             }
+        }
+        let wanted = self.screen.borrow().tally_wanted();
+        let started = self.tally.borrow_mut().want(wanted);
+        if let Some((generation, request)) = started {
+            let me = self.me.clone();
+            self.pages.read(
+                request,
+                Box::new(move |outcome| {
+                    if let Some(shared) = me.upgrade() {
+                        shared.tallied(generation, outcome);
+                    }
+                }),
+            );
+        }
+    }
+
+    /// Исход чтения числа убранных. Отказ бросает чтение: ссылка остаётся прежней, следующая
+    /// сверка экрана читает заново.
+    fn tallied(&self, generation: u64, outcome: Result<CatalogPage, Refusal>) {
+        let tally = self
+            .tally
+            .borrow_mut()
+            .answer(generation, outcome.as_ref().ok());
+        if let Some(tally) = tally {
+            self.screen
+                .borrow_mut()
+                .set_tally(&mut self.lists.borrow_mut(), tally);
+            self.show();
         }
     }
 
@@ -278,6 +308,7 @@ impl TreeView {
                 sink: ctx.sink.clone(),
                 pages: ctx.pages.clone(),
                 reader: RefCell::default(),
+                tally: RefCell::default(),
                 me: weak.clone(),
             }
         });

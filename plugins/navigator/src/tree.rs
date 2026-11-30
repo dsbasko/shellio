@@ -63,9 +63,11 @@ pub enum Row {
         current: bool,
     },
     /// Список пуст. `registered` — в воркспейсе есть проекты вне списка: «Выбрать проекты»,
-    /// иначе — добавление.
+    /// иначе — добавление. `removed` — число убранных проектов воркспейса для ссылки на каталог:
+    /// его даёт [`Tally`], без него — ноль.
     Empty {
         registered: bool,
+        removed: u32,
     },
     /// Фильтр ничего не нашёл.
     NoHits,
@@ -106,6 +108,24 @@ impl Hits {
     #[must_use]
     pub fn answers(&self, query: &str, catalog: u64) -> bool {
         self.query == query && self.revision >= catalog
+    }
+}
+
+/// Число убранных проектов воркспейса. В проекциях убранных нет: его даёт страница каталога.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tally {
+    /// Воркспейс страницы.
+    pub workspace: String,
+    pub removed: u32,
+    /// Ревизия ядра, на которой оно прочитано.
+    pub revision: u64,
+}
+
+impl Tally {
+    /// Число прочитано в воркспейсе `workspace` и не старее ревизии каталога `catalog`.
+    #[must_use]
+    pub fn answers(&self, workspace: &str, catalog: u64) -> bool {
+        self.workspace == workspace && self.revision >= catalog
     }
 }
 
@@ -268,6 +288,7 @@ impl ListState {
             }
             None if in_list == 0 => rows.push(Row::Empty {
                 registered: total > 0,
+                removed: 0,
             }),
             None => {}
         }
@@ -504,7 +525,7 @@ mod tests {
                 Row::Workbench { id, current, .. } => {
                     format!("  {id}{}", if *current { "*" } else { "" })
                 }
-                Row::Empty { registered } => format!("empty:{registered}"),
+                Row::Empty { registered, .. } => format!("empty:{registered}"),
                 Row::NoHits => "nohits".to_owned(),
                 Row::Cap { total } => format!("cap{total}"),
             })
