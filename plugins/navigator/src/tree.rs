@@ -101,6 +101,14 @@ pub struct Hits {
     pub outside_total: u32,
 }
 
+impl Hits {
+    /// Выдача отвечает на запрос `query` и не старее ревизии каталога `catalog`.
+    #[must_use]
+    pub fn answers(&self, query: &str, catalog: u64) -> bool {
+        self.query == query && self.revision >= catalog
+    }
+}
+
 /// Исход `l` на строке.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Right {
@@ -187,7 +195,7 @@ impl ListState {
         if self.query().is_empty() {
             self.plain(projections, current, &mut rows);
         } else if let Some(hits) =
-            hits.filter(|hits| hits.query == self.query() && hits.revision >= projections.catalog)
+            hits.filter(|hits| hits.answers(self.query(), projections.catalog))
         {
             filtered(projections, current, hits, &self.expanded, &mut rows);
         }

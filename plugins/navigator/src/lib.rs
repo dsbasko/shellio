@@ -9,6 +9,7 @@ pub mod lists;
 pub mod model;
 pub mod moves;
 pub mod outline;
+pub mod screen;
 pub mod tree;
 pub mod view;
 

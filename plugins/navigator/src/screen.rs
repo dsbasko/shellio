@@ -1,0 +1,607 @@
+//! Экран навигатора без AppKit: состояние списка своего воркспейса, проекции и выдача фильтра
+//! дают строки и состояние `TreeList`, а намерения хоста, клавиши строки и нажатия дерева —
+//! намерения для `PanelSink`. Вид только показывает дерево и шлёт ответы.
+
+use shellio_appkit::TreeListIntent;
+use shellio_appkit::TreeListState;
+use shellio_plugin_api::{Intent, Projections};
+use shellio_plugin_view::{ListMove, ViewIntent};
+
+use crate::ask::{Ask, Rename, RowKeyAction, key_ask, rename, row_ask};
+use crate::face::{Face, face};
+use crate::lists::Lists;
+use crate::moves::list_move;
+use crate::outline::{ACTION_QUICK, node_key, outline};
+use crate::tree::{Hits, Mark, Row, RowKey};
+
+/// Выдача фильтра, которой экрану не хватает: запрос и ревизия каталога, не старее которой она
+/// должна быть.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub query: String,
+    pub catalog: u64,
+}
+
+/// Поле переименования: проект и его нынешнее имя.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameField {
+    pub project: String,
+    pub title: String,
+}
+
+/// Экран навигатора одного тела. Состояние списка живёт в [`Lists`] по воркспейсу: его делят
+/// тела всех областей воркспейса, поэтому каждый вызов сначала сверяет экран с ним.
+#[derive(Clone, Debug)]
+pub struct Screen {
+    projections: Projections,
+    hits: Option<Hits>,
+    /// Строки модели: на них действуют клавиши и нажатия.
+    rows: Vec<Row>,
+    /// Показанные строки. Пока выдача фильтра не пришла, это последние годные строки: список
+    /// не гаснет на каждой букве запроса, а действовать на устаревшую строку нельзя.
+    shown: Vec<Row>,
+    tree: TreeListState,
+    /// Проект, имя которого сейчас правится.
+    renaming: Option<String>,
+}
+
+impl Screen {
+    #[must_use]
+    pub fn new(lists: &mut Lists, projections: Projections) -> Self {
+        let mut screen = Self {
+            projections,
+            hits: None,
+            rows: Vec::new(),
+            shown: Vec::new(),
+            tree: TreeListState::default(),
+            renaming: None,
+        };
+        screen.refresh(lists);
+        screen
+    }
+
+    /// Новые проекции воркспейса тела.
+    pub fn project(&mut self, lists: &mut Lists, projections: Projections) {
+        self.projections = projections;
+        self.refresh(lists);
+    }
+
+    /// Выдача фильтра. Ответ старее уже принятого на тот же запрос не читается.
+    pub fn set_hits(&mut self, lists: &mut Lists, hits: Hits) {
+        let older = self
+            .hits
+            .as_ref()
+            .is_some_and(|held| held.query == hits.query && held.revision > hits.revision);
+        if !older {
+            self.hits = Some(hits);
+        }
+        self.refresh(lists);
+    }
+
+    /// Сверяет экран с состоянием списка воркспейса: его могло изменить тело другой области.
+    pub fn refresh(&mut self, lists: &mut Lists) {
+        let state = lists.of(&self.projections);
+        self.rows = state.rows(&self.projections, self.hits.as_ref());
+        state.resolve(&self.rows);
+        let waiting = wanted(state.query(), &self.projections, self.hits.as_ref()).is_some();
+        if !waiting {
+            self.shown.clone_from(&self.rows);
+        }
+        self.tree = outline(&self.shown, state.cursor(), Some(&self.tree));
+        let gone = self
+            .renaming
+            .as_ref()
+            .is_some_and(|project| !self.rows.iter().any(|row| renamable(row) == Some(project)));
+        if gone {
+            self.renaming = None;
+        }
+    }
+
+    /// Состояние дерева по показанным строкам.
+    #[must_use]
+    pub fn tree(&self) -> &TreeListState {
+        &self.tree
+    }
+
+    /// Показанные строки.
+    #[must_use]
+    pub fn shown(&self) -> &[Row] {
+        &self.shown
+    }
+
+    /// Выдача, которую вид должен прочитать. `None` — фильтра нет или выдача годна.
+    #[must_use]
+    pub fn wanted(&self, lists: &mut Lists) -> Option<Wanted> {
+        let state = lists.of(&self.projections);
+        wanted(state.query(), &self.projections, self.hits.as_ref())
+    }
+
+    /// Намерение панели от хоста: движение списка или текст фильтра. Экран принимает каждое,
+    /// ответ — намерение для хоста, если оно есть. `page` — число строк, видимых в теле.
+    pub fn intent(&mut self, lists: &mut Lists, intent: &ViewIntent, page: usize) -> Option<Ask> {
+        match intent {
+            ViewIntent::List(step) => self.step(lists, *step, page),
+            ViewIntent::Filter { text } => {
+                lists.of(&self.projections).set_filter(text);
+                self.refresh(lists);
+                None
+            }
+        }
+    }
+
+    /// Клавиша строки под курсором.
+    pub fn key(&mut self, lists: &mut Lists, key: RowKeyAction) -> Option<Ask> {
+        self.refresh(lists);
+        let state = lists.of(&self.projections);
+        let ask = key_ask(state, &self.rows, &self.projections, key);
+        self.sent(lists, ask)
+    }
+
+    /// Нажатие в дереве: щелчок ставит курсор, треугольник раскрывает и сворачивает проект,
+    /// двойной щелчок открывает строку, быстрая кнопка строки исполняет её клавишу. Кнопки без
+    /// команды ядра («Действия», кнопки заголовков и текстов) экран не исполняет: их поверхности
+    /// открывает вид.
+    pub fn press(&mut self, lists: &mut Lists, intent: &TreeListIntent) -> Option<Ask> {
+        self.refresh(lists);
+        let (id, key) = match intent {
+            TreeListIntent::Select { id } => (id, None),
+            TreeListIntent::Toggle { id, expand } => {
+                if let Some(RowKey::Project(project)) = node_key(id) {
+                    let state = lists.of(&self.projections);
+                    if state.is_expanded(&project) != *expand && self.row(id).is_some() {
+                        state.toggle(&project);
+                    }
+                }
+                self.refresh(lists);
+                return None;
+            }
+            TreeListIntent::Activate { id } => (id, Some(RowKeyAction::Open)),
+            TreeListIntent::Action { id, action } if action == ACTION_QUICK => {
+                let quick = self.row(id).and_then(|row| match face(row) {
+                    Face::Tree { quick, .. } => quick.map(|quick| quick.key),
+                    Face::Section { .. } | Face::Note { .. } => None,
+                });
+                (id, Some(quick?))
+            }
+            TreeListIntent::Action { .. } => return None,
+        };
+        let key_of_row = self.row(id).and_then(Row::key)?;
+        lists.of(&self.projections).set_cursor(key_of_row);
+        self.refresh(lists);
+        let key = key?;
+        let ask = self
+            .row(id)
+            .and_then(|row| row_ask(row, &self.projections, key))
+            .map(|mut ask| {
+                let filtered = !lists.of(&self.projections).query().is_empty();
+                ask.clear_filter = ask.intent == Intent::ProjectOpen && filtered;
+                ask
+            });
+        self.sent(lists, ask)
+    }
+
+    /// Открывает поле имени проекта под курсором. Убранный проект не переименовывается.
+    pub fn rename_begin(&mut self, lists: &mut Lists) -> Option<RenameField> {
+        self.refresh(lists);
+        let state = lists.of(&self.projections);
+        let row = state.project_at(&self.rows)?;
+        let project = renamable(row)?.clone();
+        let Row::Project { title, .. } = row else {
+            return None;
+        };
+        self.renaming = Some(project.clone());
+        Some(RenameField {
+            project,
+            title: title.clone(),
+        })
+    }
+
+    /// Проект, имя которого правится.
+    #[must_use]
+    pub fn renaming(&self) -> Option<&str> {
+        self.renaming.as_deref()
+    }
+
+    /// Ввод поля имени. Пустое имя оставляет поле открытым, остальное его закрывает.
+    pub fn rename_commit(&mut self, lists: &mut Lists, text: &str) -> Rename {
+        self.refresh(lists);
+        let Some(project) = self.renaming.clone() else {
+            return Rename::Unchanged;
+        };
+        let outcome = self
+            .rows
+            .iter()
+            .find(|row| renamable(row) == Some(&project))
+            .map_or(Rename::Unchanged, |row| rename(row, text));
+        if outcome != Rename::Empty {
+            self.renaming = None;
+        }
+        outcome
+    }
+
+    pub fn rename_cancel(&mut self) {
+        self.renaming = None;
+    }
+
+    fn step(&mut self, lists: &mut Lists, step: ListMove, page: usize) -> Option<Ask> {
+        self.refresh(lists);
+        let state = lists.of(&self.projections);
+        let ask = list_move(state, &self.rows, &self.projections, step, page);
+        self.sent(lists, ask)
+    }
+
+    /// Строка модели по id узла дерева.
+    fn row(&self, id: &str) -> Option<&Row> {
+        let key = node_key(id)?;
+        self.rows
+            .iter()
+            .find(|row| row.key().as_ref() == Some(&key))
+    }
+
+    /// Намерение уходит хосту. Открытие проекта из выдачи фильтра снимает фильтр до открытия,
+    /// курсор остаётся на открытом проекте.
+    fn sent(&mut self, lists: &mut Lists, ask: Option<Ask>) -> Option<Ask> {
+        if ask.as_ref().is_some_and(|ask| ask.clear_filter) {
+            let state = lists.of(&self.projections);
+            let cursor = state.cursor().cloned();
+            state.set_filter("");
+            let state = lists.of(&self.projections);
+            if let Some(cursor) = cursor {
+                state.set_cursor(cursor);
+            }
+        }
+        self.refresh(lists);
+        ask
+    }
+}
+
+/// Id проекта строки, имя которого можно править.
+fn renamable(row: &Row) -> Option<&String> {
+    match row {
+        Row::Project { id, mark, .. } if *mark != Some(Mark::Removed) => Some(id),
+        Row::Project { .. }
+        | Row::Workbench { .. }
+        | Row::Section(_)
+        | Row::Empty { .. }
+        | Row::NoHits
+        | Row::Cap { .. } => None,
+    }
+}
+
+fn wanted(query: &str, projections: &Projections, hits: Option<&Hits>) -> Option<Wanted> {
+    if query.is_empty() || hits.is_some_and(|hits| hits.answers(query, projections.catalog)) {
+        return None;
+    }
+    Some(Wanted {
+        query: query.to_owned(),
+        catalog: projections.catalog,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use shellio_plugin_api::{ProjectNode, RouteView, WorkbenchNode};
+
+    use super::*;
+    use crate::outline::{ACTION_MORE, node_id};
+
+    fn project(id: &str, position: Option<u32>, workbenches: &[&str]) -> ProjectNode {
+        ProjectNode {
+            id: id.to_owned(),
+            title: id.to_uppercase(),
+            list_position: position,
+            last_opened_at: None,
+            roots: Vec::new(),
+            workbenches: workbenches
+                .iter()
+                .map(|w| WorkbenchNode {
+                    id: (*w).to_owned(),
+                    title: format!("ветка {w}"),
+                })
+                .collect(),
+        }
+    }
+
+    /// Список `a`, `b`, `c`, проект `z` вне списка, открыта область `b1` проекта `b`.
+    fn world() -> Projections {
+        Projections {
+            workspace: "w".into(),
+            catalog: 5,
+            route: Some(RouteView::Workbench {
+                project: "b".into(),
+                workbench: "b1".into(),
+            }),
+            projects: vec![
+                project("a", Some(0), &["a1"]),
+                project("b", Some(1), &["b1", "b2"]),
+                project("c", Some(2), &[]),
+                project("z", None, &[]),
+            ],
+            ..Projections::default()
+        }
+    }
+
+    fn hits(query: &str, revision: u64, listed: &[&str], outside: &[&str]) -> Hits {
+        Hits {
+            query: query.to_owned(),
+            revision,
+            listed: listed.iter().map(|id| (*id).to_owned()).collect(),
+            outside: outside.iter().map(|id| (*id).to_owned()).collect(),
+            outside_total: u32::try_from(outside.len()).unwrap(),
+        }
+    }
+
+    fn filter(text: &str) -> ViewIntent {
+        ViewIntent::Filter {
+            text: text.to_owned(),
+        }
+    }
+
+    fn ids(screen: &Screen) -> Vec<String> {
+        screen.shown().iter().map(node_id).collect()
+    }
+
+    fn select(id: &str) -> TreeListIntent {
+        TreeListIntent::Select { id: id.to_owned() }
+    }
+
+    #[test]
+    fn every_host_intent_is_taken_and_moves_the_selection_of_the_tree() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        assert_eq!(screen.tree().selected.as_deref(), Some("w:b1"));
+        assert_eq!(
+            ids(&screen),
+            [
+                "s:projects",
+                "p:a",
+                "p:b",
+                "w:b1",
+                "w:b2",
+                "p:c",
+                "s:sessions"
+            ]
+        );
+        for step in ListMove::ALL {
+            // Ни одно движение не ломает экран, в том числе на краях.
+            screen.intent(&mut lists, &ViewIntent::List(step), 3);
+        }
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Top), 3);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+        let open = screen.intent(&mut lists, &ViewIntent::List(ListMove::Activate), 3);
+        assert_eq!(
+            open.map(|ask| (ask.intent, ask.args)),
+            Some((Intent::ProjectOpen, json!({"project": "a"})))
+        );
+        // Раскрытие меняет строки и дерево без команды.
+        assert_eq!(
+            screen.intent(&mut lists, &ViewIntent::List(ListMove::Expand), 3),
+            None
+        );
+        assert!(ids(&screen).contains(&"w:a1".to_owned()));
+        assert!(screen.tree().expanded.contains("p:a"));
+    }
+
+    #[test]
+    fn screen_without_rows_takes_every_intent() {
+        let mut lists = Lists::default();
+        let empty = Projections {
+            workspace: "w".into(),
+            ..Projections::default()
+        };
+        let mut screen = Screen::new(&mut lists, empty);
+        for step in ListMove::ALL {
+            assert_eq!(
+                screen.intent(&mut lists, &ViewIntent::List(step), 0),
+                None,
+                "{step:?}"
+            );
+        }
+        assert_eq!(screen.intent(&mut lists, &filter("а"), 0), None);
+        assert_eq!(screen.intent(&mut lists, &filter(""), 0), None);
+        for key in RowKeyAction::ALL {
+            assert_eq!(screen.key(&mut lists, key), None, "{key:?}");
+        }
+        assert_eq!(screen.rename_begin(&mut lists), None);
+        assert_eq!(screen.tree().selected, None);
+    }
+
+    #[test]
+    fn filter_keeps_the_last_rows_until_a_fresh_answer_and_acts_on_none_of_them() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        let plain = ids(&screen);
+
+        screen.intent(&mut lists, &filter("b"), 3);
+        assert_eq!(
+            screen.wanted(&mut lists),
+            Some(Wanted {
+                query: "b".into(),
+                catalog: 5
+            })
+        );
+        assert_eq!(ids(&screen), plain, "список не гаснет до выдачи");
+        // Показанные строки устарели: курсора на них нет, клавиши и нажатия не действуют.
+        assert_eq!(screen.tree().selected, None);
+        assert_eq!(screen.key(&mut lists, RowKeyAction::ToggleListed), None);
+        assert_eq!(
+            screen.press(&mut lists, &TreeListIntent::Activate { id: "p:a".into() }),
+            None
+        );
+
+        // Ответ на другой запрос и ответ старее каталога не читаются.
+        screen.set_hits(&mut lists, hits("bb", 9, &["a"], &[]));
+        screen.set_hits(&mut lists, hits("b", 4, &["a"], &[]));
+        assert_eq!(ids(&screen), plain);
+        assert!(screen.wanted(&mut lists).is_some());
+
+        screen.set_hits(&mut lists, hits("b", 5, &["b"], &["z"]));
+        assert_eq!(screen.wanted(&mut lists), None);
+        assert_eq!(ids(&screen), ["p:b", "s:outside", "p:z", "s:sessions"]);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:b"));
+
+        // Правка каталога: выдача устарела, строки остаются до новой, более старый ответ отброшен.
+        let mut newer = world();
+        newer.catalog = 7;
+        screen.project(&mut lists, newer);
+        assert_eq!(
+            screen.wanted(&mut lists),
+            Some(Wanted {
+                query: "b".into(),
+                catalog: 7
+            })
+        );
+        assert_eq!(ids(&screen).len(), 4);
+        screen.set_hits(&mut lists, hits("b", 8, &["b"], &[]));
+        screen.set_hits(&mut lists, hits("b", 7, &["b"], &["z"]));
+        assert_eq!(ids(&screen), ["p:b", "s:sessions"]);
+    }
+
+    #[test]
+    fn opening_a_project_of_the_filter_clears_it_and_keeps_the_cursor() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        screen.intent(&mut lists, &filter("z"), 3);
+        screen.set_hits(&mut lists, hits("z", 5, &[], &["z"]));
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:z"));
+
+        // `x` в «Не в списке» фильтр не снимает.
+        let show = screen.key(&mut lists, RowKeyAction::ToggleListed).unwrap();
+        assert_eq!(show.intent, Intent::ProjectShow);
+        assert!(!show.clear_filter);
+        assert!(screen.wanted(&mut lists).is_none());
+        assert_eq!(ids(&screen).len(), 3);
+
+        // Открытие проекта вне списка: фильтр снят, строки без фильтра его ещё не несут.
+        let open = screen
+            .intent(&mut lists, &ViewIntent::List(ListMove::Activate), 3)
+            .unwrap();
+        assert_eq!(open.intent, Intent::ProjectOpen);
+        assert!(open.clear_filter);
+        assert_eq!(lists.of(&world()).query(), "");
+        assert!(!ids(&screen).contains(&"p:z".to_owned()));
+        assert!(ids(&screen).contains(&"p:a".to_owned()));
+
+        // Открытие участника списка: курсор остаётся на нём.
+        screen.intent(&mut lists, &filter("c"), 3);
+        screen.set_hits(&mut lists, hits("c", 5, &["c"], &[]));
+        let open = screen
+            .press(&mut lists, &TreeListIntent::Activate { id: "p:c".into() })
+            .unwrap();
+        assert!(open.clear_filter);
+        assert_eq!(screen.wanted(&mut lists), None);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:c"));
+        assert_eq!(ids(&screen).len(), 7);
+    }
+
+    #[test]
+    fn presses_of_the_tree_follow_the_keys_of_the_row() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+
+        assert_eq!(screen.press(&mut lists, &select("p:c")), None);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:c"));
+        // Заголовок, текст и узел, которого нет, курсор не получают.
+        assert_eq!(screen.press(&mut lists, &select("s:projects")), None);
+        assert_eq!(screen.press(&mut lists, &select("p:нет")), None);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:c"));
+
+        let toggle = |id: &str, expand| TreeListIntent::Toggle {
+            id: id.to_owned(),
+            expand,
+        };
+        assert_eq!(screen.press(&mut lists, &toggle("p:a", true)), None);
+        assert!(screen.tree().expanded.contains("p:a"));
+        // Повтор того же раскрытия состояние не переворачивает.
+        screen.press(&mut lists, &toggle("p:a", true));
+        assert!(screen.tree().expanded.contains("p:a"));
+        screen.press(&mut lists, &toggle("p:a", false));
+        assert!(!screen.tree().expanded.contains("p:a"));
+
+        let open = screen
+            .press(&mut lists, &TreeListIntent::Activate { id: "w:b2".into() })
+            .unwrap();
+        assert_eq!(
+            (open.intent, open.args),
+            (Intent::WorkbenchOpen, json!({"workbench": "b2"}))
+        );
+        assert_eq!(screen.tree().selected.as_deref(), Some("w:b2"));
+
+        let action = |id: &str, action: &str| TreeListIntent::Action {
+            id: id.to_owned(),
+            action: action.to_owned(),
+        };
+        let quick = screen
+            .press(&mut lists, &action("p:a", ACTION_QUICK))
+            .unwrap();
+        assert_eq!(
+            (quick.intent, quick.args),
+            (Intent::ProjectHide, json!({"projects": ["a"]}))
+        );
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+        // «Действия» команды ядра не несут, курсор от них не уходит.
+        assert_eq!(screen.press(&mut lists, &action("p:c", ACTION_MORE)), None);
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+    }
+
+    #[test]
+    fn rename_field_stays_open_on_an_empty_title_and_closes_with_its_row() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        // Курсор на области: поля нет.
+        assert_eq!(screen.rename_begin(&mut lists), None);
+        screen.press(&mut lists, &select("p:c"));
+        assert_eq!(
+            screen.rename_begin(&mut lists),
+            Some(RenameField {
+                project: "c".into(),
+                title: "C".into()
+            })
+        );
+        assert_eq!(screen.rename_commit(&mut lists, "  "), Rename::Empty);
+        assert_eq!(screen.renaming(), Some("c"));
+        // Курсор ушёл, поле правит свой проект.
+        screen.press(&mut lists, &select("p:a"));
+        let Rename::Ask(ask) = screen.rename_commit(&mut lists, " Новое ") else {
+            panic!("ожидалось переименование");
+        };
+        assert_eq!(
+            (ask.intent, ask.args),
+            (
+                Intent::ProjectRename,
+                json!({"project": "c", "title": "Новое"})
+            )
+        );
+        assert_eq!(screen.renaming(), None);
+        assert_eq!(screen.rename_commit(&mut lists, "ещё"), Rename::Unchanged);
+
+        // Проект исчез из строк, пока поле открыто: поле закрывается без команды.
+        screen.press(&mut lists, &select("p:c"));
+        assert!(screen.rename_begin(&mut lists).is_some());
+        let mut without = world();
+        without.projects.retain(|project| project.id != "c");
+        screen.project(&mut lists, without);
+        assert_eq!(screen.renaming(), None);
+        assert_eq!(screen.rename_commit(&mut lists, "имя"), Rename::Unchanged);
+
+        screen.press(&mut lists, &select("p:a"));
+        assert!(screen.rename_begin(&mut lists).is_some());
+        screen.rename_cancel();
+        assert_eq!(screen.renaming(), None);
+    }
+
+    #[test]
+    fn bodies_of_one_workspace_share_the_cursor_and_the_expansion() {
+        let mut lists = Lists::default();
+        let mut first = Screen::new(&mut lists, world());
+        let mut second = Screen::new(&mut lists, world());
+        first.press(&mut lists, &select("p:c"));
+        first.intent(&mut lists, &ViewIntent::List(ListMove::Up), 3);
+        assert_eq!(first.tree().selected.as_deref(), Some("w:b2"));
+        // Второе тело видит правку после сверки.
+        assert_eq!(second.tree().selected.as_deref(), Some("w:b1"));
+        second.refresh(&mut lists);
+        assert_eq!(second.tree().selected.as_deref(), Some("w:b2"));
+    }
+}
