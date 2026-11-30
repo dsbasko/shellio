@@ -8,10 +8,15 @@
 //! Модальный слой наложений (палитра, метки, командная строка) стоит перед таблицей: пока
 //! наложение открыто, клавиши получает оно, под него не проходит ничего, кроме `Cmd-q` и `Cmd-w`.
 //! Открытие и закрытие клавишей меняют слой в самом решении.
+//!
+//! Поповер — немодальный слой между наложением и таблицей (`S.popover` прототипа): его клавиши
+//! разбирает [`popover_key_intent`], аккорд с `Cmd` проходит к таблице, щелчок мимо и потеря фокуса
+//! закрывают его со стороны окна. Курсор строк поповера тоже меняется в самом решении.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use shellio_appkit::{PopoverFocus, PopoverIntent, PopoverKey, popover_key_intent};
 use shellio_core::OverlayKind;
 use shellio_keymap::{Cancel, Chord, Context, ExitChord, KeyCode, KeyDown, Keymap, Lookup, Mode};
 
@@ -103,6 +108,15 @@ pub enum Decision<R, E> {
     Overlay { kind: OverlayKind, chord: Chord },
     /// Клавиша закрыла наложение: источнику возвращаются фокус и режим.
     Close(Modal<R>),
+    /// Клавиша открытого поповера. `Cancel` уже снял слой, `Cursor` уже поставил курсор.
+    Popover(PopoverIntent),
+}
+
+/// Открытый поповер: число строк, которые ведёт курсор (строки с действием), и курсор.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PopoverLayer {
+    pub rows: usize,
+    pub cursor: Option<usize>,
 }
 
 /// Кому возвращаются фокус и режим, когда наложение закрыто без действия.
@@ -140,6 +154,7 @@ pub struct KeyRouter<R, E> {
     /// наложение не проходит.
     latched: BTreeSet<KeyCode>,
     modal: Option<Modal<R>>,
+    popover: Option<PopoverLayer>,
 }
 
 impl<R, E> Default for KeyRouter<R, E> {
@@ -151,6 +166,7 @@ impl<R, E> Default for KeyRouter<R, E> {
             held: BTreeSet::new(),
             latched: BTreeSet::new(),
             modal: None,
+            popover: None,
         }
     }
 }
@@ -187,6 +203,37 @@ fn overlay_key(chord: Chord) -> bool {
         .iter()
         .filter_map(|name| Chord::parse(name).ok())
         .any(|key| key == chord)
+}
+
+/// Клавиша поповера по аккорду: `Esc`, `Tab`, `Shift-Tab`, `Enter`, `Space` и стрелки — свои
+/// варианты, остальное — имя аккорда.
+pub fn popover_key(chord: Chord) -> PopoverKey {
+    let bare = chord.mods == shellio_keymap::Mods::NONE;
+    let shift = chord.mods
+        == shellio_keymap::Mods {
+            shift: true,
+            ..shellio_keymap::Mods::NONE
+        };
+    let named = |name: &str| Chord::parse(name).is_ok_and(|key| key.key == chord.key);
+    match () {
+        () if bare && chord.key == ESCAPE => PopoverKey::Escape,
+        () if bare && named("Tab") => PopoverKey::Tab,
+        () if shift && named("Tab") => PopoverKey::BackTab,
+        () if bare && chord.key == ENTER => PopoverKey::Enter,
+        () if bare && chord.key == SPACE => PopoverKey::Space,
+        () if bare && named("Down") => PopoverKey::Down,
+        () if bare && named("Up") => PopoverKey::Up,
+        () => PopoverKey::Other(chord.to_string()),
+    }
+}
+
+/// Что держит фокус внутри поповера по ответчику окна.
+fn popover_focus(responder: Responder) -> PopoverFocus {
+    match responder {
+        Responder::Field | Responder::OverlayField => PopoverFocus::Field,
+        Responder::Button => PopoverFocus::Control,
+        Responder::None | Responder::Body | Responder::TabStrip => PopoverFocus::Plate,
+    }
 }
 
 /// Действует ли привязка у этой панели: режим `Input` есть только у панели с получателем ввода.
@@ -242,7 +289,8 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// рабочей области. Режим панели другой области факт окна не опровергает: он хранится до её
     /// возвращения (ADR-0010, «Уточнено в P1.7 (планирование)», «Режим при смене воркспейса»).
     pub fn follow_field_in(&mut self, typing: Option<&R>, shown: impl Fn(&R) -> bool) -> bool {
-        // Поле наложения держит ввод вместо поля источника: режим источника ждёт закрытия.
+        // Поле наложения держит ввод вместо поля источника: режим источника ждёт закрытия. Поповер
+        // режим не держит: ввод уходит к нему и возвращается полю обычной сменой ответчика.
         if self.modal.is_some() {
             return false;
         }
@@ -301,13 +349,14 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         }
     }
 
-    /// Открыть наложение. Открытие снимает ожидание аккорда выхода и префикс. Открытое того же
-    /// вида не меняется, другое вид заменяет: его источник остаётся источником нового.
+    /// Открыть наложение. Открытие снимает ожидание аккорда выхода, префикс и поповер. Открытое
+    /// того же вида не меняется, другое вид заменяет: его источник остаётся источником нового.
     /// `true` — наложение открыто этим вызовом.
     pub fn open(&mut self, kind: OverlayKind, focus: &Focus<R>) -> bool {
         if self.modal.as_ref().is_some_and(|modal| modal.kind == kind) {
             return false;
         }
+        self.popover = None;
         let source = match self.modal.take() {
             Some(previous) => previous.source,
             None => self.source_of(focus),
@@ -329,6 +378,67 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             self.set_mode(receiver.clone(), modal.source.mode);
         }
         Some(modal)
+    }
+
+    /// Открытый поповер.
+    pub fn popover(&self) -> Option<&PopoverLayer> {
+        self.popover.as_ref()
+    }
+
+    /// Открыть поповер с `rows` строками без курсора; открытый заменяется. Открытие снимает
+    /// ожидание аккорда выхода и префикс.
+    pub fn open_popover(&mut self, rows: usize) {
+        self.cancel(Cancel::Overlay);
+        self.popover = Some(PopoverLayer { rows, cursor: None });
+    }
+
+    /// Новый состав открытого поповера: курсор за его краем снимается.
+    pub fn set_popover_rows(&mut self, rows: usize) {
+        if let Some(layer) = self.popover.as_mut() {
+            layer.rows = rows;
+            layer.cursor = layer.cursor.filter(|at| *at < rows);
+        }
+    }
+
+    /// Закрыть поповер. `None` — его не было.
+    pub fn close_popover(&mut self) -> Option<PopoverLayer> {
+        self.popover.take()
+    }
+
+    /// Клавиша открытого поповера без модального наложения. `None` — клавиша идёт таблице:
+    /// аккорд с `Cmd` поповер не забирает.
+    fn decide_popover(
+        &mut self,
+        focus: &Focus<R>,
+        chord: Chord,
+        repeat: bool,
+    ) -> Option<Decision<R, E>> {
+        let layer = self.popover.as_mut()?;
+        let intent = popover_key_intent(
+            layer.rows,
+            layer.cursor,
+            popover_focus(focus.responder),
+            &popover_key(chord),
+        );
+        Some(match intent {
+            PopoverIntent::Pass => return None,
+            PopoverIntent::Field => Decision::Pass,
+            // Автоповтор ведёт курсор и только его.
+            PopoverIntent::Cursor(at) => {
+                layer.cursor = Some(at);
+                Decision::Popover(intent)
+            }
+            _ if repeat => Decision::Swallow,
+            PopoverIntent::Cancel => {
+                self.popover = None;
+                Decision::Popover(intent)
+            }
+            PopoverIntent::FocusNext
+            | PopoverIntent::FocusPrevious
+            | PopoverIntent::Press
+            | PopoverIntent::Activate(_)
+            | PopoverIntent::Swallow => Decision::Popover(intent),
+        })
     }
 
     /// В поле наложения появился текст или поле опустело.
@@ -420,7 +530,16 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     ) -> Decision<R, E> {
         let modal_before = self.modal.is_some();
         let decision = self.decide(keymap, focus, chord, repeat, event);
-        if !repeat && !matches!(decision, Decision::Pass) && (modal_before || self.modal.is_some())
+        // Клавиша, которая закрыла поповер или исполнила его строку, автоповтором под него не идёт.
+        let popover_done = matches!(
+            decision,
+            Decision::Popover(
+                PopoverIntent::Cancel | PopoverIntent::Press | PopoverIntent::Activate(_)
+            )
+        );
+        if !repeat
+            && !matches!(decision, Decision::Pass)
+            && (modal_before || self.modal.is_some() || popover_done)
         {
             self.latched.insert(chord.key);
         }
@@ -436,7 +555,8 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             | Decision::Run(_)
             | Decision::Replay { .. }
             | Decision::Overlay { .. }
-            | Decision::Close(_) => {
+            | Decision::Close(_)
+            | Decision::Popover(_) => {
                 self.held.insert(chord.key);
             }
         }
@@ -461,6 +581,9 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         // ничего не делает.
         if repeat && self.latched.contains(&chord.key) {
             return Decision::Swallow;
+        }
+        if let Some(decision) = self.decide_popover(focus, chord, repeat) {
+            return decision;
         }
         match self.exit.key_down(chord, repeat) {
             KeyDown::Swallow => return Decision::Swallow,
@@ -1800,6 +1923,208 @@ mod tests {
         assert_eq!(
             repeated(&mut router, &table, &field, "Space"),
             Decision::Pass
+        );
+    }
+
+    fn popover(intent: PopoverIntent) -> Decision<u8, &'static str> {
+        Decision::Popover(intent)
+    }
+
+    /// Открытый поповер забирает клавиши строк: `Down`/`j` и `Up`/`k` ведут курсор через край в
+    /// самом решении, `Enter` исполняет строку под курсором, чужая буква проглочена и до панели не
+    /// доходит, `Esc` снимает слой.
+    #[test]
+    fn popover_takes_row_keys_and_esc_closes_it() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.open_popover(3);
+        assert_eq!(
+            router.popover(),
+            Some(&PopoverLayer {
+                rows: 3,
+                cursor: None
+            })
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "j"),
+            popover(PopoverIntent::Cursor(0))
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Down"),
+            popover(PopoverIntent::Cursor(1))
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Up"),
+            popover(PopoverIntent::Cursor(0))
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "k"),
+            popover(PopoverIntent::Cursor(2))
+        );
+        assert_eq!(router.popover().and_then(|layer| layer.cursor), Some(2));
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Enter"),
+            popover(PopoverIntent::Activate(2))
+        );
+        // `f` — открытие меток, `l` — привязка списка: под поповер они не проходят.
+        for key in ["f", "l", "x"] {
+            assert_eq!(
+                press(&mut router, &table, &body(LIST), key),
+                popover(PopoverIntent::Swallow),
+                "{key}"
+            );
+        }
+        assert_eq!(router.modal(), None);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Tab"),
+            popover(PopoverIntent::FocusNext)
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Shift-Tab"),
+            popover(PopoverIntent::FocusPrevious)
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Esc"),
+            popover(PopoverIntent::Cancel)
+        );
+        assert_eq!(router.popover(), None);
+        router.key_up(chord("Esc").key);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "f"),
+            opened(OverlayKind::Hints)
+        );
+    }
+
+    /// Аккорд с `Cmd` проходит таблице: открытие палитры снимает поповер, `Cmd-q` действует.
+    #[test]
+    fn command_chords_pass_the_popover_and_a_modal_replaces_it() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.open_popover(2);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Cmd-q"),
+            ran("app.quit")
+        );
+        assert!(router.popover().is_some());
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Cmd-k"),
+            opened(OverlayKind::Palette)
+        );
+        assert_eq!(router.popover(), None);
+        assert_eq!(
+            router.modal().map(|modal| modal.kind),
+            Some(OverlayKind::Palette)
+        );
+    }
+
+    /// Открытие поповера снимает префикс; поле поповера получает свои клавиши, кнопка под
+    /// фокусом — `Enter` и `Space`.
+    #[test]
+    fn popover_drops_the_prefix_and_gives_keys_to_its_field_and_button() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Space"),
+            Decision::Swallow
+        );
+        router.open_popover(2);
+        assert!(router.pending().is_empty());
+        let field = focus(Responder::Field, LIST);
+        for key in ["j", "Enter", "Down", "Cmd-1"] {
+            assert_eq!(
+                press(&mut router, &table, &field, key),
+                Decision::Pass,
+                "{key}"
+            );
+        }
+        assert_eq!(
+            press(&mut router, &table, &field, "Esc"),
+            popover(PopoverIntent::Cancel)
+        );
+        router.key_up(chord("Esc").key);
+        router.open_popover(2);
+        let button = focus(Responder::Button, LIST);
+        assert_eq!(
+            press(&mut router, &table, &button, "Space"),
+            popover(PopoverIntent::Press)
+        );
+    }
+
+    /// Автоповтор ведёт курсор; удержанные `Enter` и `Esc` не повторяются ни в поповере, ни под
+    /// ним после закрытия.
+    #[test]
+    fn held_keys_repeat_the_cursor_only() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.open_popover(3);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Down"),
+            popover(PopoverIntent::Cursor(0))
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &body(LIST), "Down"),
+            popover(PopoverIntent::Cursor(1))
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Enter"),
+            popover(PopoverIntent::Activate(1))
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &body(LIST), "Enter"),
+            Decision::Swallow
+        );
+        assert_eq!(router.key_up(chord("Enter").key), Decision::Swallow);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Esc"),
+            popover(PopoverIntent::Cancel)
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &body(LIST), "Esc"),
+            Decision::Swallow
+        );
+        assert_eq!(router.key_up(chord("Esc").key), Decision::Swallow);
+    }
+
+    /// Новый состав снимает курсор за краем; режим следует за полем и при открытом поповере.
+    #[test]
+    fn rows_change_clamps_the_cursor_and_the_mode_follows_the_field() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.set_mode(FIELD, Mode::Input);
+        router.open_popover(3);
+        press(&mut router, &table, &body(LIST), "k");
+        router.set_popover_rows(2);
+        assert_eq!(router.popover().and_then(|layer| layer.cursor), None);
+        assert!(router.follow_field(None));
+        assert_eq!(router.mode(&FIELD), Mode::Navigation);
+        assert!(router.follow_field(Some(&FIELD)));
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+        assert_eq!(
+            router.close_popover(),
+            Some(PopoverLayer {
+                rows: 2,
+                cursor: None
+            })
+        );
+    }
+
+    #[test]
+    fn popover_keys_follow_their_chords() {
+        assert_eq!(popover_key(chord("Esc")), PopoverKey::Escape);
+        assert_eq!(popover_key(chord("Tab")), PopoverKey::Tab);
+        assert_eq!(popover_key(chord("Shift-Tab")), PopoverKey::BackTab);
+        assert_eq!(popover_key(chord("Enter")), PopoverKey::Enter);
+        assert_eq!(popover_key(chord("Space")), PopoverKey::Space);
+        assert_eq!(popover_key(chord("Down")), PopoverKey::Down);
+        assert_eq!(popover_key(chord("Up")), PopoverKey::Up);
+        assert_eq!(popover_key(chord("j")), PopoverKey::Other("j".to_owned()));
+        assert_eq!(
+            popover_key(chord("Cmd-1")),
+            PopoverKey::Other("Cmd-1".to_owned())
+        );
+        assert_eq!(
+            popover_key(chord("Ctrl-Enter")),
+            PopoverKey::Other("Ctrl-Enter".to_owned())
         );
     }
 }

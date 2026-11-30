@@ -1,0 +1,32 @@
+{
+  "id": 57,
+  "ok": {
+    "ui": {
+      "overlay": {
+        "pid": 4242,
+        "kind": null,
+        "popover": {
+          "owner": "gallery",
+          "ck": "gallery.popover",
+          "title": "Уведомления",
+          "rows": [
+            {
+              "id": "r1",
+              "title": "Проект «api» скрыт из списка",
+              "trail": "Показать",
+              "action": true
+            },
+            {
+              "id": "r2",
+              "title": "Проект забыт",
+              "sub": "Папки на диске не затронуты.",
+              "action": false
+            }
+          ],
+          "cursor": "r1",
+          "focused": true
+        }
+      }
+    }
+  }
+}

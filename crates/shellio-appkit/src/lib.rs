@@ -62,6 +62,7 @@ mod panel_stub;
 mod piece;
 mod plate;
 mod popover;
+mod popover_rows;
 mod popover_view;
 mod press;
 mod runloop;
@@ -176,6 +177,10 @@ pub use plate::{Plate, plate_spec};
 pub use popover::{
     Anchor as PopoverAnchor, POPOVER_WIDTH, PopoverFocus, PopoverIntent, PopoverKey, PopoverLayout,
     PopoverSpec, key_intent as popover_key_intent, layout as popover_layout,
+};
+pub use popover_rows::{
+    PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsState, popover_rows_layout,
+    reveal as popover_reveal,
 };
 pub use popover_view::{Popover, PopoverContent};
 pub use press::Pressable;

@@ -832,11 +832,21 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/` (поповер), `apps/shellio/src/key_router.rs`, `apps/shellio/src/window_ui.rs`
 
-- [ ] нажатие строк и клавиши поповера → `PopoverIntent`, фокус и возврат прежнего ответчика, проводка в `key_router`, `ui.overlay` и хост; строки с курсором — компонент тела; закрытие по щелчку мимо и по потере фокуса
-- [ ] тесты: намерения поповера, возврат фокуса, закрытие; проверка закрытия щелчком мимо на живом владельце через галерею (`gallery.popover`)
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 15».
+
+⚠️ Решение исполнителя: поповер — свой немодальный слой `KeyRouter` (`open_popover`, `Decision::Popover`), а не четвёртый `OverlayKind`: у поповера нет одного действия открытия, аккорд с `Cmd` проходит таблице, щелчок мимо не поглощается (`S.popover`, `overlays.js:128`); открытие наложения снимает поповер; там же, «Слой».
+
+⚠️ Правка вне списка файлов: провод `ui.overlay` — необязательный ключ `popover` (`crates/shellio-control/src/ui.rs`, эталон `response.ok.ui.overlay.popover`, `apps/shellioctl/src/output.rs`), `PROTOCOL` остаётся 8 по прецеденту задачи 7.5; строка в ADR-0007 и правило 12 `docs/ux.md`; рубеж расширен на `shellio-control shellioctl`; там же, «Чтение».
+
+⚠️ Решение исполнителя: пробный поповер галереи стал поповером окна (`apps/shellio/src/popover_ui.rs`, владелец `PopoverOwner::Gallery`, три строки фикстуры), `GalleryUi` своего поповера больше не держит; основание — живая проверка ввода требует того же пути, что у продуктовых поповеров; там же, «Галерея».
+
+- [x] нажатие строк и клавиши поповера → `PopoverIntent`, фокус и возврат прежнего ответчика, проводка в `key_router`, `ui.overlay` и хост; строки с курсором — компонент тела; закрытие по щелчку мимо и по потере фокуса (`PopoverRows`, фокус и `on_plate` у `Popover`, `PopoverUi` окна, `ui.overlay.popover`; потеря фокуса — уход приложения и уход ввода с плашки; `Tab` и нажатие контрола — без получателя до тела с контролами)
+- [x] тесты: намерения поповера, возврат фокуса, закрытие; проверка закрытия щелчком мимо на живом владельце через галерею (`gallery.popover`) (шесть тестов `key_router`, три `popover_rows`, провод и вывод CLI; живая проба на бандле — 33 проверки `pass`: курсор, `Esc` с возвратом ввода списку и полю, `Enter`, щелчок по плашке, щелчок мимо закрыл и выбрал строку списка, уход приложения, новое окно, сброс)
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio shellio-control shellioctl"` (код 0)
 
 ### Task 16: Уведомления (этап 6): действия и CLI
+
+Передача задачи 15: поповер окна открывает `OwnerWindow::open_popover(PopoverOpen)` и закрывает `close_popover` (`apps/shellio/src/popover_ui.rs`, `window_ui.rs`); «Уведомления» добавляют вариант `PopoverOwner` и `PopoverOwnerView`, ветку строки — в `run_popover_row`. Поповер закрывается, когда ввод уходит с плашки (`sync_popover_view` в `bump`): открытие из окна, где раскладка сама ставит фокус панели, это учитывает.
 
 Передача задачи 14: `notification.run` зовёт `Notifications::run` (`apps/shellio/src/notifications.rs`, ячейка `NOTIFICATIONS` в `window_ui.rs`), подаёт `Run.command` в `Run.scope` и отдаёт исход в `settle(echo, ревизия ответа или None, ревизия зеркала)` на каждом исходе, включая `NoCore` и `NoReply`: ожидание без ревизии само не истекает; `Ok(None)` — цели уже на месте, команды и сообщения нет; `Err` — сообщение строки статуса.
 
@@ -960,6 +970,8 @@
 
 ### Task 29: Поповер воркспейса (этап 8): модель, действия и формы
 
+Передача задачи 15: поповер окна — `OwnerWindow::open_popover(PopoverOpen)` и `close_popover` (`apps/shellio/src/popover_ui.rs`); новый владелец — вариант `PopoverOwner` и `PopoverOwnerView` (`ui.overlay.popover.owner`) и ветка в `run_popover_row`. Строки тела — `PopoverRows`, курсор ведёт слой `KeyRouter`; `Tab`, `Shift-Tab` и нажатие контрола (`FocusNext`, `FocusPrevious`, `Press`) получателя ещё не имеют.
+
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/` (кнопка воркспейса), `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`
 
@@ -993,6 +1005,8 @@
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–8 `pass`
 
 ### Task 33: Выбор проектов (этап 9): модель и действие
+
+Передача задачи 15: поповер выбора открывается `OwnerWindow::open_popover` (новый вариант `PopoverOwner`, ветка в `run_popover_row`). Фокус внутри поповера слой `KeyRouter` берёт из ответчика окна: поле → `PopoverFocus::Field` (клавиши достаются полю, кроме `Esc` и `Tab`), стрелки в поле — собственный обработчик тела (`spec.onKey`), его ещё нет; `FocusNext`, `FocusPrevious` и `Press` получателя не имеют.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`

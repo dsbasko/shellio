@@ -191,7 +191,8 @@ mod tests {
                 Decision::Swallow
                 | Decision::Run(_)
                 | Decision::Overlay { .. }
-                | Decision::Close(_) => {}
+                | Decision::Close(_)
+                | Decision::Popover(_) => {}
             }
             decision
         }

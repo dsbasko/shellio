@@ -47,11 +47,11 @@ use shellio_appkit::{
     DisplayTicks, FieldFocus, Frame, HintItem, HintOverlay, HintOverlayState, InspectNode,
     KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor, MENU_ACTIONS, MainMenu,
     MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState, MonitorEvent,
-    NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow, Regime, SplitAxis,
-    SplitDrag, Startup, StatusHint, StatusLine, TabStatus, TabStripFacts, TextFieldIntent,
-    TextFieldState, ThemeSelection, Transition, TransitionPath, TreeListFacts, Verdict,
-    VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton,
-    ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
+    NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow, PopoverIntent,
+    PopoverRowsIntent, Regime, SplitAxis, SplitDrag, Startup, StatusHint, StatusLine, TabStatus,
+    TabStripFacts, TextFieldIntent, TextFieldState, ThemeSelection, Transition, TransitionPath,
+    TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem,
+    WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -82,8 +82,9 @@ use shellio_plugin_view::{Handled, PanelRequest, ViewIntent};
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 
-use crate::gallery_ui::{GalleryUi, InputHooks};
+use crate::gallery_ui::{self, GalleryUi, InputHooks};
 use crate::layout_ui::{LayoutUi, PanelAction, StripKeys};
+use crate::popover_ui::{PopoverOpen, PopoverOwner, PopoverUi};
 
 thread_local! {
     /// Окно владельца; создаётся один раз после выбора роли и живёт до выхода процесса.
@@ -625,6 +626,8 @@ struct OwnerWindow {
     hint_layer: Option<HintOverlay>,
     /// Командная строка `:` обычного режима: один вид, показ по открытому наложению.
     cmdline: Option<CommandLine>,
+    /// Поповер окна в обоих режимах: один вид, показ по слою поповера маршрутизатора.
+    popover: PopoverUi,
     /// Плагины пунктов меню «Открыть панель» по порядку пунктов.
     open_rows: Vec<&'static str>,
     /// Размер окна для ядра.
@@ -637,11 +640,48 @@ struct OwnerWindow {
 
 impl OwnerWindow {
     fn bump(&mut self) {
+        // Поповер, снятый открытием наложения, возвращает ввод раньше, чем строка `:` его берёт.
+        self.sync_popover_view();
         self.sync_which_view();
         self.sync_hint_view();
         self.sync_cmdline_view();
         self.generation.bump();
         self.publish();
+    }
+
+    /// Открывает поповер окна вместо открытого: вид получает ввод окна, слой маршрутизатора — его
+    /// строки с действием.
+    fn open_popover(&mut self, open: PopoverOpen) {
+        let rows = self.popover.open(&self.window, open);
+        with_router(|router| router.open_popover(rows));
+    }
+
+    /// Закрывает поповер окна: слой маршрутизатора снят, вид спрятан, ввод, который ещё у
+    /// поповера, возвращён прежнему ответчику. `true` — поповер был открыт.
+    fn close_popover(&mut self) -> bool {
+        let layer = with_router(|router| router.close_popover())
+            .flatten()
+            .is_some();
+        self.popover.close().is_some() || layer
+    }
+
+    /// Вид поповера следует за слоем маршрутизатора: снятый слой прячет вид, курсор слоя
+    /// ставится строкам. Поповер, который потерял ввод окна, закрывается (правило «Поповер
+    /// воркспейса»: немодальный, закрывается при потере фокуса).
+    fn sync_popover_view(&mut self) {
+        let layer = with_router(|router| router.popover().copied()).flatten();
+        match layer {
+            Some(layer) if self.popover.is_open() && self.popover.holds_focus() => {
+                self.popover.set_cursor(&self.window, layer.cursor);
+            }
+            Some(_) => {
+                self.close_popover();
+            }
+            None if self.popover.is_open() => {
+                self.popover.close();
+            }
+            None => {}
+        }
     }
 
     /// Вид which-key следует за ячейкой `WHICH`: состав, показ и место над строкой статуса. Под
@@ -798,6 +838,7 @@ impl OwnerWindow {
         if let Some(cmdline) = &self.cmdline {
             cmdline.set_theme(&selection.theme());
         }
+        self.popover.set_theme(&selection.theme());
         true
     }
 
@@ -933,6 +974,7 @@ impl OwnerWindow {
         // Доставка признака клавиатуры могла пропустить занятое окно.
         layout.set_keyboard(KEYBOARD.with(Cell::get));
         let visible = self.window.is_visible();
+        let mut switched = false;
         let open = MIRROR.with(|mirror| {
             let mirror = mirror.borrow();
             let state = mirror.as_ref().map(Mirror::state);
@@ -953,6 +995,7 @@ impl OwnerWindow {
             if before.0 != shown.0 {
                 with_router(|router| router.cancel(Cancel::Focus));
                 layout.close_popovers();
+                switched = true;
             }
             if before.1 != shown.1 && visible {
                 restore_input(layout);
@@ -971,6 +1014,9 @@ impl OwnerWindow {
             state.is_some_and(|state| open_workbench(state).is_some())
         });
         self.menu.set_open_enabled(open);
+        if switched {
+            self.close_popover();
+        }
         self.show_hints();
         let Some(layout) = self.layout.as_ref() else {
             return;
@@ -1137,7 +1183,10 @@ impl OwnerWindow {
             Effect::Theme => self.window.set_overrides(self.overrides()),
             Effect::Focus(focus) => gallery.focus(&self.window, focus),
             Effect::OpenMenu => gallery.open_menu(),
-            Effect::Rebuild => gallery.rebuild(app, &self.window, generation),
+            Effect::Rebuild => {
+                gallery.rebuild(app, &self.window, generation);
+                self.close_popover();
+            }
             Effect::RecreateWindow => self.recreate_window(app),
             Effect::Place(screen) => {
                 let moved = usize::try_from(screen)
@@ -1154,6 +1203,7 @@ impl OwnerWindow {
                 if gallery.built_page() != Some(gallery.model().state().page) {
                     gallery.rebuild(app, &self.window, generation);
                 }
+                self.close_popover();
                 self.window.set_overrides(self.overrides());
                 let motion = self.window.selection().motion;
                 if let Some(gallery) = &self.gallery {
@@ -1172,7 +1222,7 @@ impl OwnerWindow {
             Effect::Page => {}
             Effect::InputReset => INPUT_SINK.with(|sink| sink.borrow_mut().reset()),
             Effect::Sheet => gallery.open_sheet(app, &self.window),
-            Effect::Popover => gallery.open_popover(app, &self.window),
+            Effect::Popover => self.open_popover(gallery_ui::popover_open()),
         }
         self.sync_theme();
         self.publish();
@@ -1187,6 +1237,7 @@ impl OwnerWindow {
     /// движение и проекции зеркала переходят в новое окно.
     fn recreate_window(&mut self, app: &App) {
         let visible = self.window.is_visible();
+        self.close_popover();
         if let Some(gallery) = self.gallery.as_mut() {
             gallery.retire_with_window(&self.window);
         }
@@ -1348,6 +1399,7 @@ impl OwnerWindow {
         let which_nodes = self.which.as_ref().map(ShellioWhichKey::inspect);
         let hint_nodes = self.hint_layer.as_ref().map(HintOverlay::inspect);
         let cmdline_nodes = self.cmdline.as_ref().map(CommandLine::inspect);
+        let popover_nodes = self.popover.inspect();
         InspectView {
             window_number: self.window.number(),
             content: Size { width, height },
@@ -1361,6 +1413,7 @@ impl OwnerWindow {
                 .chain(which_nodes.into_iter().flatten())
                 .chain(hint_nodes.into_iter().flatten())
                 .chain(cmdline_nodes.into_iter().flatten())
+                .chain(popover_nodes)
                 .map(component)
                 .chain(layout_nodes.into_iter().flatten())
                 .collect(),
@@ -1961,6 +2014,9 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
         )),
         WindowMode::Gallery => None,
     };
+    let popover = PopoverUi::new(app, &window.selection().theme(), |intent| {
+        defer(move |app| on_popover_row(app, intent));
+    });
     let projection = MIRROR.with(|mirror| mirror.borrow().as_ref().map(Projection::of));
     let applied = window.selection();
     WINDOW.with(|slot| {
@@ -1984,6 +2040,7 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
             which,
             hint_layer,
             cmdline,
+            popover,
             open_rows,
             viewport: ViewportGate::default(),
             pending: Vec::new(),
@@ -2165,6 +2222,14 @@ fn show_modes() {
 /// Приложение перестало быть активным: ожидание второго аккорда выхода и набранный префикс сняты.
 pub fn resigned() {
     with_router(|router| router.cancel(Cancel::Resigned));
+    // Поповер немодален и закрывается при потере фокуса.
+    defer(|_| {
+        with_window(|owner| {
+            if owner.close_popover() {
+                owner.bump();
+            }
+        });
+    });
     // Префикс снят: строка статуса и which-key следуют за ним.
     defer(|_| show_modes());
 }
@@ -2195,6 +2260,17 @@ fn on_key_event(app: &App, event: MonitorEvent) -> Verdict {
                 defer(|_| close_overlay(OverlayKind::Cmdline));
                 return Verdict::Swallow;
             }
+            // Щелчок мимо плашки поповера закрывает его и доходит до цели, как в прототипе: ввод
+            // уводит сам щелчок, поэтому закрытие его не возвращает.
+            if popover_outside(window, location) {
+                defer(|_| {
+                    with_window(|owner| {
+                        if owner.close_popover() {
+                            owner.bump();
+                        }
+                    });
+                });
+            }
             with_router(|router| router.cancel(Cancel::MouseDown));
             let seen = status_serial();
             defer(move |_| {
@@ -2223,7 +2299,12 @@ fn on_key_event(app: &App, event: MonitorEvent) -> Verdict {
         }
     };
     match decision {
-        Some(Decision::Swallow | Decision::Overlay { .. } | Decision::Close(_)) => Verdict::Swallow,
+        Some(
+            Decision::Swallow
+            | Decision::Overlay { .. }
+            | Decision::Close(_)
+            | Decision::Popover(_),
+        ) => Verdict::Swallow,
         Some(Decision::Pass | Decision::Run(_) | Decision::Replay { .. }) | None => Verdict::Pass,
     }
 }
@@ -2245,14 +2326,29 @@ fn cmdline_outside(window: i64, location: (f64, f64)) -> bool {
             .cmdline
             .as_ref()
             .is_some_and(|view| view.on_plate(location));
-        click_closes_cmdline(owner.window.number(), window, on_plate)
+        click_off_plate(owner.window.number(), window, on_plate)
     })
     .unwrap_or(true)
 }
 
-/// Щелчок при открытой командной строке закрывает её, если лёг не на плашку окна владельца.
-fn click_closes_cmdline(owner: i64, window: i64, on_plate: bool) -> bool {
+/// Щелчок при открытой командной строке или поповере закрывает их, если лёг не на плашку окна
+/// владельца.
+fn click_off_plate(owner: i64, window: i64, on_plate: bool) -> bool {
     !(window == owner && on_plate)
+}
+
+/// Поповер окна открыт, а щелчок в окне `window` в точке `location` лёг мимо его плашки.
+fn popover_outside(window: i64, location: (f64, f64)) -> bool {
+    let open = with_router(|router| router.popover().is_some()).unwrap_or(false);
+    open && with_window(|owner| {
+        owner.popover.is_open()
+            && click_off_plate(
+                owner.window.number(),
+                window,
+                owner.popover.on_plate(location),
+            )
+    })
+    .unwrap_or(false)
 }
 
 /// Палитра открыта, а окно `window` — не её окно.
@@ -2405,6 +2501,13 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
             defer_measured(event, move |_| {
                 forget_status(seen);
                 restore_source(modal);
+            });
+            Verdict::Swallow
+        }
+        Some(Decision::Popover(intent)) => {
+            defer_measured(event, move |app| {
+                forget_status(seen);
+                on_popover_key(app, intent);
             });
             Verdict::Swallow
         }
@@ -3711,6 +3814,7 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
                 close_overlay(kind);
             }
             with_window(|owner| {
+                owner.close_popover();
                 owner.window.hide();
                 owner.render_layout(app);
             });
@@ -3790,6 +3894,47 @@ fn on_overlay_open(app: &App, kind: OverlayKind, source: Option<ReceiptSource>) 
         with_window(|owner| owner.bump());
     }
     note_receipt(tag, Ending::Done);
+}
+
+/// Клавиша открытого поповера. `Esc` слой уже снял, `Down`/`Up` уже поставили курсор слоя: вид
+/// следует за слоем. `Enter` исполняет строку под курсором. Нажатие контрола и обход фокуса
+/// получат тела с контролами (выбор проектов, формы).
+fn on_popover_key(app: &App, intent: PopoverIntent) {
+    match intent {
+        PopoverIntent::Activate(at) => run_popover_row(app, at),
+        PopoverIntent::Cancel | PopoverIntent::Cursor(_) => {
+            with_window(|owner| owner.bump());
+        }
+        PopoverIntent::FocusNext
+        | PopoverIntent::FocusPrevious
+        | PopoverIntent::Press
+        | PopoverIntent::Field
+        | PopoverIntent::Pass
+        | PopoverIntent::Swallow => {}
+    }
+}
+
+/// Щелчок строки поповера.
+fn on_popover_row(app: &App, intent: PopoverRowsIntent) {
+    match intent {
+        PopoverRowsIntent::Activate(at) => run_popover_row(app, at),
+    }
+}
+
+/// Строка с действием номер `at` открытого поповера: что она делает, решает его владелец.
+fn run_popover_row(_app: &App, _at: usize) {
+    with_window(|owner| {
+        let Some(kind) = owner.popover.owner() else {
+            return;
+        };
+        match kind {
+            // Строка пробного поповера закрывает его, как строка уведомления прототипа.
+            PopoverOwner::Gallery => {
+                owner.close_popover();
+            }
+        }
+        owner.bump();
+    });
 }
 
 /// Служебное закрытие наложения вида `kind`: как `Esc`, источник восстанавливается. Другое
@@ -4044,7 +4189,8 @@ fn palette_row_spec(row: &PaletteRow) -> PaletteRowSpec {
 
 /// Чтение `ui.overlay`. `None` — окна нет.
 fn overlay_view() -> Option<OverlayView> {
-    with_window(|_| ())?;
+    let cursor = with_router(|router| router.popover().and_then(|layer| layer.cursor)).flatten();
+    let popover = with_window(|owner| owner.popover.view_state(cursor))?;
     let modal = with_router(|router| router.modal().cloned()).flatten();
     Some(OVERLAY.with(|state| {
         let state = state.borrow();
@@ -4072,6 +4218,7 @@ fn overlay_view() -> Option<OverlayView> {
                 text: state.text.clone(),
             }),
             which_key: kind.is_none().then(which_view).flatten(),
+            popover,
         }
     }))
 }
@@ -4488,11 +4635,11 @@ mod tests {
 
     /// Щелчок закрывает строку `:`, если лёг не на плашку окна владельца (правило «Отмена»).
     #[test]
-    fn click_off_the_plate_closes_the_command_line() {
-        assert!(!click_closes_cmdline(7, 7, true));
-        assert!(click_closes_cmdline(7, 7, false));
-        assert!(click_closes_cmdline(7, 9, true));
-        assert!(click_closes_cmdline(7, 0, false));
+    fn click_off_the_plate_closes_the_command_line_and_the_popover() {
+        assert!(!click_off_plate(7, 7, true));
+        assert!(click_off_plate(7, 7, false));
+        assert!(click_off_plate(7, 9, true));
+        assert!(click_off_plate(7, 0, false));
     }
 
     /// Каждая команда грамматики `:` исполняется обработчиком действия хоста, тем же, что клавиша,

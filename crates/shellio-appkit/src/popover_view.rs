@@ -1,13 +1,18 @@
 //! Вид поповера: плашка верхним слоем главного окна по размещению [`crate::popover::layout`], без
 //! затемнения. Щелчок мимо плашки поповер не забирает: он доходит до вида под ним, а закрывает
 //! поповер владелец — как в прототипе, где щелчок мимо и закрывает поповер, и нажимает цель.
+//!
+//! Показ отдаёт плашке ввод окна (`tabindex="-1"` прототипа), скрытие возвращает его прежнему
+//! ответчику, только пока ввод ещё у поповера: щелчок мимо и потеря фокуса ввод уже увели.
 
 use std::cell::{Cell, RefCell};
 
-use objc2::rc::Retained;
+use objc2::rc::{self, Retained};
 use objc2::runtime::NSObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSTextField, NSView};
+use objc2_app_kit::{
+    NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSText, NSTextField, NSView,
+};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
 use shellio_theme::{AppTheme, Shadow};
@@ -18,7 +23,8 @@ use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode};
 use crate::layer::{self, without_actions};
 use crate::piece::Piece;
-use crate::popover::{Anchor, POPOVER_WIDTH, PopoverSpec, layout};
+use crate::popover::{Anchor, POPOVER_WIDTH, PopoverLayout, PopoverSpec, layout};
+use crate::popover_rows::reveal;
 use crate::style;
 use crate::window::MainWindow;
 
@@ -44,6 +50,8 @@ struct BoxIvars {
     _live: Live,
     /// Вид сам щелчков не принимает: щелчок мимо его подвидов уходит виду под ним.
     through: bool,
+    /// Вид принимает ввод окна: плашка держит его, пока поповер открыт.
+    focusable: bool,
 }
 
 define_class!(
@@ -60,6 +68,12 @@ define_class!(
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
+        }
+
+        // SAFETY: селектор и результат — как у `acceptsFirstResponder` NSResponder.
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            self.ivars().focusable
         }
 
         // SAFETY: селектор и результат — как у `mouseDownCanMoveWindow` NSView: плашка над
@@ -91,9 +105,14 @@ define_class!(
 
 impl PopoverBox {
     fn new(mtm: MainThreadMarker, through: bool) -> Retained<Self> {
+        Self::with_focus(mtm, through, false)
+    }
+
+    fn with_focus(mtm: MainThreadMarker, through: bool, focusable: bool) -> Retained<Self> {
         let this = PopoverBox::alloc(mtm).set_ivars(BoxIvars {
             _live: POPOVER_BOX.live(),
             through,
+            focusable,
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<PopoverBox> =
@@ -125,6 +144,11 @@ pub struct Popover {
     scroll: Cell<f64>,
     theme: Cell<AppTheme>,
     shown: Cell<bool>,
+    /// Размещение последнего показа.
+    frames: Cell<Option<PopoverLayout>>,
+    /// Вид, который держал ввод окна до показа (у редактора поля — само поле): скрытие
+    /// возвращает ему ввод.
+    previous: RefCell<Option<rc::Weak<NSView>>>,
 }
 
 impl Popover {
@@ -147,7 +171,7 @@ impl Popover {
                 (caster, shadow)
             })
             .unzip();
-        let plate = PopoverBox::new(mtm, false);
+        let plate = PopoverBox::with_focus(mtm, false, true);
         root.addSubview(&plate);
         let title = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         plate.addSubview(&title);
@@ -177,6 +201,8 @@ impl Popover {
             scroll: Cell::new(0.0),
             theme: Cell::new(*theme),
             shown: Cell::new(false),
+            frames: Cell::new(None),
+            previous: RefCell::new(None),
         };
         popover.apply_theme();
         popover
@@ -219,7 +245,7 @@ impl Popover {
     }
 
     /// Ставит поповер верхним слоем окна `window` у источника `anchor`; без источника — по
-    /// середине окна.
+    /// середине окна. Первый показ отдаёт ввод окна плашке и запоминает прежнего ответчика.
     pub fn show(&self, window: &MainWindow, anchor: Option<Anchor>) {
         let root = window.root_view();
         let ours: &NSView = &self.root;
@@ -233,13 +259,87 @@ impl Popover {
         }
         self.anchor.set(anchor);
         self.root.setHidden(false);
-        self.shown.set(true);
         self.place(window);
+        if self.shown.replace(true) {
+            return;
+        }
+        if let Some(window) = self.root.window() {
+            // Поле ищется сейчас: уход ввода снимает редактор поля с его места в иерархии.
+            let previous = window.firstResponder();
+            *self.previous.borrow_mut() = previous
+                .as_deref()
+                .and_then(input_view)
+                .as_deref()
+                .map(rc::Weak::new);
+            window.makeFirstResponder(Some(&self.plate));
+        }
     }
 
+    /// Прячет поповер. Ввод, который ещё у поповера, возвращается прежнему ответчику, пока тот
+    /// виден в окне, иначе отдаётся окну.
     pub fn hide(&self) {
+        let previous = self.previous.take().and_then(|weak| weak.load());
+        if let Some(window) = self.root.window()
+            && self.holds_focus()
+        {
+            let back = previous.filter(|view| {
+                view.window()
+                    .is_some_and(|own| std::ptr::eq(&*own, &*window))
+                    && !view.isHiddenOrHasHiddenAncestor()
+                    && !view.isDescendantOf(&self.root)
+            });
+            match back {
+                Some(view) => window.makeFirstResponder(Some(&view)),
+                None => window.makeFirstResponder(None),
+            };
+        }
         self.root.setHidden(true);
         self.shown.set(false);
+    }
+
+    /// Ввод окна у плашки или у вида внутри неё.
+    pub fn holds_focus(&self) -> bool {
+        if !self.shown.get() {
+            return false;
+        }
+        let Some(responder) = self
+            .root
+            .window()
+            .and_then(|window| window.firstResponder())
+        else {
+            return false;
+        };
+        let Some(view) = responder.downcast_ref::<NSView>() else {
+            return false;
+        };
+        // Редактор поля внутри плашки — тоже её ввод.
+        view.isDescendantOf(&self.plate)
+    }
+
+    /// Лежит ли точка окна `location` (начало внизу слева, как `locationInWindow`) на видимой
+    /// плашке.
+    pub fn on_plate(&self, location: (f64, f64)) -> bool {
+        if !self.shown.get() {
+            return false;
+        }
+        let (x, y) = location;
+        let point = self.plate.convertPoint_fromView(NSPoint::new(x, y), None);
+        let size = self.plate.bounds().size;
+        (0.0..=size.width).contains(&point.x) && (0.0..=size.height).contains(&point.y)
+    }
+
+    /// Прокручивает тело так, чтобы часть содержимого `part` (точки тела с началом сверху) была
+    /// видна целиком, ближайшим сдвигом.
+    pub fn reveal(&self, window: &MainWindow, part: Frame) {
+        let Some(frames) = self.frames.get() else {
+            return;
+        };
+        let visible = frames.body.height;
+        self.scroll
+            .set(reveal(self.scroll.get(), visible, part).min(frames.max_scroll()));
+        if self.shown.get() {
+            self.place(window);
+        }
     }
 
     /// Прокручивает тело на `offset` от начала в пределах содержимого; место меняет следующий
@@ -289,6 +389,7 @@ impl Popover {
             body: content.body,
         };
         let frames = layout(width, height, self.anchor.get(), &spec);
+        self.frames.set(Some(frames));
         let plate = frames.plate;
         let scroll = self.scroll.get().min(frames.max_scroll());
         self.scroll.set(scroll);
@@ -369,6 +470,21 @@ impl Drop for Popover {
     fn drop(&mut self) {
         self.root.removeFromSuperview();
     }
+}
+
+/// Вид, который держит ввод окна: ответчик-вид, у редактора поля — его поле.
+fn input_view(responder: &NSResponder) -> Option<Retained<NSView>> {
+    let mut view = responder.downcast_ref::<NSView>()?.retain();
+    if responder.downcast_ref::<NSText>().is_some() {
+        loop {
+            // SAFETY: предок вида читается на главном потоке, пока вид жив; результат удерживается.
+            view = unsafe { view.superview() }?;
+            if view.downcast_ref::<NSTextField>().is_some() {
+                break;
+            }
+        }
+    }
+    Some(view)
 }
 
 /// Сдвиг тени CSS вниз ставится с обратным знаком, как у палитры.

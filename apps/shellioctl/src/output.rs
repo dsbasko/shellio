@@ -867,6 +867,45 @@ fn overlay_text(view: &OverlayView) -> String {
     if let Some(cmdline) = &view.cmdline {
         out.push_str(&format!(":{}\n", cmdline.text));
     }
+    if let Some(popover) = &view.popover {
+        let title = popover.title.as_deref().unwrap_or("");
+        let focus = if popover.focused {
+            ", ввод у него"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "поповер {} ({}) {title}{focus}\n",
+            popover.ck,
+            popover.owner.as_str()
+        ));
+        for row in &popover.rows {
+            let mark = if popover.cursor.as_deref() == Some(row.id.as_str()) {
+                '*'
+            } else {
+                ' '
+            };
+            let action = if row.action {
+                ""
+            } else {
+                ", без действия"
+            };
+            let sub = row
+                .sub
+                .as_deref()
+                .map(|sub| format!(" — {sub}"))
+                .unwrap_or_default();
+            let trail = row
+                .trail
+                .as_deref()
+                .map(|trail| format!(" [{trail}]"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "{mark} {}{sub}{trail} ({}{action})\n",
+                row.title, row.id
+            ));
+        }
+    }
     if let Some(which) = &view.which_key {
         let title = which.title.as_deref().unwrap_or("");
         out.push_str(&format!("префикс {} {title}\n", which.prefix.join(" ")));
@@ -1385,6 +1424,7 @@ mod tests {
                     },
                 ],
             }),
+            popover: None,
         };
         assert_eq!(
             overlay_text(&view),
@@ -1395,6 +1435,38 @@ mod tests {
             ..view
         };
         assert_eq!(overlay_text(&closed), "наложение: нет, PID 7\n");
+        let popover = OverlayView {
+            popover: Some(shellio_control::PopoverStateView {
+                owner: shellio_control::PopoverOwnerView::Gallery,
+                ck: "gallery.popover".to_owned(),
+                title: Some("Уведомления".to_owned()),
+                rows: vec![
+                    shellio_control::PopoverRowView {
+                        id: "r1".to_owned(),
+                        title: "Проект скрыт".to_owned(),
+                        sub: None,
+                        trail: Some("Показать".to_owned()),
+                        action: true,
+                    },
+                    shellio_control::PopoverRowView {
+                        id: "r2".to_owned(),
+                        title: "Проект забыт".to_owned(),
+                        sub: Some("Папки на диске не затронуты.".to_owned()),
+                        trail: None,
+                        action: false,
+                    },
+                ],
+                cursor: Some("r1".to_owned()),
+                focused: true,
+            }),
+            ..closed
+        };
+        assert_eq!(
+            overlay_text(&popover),
+            "наложение: нет, PID 7\nпоповер gallery.popover (gallery) Уведомления, ввод у него\n\
+             * Проект скрыт [Показать] (r1)\n  \
+             Проект забыт — Папки на диске не затронуты. (r2, без действия)\n"
+        );
     }
 
     fn sample_tree(workspace: WorkspaceId, workbench: WorkbenchId) -> TreeView {

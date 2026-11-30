@@ -1064,6 +1064,50 @@ pub struct WhichKeyView {
     pub items: Vec<WhichItemView>,
 }
 
+/// Чей открытый поповер.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PopoverOwnerView {
+    /// Пробный поповер галереи `gallery.popover`.
+    Gallery,
+}
+
+impl PopoverOwnerView {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gallery => "gallery",
+        }
+    }
+}
+
+/// Строка открытого поповера.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PopoverRowView {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail: Option<String>,
+    /// У строки есть действие: её ведёт курсор и нажимает щелчок.
+    pub action: bool,
+}
+
+/// Открытый поповер: немодальный слой, его ключ сверки, заголовок, строки и курсор.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PopoverStateView {
+    pub owner: PopoverOwnerView,
+    pub ck: String,
+    pub title: Option<String>,
+    pub rows: Vec<PopoverRowView>,
+    /// Id строки под курсором.
+    pub cursor: Option<String>,
+    /// Ввод окна у поповера.
+    pub focused: bool,
+}
+
 /// Ответ `ui.overlay` (ADR-0007, «Уточнено в P1.6 (планирование): наложения»). Ключ состава есть
 /// только у открытого вида.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1084,6 +1128,9 @@ pub struct OverlayView {
     pub cmdline: Option<CmdlineStateView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub which_key: Option<WhichKeyView>,
+    /// Открытый поповер: он не модален, `kind` при нём остаётся прежним.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popover: Option<PopoverStateView>,
 }
 
 /// Исход строки `:`.
@@ -3045,10 +3092,41 @@ mod tests {
             hints: None,
             cmdline: None,
             which_key: None,
+            popover: None,
         };
         assert_eq!(
             serde_json::to_value(UiReply::Overlay(Box::new(closed.clone()))).unwrap(),
             json!({"overlay": {"pid": 7, "kind": null}})
+        );
+        // Поповер не модален: `kind` при нём `null`, строка без подписи и текста справа их ключей
+        // не несёт.
+        let popover = OverlayView {
+            popover: Some(PopoverStateView {
+                owner: PopoverOwnerView::Gallery,
+                ck: "gallery.popover".into(),
+                title: Some("Уведомления".into()),
+                rows: vec![PopoverRowView {
+                    id: "r1".into(),
+                    title: "Проект скрыт".into(),
+                    sub: None,
+                    trail: Some("Показать".into()),
+                    action: true,
+                }],
+                cursor: Some("r1".into()),
+                focused: true,
+            }),
+            ..closed.clone()
+        };
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(popover.clone()))).unwrap();
+        assert_eq!(json["overlay"]["kind"], Value::Null);
+        assert_eq!(json["overlay"]["popover"]["owner"], "gallery");
+        assert_eq!(
+            json["overlay"]["popover"]["rows"][0],
+            json!({"id": "r1", "title": "Проект скрыт", "trail": "Показать", "action": true})
+        );
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(popover))
         );
         let panel: PanelId =
             serde_json::from_value(json!("00000000-0000-0000-0000-000000000003")).unwrap();

@@ -35,7 +35,8 @@ use shellio_control::{
 };
 use shellio_control::{
     CmdlineOutcome, CmdlineRunView, OverlaySourceView, OverlayView, OverlayViewKind,
-    PaletteCategory, PaletteGroupView, PaletteRowView, PaletteStateView,
+    PaletteCategory, PaletteGroupView, PaletteRowView, PaletteStateView, PopoverOwnerView,
+    PopoverRowView, PopoverStateView,
 };
 use shellio_control::{
     ExitChordState, HistoryPoint, HistoryView, InputEventKind, InputEventView, InputJournalView,
@@ -813,6 +814,9 @@ fn response_golden(response: &Response) -> &'static str {
             UiReply::Mode(_) => "response.ok.ui.mode",
             UiReply::History(_) => "response.ok.ui.history",
             UiReply::InputJournal(_) => "response.ok.ui.input_journal",
+            UiReply::Overlay(overlay) if overlay.popover.is_some() => {
+                "response.ok.ui.overlay.popover"
+            }
             UiReply::Overlay(_) => "response.ok.ui.overlay",
             UiReply::Cmdline(_) => "response.ok.ui.cmdline",
             UiReply::Inspect(inspect)
@@ -979,6 +983,12 @@ fn responses() -> Result<Vec<Response>, String> {
         ok(53, OkValue::Ui(UiReply::History(history_view()))),
         ok(55, OkValue::Ui(UiReply::InputJournal(input_journal_view()))),
         ok(57, OkValue::Ui(UiReply::Overlay(Box::new(overlay_view())))),
+        // `navigator-panel`, задача 15: открытый поповер; эталон `response.ok.ui.overlay` не
+        // меняется.
+        ok(
+            57,
+            OkValue::Ui(UiReply::Overlay(Box::new(overlay_popover_view()))),
+        ),
         ok(
             64,
             OkValue::Ui(UiReply::Cmdline(Box::new(cmdline_run_view()))),
@@ -1505,6 +1515,43 @@ fn overlay_view() -> OverlayView {
         hints: None,
         cmdline: None,
         which_key: None,
+        popover: None,
+    }
+}
+
+/// Открытый поповер галереи над палитрой не бывает: `kind` при нём `null`.
+fn overlay_popover_view() -> OverlayView {
+    OverlayView {
+        pid: 4242,
+        kind: None,
+        source: None,
+        palette: None,
+        hints: None,
+        cmdline: None,
+        which_key: None,
+        popover: Some(PopoverStateView {
+            owner: PopoverOwnerView::Gallery,
+            ck: "gallery.popover".into(),
+            title: Some("Уведомления".into()),
+            rows: vec![
+                PopoverRowView {
+                    id: "r1".into(),
+                    title: "Проект «api» скрыт из списка".into(),
+                    sub: None,
+                    trail: Some("Показать".into()),
+                    action: true,
+                },
+                PopoverRowView {
+                    id: "r2".into(),
+                    title: "Проект забыт".into(),
+                    sub: Some("Папки на диске не затронуты.".into()),
+                    trail: None,
+                    action: false,
+                },
+            ],
+            cursor: Some("r1".into()),
+            focused: true,
+        }),
     }
 }
 

@@ -2342,6 +2342,7 @@ impl UiHandler for OverlayUi {
                 hints: None,
                 cmdline: None,
                 which_key: None,
+                popover: None,
             }))),
             UiRequest::CmdlineRun { text } if gate.begin() => {
                 *open = None;

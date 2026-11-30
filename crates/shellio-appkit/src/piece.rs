@@ -21,6 +21,7 @@ use crate::marker::GenerationMarker;
 use crate::overview::ProjectOverview;
 use crate::panel_stub::{EmptyNote, ExpandStub, NeutralCard, PanelView};
 use crate::plate::Plate;
+use crate::popover_rows::PopoverRows;
 use crate::split_view::{Pane, SplitView};
 use crate::status_line::StatusLine;
 use crate::surface::Surface;
@@ -46,6 +47,7 @@ pub enum Piece<'a> {
     Empty(&'a EmptyState),
     Crumbs(&'a CrumbBar),
     Overview(&'a ProjectOverview),
+    PopoverRows(&'a PopoverRows),
     Status(&'a StatusLine),
     Calibration(&'a CalibrationSheet),
     KeySink(&'a KeySink),
@@ -72,6 +74,7 @@ impl Piece<'_> {
             Piece::Empty(empty) => empty.ns_view(),
             Piece::Crumbs(bar) => bar.ns_view(),
             Piece::Overview(overview) => overview.ns_view(),
+            Piece::PopoverRows(rows) => rows.ns_view(),
             Piece::Status(line) => line.ns_view(),
             Piece::KeySink(sink) => sink.ns_view(),
         }
@@ -189,6 +192,12 @@ impl<'a> From<&'a CrumbBar> for Piece<'a> {
 impl<'a> From<&'a ProjectOverview> for Piece<'a> {
     fn from(overview: &'a ProjectOverview) -> Self {
         Piece::Overview(overview)
+    }
+}
+
+impl<'a> From<&'a PopoverRows> for Piece<'a> {
+    fn from(rows: &'a PopoverRows) -> Self {
+        Piece::PopoverRows(rows)
     }
 }
 
