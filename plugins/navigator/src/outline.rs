@@ -11,6 +11,8 @@ use crate::tree::{Row, RowKey, Section};
 
 /// AX-имя дерева.
 pub const LABEL: &str = "Проекты";
+/// AX-имя дерева нижней части колонки.
+pub const SESSIONS_LABEL: &str = "Сессии";
 
 /// Id кнопок строки.
 pub const ACTION_QUICK: &str = "quick";

@@ -111,6 +111,9 @@ struct TreeModel {
     id: ComponentId,
     /// Стиль строк: задаётся при создании дерева.
     style: TreeStyle,
+    /// Первая строка дерева — первая строка списка. `false` — дерево продолжает список,
+    /// начатый выше: заголовок раздела первой строкой сохраняет большое поле сверху.
+    leading: bool,
     /// Панель дерева держит клавиатурный фокус: выбранная строка стиля `Nav` показывает курсор.
     keyboard: Cell<bool>,
     /// Общие цвета: виды строк и ячеек читают их при отрисовке и выдаче.
@@ -171,10 +174,12 @@ impl TreeModel {
     /// Узел — первая строка дерева: заголовок раздела встаёт без большого поля сверху. Читается у
     /// модели, а не у `NSOutlineView`: высоту строки дерево спрашивает посреди своей раскладки.
     fn is_leading(&self, item: &TreeItem) -> bool {
-        self.roots
-            .borrow()
-            .first()
-            .is_some_and(|first| std::ptr::eq::<TreeItem>(&**first, item))
+        self.leading
+            && self
+                .roots
+                .borrow()
+                .first()
+                .is_some_and(|first| std::ptr::eq::<TreeItem>(&**first, item))
     }
 
     /// Высота строки узла в стиле `Nav` при ширине дерева `width`.
@@ -274,11 +279,35 @@ impl TreeList {
         state: TreeListState,
         on_intent: impl Fn(TreeListIntent) + 'static,
     ) -> Result<TreeList, TreeListError> {
+        TreeList::build(app, theme, style, true, state, Box::new(on_intent))
+    }
+
+    /// Дерево, которое продолжает список, начатый выше него (нижняя часть колонки навигатора):
+    /// заголовок раздела его первой строкой сохраняет большое поле сверху.
+    pub fn continued(
+        app: &App,
+        theme: &AppTheme,
+        style: TreeStyle,
+        state: TreeListState,
+        on_intent: impl Fn(TreeListIntent) + 'static,
+    ) -> Result<TreeList, TreeListError> {
+        TreeList::build(app, theme, style, false, state, Box::new(on_intent))
+    }
+
+    fn build(
+        app: &App,
+        theme: &AppTheme,
+        style: TreeStyle,
+        leading: bool,
+        state: TreeListState,
+        on_intent: Box<dyn Fn(TreeListIntent)>,
+    ) -> Result<TreeList, TreeListError> {
         model::check(&state)?;
         let mtm = app.mtm();
         let model = TreeModel {
             id: ComponentId::next(),
             style,
+            leading,
             keyboard: Cell::new(false),
             theme: Cell::new(*theme),
             epoch: Cell::new(0),
@@ -287,7 +316,7 @@ impl TreeList {
             items: RefCell::new(HashMap::new()),
             row_views: Cell::new(0),
             cell_views: Cell::new(0),
-            on_intent: Box::new(on_intent),
+            on_intent,
         };
         let mut outline_slot = None;
         let mut view = View::new(&TREE_OWNER, model, "TreeList.outline", |owner| {

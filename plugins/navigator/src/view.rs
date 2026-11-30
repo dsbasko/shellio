@@ -1,13 +1,14 @@
 //! Фабрики вида. Тело панели — нейтральная карточка ([`factory`]). Вид с деревом
 //! ([`tree_factory`]) собран над [`Screen`] и до своего включения в теле панели не стоит.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use serde_json::Value;
 use shellio_appkit::{
     FocusLayer, Frame, InspectNode, Piece, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
-    TreeList, TreeListIntent, TreeLook, TreeRowInput, TreeStyle, tree_row_height,
+    TreeList, TreeListIntent, TreeListState, TreeLook, TreeNode, TreeRowInput, TreeStyle,
+    tree_row_height,
 };
 use shellio_layout::Geometry;
 use shellio_plugin_api::{Presentation, Projections};
@@ -17,6 +18,7 @@ use shellio_plugin_view::{
 use shellio_theme::AppTheme;
 
 use crate::ask::Ask;
+use crate::face::bottom_height;
 use crate::lists::Lists;
 use crate::model::MANIFEST;
 use crate::screen::Screen;
@@ -61,20 +63,82 @@ fn page(height: f64, row: f64) -> usize {
     rows.max(1)
 }
 
+/// Высота содержимого дерева, которое продолжает список: сумма высот показанных строк стиля
+/// `Nav`. Высоту текста без выбора даёт измерение вида, здесь такая строка считается без текста:
+/// в нижней части колонки таких строк нет.
+fn content_height(state: &TreeListState) -> f64 {
+    fn rows(nodes: &[TreeNode], state: &TreeListState) -> f64 {
+        let input = TreeRowInput {
+            style: TreeStyle::Nav,
+            ..TreeRowInput::default()
+        };
+        nodes
+            .iter()
+            .map(|node| {
+                let own = tree_row_height(&node.look, &input, &[]);
+                if state.expanded.contains(&node.id) {
+                    own + rows(&node.children, state)
+                } else {
+                    own
+                }
+            })
+            .sum()
+    }
+    rows(&state.roots, state)
+}
+
+/// Высоты верхней и нижней частей тела высотой `body`. `bottom` — высота содержимого нижней
+/// части, `None` — нижней части нет: она занимает не больше своей доли, остаток — верхней.
+fn parts(body: f64, bottom: Option<f64>) -> (f64, f64) {
+    let body = body.max(0.0);
+    let bottom = bottom.map_or(0.0, |content| bottom_height(body, content));
+    (body - bottom, bottom)
+}
+
 /// Часть тела, которую делят вид и обработчик нажатий дерева.
 struct Shared {
     lists: Rc<RefCell<Lists>>,
     screen: RefCell<Screen>,
+    root: Surface,
+    /// Верхняя часть: проекты и их области.
     tree: TreeList,
+    /// Нижняя часть: «Сессии». Прижата к низу тела.
+    bottom: TreeList,
+    /// Ширина и высота тела.
+    size: Cell<(f64, f64)>,
     sink: PanelSink,
 }
 
 impl Shared {
-    /// Дерево получает строки экрана. Отказа нет: состояние собирает `outline`, его годность
+    /// Деревья получают строки экрана. Отказа нет: состояния собирает `outline`, его годность
     /// закреплена тестами переходника.
     fn show(&self) {
-        let state = self.screen.borrow().tree().clone();
-        let _ = self.tree.set_state(state);
+        let (top, bottom) = {
+            let screen = self.screen.borrow();
+            (screen.tree().clone(), screen.bottom().clone())
+        };
+        let _ = self.tree.set_state(top);
+        let _ = self.bottom.set_state(bottom);
+        self.layout();
+    }
+
+    /// Высоты частей тела по показанным строкам.
+    fn parts(&self) -> (f64, f64) {
+        let screen = self.screen.borrow();
+        let bottom = screen.bottom();
+        let content = (!bottom.roots.is_empty()).then(|| content_height(bottom));
+        parts(self.size.get().1, content)
+    }
+
+    /// Верхняя часть занимает тело до нижней, нижняя стоит у нижнего края. Без нижней части её
+    /// дерево получает пустой кадр.
+    fn layout(&self) {
+        let (width, _) = self.size.get();
+        let (top, bottom) = self.parts();
+        self.root
+            .place(&self.tree, Frame::new(0.0, 0.0, width, top));
+        self.root
+            .place(&self.bottom, Frame::new(0.0, top, width, bottom));
     }
 
     /// Намерение уходит хосту. Исход экран узнаёт из новых проекций.
@@ -95,9 +159,7 @@ impl Shared {
 }
 
 struct TreeView {
-    root: Surface,
     shared: Rc<Shared>,
-    height: f64,
 }
 
 impl TreeView {
@@ -115,50 +177,62 @@ impl TreeView {
         let screen = Screen::new(&mut lists.borrow_mut(), ctx.projections.clone());
         let app = *ctx.app;
         let shared = Rc::new_cyclic(|weak: &Weak<Shared>| {
-            let pressed = weak.clone();
             // Дерево зовёт обработчик изнутри AppKit и менять себя синхронно не даёт: нажатие
             // исполняется следующим блоком цикла главного потока.
-            let on_intent = move |intent: TreeListIntent| {
-                let pressed = pressed.clone();
-                app.perform_in_loop(move |_| {
-                    if let Some(shared) = pressed.upgrade() {
-                        shared.press(&intent);
-                    }
-                });
+            let on_intent = || {
+                let pressed = weak.clone();
+                move |intent: TreeListIntent| {
+                    let pressed = pressed.clone();
+                    app.perform_in_loop(move |_| {
+                        if let Some(shared) = pressed.upgrade() {
+                            shared.press(&intent);
+                        }
+                    });
+                }
             };
-            let tree = match TreeList::with_style(
+            let tree = TreeList::with_style(
                 ctx.app,
                 ctx.theme,
                 TreeStyle::Nav,
                 screen.tree().clone(),
-                on_intent,
-            ) {
-                Ok(tree) => tree,
-                // Состояние собирает `outline`: его годность закреплена тестами переходника.
-                Err(error) => unreachable!("дерево «{}» не построено: {error}", MANIFEST.id),
+                on_intent(),
+            );
+            let bottom = TreeList::continued(
+                ctx.app,
+                ctx.theme,
+                TreeStyle::Nav,
+                screen.bottom().clone(),
+                on_intent(),
+            );
+            let (tree, bottom) = match (tree, bottom) {
+                (Ok(tree), Ok(bottom)) => (tree, bottom),
+                // Состояния собирает `outline`: его годность закреплена тестами переходника.
+                (Err(error), _) | (_, Err(error)) => {
+                    unreachable!("дерево «{}» не построено: {error}", MANIFEST.id)
+                }
             };
             Shared {
                 lists,
                 screen: RefCell::new(screen),
+                root,
                 tree,
+                bottom,
+                size: Cell::new((0.0, 0.0)),
                 sink: ctx.sink.clone(),
             }
         });
-        root.place(&shared.tree, Frame::new(0.0, 0.0, 0.0, 0.0));
-        TreeView {
-            root,
-            shared,
-            height: 0.0,
-        }
+        shared.layout();
+        TreeView { shared }
     }
 
+    /// Шаг страницы считается по верхней части: курсор ходит по её строкам.
     fn page(&self) -> usize {
         let input = TreeRowInput {
             style: TreeStyle::Nav,
             ..TreeRowInput::default()
         };
         page(
-            self.height,
+            self.shared.parts().0,
             tree_row_height(&TreeLook::default(), &input, &[]),
         )
     }
@@ -166,15 +240,12 @@ impl TreeView {
 
 impl PluginView for TreeView {
     fn body(&self) -> Piece<'_> {
-        Piece::from(&self.root)
+        Piece::from(&self.shared.root)
     }
 
     fn adapt(&mut self, geometry: &Geometry, _presentation: &Presentation) {
-        self.height = geometry.height;
-        self.root.place(
-            &self.shared.tree,
-            Frame::new(0.0, 0.0, geometry.width, geometry.height),
-        );
+        self.shared.size.set((geometry.width, geometry.height));
+        self.shared.layout();
     }
 
     fn update(&mut self, _state: &Value) {}
@@ -188,8 +259,9 @@ impl PluginView for TreeView {
     }
 
     fn set_theme(&mut self, theme: &AppTheme) {
-        self.root.set_theme(theme);
+        self.shared.root.set_theme(theme);
         let _ = self.shared.tree.set_theme(theme);
+        let _ = self.shared.bottom.set_theme(theme);
     }
 
     fn set_active(&mut self, active: bool) {
@@ -205,6 +277,7 @@ impl PluginView for TreeView {
 
     fn set_focused(&mut self, focused: bool) {
         self.shared.tree.set_keyboard(focused);
+        self.shared.bottom.set_keyboard(focused);
     }
 
     /// Клавиши строк ведёт хост намерениями `list.*`: дерево first responder не получает, иначе
@@ -214,12 +287,19 @@ impl PluginView for TreeView {
     fn inspect(&self, prefix: &str) -> Vec<InspectNode> {
         let parent = prefix.strip_suffix('.').unwrap_or(prefix);
         let body = format!("{prefix}body");
-        let mut nodes = self.root.inspect(&body, Some(parent));
+        let mut nodes = self.shared.root.inspect(&body, Some(parent));
         nodes.extend(
             self.shared
                 .tree
                 .inspect(&format!("{prefix}tree"), Some(&body)),
         );
+        if !self.shared.screen.borrow().bottom().roots.is_empty() {
+            nodes.extend(
+                self.shared
+                    .bottom
+                    .inspect(&format!("{prefix}sessions"), Some(&body)),
+            );
+        }
         nodes
     }
 
@@ -241,6 +321,8 @@ impl PluginView for TreeView {
 
 #[cfg(test)]
 mod tests {
+    use shellio_appkit::TreeRowKind;
+
     use super::*;
 
     #[test]
@@ -250,6 +332,55 @@ mod tests {
         assert_eq!(page(20.0, 26.0), 1);
         assert_eq!(page(0.0, 26.0), 1);
         assert_eq!(page(260.0, 0.0), 1);
+    }
+
+    fn section(id: &str) -> TreeNode {
+        TreeNode::leaf(id, id).with_look(TreeLook {
+            kind: TreeRowKind::Section,
+            ..TreeLook::default()
+        })
+    }
+
+    fn item(id: &str, children: Vec<TreeNode>) -> TreeNode {
+        TreeNode {
+            children,
+            ..TreeNode::leaf(id, id).with_look(TreeLook {
+                kind: TreeRowKind::Item,
+                ..TreeLook::default()
+            })
+        }
+    }
+
+    fn state(roots: Vec<TreeNode>, expanded: &[&str]) -> TreeListState {
+        TreeListState {
+            label: "Сессии".to_owned(),
+            roots: Rc::from(roots),
+            expanded: expanded.iter().map(|id| (*id).to_owned()).collect(),
+            selected: None,
+        }
+    }
+
+    #[test]
+    fn continued_tree_keeps_the_margin_of_its_first_section() {
+        // Заголовок «Сессии» первой строкой нижней части: 14 + 22 + 2, а не 26 первой строки
+        // списка.
+        assert_eq!(content_height(&state(vec![section("s")], &[])), 38.0);
+        // Строки и дети раскрытого узла складываются, дети свёрнутого — нет.
+        let rows = || vec![section("s"), item("a", vec![item("a1", Vec::new())])];
+        assert_eq!(content_height(&state(rows(), &[])), 38.0 + 26.0);
+        assert_eq!(content_height(&state(rows(), &["a"])), 38.0 + 52.0);
+        assert_eq!(content_height(&state(Vec::new(), &[])), 0.0);
+    }
+
+    #[test]
+    fn bottom_part_takes_its_content_up_to_its_share_and_the_top_takes_the_rest() {
+        assert_eq!(parts(640.0, Some(38.0)), (602.0, 38.0));
+        // Содержимое выше доли: нижняя часть — 40 % тела и прокручивается сама.
+        assert_eq!(parts(640.0, Some(400.0)), (384.0, 256.0));
+        // Нижней части нет: верхняя занимает всё тело.
+        assert_eq!(parts(640.0, None), (640.0, 0.0));
+        assert_eq!(parts(0.0, Some(38.0)), (0.0, 0.0));
+        assert_eq!(parts(-1.0, Some(38.0)), (0.0, 0.0));
     }
 
     #[test]

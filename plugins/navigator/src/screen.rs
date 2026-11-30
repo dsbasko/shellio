@@ -8,10 +8,10 @@ use shellio_plugin_api::{Intent, Projections};
 use shellio_plugin_view::{ListMove, ViewIntent};
 
 use crate::ask::{Ask, Rename, RowKeyAction, key_ask, rename, row_ask};
-use crate::face::{Face, face};
+use crate::face::{Face, cut, face};
 use crate::lists::Lists;
 use crate::moves::list_move;
-use crate::outline::{ACTION_QUICK, node_key, outline};
+use crate::outline::{ACTION_QUICK, SESSIONS_LABEL, node_key, outline};
 use crate::tree::{Hits, Mark, Row, RowKey};
 
 /// Выдача фильтра, которой экрану не хватает: запрос и ревизия каталога, не старее которой она
@@ -40,7 +40,10 @@ pub struct Screen {
     /// Показанные строки. Пока выдача фильтра не пришла, это последние годные строки: список
     /// не гаснет на каждой букве запроса, а действовать на устаревшую строку нельзя.
     shown: Vec<Row>,
+    /// Дерево верхней части: показанные строки до заголовка «Сессии».
     tree: TreeListState,
+    /// Дерево нижней части: заголовок «Сессии» и строки за ним. Без области маршрута пусто.
+    bottom: TreeListState,
     /// Проект, имя которого сейчас правится.
     renaming: Option<String>,
 }
@@ -54,6 +57,7 @@ impl Screen {
             rows: Vec::new(),
             shown: Vec::new(),
             tree: TreeListState::default(),
+            bottom: TreeListState::default(),
             renaming: None,
         };
         screen.refresh(lists);
@@ -90,7 +94,14 @@ impl Screen {
         if !waiting {
             self.shown.clone_from(&self.rows);
         }
-        self.tree = outline(&self.shown, state.cursor(), Some(&self.tree));
+        // Каждая часть сверяется со своим прошлым состоянием: при тех же строках её корни
+        // переиспользуются, и дерево части не перезагружается.
+        let (top, bottom) = self.shown.split_at(cut(&self.shown));
+        self.tree = outline(top, state.cursor(), Some(&self.tree));
+        self.bottom = TreeListState {
+            label: SESSIONS_LABEL.to_owned(),
+            ..outline(bottom, state.cursor(), Some(&self.bottom))
+        };
         let gone = self
             .renaming
             .as_ref()
@@ -100,10 +111,17 @@ impl Screen {
         }
     }
 
-    /// Состояние дерева по показанным строкам.
+    /// Состояние дерева верхней части: показанные строки до заголовка «Сессии».
     #[must_use]
     pub fn tree(&self) -> &TreeListState {
         &self.tree
+    }
+
+    /// Состояние дерева нижней части: заголовок «Сессии» и строки за ним. Без корней нижней
+    /// части нет.
+    #[must_use]
+    pub fn bottom(&self) -> &TreeListState {
+        &self.bottom
     }
 
     /// Показанные строки.
@@ -292,11 +310,13 @@ fn wanted(query: &str, projections: &Projections, hits: Option<&Hits>) -> Option
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use serde_json::json;
     use shellio_plugin_api::{ProjectNode, RouteView, WorkbenchNode};
 
     use super::*;
-    use crate::outline::{ACTION_MORE, node_id};
+    use crate::outline::{ACTION_MORE, LABEL, node_id};
 
     fn project(id: &str, position: Option<u32>, workbenches: &[&str]) -> ProjectNode {
         ProjectNode {
@@ -393,6 +413,36 @@ mod tests {
         );
         assert!(ids(&screen).contains(&"w:a1".to_owned()));
         assert!(screen.tree().expanded.contains("p:a"));
+    }
+
+    #[test]
+    fn sessions_are_the_bottom_tree_and_the_rest_is_the_top_one() {
+        let mut lists = Lists::default();
+        let mut screen = Screen::new(&mut lists, world());
+        let tree_ids = |state: &TreeListState| -> Vec<String> {
+            state.rows().into_iter().map(|row| row.id).collect()
+        };
+        let bottom = tree_ids(screen.bottom());
+        assert_eq!(bottom, ["s:sessions"]);
+        assert_eq!([tree_ids(screen.tree()), bottom].concat(), ids(&screen));
+        assert_eq!(screen.tree().label, LABEL);
+        assert_eq!(screen.bottom().label, SESSIONS_LABEL);
+        // Курсор стоит в верхней части: выбора у нижнего дерева нет.
+        assert_eq!(screen.bottom().selected, None);
+
+        // Движение курсора и раскрытие нижнюю часть не перестраивают: её корни прежние.
+        let roots = Rc::clone(&screen.bottom().roots);
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Up), 10);
+        screen.intent(&mut lists, &ViewIntent::List(ListMove::Collapse), 10);
+        assert!(Rc::ptr_eq(&roots, &screen.bottom().roots));
+
+        // Без области маршрута нижней части нет, верхняя несёт все строки.
+        let mut home = world();
+        home.route = None;
+        screen.project(&mut lists, home);
+        assert!(screen.bottom().roots.is_empty());
+        assert_eq!(tree_ids(screen.tree()), ids(&screen));
+        assert!(!ids(&screen).is_empty());
     }
 
     #[test]
