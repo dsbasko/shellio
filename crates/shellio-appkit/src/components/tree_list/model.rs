@@ -9,6 +9,50 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
+/// Вид строки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeRowKind {
+    /// Обычная строка: её можно выбрать.
+    #[default]
+    Item,
+    /// Заголовок раздела: выбор его пропускает.
+    Section,
+    /// Текст без выбора: пустое состояние, итог выдачи.
+    Note,
+}
+
+/// Кнопка строки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeRowAction {
+    /// Id действия: уникален в пределах строки.
+    pub id: String,
+    /// Имя значка темы. Кнопка без значка показывает `title`.
+    pub icon: Option<String>,
+    /// Подпись кнопки с текстом.
+    pub title: Option<String>,
+    /// Подсказка и AX-help.
+    pub tip: String,
+    /// Видна всегда, а не только под указателем и на выбранной строке.
+    pub pinned: bool,
+}
+
+/// Оформление строки сверх текста. Значение по умолчанию — обычная строка без добавлений.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TreeLook {
+    pub kind: TreeRowKind,
+    /// Имя значка темы перед текстом.
+    pub icon: Option<String>,
+    /// Подпись рядом с текстом заголовка раздела.
+    pub sub: Option<String>,
+    /// Отметка у правого края.
+    pub trail: Option<String>,
+    pub actions: Vec<TreeRowAction>,
+    /// Запись, открытая в окне: выделена независимо от выбора.
+    pub current: bool,
+    /// Треугольник раскрытия есть и без детей: узел можно раскрыть, пока его дети не показаны.
+    pub chevron: bool,
+}
+
 /// Узел дерева.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeNode {
@@ -16,6 +60,7 @@ pub struct TreeNode {
     pub id: String,
     pub text: String,
     pub children: Vec<TreeNode>,
+    pub look: TreeLook,
 }
 
 impl TreeNode {
@@ -28,12 +73,24 @@ impl TreeNode {
             id: id.to_owned(),
             text: text.to_owned(),
             children,
+            look: TreeLook::default(),
         }
     }
 
-    /// Раскрыть можно только узел с детьми.
+    #[must_use]
+    pub fn with_look(mut self, look: TreeLook) -> TreeNode {
+        self.look = look;
+        self
+    }
+
+    /// Раскрыть можно узел с детьми и узел с собственным треугольником.
     pub fn is_expandable(&self) -> bool {
-        !self.children.is_empty()
+        self.look.chevron || !self.children.is_empty()
+    }
+
+    /// Выбрать можно только обычную строку.
+    pub fn is_selectable(&self) -> bool {
+        self.look.kind == TreeRowKind::Item
     }
 }
 
@@ -71,6 +128,8 @@ pub struct TreeRow {
     pub level: usize,
     pub expandable: bool,
     pub expanded: bool,
+    /// Строку можно выбрать: заголовки разделов и тексты выбор пропускает.
+    pub selectable: bool,
 }
 
 impl TreeListState {
@@ -102,6 +161,7 @@ impl TreeListState {
                 level,
                 expandable,
                 expanded,
+                selectable: node.is_selectable(),
             });
             if expanded {
                 stack.extend(node.children.iter().rev().map(|child| (child, level + 1)));
@@ -133,6 +193,8 @@ pub enum TreeListError {
     LeafExpanded(String),
     /// Раскрытый узел под свёрнутым предком.
     HiddenExpanded(String),
+    /// Выбрана строка без выбора: заголовок раздела или текст.
+    InertSelection(String),
 }
 
 impl fmt::Display for TreeListError {
@@ -148,6 +210,7 @@ impl fmt::Display for TreeListError {
             TreeListError::HiddenExpanded(id) => {
                 write!(f, "раскрытый узел {id} лежит под свёрнутым предком")
             }
+            TreeListError::InertSelection(id) => write!(f, "выбрана строка {id} без выбора"),
         }
     }
 }
@@ -252,8 +315,8 @@ fn visible_preorder<'a>(
     });
 }
 
-/// Id уникальны во всём дереве, раскрытые узлы существуют, имеют детей и видимы, выбранный узел
-/// существует и видим.
+/// Id уникальны во всём дереве, раскрытые узлы существуют, раскрываются и видимы, выбранный узел
+/// существует, видим и принимает выбор.
 pub fn check(state: &TreeListState) -> Result<(), TreeListError> {
     let index = Index::build(&state.roots)?;
     for id in &state.expanded {
@@ -268,11 +331,14 @@ pub fn check(state: &TreeListState) -> Result<(), TreeListError> {
         }
     }
     if let Some(id) = &state.selected {
-        if index.get(id).is_none() {
+        let Some(entry) = index.get(id) else {
             return Err(TreeListError::UnknownSelection(id.clone()));
-        }
+        };
         if !index.is_visible(&state.expanded, id) {
             return Err(TreeListError::HiddenSelection(id.clone()));
+        }
+        if !entry.node.is_selectable() {
+            return Err(TreeListError::InertSelection(id.clone()));
         }
     }
     Ok(())
@@ -349,7 +415,7 @@ pub enum TreeOp {
     /// Перезагрузить узлы вместе с поддеревом: `None` — все корни. Только верхние узлы, чьи дети
     /// изменились, в прямом порядке нового дерева.
     Reload(Vec<Option<String>>),
-    /// Обновить текст узлов вне перезагруженных поддеревьев.
+    /// Обновить текст и оформление узлов вне перезагруженных поддеревьев.
     Text(Vec<String>),
     /// Раскрыть узлы в прямом порядке: родитель раньше ребёнка. Уже раскрытые вид пропускает.
     Expand(Vec<String>),
@@ -451,10 +517,10 @@ pub fn diff(before: Option<&TreeListState>, after: &TreeListState) -> Vec<TreeOp
             ops.push(TreeOp::Reload(reload));
         }
         if !all_reloaded {
-            let old_text: HashMap<&str, &str> = {
+            let old_text: HashMap<&str, (&str, &TreeLook)> = {
                 let mut map = HashMap::new();
                 preorder(&before.roots, &mut |node, _| {
-                    map.insert(node.id.as_str(), node.text.as_str());
+                    map.insert(node.id.as_str(), (node.text.as_str(), &node.look));
                     true
                 });
                 map
@@ -466,7 +532,7 @@ pub fn diff(before: Option<&TreeListState>, after: &TreeListState) -> Vec<TreeOp
                 }
                 if old_text
                     .get(node.id.as_str())
-                    .is_some_and(|was| *was != node.text)
+                    .is_some_and(|(text, look)| *text != node.text || **look != node.look)
                 {
                     text.push(node.id.clone());
                 }
@@ -543,28 +609,28 @@ pub enum TreeListKey {
 }
 
 /// Намерение клавиши по правилам `NSOutlineView`: Up и Down выбирают соседнюю видимую строку без
-/// перехода через край (без выбора Down выбирает первую, Up — последнюю). Right раскрывает
-/// свёрнутый узел, а у раскрытого выбирает первого ребёнка. Left сворачивает раскрытый узел, а у
-/// свёрнутого или листа выбирает родителя. `Enter` открывает выбранный узел. `None` — клавиша
-/// ничего не делает.
+/// перехода через край (без выбора Down выбирает первую, Up — последнюю); строки без выбора они
+/// пропускают. Right раскрывает свёрнутый узел, а у раскрытого выбирает первого ребёнка. Left
+/// сворачивает раскрытый узел, а у свёрнутого или листа выбирает родителя. `Enter` открывает
+/// выбранный узел. `None` — клавиша ничего не делает.
 pub fn key_intent(state: &TreeListState, key: TreeListKey) -> Option<TreeListIntent> {
     let rows = state.rows();
-    let last = rows.len().checked_sub(1)?;
     let index = state
         .selected
         .as_deref()
         .and_then(|id| rows.iter().position(|row| row.id == id));
     let select = |index: usize| {
-        Some(TreeListIntent::Select {
-            id: rows[index].id.clone(),
-        })
+        let row = rows.get(index).filter(|row| row.selectable)?;
+        Some(TreeListIntent::Select { id: row.id.clone() })
     };
+    let below = |from: usize| (from..rows.len()).find(|at| rows[*at].selectable);
+    let above = |to: usize| (0..to).rev().find(|at| rows[*at].selectable);
     match (key, index) {
-        (TreeListKey::Down, None) => select(0),
-        (TreeListKey::Up, None) => select(last),
+        (TreeListKey::Down, None) => below(0).and_then(select),
+        (TreeListKey::Up, None) => above(rows.len()).and_then(select),
         (TreeListKey::Left | TreeListKey::Right | TreeListKey::Enter, None) => None,
-        (TreeListKey::Down, Some(index)) => (index < last).then(|| index + 1).and_then(select),
-        (TreeListKey::Up, Some(index)) => index.checked_sub(1).and_then(select),
+        (TreeListKey::Down, Some(index)) => below(index + 1).and_then(select),
+        (TreeListKey::Up, Some(index)) => above(index).and_then(select),
         (TreeListKey::Enter, Some(index)) => Some(TreeListIntent::Activate {
             id: rows[index].id.clone(),
         }),
@@ -575,7 +641,11 @@ pub fn key_intent(state: &TreeListState, key: TreeListKey) -> Option<TreeListInt
                     id: row.id.clone(),
                     expand: true,
                 }),
-                (true, true) => select(index + 1),
+                // У раскрытого узла без показанных детей первой строки ребёнка нет.
+                (true, true) => rows
+                    .get(index + 1)
+                    .filter(|next| next.level == row.level + 1)
+                    .and_then(|_| select(index + 1)),
                 (false, _) => None,
             }
         }
@@ -599,6 +669,99 @@ pub fn key_intent(state: &TreeListState, key: TreeListKey) -> Option<TreeListInt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn section(id: &str, text: &str) -> TreeNode {
+        TreeNode::leaf(id, text).with_look(TreeLook {
+            kind: TreeRowKind::Section,
+            ..TreeLook::default()
+        })
+    }
+
+    fn chevron(id: &str) -> TreeNode {
+        TreeNode::leaf(id, id).with_look(TreeLook {
+            chevron: true,
+            ..TreeLook::default()
+        })
+    }
+
+    #[test]
+    fn rows_without_selection_are_skipped_by_keys_and_rejected_as_selection() {
+        let roots = vec![
+            section("head", "Раздел"),
+            TreeNode::leaf("a", "a"),
+            section("mid", "Раздел"),
+            TreeNode::leaf("b", "b"),
+            section("tail", "Раздел"),
+        ];
+        let at = |selected: Option<&str>| TreeListState::new("t", roots.clone(), [], selected);
+        let select = |id: &str| Some(TreeListIntent::Select { id: id.to_owned() });
+        assert_eq!(key_intent(&at(None), TreeListKey::Down), select("a"));
+        assert_eq!(key_intent(&at(None), TreeListKey::Up), select("b"));
+        assert_eq!(key_intent(&at(Some("a")), TreeListKey::Down), select("b"));
+        assert_eq!(key_intent(&at(Some("b")), TreeListKey::Up), select("a"));
+        assert_eq!(key_intent(&at(Some("a")), TreeListKey::Up), None);
+        assert_eq!(key_intent(&at(Some("b")), TreeListKey::Down), None);
+        assert_eq!(check(&at(Some("a"))), Ok(()));
+        assert_eq!(
+            check(&at(Some("mid"))),
+            Err(TreeListError::InertSelection("mid".to_owned()))
+        );
+        let only = TreeListState::new("t", vec![section("head", "Раздел")], [], None);
+        assert_eq!(key_intent(&only, TreeListKey::Down), None);
+        assert_eq!(key_intent(&only, TreeListKey::Up), None);
+    }
+
+    #[test]
+    fn node_with_its_own_chevron_expands_without_children() {
+        let roots = vec![chevron("a"), chevron("b")];
+        let closed = TreeListState::new("t", roots.clone(), [], Some("b"));
+        assert_eq!(
+            key_intent(&closed, TreeListKey::Right),
+            Some(TreeListIntent::Toggle {
+                id: "b".to_owned(),
+                expand: true,
+            })
+        );
+        let open = expand(&closed, "b");
+        assert_eq!(check(&open), Ok(()));
+        let rows = open.rows();
+        assert!(rows[1].expandable && rows[1].expanded);
+        // Раскрыт без детей: Right не уходит на соседа и не выходит за последнюю строку.
+        assert_eq!(key_intent(&open, TreeListKey::Right), None);
+        let first = TreeListState::new("t", roots, ["a"], Some("a"));
+        assert_eq!(key_intent(&first, TreeListKey::Right), None);
+        assert_eq!(
+            key_intent(&first, TreeListKey::Left),
+            Some(TreeListIntent::Toggle {
+                id: "a".to_owned(),
+                expand: false,
+            })
+        );
+        let plain = TreeListState::new("t", vec![TreeNode::leaf("a", "a")], ["a"], None);
+        assert_eq!(
+            check(&plain),
+            Err(TreeListError::LeafExpanded("a".to_owned()))
+        );
+    }
+
+    #[test]
+    fn look_change_is_a_text_op_of_its_node() {
+        let before = TreeListState::new(
+            "t",
+            vec![TreeNode::leaf("a", "a"), TreeNode::leaf("b", "b")],
+            [],
+            None,
+        );
+        let marked = TreeNode::leaf("b", "b").with_look(TreeLook {
+            current: true,
+            trail: Some("Убран".to_owned()),
+            ..TreeLook::default()
+        });
+        let after = TreeListState::new("t", vec![TreeNode::leaf("a", "a"), marked], [], None);
+        let ops = diff(Some(&before), &after);
+        assert!(ops.contains(&TreeOp::Text(vec!["b".to_owned()])), "{ops:?}");
+        assert!(!ops.iter().any(|op| matches!(op, TreeOp::Reload(_))));
+    }
 
     /// Дерево `roots` × `branches` × `leaves` глубины 3, как в галерее: `n000`, `n000.0`,
     /// `n000.0.0`.

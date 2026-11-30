@@ -817,6 +817,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "shellio-appkit",
  "shellio-layout",
  "shellio-plugin-api",
  "shellio-plugin-view",

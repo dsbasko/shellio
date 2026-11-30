@@ -852,6 +852,7 @@ fn tree_node(fixture: TreeFixture) -> TreeNode {
         id: fixture.id,
         text: fixture.text,
         children: fixture.children.into_iter().map(tree_node).collect(),
+        look: shellio_appkit::TreeLook::default(),
     }
 }
 
