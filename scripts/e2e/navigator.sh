@@ -7,8 +7,8 @@
 # Бандл по умолчанию — target/bundle/shellio.app, его собирает и проверяет цель make e2e. shellioctl сценарий
 # собирает сам (release, --locked). Профили — новые каталоги /tmp/shellio-e2e.*. Подготовка — штатный CLI:
 # два воркспейса, пять проектов и четыре рабочие области основного профиля; сцену пункта готовит сам пункт. Пункты
-# идут на одном профиле по порядку матрицы, каждый ставит нужное ему состояние сам; notify-list перезапускает
-# владельца на том же профиле ради пустого потока уведомлений.
+# идут на одном профиле по порядку матрицы, каждый ставит нужное ему состояние сам; nav-rename и notify-list
+# перезапускают владельца на том же профиле ради пустого потока уведомлений.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -1504,7 +1504,9 @@ item_nav_order() {
   conclude "$item" "K и J на delta меняют её местами с beta через убранный gamma, позиция gamma между ними сохраняется; при фильтре «ta» K — not_applicable, порядок прежний"
 }
 
-# r на delta, новое имя omega, Enter; затем r, занятое имя beta, Enter.
+# r на delta, новое имя omega, Enter; затем на пустом потоке уведомлений r, занятое имя beta, Enter: отказ name_taken и
+# уведомление «Имя «beta» уже занято» тона wait в строке статуса. Уведомления прошлых пунктов с действием держали бы
+# слот: поток пустеет перезапуском владельца (как в notify-list), часы стоят от занятого имени до суждения слота.
 item_nav_rename() {
   local item=nav-rename dir="$run/nav-rename" field title
   failures=()
@@ -1522,14 +1524,55 @@ item_nav_rename() {
   [[ "$OUTCOME" == ok && "$KREV" =~ ^[0-9]+$ ]] || failures+=("project.rename omega: исход $OUTCOME, ревизия $KREV")
   title="$(title_of "$dir/title-1" "$P_D")"
   [[ "$title" == omega ]] || failures+=("имя в каталоге «${title}», ожидалось omega")
-  rename_round "$dir" beta omega || {
+  empty_stream "$dir/relaunch" "$item"
+  nav_focus "$dir/relaunch" "$item"
+  cursor_to "$dir" "p:$P_D" || {
     record "$item" fail "$WHY"
     return 0
   }
-  [[ "$OUTCOME" == name_taken ]] || failures+=("занятое имя beta: исход $OUTCOME, ожидался name_taken")
-  title="$(title_of "$dir/title-2" "$P_D")"
-  [[ "$title" == omega ]] || failures+=("после занятого имени в каталоге «${title}», ожидалось прежнее omega")
-  conclude "$item" "r, omega, Enter — project.rename от button, имя omega в каталоге; занятое beta — отказ name_taken, имя прежнее (сообщение об отказе — задача 18.1)"
+  notify_hold "$dir" on
+  if rename_round "$dir" beta omega; then
+    [[ "$OUTCOME" == name_taken ]] || failures+=("занятое имя beta: исход $OUTCOME, ожидался name_taken")
+    title="$(title_of "$dir/title-2" "$P_D")"
+    [[ "$title" == omega ]] || failures+=("после занятого имени в каталоге «${title}», ожидалось прежнее omega")
+    taken_note "$dir"
+  else
+    failures+=("$WHY")
+  fi
+  notify_hold "$dir" off
+  conclude "$item" "r, omega, Enter — project.rename от button, имя omega в каталоге; занятое beta — отказ name_taken, имя прежнее, в строке статуса уведомление «${TAKEN_TITLE}» тона wait без действия"
+}
+
+TAKEN_TITLE="Имя «beta» уже занято"
+TAKEN_TEXT="Имя проекта уникально внутри воркспейса."
+
+# Уведомление занятого имени: показано в потоке (тон wait, текст прототипа, без действия) и в слоте строки статуса.
+# Расхождения — в failures.
+taken_note() {
+  local dir="$1" got
+  wait_notes "$dir/notes-taken" "показано «${TAKEN_TITLE}» без действия" shown_is "$TAKEN_TITLE" null || {
+    failures+=("$WHY")
+    return 0
+  }
+  got="$(shown_note "$dir/notes-taken.stdout" tone)|$(shown_note "$dir/notes-taken.stdout" text)"
+  [[ "$got" == "wait|$TAKEN_TEXT" ]] || failures+=("уведомление занятого имени: «${got}», ожидалось «wait|$TAKEN_TEXT»")
+  wait_ui "$dir/toast-taken" "в строке статуса «${TAKEN_TITLE}» без действия" toast_is "$TAKEN_TITLE" нет ||
+    failures+=("$WHY")
+}
+
+# Пустой поток уведомлений: перезапуск владельца на том же профиле (запуск уведомлений не даёт), активный воркспейс —
+# воркспейс пунктов. Иначе ошибка исполнения.
+empty_stream() {
+  local dir="$1" item="$2"
+  mkdir -p "$dir"
+  quit_owner "$profile" "$dir" "$owner_pid"
+  owner_pid=""
+  launch_normal "$profile" "$dir/relaunch"
+  owner_pid="$OWNER_PID"
+  notes_read "$dir/notes-empty" || fatal "$item: $WHY"
+  [[ "$(jv "$dir/notes-empty.stdout" ok.ui.notifications.workspace || echo нет)" == "$ws" ]] ||
+    fatal "$item: активный воркспейс после перезапуска не воркспейс пунктов: $(oneline "$dir/notes-empty.stdout")"
+  notes_count 0 "$dir/notes-empty.stdout" || fatal "$item: поток после перезапуска не пуст: $(oneline "$dir/notes-empty.stdout")"
 }
 
 # Один круг переименования: r, поле с прежним именем, набор нового, Enter; квитанция project.rename — в OUTCOME и
@@ -1937,15 +1980,7 @@ item_notify_list() {
   failures=()
   log "== $item"
   core_cmd "$profile" "$dir/remove-e" project remove "$P_E" --workspace "$ws" || fatal "условие пункта: $WHY"
-  quit_owner "$profile" "$dir" "$owner_pid"
-  owner_pid=""
-  launch_normal "$profile" "$dir/relaunch"
-  owner_pid="$OWNER_PID"
-  notes_read "$dir/notes-empty" || fatal "условие пункта: $WHY"
-  [[ "$(jv "$dir/notes-empty.stdout" ok.ui.notifications.workspace || echo нет)" == "$ws" ]] ||
-    fatal "условие пункта: активный воркспейс после перезапуска не воркспейс пунктов: $(oneline "$dir/notes-empty.stdout")"
-  notes_count 0 "$dir/notes-empty.stdout" ||
-    fatal "условие пункта: поток после перезапуска не пуст: $(oneline "$dir/notes-empty.stdout")"
+  empty_stream "$dir" "$item"
   notify_hold "$dir" on
   notify_steps "$dir"
   notify_hold "$dir" off

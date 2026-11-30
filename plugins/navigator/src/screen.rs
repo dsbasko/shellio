@@ -8,7 +8,9 @@ use shellio_appkit::{CrumbBarState, OverviewState};
 use shellio_plugin_api::{Intent, Projections};
 use shellio_plugin_view::{ListMove, ViewIntent};
 
-use crate::ask::{Ask, Rename, RowAction, RowKeyAction, key_ask, rename, restore_current, row_ask};
+use crate::ask::{
+    Ask, Rename, RowAction, RowKeyAction, empty_name, key_ask, rename, restore_current, row_ask,
+};
 use crate::face::{Face, cut, face};
 use crate::lists::Lists;
 use crate::moves::list_move;
@@ -554,12 +556,14 @@ impl Screen {
         self.renaming = None;
     }
 
-    /// Исход поля имени: дерево сверяется с тем, открыто ли поле, новое имя уходит хосту.
+    /// Исход поля имени: дерево сверяется с тем, открыто ли поле, новое имя уходит хосту, пустое
+    /// даёт уведомление.
     fn renamed(&mut self, lists: &mut Lists, outcome: Rename) -> Option<Ask> {
         self.refresh(lists);
         match outcome {
             Rename::Ask(ask) => Some(ask),
-            Rename::Unchanged | Rename::Empty => None,
+            Rename::Empty => Some(empty_name()),
+            Rename::Unchanged => None,
         }
     }
 
@@ -1577,8 +1581,8 @@ mod tests {
         assert_eq!(screen.tree().selected.as_deref(), Some("p:c"));
         check_tree_list(screen.tree()).unwrap();
         assert!(edit_rows(screen.bottom()).is_empty());
-        // `Enter` с пустым именем оставляет поле открытым.
-        assert_eq!(screen.press(&mut lists, &commit("  ")), None);
+        // `Enter` с пустым именем оставляет поле открытым и даёт уведомление.
+        assert_eq!(screen.press(&mut lists, &commit("  ")), Some(empty_name()));
         assert_eq!(edit_rows(screen.tree()), ["p:c"]);
         // `Enter` с именем шлёт его и закрывает поле; потеря ввода вслед за ним ничего не шлёт.
         let ask = screen.press(&mut lists, &commit(" Новое ")).unwrap();
@@ -1604,7 +1608,7 @@ mod tests {
         assert_eq!(ask.args, json!({"project": "c", "title": "другое"}));
         assert!(edit_rows(screen.tree()).is_empty());
         assert!(screen.rename_begin(&mut lists).is_some());
-        assert_eq!(screen.press(&mut lists, &leave(" ")), None);
+        assert_eq!(screen.press(&mut lists, &leave(" ")), Some(empty_name()));
         assert_eq!(screen.renaming(), None);
         assert!(edit_rows(screen.tree()).is_empty());
         // Прежнее имя команды не шлёт.

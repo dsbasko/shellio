@@ -980,9 +980,15 @@
 **Files:**
 - Modify: `plugins/navigator/src/`, `scripts/e2e/navigator.sh`, `docs/ux.md`
 
-- [ ] пустое и занятое имя в поле переименования навигатора дают уведомления прототипа через `notification.post` (тон `wait`); тесты модели или вида
-- [ ] `nav-rename`: занятое имя судится ещё и уведомлением «Имя «beta» уже занято» в строке статуса при остановленных часах; прогон `navigator.sh`: пункты `pass`
-- [ ] рубеж `make check-fast PKGS="plugin-navigator shellio shellio-e2e"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 18.1».
+
+⚠️ Решение исполнителя: занятое имя судит ядро, тело навигатора отвечает на отказ `name_taken` своего `project.rename` вторым намерением `notification.post` из обработчика исхода, а не сверкой имени с проекциями до отправки; поле по-прежнему закрывается до ответа ядра (прототип держит его открытым — `.backlog/navigator-rename-field-closes-on-taken-name.md`); там же, «Путь».
+
+⚠️ Решение исполнителя: `nav-rename` перед занятым именем перезапускает владельца на том же профиле ради пустого потока (прецедент `notify-list`, общий помощник `empty_stream`): уведомления прошлых пунктов с действием держат слот, и уведомление без действия в строку статуса не попало бы; там же, «Пустой поток».
+
+- [x] пустое и занятое имя в поле переименования навигатора дают уведомления прототипа через `notification.post` (тон `wait`); тесты модели или вида (`empty_name`, `rename_refused` в `ask.rs`, `Rename::Empty` → уведомление в `Screen::renamed`, обработчик исхода в `Shared::send`; тесты `empty_and_taken_names_give_wait_notifications_of_the_prototype`, `name_field_of_the_tree_commits_cancels_and_leaves`)
+- [x] `nav-rename`: занятое имя судится ещё и уведомлением «Имя «beta» уже занято» в строке статуса при остановленных часах; прогон `navigator.sh`: пункты `pass` (копия под `with-latin-input.sh` — код 0 с первого прогона, десять пунктов `pass`, `nav-collapse` — `not_run`)
+- [x] рубеж `make check-fast PKGS="plugin-navigator shellio shellio-e2e"` (код 2: `fmt`, `clippy`, тесты `plugin-navigator` и `shellio` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` коммита владельца `412016b7`; `cargo test -p shellio-e2e --no-fail-fast` — тот же единственный отказ)
 
 ### Task 19: Рубеж этапа 6
 

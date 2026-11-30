@@ -18,7 +18,7 @@ use shellio_plugin_view::{
 };
 use shellio_theme::AppTheme;
 
-use crate::ask::{Ask, row_action};
+use crate::ask::{Ask, rename_refused, row_action};
 use crate::face::{FILTER_GAP, bottom_height};
 use crate::fetch::{Answer, Reader, TallyReader};
 use crate::lists::Lists;
@@ -327,12 +327,23 @@ impl Shared {
         }
     }
 
-    /// Намерение уходит хосту. Исход экран узнаёт из новых проекций.
+    /// Намерение уходит хосту. Исход экран узнаёт из новых проекций, отказ ядра на имя проекта —
+    /// уведомлением.
     fn send(&self, ask: Option<Ask>) {
         self.show();
-        if let Some(ask) = ask {
-            self.sink.send(ask.request(), Box::new(|_| {}));
-        }
+        let Some(ask) = ask else {
+            return;
+        };
+        let sink = self.sink.clone();
+        let asked = ask.clone();
+        let done = move |outcome: Result<(), Refusal>| {
+            if let Err(refusal) = outcome
+                && let Some(note) = rename_refused(&asked, &refusal)
+            {
+                sink.send(note.request(), Box::new(|_| {}));
+            }
+        };
+        self.sink.send(ask.request(), Box::new(done));
     }
 
     fn press(&self, intent: &TreeListIntent) {

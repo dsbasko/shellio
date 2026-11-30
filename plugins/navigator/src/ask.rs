@@ -2,7 +2,7 @@
 //! становится намерением закрытого списка с полями его команды ядра. Область и цель проверяет хост.
 
 use serde_json::{Value, json};
-use shellio_plugin_api::{Intent, Projections};
+use shellio_plugin_api::{Intent, Projections, Refusal};
 use shellio_plugin_view::PanelRequest;
 
 use crate::tree::{ListState, Mark, Row};
@@ -240,6 +240,37 @@ pub fn rename(row: &Row, raw: &str) -> Rename {
         ))
     }
 }
+
+/// Уведомление тона `wait` в поток воркспейса панели.
+fn wait_note(title: String, text: &str) -> Ask {
+    let mut args = json!({"title": title, "tone": "wait"});
+    if !text.is_empty() {
+        args["text"] = text.into();
+    }
+    Ask::new(Intent::Notify, args)
+}
+
+/// Пустое имя в поле переименования (`prototype/js/core/projects.js:199`).
+#[must_use]
+pub fn empty_name() -> Ask {
+    wait_note("Имя не может быть пустым".to_owned(), "")
+}
+
+/// Отказ ядра на переименование `asked`: занятое имя даёт уведомление
+/// (`prototype/js/core/projects.js:200`), остальные отказы — нет.
+#[must_use]
+pub fn rename_refused(asked: &Ask, refusal: &Refusal) -> Option<Ask> {
+    if asked.intent != Intent::ProjectRename || refusal.reason != NAME_TAKEN {
+        return None;
+    }
+    let title = asked.args.get("title")?.as_str()?;
+    Some(wait_note(
+        format!("Имя «{title}» уже занято"),
+        "Имя проекта уникально внутри воркспейса.",
+    ))
+}
+
+const NAME_TAKEN: &str = "name_taken";
 
 #[cfg(test)]
 mod tests {
@@ -505,5 +536,37 @@ mod tests {
             rename(state.project_at(&rows).unwrap(), "x"),
             Rename::Unchanged
         );
+    }
+
+    #[test]
+    fn empty_and_taken_names_give_wait_notifications_of_the_prototype() {
+        assert_eq!(
+            empty_name().request(),
+            PanelRequest::Intent {
+                intent: Intent::Notify,
+                args: json!({"title": "Имя не может быть пустым", "tone": "wait"}),
+            }
+        );
+        let asked = Ask::new(
+            Intent::ProjectRename,
+            json!({"project": "a", "title": "beta"}),
+        );
+        let taken = Refusal::new("", "name_taken", "имя «beta» уже занято");
+        assert_eq!(
+            rename_refused(&asked, &taken).map(Ask::request),
+            Some(PanelRequest::Intent {
+                intent: Intent::Notify,
+                args: json!({
+                    "title": "Имя «beta» уже занято",
+                    "text": "Имя проекта уникально внутри воркспейса.",
+                    "tone": "wait",
+                }),
+            })
+        );
+        // Другой отказ и другое намерение уведомления не дают.
+        let busy = Refusal::new("", "busy", "занято");
+        assert_eq!(rename_refused(&asked, &busy), None);
+        let hide = set(Intent::ProjectHide, "a");
+        assert_eq!(rename_refused(&hide, &taken), None);
     }
 }
