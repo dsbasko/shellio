@@ -112,6 +112,10 @@ jobs:
       - name: make check
         run: make check
 
+      # Тесты проб вне make check (ADR-0041).
+      - name: make check-spikes
+        run: make check-spikes
+
       - name: make test-scripts
         run: make test-scripts
 

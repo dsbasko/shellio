@@ -38,8 +38,12 @@ PROBE_RESOURCES := spikes/probe-resource-accounting/run.sh
 
 # Цели, читающие vendor/ghostty/, выполняют весь рецепт под одной блокировкой набора: рецепт цели X
 # лежит во внутренней цели locked-X и запускается вложенным make. Вторая такая цель сразу получает отказ.
-LOCKED_TARGETS := ghostty check bindings bindings-check link-audit bundle check-bundle run run-demo run-keep \
-	test-bundle e2e probe-ghostty probe-ghostty-demo probe-session-surface calibrate
+LOCKED_TARGETS := ghostty check check-fast check-spikes bindings bindings-check link-audit bundle check-bundle run \
+	run-demo run-keep test-bundle e2e probe-ghostty probe-ghostty-demo probe-session-surface calibrate
+
+# Пакеты проб фазы 0: их тесты идут в check-spikes и CI, а не в check (ADR-0041).
+SPIKE_PACKAGES := probe-appkit-shell probe-diff-view probe-ghostty-surface probe-resource-accounting \
+	probe-review-api probe-session-survival probe-update-lifecycle
 
 # Постоянный профиль make run-keep: вне настоящего каталога состояния и вне target/.
 RUN_PROFILE := $(if $(SHELLIO_CACHE_DIR),$(SHELLIO_CACHE_DIR),$(HOME)/.cache/shellio)/run-profile
@@ -84,12 +88,27 @@ locked-ghostty:
 		$(GHOSTTY_VENDOR) publish "$$build_dir/set" "$$build_dir/stamp"; \
 	fi
 
+# Рубежи (ADR-0041). check — полный рубеж без тестов проб, check-spikes — тесты проб, check-fast — рубеж
+# задачи плана: clippy всего workspace и тесты только названных пакетов, PKGS обязателен.
 locked-check:
 	$(GHOSTTY_VENDOR) --verify
 	$(CARGO) fmt --check
 	$(CARGO) fetch --locked
 	$(CARGO) clippy --all-targets --locked -- -D warnings
-	$(CARGO) test --locked
+	$(CARGO) test --locked --workspace $(addprefix --exclude ,$(SPIKE_PACKAGES))
+
+locked-check-spikes:
+	$(GHOSTTY_VENDOR) --verify
+	$(CARGO) fetch --locked
+	$(CARGO) test --locked $(addprefix -p ,$(SPIKE_PACKAGES))
+
+locked-check-fast:
+	@[ -n "$(strip $(PKGS))" ] || { echo 'error: make check-fast PKGS="<пакет>…": пакеты задачи не названы' >&2; exit 2; }
+	$(GHOSTTY_VENDOR) --verify
+	$(CARGO) fmt --check
+	$(CARGO) fetch --locked
+	$(CARGO) clippy --all-targets --locked -- -D warnings
+	$(CARGO) test --locked $(addprefix -p ,$(PKGS))
 
 locked-bindings:
 	$(GHOSTTY_VENDOR) --verify
