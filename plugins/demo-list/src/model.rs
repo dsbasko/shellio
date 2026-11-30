@@ -21,7 +21,7 @@ pub const FILTER: &str = "demo-list.filter";
 pub const MANIFEST: Manifest = Manifest {
     id: "demo-list",
     title: "Демо: список",
-    icon: "list.bullet",
+    icon: "list",
     placements: ZoneSet::ALL,
     default_zone: Zone::Right,
     cardinality: Cardinality::PerWorkbench,

@@ -278,6 +278,10 @@ fn info_plist_template_is_valid() {
         ("CFBundlePackageType", "APPL"),
         ("LSMinimumSystemVersion", deployment_target),
         ("LSUIElement", "true"),
+        (
+            "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac",
+            "true",
+        ),
     ] {
         assert_eq!(plutil_extract(key, &plist), value, "{key}");
     }

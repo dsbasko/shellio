@@ -15,8 +15,8 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSEvent, NSFont, NSFontWeightMedium, NSFontWeightRegular,
     NSFontWeightSemibold, NSImageView, NSLineBreakMode, NSPanel, NSResponder, NSScreen,
-    NSTextField, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode,
-    NSWindowStyleMask,
+    NSTextField, NSView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
@@ -190,6 +190,8 @@ impl PalettePanel {
         // Прозрачное поле тени иначе пропускает щелчок к окну под палитрой.
         panel.setIgnoresMouseEvents(false);
         panel.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenAuxiliary);
+        // Анимация скрытия панели синхронно ждёт рендер-сервер при каждом закрытии.
+        panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
         panel
     }
 }
@@ -638,6 +640,7 @@ impl CommandPalette {
         )
         .unwrap_or_else(|_| unreachable!("пустое состояние списка проходит проверку"));
         list.set_insets(geometry::LIST_TOP, geometry::LIST_BOTTOM);
+        list.refuse_focus();
         plate.addSubview(list.ns_view());
         let empty = NSTextField::labelWithString(&NSString::from_str(EMPTY_TEXT), mtm);
         plate.addSubview(&empty);
@@ -818,10 +821,9 @@ impl CommandPalette {
     /// Убирает палитру с экрана и возвращает key окну владельца, если оно видно.
     pub fn close(&self, parent: &crate::window::MainWindow) {
         let window = parent.ns_window();
-        if self.panel.parentWindow().is_some() {
-            window.removeChildWindow(&self.panel);
-        }
         self.query.resign_focus();
+        // `orderOut` дочернего окна сам снимает связь с родителем: отдельный `removeChildWindow`
+        // был бы второй транзакцией WindowServer.
         self.panel.orderOut(None);
         if window.isVisible() && !window.isKeyWindow() {
             window.makeKeyWindow();

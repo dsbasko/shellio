@@ -118,8 +118,8 @@ pub enum MonitorEvent {
     ScrollWheel,
 }
 
-/// Ответ монитору. Поглотить можно нажатие и отпускание клавиши и нажатие мыши: остальные события
-/// идут AppKit при любом ответе.
+/// Ответ монитору. Поглотить можно нажатие и отпускание клавиши, нажатие мыши и прокрутку:
+/// смена модификаторов идёт AppKit при любом ответе.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// Событие идёт AppKit без изменений.
@@ -301,8 +301,8 @@ enum Kind {
 impl Kind {
     fn swallowable(self) -> bool {
         match self {
-            Kind::KeyDown | Kind::KeyUp | Kind::MouseDown => true,
-            Kind::FlagsChanged | Kind::ScrollWheel => false,
+            Kind::KeyDown | Kind::KeyUp | Kind::MouseDown | Kind::ScrollWheel => true,
+            Kind::FlagsChanged => false,
         }
     }
 }
@@ -410,15 +410,18 @@ mod tests {
     }
 
     #[test]
-    fn key_and_mouse_down_events_can_be_swallowed() {
+    fn key_mouse_down_and_scroll_events_can_be_swallowed() {
         assert!(Kind::KeyDown.swallowable());
         assert!(Kind::KeyUp.swallowable());
         assert!(
             Kind::MouseDown.swallowable(),
             "щелчок вне палитры не доходит до слоя под ней"
         );
+        assert!(
+            Kind::ScrollWheel.swallowable(),
+            "прокрутка при метках не сдвигает строки под ними"
+        );
         assert!(!Kind::FlagsChanged.swallowable());
-        assert!(!Kind::ScrollWheel.swallowable());
     }
 
     #[test]

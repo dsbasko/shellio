@@ -20,7 +20,8 @@
 # и другие оконные менеджеры выключены. Снимков сценарий не делает, Screen Recording ему не нужен.
 #
 # Клавиши идут владельцу на переднем плане кодами (key code) через System Events: аккорд от источника ввода не
-# зависит. Свидетель клавиши — новая запись ui.receipts с источником key: «ровно один раз» судится по числу записей
+# зависит. Исключение — серия palette-latency: её клавиши шлёт CGEventPostToPid владельцу один постоянный процесс,
+# каждую после паузы PAL_GAP_S (см. pal_post_start). Свидетель клавиши — новая запись ui.receipts с источником key: «ровно один раз» судится по числу записей
 # с номером больше снятого до нажатия, исход действия — по чтениям query.layout, ui.window, ui.mode и ui.history.
 # Клавиша, которая ничего не должна сделать, судится после следующей клавиши с записью: без неё пустое кольцо
 # значило бы только «ещё не дошла».
@@ -38,7 +39,8 @@
 # Рубежи накопительные: пункт, чей срез задачи 10 ещё не выполнен, получает not_run «пункт среза N» и необязателен.
 #
 # Сигналы и уборка адресуют только PID, полученные через hello сокетов прогона и сверенные с бинарём бандла
-# прогона. Внешние условия опрашиваются с крайним сроком, фиксированных пауз вместо условия нет.
+# прогона. Внешние условия опрашиваются с крайним сроком, фиксированных пауз вместо условия нет: пауза серии
+# palette-latency — темп стимула после выполненного условия, а не ожидание.
 #
 # Выход — после записи result.json и уборки: 0 — все обязательные пункты pass, 1 — ошибка исполнения, 3 — ошибки
 # исполнения нет, но хотя бы один обязательный пункт не pass. Необязательные пункты на код не влияют.
@@ -66,6 +68,10 @@ MIRROR_MS=3000
 KEYMAP_MS=5000
 POLL=0.1
 CTL_TIMEOUT_MS=2000
+# Серия palette-latency: пауза перед каждой клавишей после прохода отображения предыдущего замера и срок ответа
+# отправителя. Пауза — темп стимула (решение задачи 11 плана command-overlays, ADR-0002), не синхронизация.
+PAL_GAP_S=0.17
+PAL_POST_S=5
 
 # Окно обычного режима (план P1.4, «Матрица приёмки»).
 WINDOW_W=1180
@@ -643,6 +649,7 @@ wait_jobs() {
 cleanup() {
   local round state pid left
   mkdir -p "$run/cleanup"
+  pal_post_stop || true
   for round in 1 2; do
     for state in ${profiles[@]+"${profiles[@]}"}; do
       stop_profile "$state"
@@ -3330,19 +3337,122 @@ pal_analyze() {
   ' "$1" <"$2"
 }
 
+# Отправитель клавиш серии palette-latency: один процесс osascript (JXA) на блок читает строки
+# «<pid> <код> <cmd 0|1>» из fifo и шлёт владельцу CGEventPostToPid нажатие и отпускание, ответ — строка ok.
+# Отправитель не запускается на каждую клавишу, событие не проходит маршрутизацию WindowServer к переднему окну:
+# рядом с серией через System Events интервал зависел от способа доставки (ADR-0002, «Уточнено в P1.6: разбор
+# задержки палитры»). Передний план сверяет pal_series перед каждым открытием, key-окна — pal_analyze.
+PAL_POST_JS='ObjC.import("Foundation");
+ObjC.import("CoreGraphics");
+function run() {
+  const inp = $.NSFileHandle.fileHandleWithStandardInput, out = $.NSFileHandle.fileHandleWithStandardOutput;
+  const src = $.CGEventSourceCreate($.kCGEventSourceStateHIDSystemState);
+  let buf = "";
+  for (;;) {
+    const d = inp.availableData;
+    if (d.length == 0) return "";
+    buf += $.NSString.alloc.initWithDataEncoding(d, $.NSUTF8StringEncoding).js;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const p = buf.slice(0, i).split(" ");
+      buf = buf.slice(i + 1);
+      let r = "bad";
+      if (p.length == 3) {
+        for (const down of [true, false]) {
+          const e = $.CGEventCreateKeyboardEvent(src, parseInt(p[1]), down);
+          if (p[2] == "1") $.CGEventSetFlags(e, $.kCGEventFlagMaskCommand);
+          $.CGEventPostToPid(parseInt(p[0]), e);
+        }
+        r = "ok";
+      }
+      out.writeData($(r + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
+    }
+  }
+}'
+pal_post_pid=""
+# Запуск отправителя блока: fifo в <каталог>, дескрипторы 7 (запись) и 8 (ответы). Чтение-запись <> не ждёт
+# второй стороны: не стартовавший osascript даёт срок ответа, а не зависание.
+pal_post_start() {
+  local dir="$1"
+  rm -f "$dir/post.in" "$dir/post.out"
+  mkfifo "$dir/post.in" "$dir/post.out" || {
+    WHY="fifo отправителя не создан"
+    return 1
+  }
+  osascript -l JavaScript -e "$PAL_POST_JS" <"$dir/post.in" >"$dir/post.out" 2>"$dir/post.stderr" &
+  pal_post_pid=$!
+  exec 7<>"$dir/post.in" 8<>"$dir/post.out"
+}
+
+# Остановка отправителя: конец ввода, затем TERM, если он ещё жив.
+pal_post_stop() {
+  [[ -n "$pal_post_pid" ]] || return 0
+  exec 7>&- 8<&-
+  local deadline=$(($(now_ms) + 2000))
+  while alive "$pal_post_pid" && (($(now_ms) < deadline)); do
+    sleep "$POLL"
+  done
+  if alive "$pal_post_pid"; then
+    kill -TERM "$pal_post_pid" 2>/dev/null || true
+    deadline=$(($(now_ms) + 2000))
+    while alive "$pal_post_pid" && (($(now_ms) < deadline)); do
+      sleep "$POLL"
+    done
+    ! alive "$pal_post_pid" || kill -KILL "$pal_post_pid" 2>/dev/null || true
+    deadline=$(($(now_ms) + 2000))
+    while alive "$pal_post_pid" && (($(now_ms) < deadline)); do
+      sleep "$POLL"
+    done
+    if alive "$pal_post_pid"; then
+      add_error "отправитель клавиш palette-latency (PID $pal_post_pid) не завершился после KILL"
+      pal_post_pid=""
+      return 1
+    fi
+  fi
+  wait "$pal_post_pid" 2>/dev/null || true
+  pal_post_pid=""
+}
+
+# Клавиша серии: пауза PAL_GAP_S, затем код владельцу через отправителя; запись в журнал клавиш. Иначе WHY.
+pal_post_key() {
+  local out="$1" code="$2" cmd="$3" reply=""
+  WHY=""
+  sleep "$PAL_GAP_S"
+  printf '%s post %s %s cmd %s\n' "$(now_ms)" "$owner_pid" "$code" "$cmd" >>"$out"
+  printf '%s %s %s\n' "$owner_pid" "$code" "$cmd" >&7 || {
+    WHY="отправитель не принял клавишу"
+    return 1
+  }
+  if ! read -r -t "$PAL_POST_S" reply <&8 || [[ "$reply" != ok ]]; then
+    WHY="отправитель не ответил за $PAL_POST_S с: «${reply}» $(oneline "${out%/*}/post.stderr")"
+    return 1
+  fi
+}
+
 pal_file=""
 # Значение ключа разбора серии из pal_file.
 pal_val() {
   awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' "$pal_file"
 }
 
-# Блок серии задержки палитры: новая серия ui.latency (такты on|off), владелец впереди, 110 пар Cmd-k и Esc, каждая
-# клавиша после прохода отображения предыдущего замера, разбор в <каталог>/latency.txt. Код 0 — годный блок, иначе
-# сбой измерителя или невалидная серия с причиной в WHY.
+# Блок серии задержки палитры: новая серия ui.latency (такты on|off), владелец впереди, 110 пар Cmd-k и Esc от
+# отправителя блока, каждая клавиша после прохода отображения предыдущего замера и паузы PAL_GAP_S, разбор в
+# <каталог>/latency.txt. Код 0 — годный блок, иначе сбой измерителя или невалидная серия с причиной в WHY.
 pal_block() {
-  local dir="$1" mode="$2" n flag=() why
+  local dir="$1" mode="$2" code=0
   WHY=""
   mkdir -p "$dir"
+  pal_post_start "$dir" || return 1
+  pal_series "$dir" "$mode" || code=1
+  pal_post_stop || {
+    WHY="${WHY:+$WHY; }отправитель клавиш не завершился"
+    code=1
+  }
+  return "$code"
+}
+
+pal_series() {
+  local dir="$1" mode="$2" n flag=() why
   [[ "$mode" == off ]] || flag=(--ticks)
   front_ok "$owner_pid" "$dir" || return 1
   ui_cmd "$profile" "$dir/reset" ui latency reset ${flag[@]+"${flag[@]}"} || return 1
@@ -3352,8 +3462,8 @@ pal_block() {
       WHY="передний план сменился перед открытием $n: pid $(front_pid)"
       return 1
     fi
-    key "$dir/keys.log" "$K_K" command || {
-      WHY="Cmd-k $n не отправлена: $(tail -n 1 "$dir/keys.log")"
+    pal_post_key "$dir/keys.log" "$K_K" 1 || {
+      WHY="Cmd-k $n: $WHY"
       return 1
     }
     pal_n=$((pal_n + 1))
@@ -3361,8 +3471,8 @@ pal_block() {
       WHY="открытие $n: $WHY"
       return 1
     }
-    key "$dir/keys.log" "$K_ESC" || {
-      WHY="Esc $n не отправлена: $(tail -n 1 "$dir/keys.log")"
+    pal_post_key "$dir/keys.log" "$K_ESC" 0 || {
+      WHY="Esc $n: $WHY"
       return 1
     }
     pal_n=$((pal_n + 1))
@@ -3397,7 +3507,7 @@ pal_line() {
 
 # Бюджет палитры (план command-overlays, правило «Бюджет палитры», ADR-0002): блоки A B B A на основном владельце,
 # A — с тактами CADisplayLink, B — без них, в каждом 10 прогревочных и 100 учитываемых пар Cmd-k (открытие) и Esc
-# (закрытие). Интервал — от NSEvent.timestamp клавиши до первого прохода отображения после применения. Четыре
+# (закрытие); клавиши шлёт отправитель блока (pal_post_start) после паузы PAL_GAP_S. Интервал — от NSEvent.timestamp клавиши до первого прохода отображения после применения. Четыре
 # вердикта: p95 открытия и p95 закрытия в каждом блоке B не больше 16 мс; блоки A — диагностика. Без встроенного
 # экрана 120 Гц — not_run; невалидная серия или сбой измерителя — ошибка исполнения и fail пункта. Допуск не меняется.
 item_palette_latency() {

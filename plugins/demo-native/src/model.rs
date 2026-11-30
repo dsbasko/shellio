@@ -16,7 +16,7 @@ pub const SET: &str = "demo-native.set";
 pub const MANIFEST: Manifest = Manifest {
     id: "demo-native",
     title: "Демо: поле",
-    icon: "character.cursor.ibeam",
+    icon: "field",
     placements: ZoneSet::ALL,
     default_zone: Zone::Center,
     cardinality: Cardinality::PerApp,

@@ -727,6 +727,12 @@ impl VirtualList {
         scroll.reflectScrolledClipView(&clip);
     }
 
+    /// Таблица не берёт ввод ни щелчком, ни клавиатурой: клавиши списка приходят от поля,
+    /// которое держит ввод (палитра), и щелчок по заголовку группы или полю списка его не снимает.
+    pub(crate) fn refuse_focus(&self) {
+        self.table.ivars().focusable.set(false);
+    }
+
     /// Возвращает список в покой: первая строка у верхнего поля.
     pub(crate) fn scroll_to_start(&self) {
         self.scroll_clip(0.0);
@@ -787,6 +793,8 @@ fn repaint_row(row: &NSTableRowView, theme: &AppTheme, epoch: u64) {
 struct TableIvars {
     _live: Live,
     owner: Callback<ListModel>,
+    /// Таблица принимает ввод: у списка при поле ввода (палитра) щелчок оставляет его полю.
+    focusable: Cell<bool>,
 }
 
 define_class!(
@@ -839,11 +847,20 @@ define_class!(
             accepted
         }
 
+        // SAFETY: селектор и результат — как у `acceptsFirstResponder` NSResponder.
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            // SAFETY: `acceptsFirstResponder` у NSTableView без аргументов.
+            self.ivars().focusable.get() && unsafe { msg_send![super(self), acceptsFirstResponder] }
+        }
+
         // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. Щелчок по подписи строки
         // сам таблицу first responder не делает (P0.2, находка 4): подпись его не принимает.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            if let Some(window) = self.window() {
+            if self.ivars().focusable.get()
+                && let Some(window) = self.window()
+            {
                 window.makeFirstResponder(Some(self));
             }
             // SAFETY: `mouseDown:` у NSTableView с тем же событием.
@@ -857,6 +874,7 @@ impl ListTable {
         let this = ListTable::alloc(mtm).set_ivars(TableIvars {
             _live: LIST_TABLE.live(),
             owner,
+            focusable: Cell::new(true),
         });
         // SAFETY: назначенный инициализатор NSTableView, ivars уже заданы.
         let table: Retained<ListTable> =

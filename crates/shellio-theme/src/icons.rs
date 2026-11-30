@@ -548,6 +548,10 @@ const ICONS: &[(&str, &str)] = &[
         "eye",
         r#"<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>"#,
     ),
+    (
+        "field",
+        r#"<rect x="1.5" y="4" width="13" height="8" rx="1.8"/><path d="M5 6v4M4 6h2M4 10h2M8 8h3.5"/>"#,
+    ),
     ("file", r#"<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>"#),
     ("filter", r#"<path d="M2 3.5h12L9.5 9v4l-3 1.2V9z"/>"#),
     ("folder", r#"<path d="M2 4.5h4.2l1.5 1.5H14v6.5H2z"/>"#),
@@ -595,6 +599,10 @@ const ICONS: &[(&str, &str)] = &[
     (
         "link",
         r#"<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7L8 4.3"/><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l1-1"/>"#,
+    ),
+    (
+        "list",
+        r#"<circle cx="3.5" cy="4.5" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="11.5" r="1" fill="currentColor" stroke="none"/><path d="M6.5 4.5h7M6.5 8h7M6.5 11.5h7"/>"#,
     ),
     (
         "lock",

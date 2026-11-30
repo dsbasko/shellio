@@ -271,6 +271,14 @@ reason = "Начало кнопки воркспейса следует за с�
 keys = ["chrome.workspace"]
 
 [[exception]]
+states = ["hints-full"]
+fields = ["frame_x"]
+adr = "ADR-0023"
+reason = "Метки кнопок окна и кнопки воркспейса стоят от кадра своей цели по правилу прототипа, а начало этих целей задают системные кнопки окна: сдвиг метки равен сдвигу цели"
+[exception.scope]
+keys = ["hints.item.1", "hints.item.2", "hints.item.4"]
+
+[[exception]]
 states = ["menu-panel"]
 fields = ["composition", "all"]
 adr = "ADR-0023"
@@ -314,7 +322,7 @@ body = "ready"
 states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current"]
 fields = ["icon_name", "icon_mask"]
 adr = "ADR-0037"
-reason = "Значки демо-плагинов — символы SF вне набора P: размер и место значка сверяются"
+reason = "Значки вкладок демо-плагинов: имя и силуэт не сверяются, размер и место значка сверяются; с P1.6 демо-плагины рисуют значки набора P list и field"
 [exception.scope]
 plugin = "demo-*"
 keys = ["*.tabs.tab.*.icon"]

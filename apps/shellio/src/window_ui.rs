@@ -2174,6 +2174,11 @@ fn on_key_event(app: &App, event: MonitorEvent) -> Verdict {
             None
         }
         MonitorEvent::ScrollWheel => {
+            // Метки стоят над целями, собранными при открытии: прокрутка под ними сдвинула бы
+            // строки, и метка нажала бы не ту, над которой видна.
+            if hints_open() {
+                return Verdict::Swallow;
+            }
             let had_prefix = with_router(|router| {
                 let had = !router.pending().is_empty();
                 router.cancel(Cancel::ScrollWheel);

@@ -558,9 +558,12 @@ impl TextField {
     }
 
     /// Ставит фокус в поле: first responder становится field editor поля. `false` — поле не в
-    /// окне или окно отказало.
+    /// окне или окно отказало. Поле, которое уже держит ввод, редактирование заново не начинает.
     pub fn focus(&self) -> bool {
         let field = self.field();
+        if editor_is_first_responder(field) {
+            return true;
+        }
         field
             .window()
             .is_some_and(|window| window.makeFirstResponder(Some(field)))

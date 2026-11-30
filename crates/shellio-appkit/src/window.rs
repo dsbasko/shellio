@@ -161,9 +161,19 @@ impl MainWindow {
     }
 
     /// Ставит компонент в содержимое окна с кадром `frame` в точках содержимого, начало сверху
-    /// слева. Заголовок занимает верхние `metrics.titlebar` точек.
+    /// слева. Заголовок занимает верхние `metrics.titlebar` точек. Уже поставленный компонент
+    /// только меняет кадр: повторная постановка подняла бы его над наложениями окна.
     pub fn place<'a>(&self, piece: impl Into<Piece<'a>>, frame: Frame) {
-        piece::place(&self.parts.root, piece.into().ns_view(), frame, None);
+        let piece = piece.into();
+        let view = piece.ns_view();
+        // SAFETY: `superview` у живого вида на главном потоке.
+        let parent = unsafe { view.superview() };
+        let root: &NSView = &self.parts.root;
+        if parent.is_some_and(|parent| std::ptr::eq(&*parent, root)) {
+            view.setFrame(piece::ns_rect(frame));
+            return;
+        }
+        piece::place(root, view, frame, None);
     }
 
     /// Принимать перетаскивание файловых URL в окно: `on_drop` получает их пути по порядку на

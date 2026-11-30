@@ -353,9 +353,11 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         };
         let kind = modal.kind;
         // Автоповтор при наложении: перемещение по выдаче и текст поля повторяются, аккорд
-        // открытия, `Esc`, `Enter` и буквы меток — нет.
+        // открытия, `Esc`, `Enter` и буквы меток — нет. Аккорд открытия из контекста панели
+        // (`:`, второй `Space`) в глобальном поиске не найти: его держит `latched`.
         if repeat {
             let field_text = focus.responder == Responder::OverlayField
+                && !self.latched.contains(&chord.key)
                 && !overlay_key(chord)
                 && matches!(keymap.lookup(&[Context::Global], &[chord]), Lookup::None)
                 && !(chord.key == ESCAPE && chord.mods == shellio_keymap::Mods::NONE);
@@ -1753,6 +1755,11 @@ mod tests {
             press(&mut router, &table, &body(LIST), ":"),
             opened(OverlayKind::Cmdline)
         );
+        // Удержанный `:` из контекста панели в поле строки не набирается.
+        assert_eq!(
+            repeated(&mut router, &table, &field, ":"),
+            Decision::Swallow
+        );
         assert!(matches!(
             press(&mut router, &table, &field, "Enter"),
             Decision::Overlay { .. }
@@ -1770,6 +1777,29 @@ mod tests {
         assert_eq!(
             press(&mut router, &table, &body(LIST), "Enter"),
             ran("list.activate")
+        );
+        router.key_up(chord("Enter").key);
+        router.key_up(chord(":").key);
+
+        // Удержанный второй `Space` палитры в запрос не уходит; отпущенный набирается.
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Space"),
+            Decision::Swallow
+        );
+        router.key_up(chord("Space").key);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Space"),
+            opened(OverlayKind::Palette)
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &field, "Space"),
+            Decision::Swallow
+        );
+        router.key_up(chord("Space").key);
+        assert_eq!(press(&mut router, &table, &field, "Space"), Decision::Pass);
+        assert_eq!(
+            repeated(&mut router, &table, &field, "Space"),
+            Decision::Pass
         );
     }
 }
