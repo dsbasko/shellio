@@ -109,7 +109,7 @@
       ]
     }
   ],
-  "prototype": "d23c0ccefa5633dbc7f14120ad68ac2de54cd7edf1c6defb0ca87d857f708f8c",
+  "prototype": "37bbf1726057818822ce600b465575e3a600fd7bb7297fdb5268f453e65e3b1b",
   "scenarios": [
     "agents-many",
     "agents-split",

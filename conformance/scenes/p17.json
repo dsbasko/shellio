@@ -243,6 +243,10 @@
       "min_size": {
         "width": 200,
         "height": 120
+      },
+      "capabilities": {
+        "list_keys": true,
+        "filter": true
       }
     },
     {

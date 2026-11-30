@@ -66,15 +66,20 @@ window.K = {};
   K.grp = (title, n, action = '') => `<div class="sec"><span class="sec-t">${title}</span>${n != null ? `<span class="n">${n}</span>` : ''}${action}</div>`;
   K.lnk = (label, o = {}) => `<button type="button" class="lnk"${data(o)}>${label}</button>`;
 
-  // Навигатор
+  // Навигатор. Ключ сверки строки (`o.ck`) несёт сама строка, её части — `<ключ>.<часть>`; кнопки
+  // строки нумеруются слева направо.
   K.navTree = (o) => {
-    const chev = o.chev == null ? '' : o.chevDo ? `<span class="tree-chev" data-do="${o.chevDo}" data-arg="${esc(o.arg)}" title="${o.chev ? 'Свернуть' : 'Раскрыть'}">${icon(o.chev ? 'chevD' : 'chevR', 12)}</span>` : icon(o.chev ? 'chevD' : 'chevR', 12);
-    const more = o.more ? `<span class="tree-more" data-do="${o.more}" data-arg="${esc(o.arg)}" title="Действия">${icon('more', 13)}</span>` : '';
-    const quick = o.quick ? `<span class="tree-more" data-do="${o.quick.do}" data-arg="${esc(o.arg)}" title="${esc(o.quick.tip)}">${icon(o.quick.icon, 13)}</span>` : '';
-    return `<button type="button" class="${cx('tree', o.level === 2 && 'l2', o.sel && 'sel', o.kb && 'kb', o.dim && 'dim')}"${data(o)}${o.sel ? ' aria-current="true"' : ''}${o.kb || o.reveal ? ' data-cur="1"' : ''}>${chev}${icon(o.icon, 14)}<span class="tree-t">${o.title}</span>${o.trail || ''}${quick}${more}</button>`;
+    const part = (name) => (o.ck ? `${o.ck}.${name}` : undefined);
+    const mark = (name) => (o.ck ? ` data-ck="${o.ck}.${name}"` : '');
+    const chevIcon = icon(o.chev ? 'chevD' : 'chevR', 12, part('chevron'));
+    const chev = o.chev == null ? '' : o.chevDo ? `<span class="tree-chev" data-do="${o.chevDo}" data-arg="${esc(o.arg)}" title="${o.chev ? 'Свернуть' : 'Раскрыть'}">${chevIcon}</span>` : chevIcon;
+    const act = (n, name, tip, glyph) => `<span class="tree-more" data-do="${name}" data-arg="${esc(o.arg)}" title="${esc(tip)}"${mark(`action.${n}`)}>${icon(glyph, 13, part(`action.${n}.icon`))}</span>`;
+    const quick = o.quick ? act(1, o.quick.do, o.quick.tip, o.quick.icon) : '';
+    const more = o.more ? act(o.quick ? 2 : 1, o.more, 'Действия', 'more') : '';
+    return `<button type="button" class="${cx('tree', o.level === 2 && 'l2', o.sel && 'sel', o.kb && 'kb', o.dim && 'dim')}"${data(o)}${o.sel ? ' aria-current="true"' : ''}${o.kb || o.reveal ? ' data-cur="1"' : ''}>${chev}${icon(o.icon, 14, part('icon'))}<span class="tree-t"${mark('title')}>${o.title}</span>${o.trail || ''}${quick}${more}</button>`;
   };
-  K.navSect = (title, sub = '', actions = '', always = false) => `<div class="sect" data-k="sect-${esc(title)}">${title}${sub ? `<span class="sub">${sub}</span>` : ''}${actions ? `<span class="${cx('sect-a', always && 'on')}">${actions}</span>` : ''}</div>`;
-  K.navSess = (o) => `<button type="button" class="${cx('sess', o.sel && 'sel', o.kb && 'kb')}"${data(o)}${o.kb ? ' data-cur="1"' : ''}>${icon(o.icon, 14)}<span class="nm">${o.title}</span><span class="${cx('sess-st', o.stCls)}"><span class="dot ${o.dot || 'none'}"></span>${o.status}</span></button>`;
+  K.navSect = (title, sub = '', actions = '', always = false, ck = '') => `<div class="sect" data-k="sect-${esc(title)}"${ck ? ` data-ck="${ck}"` : ''}><span${ck ? ` data-ck="${ck}.title"` : ''}>${title}</span>${sub ? `<span class="sub"${ck ? ` data-ck="${ck}.detail"` : ''}>${sub}</span>` : ''}${actions ? `<span class="${cx('sect-a', always && 'on')}">${actions}</span>` : ''}</div>`;
+  K.navSess = (o) => `<button type="button" class="${cx('sess', o.sel && 'sel', o.kb && 'kb')}"${data(o)}${o.kb ? ' data-cur="1"' : ''}>${icon(o.icon, 14, o.ck && `${o.ck}.icon`)}<span class="nm"${o.ck ? ` data-ck="${o.ck}.title"` : ''}>${o.title}</span><span class="${cx('sess-st', o.stCls)}"><span class="dot ${o.dot || 'none'}"></span>${o.status}</span></button>`;
 
   // Строка файла в изменениях
   K.frow = (o) => `<div class="${cx('frow', o.on && 'on', o.kb && 'kb')}" role="button"${data(o)}${o.kb ? ' data-cur="1"' : ''}><span class="s s-${o.status.toLowerCase()}">${o.status}</span><span class="fn2">${o.name}</span>${o.note || ''}<span class="nums">${o.a ? `<span class="na">+${o.a}</span>` : ''}${o.d ? `<span class="nd">−${o.d}</span>` : ''}${o.flag ? `<span>${o.flag}</span>` : ''}</span>${o.act ? `<button type="button" class="act" aria-label="${esc(o.act.label)}" title="${esc(o.act.label)}" data-do="${o.act.do}" data-arg="${esc(o.act.arg)}">${icon(o.act.icon, 12)}</button>` : ''}</div>`;

@@ -241,7 +241,8 @@
       const def = S.plugins[p.plugin];
       const group = el.closest('.group');
       const zone = L.zoom ? 'center' : group.dataset.zone;
-      const geo = { zone, width: el.clientWidth, height: el.clientHeight, size: sizeClass(zone, el.clientWidth, el.clientHeight) };
+      // Ключ сверки тела идёт виду вместе с геометрией: ключи строк тела — `<ключ тела>.<строка>`.
+      const geo = { zone, width: el.clientWidth, height: el.clientHeight, size: sizeClass(zone, el.clientWidth, el.clientHeight), ck: el.dataset.ck };
       p.geo = geo;
       const min = def.minSize || { w: 160, h: 90 };
       const fresh = el._shown !== p.id;

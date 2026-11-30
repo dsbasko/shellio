@@ -1,12 +1,24 @@
 {
   "world": {
+    "roots": "/private/tmp/shellio-conformance-p15/src",
     "workspaces": [
       {
-        "name": "Работа"
+        "name": "Работа",
+        "projects": [
+          {
+            "name": "conformance-p",
+            "listed": true,
+            "workbenches": [
+              "conformance-wb"
+            ]
+          }
+        ]
       }
     ],
     "route": {
-      "workspace": "Работа"
+      "workspace": "Работа",
+      "project": "conformance-p",
+      "workbench": "conformance-wb"
     }
   },
   "catalog": [
@@ -42,6 +54,10 @@
       "min_size": {
         "width": 200,
         "height": 120
+      },
+      "capabilities": {
+        "list_keys": true,
+        "filter": true
       }
     },
     {

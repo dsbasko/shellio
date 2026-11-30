@@ -101,12 +101,13 @@
   const hasRecords = (scene) => scene.world.workspaces.some((w) => (w.projects || []).length);
 
   // Мир сцены: все её воркспейсы, проекты и рабочие области по стабильным именам, у проекта один
-  // корень `<roots>/<имя>`, время открытия — смещение от управляемых часов, сессий до P2.1 нет.
+  // корень `<roots>/<имя>`, время открытия — смещение от управляемых часов, сессий до P2.1 нет,
+  // пайплайнов и MR сцена не описывает.
   // Запись обычного мира с тем же именем даёт проекту репозиторий и ветки областей.
   const loadWorld = (world) => {
     const St = S.st;
     const was = { workspaces: [...W.workspaces], projects: W.projects, repos: W.repos, workbenches: W.workbenches };
-    W.workspaces.length = 0; W.projects = {}; W.repos = {}; W.workbenches = {}; W.sessions = {};
+    W.workspaces.length = 0; W.projects = {}; W.repos = {}; W.workbenches = {}; W.sessions = {}; W.pipelines = []; W.mrs = {};
     world.workspaces.forEach((w, i) => {
       const same = was.workspaces.find((x) => x.title === w.name);
       const ws = { id: same ? same.id : `ws-${i + 1}`, title: w.name, position: i, deletedAt: null };
@@ -165,6 +166,9 @@
       capabilitiesAbsent: scene.capabilities_absent || [],
       causes: Object.fromEntries((scene.world.causes || []).map((c) => [c.name, { project: c.project, kind: c.kind, on: !!c.on }])),
       right: { load: (scene.status || {}).load || null },
+      // Мир сцены с записями сессий не описывает: терминал сцены — заполнитель, его сессию списки
+      // сессий не показывают.
+      sessionsAbsent: records,
       keymapText: null,
     };
     // Активный воркспейс сцены — воркспейс маршрута: подпись из сцены, сводок других воркспейсов нет.

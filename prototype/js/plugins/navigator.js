@@ -10,7 +10,8 @@
     const waiting = Object.values(W.sessions).some((s) => s.wb === id && s.kind === 'agent' && s.host !== 'finished' && s.state === 'waiting');
     const failed = W.pipelines.some((r) => r.state === 'failed' && r.repo === wb.repo && r.ref === wb.branch);
     if (waiting || failed) return `<span class="flags">${waiting ? '<span class="dot wait" aria-label="агент ждёт"></span>' : ''}${failed ? '<span class="f-err" aria-label="CI упал">✕</span>' : ''}</span>`;
-    const drafts = id === 'review' ? W.mrs['!142'].drafts.length : 0;
+    const mr = id === 'review' ? W.mrs['!142'] : null;
+    const drafts = mr ? mr.drafts.length : 0;
     return drafts ? `<span class="meta">${S.fmt.plural(drafts, 'черновик', 'черновика', 'черновиков')}</span>` : '';
   }
 
@@ -47,7 +48,8 @@
     }
     const here = St.route.wb;
     if (here) {
-      const live = Object.values(W.sessions).filter((s) => s.wb === here && !s.forgotten);
+      // Сцена сверки с записями мира сессий не описывает: до P2.1 разделы «Сессии» и «В фоне» пусты.
+      const live = St.sceneInputs && St.sceneInputs.sessionsAbsent ? [] : Object.values(W.sessions).filter((s) => s.wb === here && !s.forgotten);
       out.push({ t: 'sect', id: 'sessions', title: 'Сессии', sub: W.workbenches[here].title });
       live.filter((s) => !s.background).forEach((s) => out.push({ t: 'session', id: s.id, s }));
       const bg = live.filter((s) => s.background);
@@ -86,25 +88,25 @@
     return { status: S.stateName(s), dot: st, stCls: s.state === 'waiting' ? 'wait' : '' };
   };
 
-  const sessActions = () => `${K.iconBtn('agent', { cmd: 'agent.new', tip: 'Новый агент' })}${K.iconBtn('term', { cmd: 'terminal.new', tip: 'Новый терминал' })}`;
-  const addAction = () => `<span class="nav-add">${K.iconBtn('plus', { do: 'add', tip: 'Выбрать проекты для списка (a)' })}</span>`;
+  const sessActions = (ck) => `${K.iconBtn('agent', { cmd: 'agent.new', tip: 'Новый агент', ck: ck && `${ck}.action.1` })}${K.iconBtn('term', { cmd: 'terminal.new', tip: 'Новый терминал', ck: ck && `${ck}.action.2` })}`;
+  const addAction = (ck) => `<span class="nav-add">${K.iconBtn('plus', { do: 'add', tip: 'Выбрать проекты для списка (a)', ck: ck && `${ck}.action.1` })}</span>`;
 
-  function projectTrail(it) {
+  function projectTrail(it, ck) {
     const pr = it.pr;
-    if (it.temp) return `<span class="meta">${pr.removedAt ? 'Убран' : 'Вне списка'}</span>`;
+    if (it.temp) return `<span class="meta"${ck ? ` data-ck="${ck}.mark"` : ''}>${pr.removedAt ? 'Убран' : 'Вне списка'}</span>`;
     if (open[pr.id] && pr.workbenches.length) return '';
     return pr.workbenches.map(wbSummary).find((x) => x.includes('flags')) || '';
   }
 
-  const rowOf = (p, it, isCur, focused) => {
+  const rowOf = (p, it, isCur, focused, ck) => {
     const kb = focused && isCur;
     const k = keyOf(it);
     switch (it.t) {
       case 'project':
-        if (p.state.renaming === it.id) return `<div class="tree tree-edit" data-k="${esc(k)}">${S.icon('folder', 14)}<input class="tree-rn" data-bind="renameVal" data-rename data-own-esc value="${esc(p.state.renameVal || '')}" spellcheck="false" autocomplete="off" aria-label="Имя проекта"></div>`;
-        return K.navTree({ k, kb, chev: !!open[it.id], chevDo: 'toggle', more: 'more', quick: it.pr.removedAt ? { do: 'quick', icon: 'undo', tip: 'Вернуть проект (u)' } : S.listed(it.pr) ? { do: 'quick', icon: 'minus', tip: 'Скрыть из списка (x)' } : { do: 'quick', icon: 'plus', tip: 'Показать в списке (x)' }, icon: 'folder', title: esc(it.title), trail: projectTrail(it), do: 'pick', arg: k, reveal: !focused && S.project() === it.pr && !open[it.id] });
-      case 'wb': return K.navTree({ k, kb, level: 2, sel: St.route.wb === it.id, reveal: !focused && St.route.wb === it.id, icon: 'branch', title: esc(it.title), trail: wbSummary(it.id), do: 'pick', arg: k });
-      case 'sect': return K.navSect(it.title, it.sub, it.id === 'sessions' ? (S.wb() ? sessActions() : '') : it.add ? addAction() : '', !!it.add);
+        if (p.state.renaming === it.id) return `<div class="tree tree-edit" data-k="${esc(k)}"${ck ? ` data-ck="${ck}"` : ''}>${S.icon('folder', 14, ck && `${ck}.icon`)}<input class="tree-rn" data-bind="renameVal" data-rename data-own-esc value="${esc(p.state.renameVal || '')}" spellcheck="false" autocomplete="off" aria-label="Имя проекта"${ck ? ` data-ck="${ck}.input"` : ''}></div>`;
+        return K.navTree({ k, kb, ck, chev: !!open[it.id], chevDo: 'toggle', more: 'more', quick: it.pr.removedAt ? { do: 'quick', icon: 'undo', tip: 'Вернуть проект (u)' } : S.listed(it.pr) ? { do: 'quick', icon: 'minus', tip: 'Скрыть из списка (x)' } : { do: 'quick', icon: 'plus', tip: 'Показать в списке (x)' }, icon: 'folder', title: esc(it.title), trail: projectTrail(it, ck), do: 'pick', arg: k, reveal: !focused && S.project() === it.pr && !open[it.id] });
+      case 'wb': return K.navTree({ k, kb, ck, level: 2, sel: St.route.wb === it.id, reveal: !focused && St.route.wb === it.id, icon: 'branch', title: esc(it.title), trail: wbSummary(it.id), do: 'pick', arg: k });
+      case 'sect': return K.navSect(it.title, it.sub, it.id === 'sessions' ? (S.wb() ? sessActions(ck) : '') : it.add ? addAction(ck) : '', !!it.add, ck);
       case 'none': return `<div class="nav-none" data-k="${k}">Ничего не найдено</div>`;
       case 'cap': return `<div class="nav-none" data-k="${k}">Показано ${LIMIT} из ${it.total}<button type="button" class="lnk" data-do="catalog">Открыть каталог</button></div>`;
       case 'empty':
@@ -113,7 +115,7 @@
       case 'session': {
         const s = it.s;
         const f = S.focused();
-        return K.navSess({ k, kb, sel: !!f && f.state.sid === s.id, icon: s.kind === 'agent' || s.hooked ? 'agent' : s.kind === 'editor' ? 'file' : 'term', title: s.title, ...sessStatus(s), do: 'pick', arg: k, tip: `${s.title}: ${S.stateName(s)}${it.bg ? '. Панель не открыта, процесс продолжает работать' : ''}` });
+        return K.navSess({ k, kb, ck, sel: !!f && f.state.sid === s.id, icon: s.kind === 'agent' || s.hooked ? 'agent' : s.kind === 'editor' ? 'file' : 'term', title: s.title, ...sessStatus(s), do: 'pick', arg: k, tip: `${s.title}: ${S.stateName(s)}${it.bg ? '. Панель не открыта, процесс продолжает работать' : ''}` });
       }
       default: return '';
     }
@@ -137,9 +139,14 @@
     const i = resolve(p, list);
     const focused = S.focused() === p && !!St.kbNav;
     const cut = list.findIndex((it) => it.t === 'sect' && it.id === 'sessions');
-    const render = (from, to) => list.slice(from, to).map((it, n) => rowOf(p, it, from + n === i, focused)).join('');
+    // Ключи сверки: строки и разделы считаются отдельно по порядку списка через обе части колонки,
+    // текст без выбора ключа не получает.
+    const body = p.geo && p.geo.ck;
+    let rows = 0; let sects = 0;
+    const cks = list.map((it) => (!body ? '' : it.t === 'sect' ? `${body}.section.${sects += 1}` : selectable(it) ? `${body}.row.${rows += 1}` : ''));
+    const render = (from, to) => list.slice(from, to).map((it, n) => rowOf(p, it, from + n === i, focused, cks[from + n])).join('');
     const end = cut >= 0 ? cut : list.length;
-    const chip = p.filter && !p.filtering ? `<button type="button" class="nav-filter" data-do="clearFilter" title="Сбросить фильтр" data-k="nav-filter">${S.icon('filter', 12)}<span>${esc(p.filter)}</span>${S.icon('close', 11)}</button>` : '';
+    const chip = p.filter && !p.filtering ? `<button type="button" class="nav-filter" data-do="clearFilter" title="Сбросить фильтр" data-k="nav-filter"${body ? ` data-ck="${body}.query"` : ''}>${S.icon('filter', 12, body && `${body}.query.icon`)}<span${body ? ` data-ck="${body}.query.label"` : ''}>${esc(p.filter)}</span>${S.icon('close', 11, body && `${body}.query.clear`)}</button>` : '';
     const gap = p.filtering ? '<div class="nav-gap" data-k="nav-gap"></div>' : '';
     return `<div class="nav-col" data-k="nav-col"><div class="scroll x-hidden nav-top" data-k="nav-top">${gap}${chip}${render(0, end)}</div>${cut >= 0 ? `<div class="scroll x-hidden nav-bot" data-k="nav-bot">${render(cut, list.length)}</div>` : ''}</div>`;
   }
