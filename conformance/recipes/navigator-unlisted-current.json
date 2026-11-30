@@ -90,7 +90,9 @@
         "chrome.appearance"
       ],
       "statusline": [
-        "status.mode"
+        "status.mode",
+        "status.toast.action",
+        "status.toast.more"
       ]
     }
   }

@@ -5,7 +5,8 @@
       "zone": "left"
     },
     "statusline": [
-      "status.mode"
+      "status.mode",
+      "status.toast.action"
     ],
     "titlebar": [
       "chrome.window.close",
@@ -3246,13 +3247,142 @@
       "text": "НАВИ",
       "truncated": false,
       "visible": true
+    },
+    {
+      "ck": "status.toast",
+      "frame": {
+        "h": 22.000000,
+        "w": 521.460938,
+        "x": 56.000000,
+        "y": 696.500000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 43,
+        "g": 46,
+        "r": 48
+      },
+      "line_sides": [
+        "left"
+      ],
+      "line_width": 1.000000,
+      "parent": "status",
+      "visible": true
+    },
+    {
+      "ck": "status.toast.title",
+      "color": {
+        "a": 1.000000,
+        "b": 202,
+        "g": 212,
+        "r": 217
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 32
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 199.375000,
+        "x": 67.000000,
+        "y": 698.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "status.toast",
+      "text": "Проект «orbit» убран из каталога",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "status.toast.text",
+      "color": {
+        "a": 1.000000,
+        "b": 126,
+        "g": 137,
+        "r": 143
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 28
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 178.437500,
+        "x": 274.375000,
+        "y": 698.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "status.toast",
+      "text": "Папки на диске не затронуты.",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "status.toast.action",
+      "color": {
+        "a": 1.000000,
+        "b": 154,
+        "g": 165,
+        "r": 171
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 14
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 106.648438,
+        "x": 460.812500,
+        "y": 696.500000
+      },
+      "kind": "control",
+      "line_height": 18.000000,
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 2.000000,
+        "left": 6.000000,
+        "right": 6.000000,
+        "top": 2.000000
+      },
+      "parent": "status.toast",
+      "radius": 4.000000,
+      "text": "Вернуть проект",
+      "truncated": false,
+      "visible": true
     }
   ],
   "validity": {
     "cell": "dark-normal",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "dad72461546c6c3afd36c4e1401b283db574a65f90cdb032a2ef3326c8f0fc04",
-    "recipe": "edaa7a9ee91dc1bc952ba9679a6d6dce6dc311279f2df595f8ba4e09ba0d7ea2",
+    "prototype": "680e49ca2eff13d5c1f80c0120c0341cc7140bf59ab1223559dbe390efa042c4",
+    "recipe": "6c589e4ae0103c419193a23c08481061018eb49c898f429d270207cffb304b49",
     "scene": "0e73c79ea848c99eda0bce6f6f7b7446b5ebe2ffb23115b5658b07ad674d4e3e",
     "schema": 8
   },

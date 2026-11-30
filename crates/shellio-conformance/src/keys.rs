@@ -517,6 +517,28 @@ mod tests {
     }
 
     #[test]
+    fn toast_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        for (tag, key, kind) in [
+            ("span", "status.toast", ElementKind::Container),
+            ("span", "status.toast.tone", ElementKind::Container),
+            ("span", "status.toast.title", ElementKind::Text),
+            ("span", "status.toast.text", ElementKind::Text),
+            ("button", "status.toast.action", ElementKind::Control),
+            ("button", "status.toast.more", ElementKind::Control),
+            ("div", "status.toast.list", ElementKind::Plate),
+            ("span", "status.toast.list.title", ElementKind::Text),
+            ("div", "status.toast.list.row.2", ElementKind::Container),
+            ("span", "status.toast.list.row.2.label", ElementKind::Text),
+            ("span", "status.toast.list.row.2.trail", ElementKind::Text),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+        }
+    }
+
+    #[test]
     fn which_key_keys_are_a_floating_plate_of_the_layout_surface() {
         use crate::cdp::kind_of;
         use crate::fields::ElementKind;

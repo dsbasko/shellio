@@ -5,7 +5,9 @@
       "zone": "left"
     },
     "statusline": [
-      "status.mode"
+      "status.mode",
+      "status.toast.action",
+      "status.toast.more"
     ],
     "titlebar": [
       "chrome.window.close",
@@ -2937,13 +2939,150 @@
       "text": "НАВИ",
       "truncated": false,
       "visible": true
+    },
+    {
+      "ck": "status.toast",
+      "frame": {
+        "h": 22.000000,
+        "w": 400.250000,
+        "x": 56.000000,
+        "y": 696.500000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 82,
+        "g": 89,
+        "r": 92
+      },
+      "line_sides": [
+        "left"
+      ],
+      "line_width": 1.000000,
+      "parent": "status",
+      "visible": true
+    },
+    {
+      "ck": "status.toast.title",
+      "color": {
+        "a": 1.000000,
+        "b": 202,
+        "g": 212,
+        "r": 217
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 41
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 270.273438,
+        "x": 67.000000,
+        "y": 698.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "status.toast",
+      "text": "Проект «payments-gateway» скрыт из списка",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "status.toast.action",
+      "color": {
+        "a": 1.000000,
+        "b": 192,
+        "g": 203,
+        "r": 208
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 8
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 67.890625,
+        "x": 345.273438,
+        "y": 696.500000
+      },
+      "kind": "control",
+      "line_height": 18.000000,
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 2.000000,
+        "left": 6.000000,
+        "right": 6.000000,
+        "top": 2.000000
+      },
+      "parent": "status.toast",
+      "radius": 4.000000,
+      "text": "Показать",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "status.toast.more",
+      "color": {
+        "a": 1.000000,
+        "b": 161,
+        "g": 173,
+        "r": 179
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 2
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 25.085938,
+        "x": 421.164062,
+        "y": 698.500000
+      },
+      "kind": "control",
+      "line_height": 18.000000,
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 5.000000,
+        "right": 5.000000,
+        "top": 0.000000
+      },
+      "parent": "status.toast",
+      "radius": 4.000000,
+      "text": "+3",
+      "truncated": false,
+      "visible": true
     }
   ],
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "dad72461546c6c3afd36c4e1401b283db574a65f90cdb032a2ef3326c8f0fc04",
-    "recipe": "3d5c4a19469682596486dcd8d71dcbd5291b95b2d424eea38e56c5c1d24125d1",
+    "prototype": "680e49ca2eff13d5c1f80c0120c0341cc7140bf59ab1223559dbe390efa042c4",
+    "recipe": "a03f44505b0aadc62ee231996a0f2fb4b9ced195a7cc56054876caddb8f765e0",
     "scene": "0e73c79ea848c99eda0bce6f6f7b7446b5ebe2ffb23115b5658b07ad674d4e3e",
     "schema": 8
   },

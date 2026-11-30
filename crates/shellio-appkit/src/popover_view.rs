@@ -11,7 +11,8 @@ use objc2::rc::{self, Retained};
 use objc2::runtime::NSObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSText, NSTextField, NSView,
+    NSAttributedStringNSStringDrawing, NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSText,
+    NSTextField, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
@@ -380,12 +381,11 @@ impl Popover {
     fn place(&self, window: &MainWindow) {
         let (width, height) = window.content_size();
         let content = self.content.borrow();
+        // Строка шапки — интерлиньяж шрифта заголовка (`.pop-h`), а не высота поля.
+        let line = self.theme.get().metrics.line_height.body;
         let spec = PopoverSpec {
             width: content.width.unwrap_or(POPOVER_WIDTH),
-            title_line: content
-                .title
-                .as_ref()
-                .map(|_| self.title.intrinsicContentSize().height),
+            title_line: content.title.as_ref().map(|_| line),
             body: content.body,
         };
         let frames = layout(width, height, self.anchor.get(), &spec);
@@ -407,13 +407,19 @@ impl Popover {
                 ));
             }
             if let Some(title) = frames.title {
+                // Заголовок — строчный элемент шапки: ширина набора, не шире места, по середине
+                // строки высотой самого поля.
                 let title = inside(title, plate);
+                let typeset =
+                    NSAttributedStringNSStringDrawing::size(&*self.title.attributedStringValue())
+                        .width;
+                let height = self.title.intrinsicContentSize().height;
                 self.title.setFrame(
                     Frame::new(
                         title.x - style::LABEL_INSET,
-                        title.y,
-                        title.width + 2.0 * style::LABEL_INSET,
-                        title.height,
+                        title.y + (title.height - height) / 2.0,
+                        typeset.min(title.width) + 2.0 * style::LABEL_INSET,
+                        height,
                     )
                     .rect(),
                 );

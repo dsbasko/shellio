@@ -114,19 +114,25 @@
       ${pend || (msg ? `<span class="sb-msg" role="status" data-ck="status.message">${msg}</span>` : '')}`;
   };
 
+  // Уведомление слота: живая строка и сцена сверки рисуют его одной отрисовкой.
   const toastHtml = () => {
     const list = S.toasts();
     if (!list.length) return '';
     const t = S.shownToast();
     const tone = t.tone === 'err' || t.tone === 'ok' || t.tone === 'wait' ? t.tone : '';
-    const more = list.length > 1 ? `<button type="button" class="toast-n" data-cmd="toast.list" title="Все уведомления" aria-label="Все уведомления: ${list.length}">+${list.length - 1}</button>` : '';
-    return `<span class="${cx('toast', (t.action || more) && 'act')}" role="status" data-k="toast">${tone ? `<span class="dot ${tone}"></span>` : ''}<span class="toast-t">${t.title}</span>${t.text ? ` <span class="toast-s" title="${S.esc(t.text.replace(/<[^>]+>/g, ''))}">${t.text}</span>` : ''}${t.action ? `<button type="button" class="lnk" data-cmd="toast.act" data-arg="${t.id}">${t.action.label}</button>` : ''}${more}</span>`;
+    const more = list.length > 1 ? `<button type="button" class="toast-n" data-cmd="toast.list" title="Все уведомления" aria-label="Все уведомления: ${list.length}" data-ck="status.toast.more">+${list.length - 1}</button>` : '';
+    return `<span class="${cx('toast', (t.action || more) && 'act')}" role="status" data-k="toast" data-ck="status.toast">${tone ? `<span class="dot ${tone}" data-ck="status.toast.tone"></span>` : ''}<span class="toast-t" data-ck="status.toast.title">${t.title}</span>${t.text ? ` <span class="toast-s" title="${S.esc(t.text.replace(/<[^>]+>/g, ''))}" data-ck="status.toast.text">${t.text}</span>` : ''}${t.action ? `<button type="button" class="lnk" data-cmd="toast.act" data-arg="${t.id}" data-ck="status.toast.action">${t.action.label}</button>` : ''}${more}</span>`;
+  };
+  const statusClass = () => {
+    const shown = S.shownToast();
+    return cx('status', shown && 'has-toast', shown && (shown.action || S.toasts().length > 1) && 'has-act');
   };
 
   // Строка статуса сцены сверки: слева то же, что у живой строки, справа только сводки, которые
   // назвала сцена, без сводок демо-мира.
-  const sceneStatus = (sc) => `<footer class="status" data-k="status" data-ck="status">
+  const sceneStatus = (sc) => `<footer class="${statusClass()}" data-k="status" data-ck="status">
       ${statusLeft()}
+      ${toastHtml()}
       ${sc.load ? `<div class="sb-right"><button type="button" class="sb num" data-cmd="status.resources" data-ck="status.load"><span class="lab" data-ck="status.load.label">shellio</span><span data-ck="status.load.value">${sc.load}</span></button></div>` : ''}
     </footer>`;
 
@@ -140,9 +146,8 @@
     const t = S.totals();
     const update = W.update.state;
     const sep = '<span class="vsep"></span>';
-    const shown = S.shownToast();
     const sepOpt = '<span class="vsep sb-opt"></span>';
-    return `<footer class="${cx('status', shown && 'has-toast', shown && (shown.action || S.toasts().length > 1) && 'has-act')}" data-k="status" data-ck="status">
+    return `<footer class="${statusClass()}" data-k="status" data-ck="status">
       ${statusLeft()}
       ${toastHtml()}
       <div class="sb-right">

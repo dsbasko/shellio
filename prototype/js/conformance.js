@@ -255,7 +255,8 @@
       const room = S.splitRoom; S.splitRoom = () => ({ ok: true });
       try { S.moveTo(id, { split: ref.id, side: 'after' }); } finally { S.splitRoom = room; }
     },
-    close_tab: (s) => { const id = partOf(s).tabs.find((t) => S.st.panels[t].plugin === s.plugin); if (!id) throw new Error(`вкладки ${s.plugin} в части нет`); S.close(id, { force: true }); },
+    // У терминала мира P1.7 сессии нет: закрытие вида не уводит процесс в фон и уведомления не даёт.
+    close_tab: (s) => { const id = partOf(s).tabs.find((t) => S.st.panels[t].plugin === s.plugin); if (!id) throw new Error(`вкладки ${s.plugin} в части нет`); S.close(id, { force: true, silent: true }); },
     // Клавиши записи keymap по одной: между аккордами последовательности маршрутизатор ждёт префикс.
     // Набранный префикс показывает which-key сразу: съём не ждёт таймера задержки.
     key: (s) => { s.keys.split(' ').forEach((name) => { press(name); S.renderNow(); }); if (S.st.pending.length) { S.st.whichShown = true; S.renderNow(); } },

@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use shellio::bodies::{self, Failure, KeyOutcome, KeyRefusal, PageTicket, Ticket};
 use shellio::causes_cache::{self, CausesCache};
@@ -33,7 +34,7 @@ use shellio::key_actions::{self, KeyAction};
 use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, WindowMode};
-use shellio::notifications::{self, NotificationId, Notifications};
+use shellio::notifications::{self, NotificationId, Notifications, Tone};
 use shellio::owner;
 use shellio::palette_latency::{self, Change, PaletteLatency, Sample, Shown};
 use shellio::palette_source::{self, Facts};
@@ -49,10 +50,10 @@ use shellio_appkit::{
     MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState, MonitorEvent,
     NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow, PopoverContent,
     PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SplitAxis, SplitDrag, Startup,
-    StatusHint, StatusLine, TabStatus, TabStripFacts, TextFieldIntent, TextFieldState,
-    ThemeSelection, Transition, TransitionPath, TreeListFacts, Verdict, VirtualListFacts,
-    WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton, ZoneSide, chip_badges,
-    instance_counts, key_line, late_callbacks,
+    StatusHint, StatusLine, StatusToast, TabStatus, TabStripFacts, TextFieldIntent, TextFieldState,
+    ThemeSelection, ToastTone, Transition, TransitionPath, TreeListFacts, Verdict,
+    VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton,
+    ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -101,6 +102,8 @@ thread_local! {
     static CAUSES: RefCell<CausesCache> = RefCell::new(CausesCache::default());
     /// Поток уведомлений окна по воркспейсам.
     static NOTIFICATIONS: RefCell<Notifications> = RefCell::new(Notifications::default());
+    /// Часы потока уведомлений: время прошлого шага, пока они идут.
+    static CLOCK: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Маршрутизатор клавиш: режимы панелей, набранный префикс и автомат аккорда выхода. Ячейка
     /// своя, а не поле окна: решение о клавише принимается и тогда, когда окно уже занято.
     static ROUTER: RefCell<KeyRouter<ModeReceiver, Pressed>> = RefCell::new(KeyRouter::default());
@@ -432,9 +435,14 @@ fn run_host(
     args: &serde_json::Value,
 ) -> Result<(), Refusal> {
     match intent {
-        HostIntent::Notify => NOTIFICATIONS
-            .with(|stream| stream.borrow_mut().post_args(source, args))
-            .map(|_| ()),
+        HostIntent::Notify => {
+            NOTIFICATIONS.with(|stream| stream.borrow_mut().post_args(source, args))?;
+            // Строка статуса показывает новое уведомление на следующем обороте.
+            defer(|_| {
+                with_window(OwnerWindow::bump);
+            });
+            Ok(())
+        }
         // Обработчика «Управление проектами…» ещё нет: команда не подаётся.
         HostIntent::ProjectsManage => Err(intents::unavailable(intent)),
     }
@@ -643,6 +651,7 @@ impl OwnerWindow {
     fn bump(&mut self) {
         // Поповер, снятый открытием наложения, возвращает ввод раньше, чем строка `:` его берёт.
         self.sync_popover_view();
+        self.sync_notifications();
         self.sync_which_view();
         self.sync_hint_view();
         self.sync_cmdline_view();
@@ -683,6 +692,48 @@ impl OwnerWindow {
             }
             None => {}
         }
+    }
+
+    /// Уведомление слота строки статуса и строки открытого списка «Уведомления» следуют за потоком
+    /// активного воркспейса, пустой список закрывается. Пока в потоке есть уведомления, идут его
+    /// часы. `true` — что-то изменилось.
+    fn sync_notifications(&mut self) -> bool {
+        let Some(status) = &self.status else {
+            return false;
+        };
+        let workspace = MIRROR.with(|mirror| {
+            mirror
+                .try_borrow()
+                .ok()?
+                .as_ref()?
+                .state()
+                .window
+                .active_workspace
+        });
+        let Some((toast, rows, any)) = NOTIFICATIONS.with(|stream| {
+            let stream = stream.try_borrow().ok()?;
+            let rows = workspace
+                .map(|workspace| stream.rows(workspace))
+                .unwrap_or_default();
+            Some((status_toast(&stream, workspace), rows, !stream.is_empty()))
+        }) else {
+            return false;
+        };
+        let mut changed = status.set_toast(toast.as_ref());
+        if self.popover.owner() == Some(PopoverOwner::Notifications) {
+            if rows.is_empty() {
+                changed |= self.close_popover();
+            } else if let Some(actions) =
+                self.popover.set_rows(&self.window, notification_rows(rows))
+            {
+                with_router(|router| router.set_popover_rows(actions));
+                changed = true;
+            }
+        }
+        if any {
+            arm_clock();
+        }
+        changed
     }
 
     /// Вид which-key следует за ячейкой `WHICH`: состав, показ и место над строкой статуса. Под
@@ -1983,6 +2034,22 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
                     handle(
                         app,
                         UiCommand::Mode(ModeAction::Toggle),
+                        Some(ReceiptSource::Button),
+                    );
+                });
+            });
+            // Кнопка действия уведомления — тот же `notification.run`, что строка списка и CLI.
+            status.on_toast_action(|id| {
+                defer(move |_| {
+                    notification_run(NotificationId(id), Some(ReceiptSource::Button));
+                });
+            });
+            // Счётчик `+N` — действие `notifications.open`, как клавиша и CLI.
+            status.on_toast_more(|| {
+                defer(|app| {
+                    handle(
+                        app,
+                        UiCommand::NotificationsOpen,
                         Some(ReceiptSource::Button),
                     );
                 });
@@ -3879,6 +3946,14 @@ fn on_notifications_open(source: Option<ReceiptSource>) {
     if modal || shown != Some(true) || rows.is_empty() {
         return note_receipt(tag, Ending::NotApplicable);
     }
+    // Источник — счётчик `+N` строки статуса; без видимого счётчика поповер встаёт по центру.
+    let anchor = with_window(|owner| {
+        owner
+            .status
+            .as_ref()
+            .and_then(StatusLine::toast_more_anchor)
+    })
+    .flatten();
     let open = PopoverOpen {
         owner: PopoverOwner::Notifications,
         content: PopoverContent {
@@ -3887,24 +3962,96 @@ fn on_notifications_open(source: Option<ReceiptSource>) {
             width: Some(NOTIFICATIONS_WIDTH),
             body: 0.0,
         },
-        rows: rows
-            .into_iter()
-            .map(|row| PopoverRow {
-                id: row.id.row_id(),
-                title: row.title,
-                sub: row.text,
-                action: row.action.is_some(),
-                trail: row.action,
-            })
-            .collect(),
-        // Источник — счётчик `+N` строки статуса, его ставит видимый срез уведомлений.
-        anchor: None,
+        rows: notification_rows(rows),
+        anchor,
     };
     with_window(|owner| {
         owner.open_popover(open);
         owner.bump();
     });
     note_receipt(tag, Ending::Done);
+}
+
+/// Строки списка «Уведомления» в строках поповера: подпись действия — справа.
+fn notification_rows(rows: Vec<notifications::ListRow>) -> Vec<PopoverRow> {
+    rows.into_iter()
+        .map(|row| PopoverRow {
+            id: row.id.row_id(),
+            title: row.title,
+            sub: row.text,
+            action: row.action.is_some(),
+            trail: row.action,
+        })
+        .collect()
+}
+
+/// Уведомление слота строки статуса: показанное уведомление потока воркспейса `workspace` и число
+/// остальных (`+N`). `None` — поток пуст или воркспейса нет.
+fn status_toast(stream: &Notifications, workspace: Option<WorkspaceId>) -> Option<StatusToast> {
+    let workspace = workspace?;
+    let shown = stream.shown(workspace)?;
+    Some(StatusToast {
+        id: shown.id.0,
+        tone: match shown.tone {
+            Tone::Info => ToastTone::Info,
+            Tone::Ok => ToastTone::Ok,
+            Tone::Wait => ToastTone::Wait,
+        },
+        title: shown.title.clone(),
+        text: (!shown.text.is_empty()).then(|| shown.text.clone()),
+        action: shown.action_label().map(str::to_owned),
+        more: stream.more(workspace),
+    })
+}
+
+/// Шаг часов потока уведомлений.
+const CLOCK_TICK: Duration = Duration::from_millis(500);
+
+/// Уведомление, на которое идёт время слота: то, что слот видимого окна показывает сейчас. Под
+/// префиксом, под сообщением и в скрытом окне время действия не идёт (`docs/ux.md`, «Слот
+/// сообщения»).
+fn slot_clock(visible: bool, in_slot: Option<u64>) -> Option<NotificationId> {
+    in_slot.filter(|_| visible).map(NotificationId)
+}
+
+/// Заводит часы потока, если они стоят: шаг через [`CLOCK_TICK`].
+fn arm_clock() {
+    if CLOCK.with(Cell::get).is_some() {
+        return;
+    }
+    CLOCK.with(|clock| clock.set(Some(Instant::now())));
+    MainThread::new().exec_after(CLOCK_TICK, |_| clock_tick());
+}
+
+/// Шаг часов: поток получает прошедшее время и уведомление слота, строка статуса и открытый
+/// список следуют за ним. Пустой поток останавливает часы.
+fn clock_tick() {
+    let Some(last) = CLOCK.with(Cell::take) else {
+        return;
+    };
+    let now = Instant::now();
+    let elapsed = u64::try_from(now.duration_since(last).as_millis()).unwrap_or(u64::MAX);
+    let on_screen = with_window(|owner| {
+        slot_clock(
+            owner.window.is_visible(),
+            owner.status.as_ref().and_then(StatusLine::toast_in_slot),
+        )
+    })
+    .flatten();
+    let left = NOTIFICATIONS.with(|stream| {
+        let mut stream = stream.borrow_mut();
+        stream.advance(on_screen, elapsed);
+        !stream.is_empty()
+    });
+    if left {
+        CLOCK.with(|clock| clock.set(Some(now)));
+        MainThread::new().exec_after(CLOCK_TICK, |_| clock_tick());
+    }
+    with_window(|owner| {
+        if owner.sync_notifications() {
+            owner.bump();
+        }
+    });
 }
 
 /// Ключ сверки поповера «Уведомления».
@@ -4812,6 +4959,57 @@ mod tests {
             shellio_keymap::unknown_message("нет такой", palette_key_line(&keymap).as_deref()),
             "Неизвестная команда: нет такой. Откройте поиск ⌘K"
         );
+    }
+
+    /// Слот строки статуса показывает последнее уведомление потока активного воркспейса с числом
+    /// остальных; текст без содержимого частью не становится, тон переходит в тон точки.
+    #[test]
+    fn status_toast_shows_the_active_stream_with_the_rest_counted() {
+        let work: WorkspaceId = "00000000-0000-0000-0000-000000000001".parse().unwrap();
+        let other: WorkspaceId = "00000000-0000-0000-0000-000000000002".parse().unwrap();
+        let mut stream = Notifications::default();
+        assert_eq!(status_toast(&stream, Some(work)), None);
+        let first = stream
+            .post_args(
+                work,
+                &serde_json::json!({ "title": "Первое", "text": "Текст" }),
+            )
+            .unwrap();
+        stream
+            .post_args(other, &serde_json::json!({ "title": "Чужое" }))
+            .unwrap();
+        assert_eq!(
+            status_toast(&stream, Some(work)),
+            Some(StatusToast {
+                id: first.0,
+                tone: ToastTone::Info,
+                title: "Первое".to_owned(),
+                text: Some("Текст".to_owned()),
+                action: None,
+                more: 0,
+            })
+        );
+        let second = stream
+            .post_args(
+                work,
+                &serde_json::json!({ "title": "Второе", "tone": "ok" }),
+            )
+            .unwrap();
+        let toast = status_toast(&stream, Some(work)).unwrap();
+        assert_eq!(
+            (toast.id, toast.tone, toast.more),
+            (second.0, ToastTone::Ok, 1)
+        );
+        assert_eq!(toast.text, None);
+        assert_eq!(status_toast(&stream, None), None);
+    }
+
+    /// Время слота идёт только у уведомления, которое слот видимого окна показывает сейчас.
+    #[test]
+    fn slot_clock_counts_only_the_toast_on_screen() {
+        assert_eq!(slot_clock(true, Some(7)), Some(NotificationId(7)));
+        assert_eq!(slot_clock(false, Some(7)), None);
+        assert_eq!(slot_clock(true, None), None);
     }
 
     /// Щелчок закрывает строку `:`, если лёг не на плашку окна владельца (правило «Отмена»).

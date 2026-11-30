@@ -641,6 +641,16 @@ impl StatusLine {
         self.view.rust().toast.borrow().clone()
     }
 
+    /// Id уведомления, которое слот показывает сейчас; `None` — слот пуст или его закрывают
+    /// набранный префикс либо сообщение.
+    pub fn toast_in_slot(&self) -> Option<u64> {
+        let model = self.view.rust();
+        match model.slot() {
+            StatusSlot::Toast => model.toast.borrow().as_ref().map(|toast| toast.id),
+            StatusSlot::Prefix | StatusSlot::Message | StatusSlot::Hints => None,
+        }
+    }
+
     /// Нажатие кнопки действия уведомления: обработчик получает id уведомления.
     pub fn on_toast_action(&self, handler: impl Fn(u64) + 'static) {
         *self.view.rust().on_toast_action.borrow_mut() = Some(Rc::new(handler));

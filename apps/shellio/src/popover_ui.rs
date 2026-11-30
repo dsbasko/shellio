@@ -41,7 +41,14 @@ pub struct PopoverUi {
     // Порядок полей — порядок освобождения: строки уходят из плашки раньше неё.
     rows: PopoverRows,
     view: Popover,
-    open: Option<(PopoverOwner, PopoverContent)>,
+    open: Option<Opened>,
+}
+
+/// Открытый поповер: владелец, состав плашки и источник открытия.
+struct Opened {
+    owner: PopoverOwner,
+    content: PopoverContent,
+    anchor: Option<PopoverAnchor>,
 }
 
 impl PopoverUi {
@@ -75,20 +82,42 @@ impl PopoverUi {
         content.body = self.rows.content_height();
         self.view.set_content(content.clone());
         self.view.show(window, anchor);
-        self.open = Some((owner, content));
+        self.open = Some(Opened {
+            owner,
+            content,
+            anchor,
+        });
         self.rows.state().actions()
+    }
+
+    /// Новые строки открытого поповера на прежнем месте: тело меряется заново, курсор за краем
+    /// снимается. Возвращает число строк с действием; `None` — поповер закрыт или строки прежние.
+    pub fn set_rows(&mut self, window: &MainWindow, rows: Vec<PopoverRow>) -> Option<usize> {
+        let opened = self.open.as_mut()?;
+        let mut state = self.rows.state();
+        if state.rows == rows {
+            return None;
+        }
+        let actions = rows.iter().filter(|row| row.action).count();
+        state.cursor = state.cursor.filter(|at| *at < actions);
+        state.rows = rows;
+        self.rows.set_state(state);
+        opened.content.body = self.rows.content_height();
+        self.view.set_content(opened.content.clone());
+        self.view.show(window, opened.anchor);
+        Some(actions)
     }
 
     /// Прячет поповер; ввод, который ещё у него, возвращается прежнему ответчику. `None` —
     /// поповер не был открыт.
     pub fn close(&mut self) -> Option<PopoverOwner> {
-        let (owner, _) = self.open.take()?;
+        let opened = self.open.take()?;
         self.view.hide();
-        Some(owner)
+        Some(opened.owner)
     }
 
     pub fn owner(&self) -> Option<PopoverOwner> {
-        self.open.as_ref().map(|(owner, _)| *owner)
+        self.open.as_ref().map(|opened| opened.owner)
     }
 
     pub fn is_open(&self) -> bool {
@@ -132,7 +161,7 @@ impl PopoverUi {
     /// Узлы `ui.inspect`: плашка с ключом сверки, тело и строки `<ck>.rows.row.<id>` с ключами
     /// сверки `<ck>.row.<n>`. Пусто, пока поповер закрыт.
     pub fn inspect(&self) -> Vec<InspectNode> {
-        let Some((_, content)) = self.open.as_ref() else {
+        let Some(Opened { content, .. }) = self.open.as_ref() else {
             return Vec::new();
         };
         let mut nodes = self.view.inspect();
@@ -147,7 +176,7 @@ impl PopoverUi {
 
     /// Состав для `ui.overlay` с курсором слоя `cursor` (номер среди строк с действием).
     pub fn view_state(&self, cursor: Option<usize>) -> Option<PopoverStateView> {
-        let (owner, content) = self.open.as_ref()?;
+        let Opened { owner, content, .. } = self.open.as_ref()?;
         let state = self.rows.state();
         Some(PopoverStateView {
             owner: owner.view(),

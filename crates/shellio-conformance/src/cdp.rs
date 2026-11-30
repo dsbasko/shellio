@@ -68,6 +68,8 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "span" if last == "close" => ElementKind::Control,
         // Подсказка строки статуса — группа из клавиш и подписи, а не текст.
         "span" if numbered(".hint.") => ElementKind::Container,
+        // Уведомление строки статуса — группа с линией слева, точка тона своего текста не несёт.
+        "span" if matches!(ck, "status.toast" | "status.toast.tone") => ElementKind::Container,
         // Плашка категории палитры — с заливкой и радиусом, как знак клавиши.
         "span" if ck == "palette.category" => ElementKind::Badge,
         // Метка `f` — плавающая плитка с заливкой, радиусом и тенью: свой текст она не несёт,
@@ -92,7 +94,9 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "div" if ck == "cmdline" => ElementKind::Control,
         // Часть зоны — плитка с рамкой и радиусом; меню, выбор, палитра и which-key — плавающие плитки.
         "section" if numbered(".part.") => ElementKind::Plate,
-        _ if last == "menu" || matches!(ck, "picker" | "palette" | "whichkey") => {
+        _ if last == "menu"
+            || matches!(ck, "picker" | "palette" | "whichkey" | "status.toast.list") =>
+        {
             ElementKind::Plate
         }
         "div" if ck == "palette.empty" => ElementKind::Text,

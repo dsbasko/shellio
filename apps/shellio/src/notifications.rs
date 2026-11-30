@@ -321,6 +321,11 @@ impl Notifications {
         self.list(workspace).count().saturating_sub(1)
     }
 
+    /// Уведомлений нет ни в одном воркспейсе: часам потока нечего вести.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
     pub fn get(&self, id: NotificationId) -> Option<&Notification> {
         self.items.iter().find(|item| item.id == id)
     }

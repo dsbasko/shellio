@@ -12,7 +12,8 @@
   S.workspaces = () => W.workspaces.filter((w) => !w.deletedAt).sort((a, b) => a.position - b.position);
   S.projectsIn = (ws) => Object.values(W.projects).filter((p) => p.ws === ws);
   S.repoWs = (repo) => { const p = Object.values(W.projects).find((x) => x.repos.includes(repo)); return p ? p.ws : null; };
-  S.sessionsOf = (id) => Object.values(W.sessions).filter((s) => W.workbenches[s.wb].project === id && s.host !== 'finished' && s.state !== 'exited');
+  // Мир сцены без записей сессий: терминал сцены — заполнитель, живых сессий у проекта нет.
+  S.sessionsOf = (id) => (St.sceneInputs && St.sceneInputs.sessionsAbsent ? [] : Object.values(W.sessions).filter((s) => W.workbenches[s.wb].project === id && s.host !== 'finished' && s.state !== 'exited'));
   S.repoProject = (repo) => { const p = Object.values(W.projects).find((x) => x.repos.includes(repo)); return p ? p.id : null; };
   S.projectWs = (id) => (W.projects[id] ? W.projects[id].ws : null);
   // Допустимый аккаунт ищется в воркспейсе проекта. Нет такого — операции с сервисом приостановлены.

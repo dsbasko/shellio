@@ -937,11 +937,23 @@
 **Files:**
 - Modify: `apps/shellio/src/window_ui.rs`, `prototype/js/core/shell.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`, `scripts/e2e/keyboard.sh`
 
-- [ ] уведомление потока в строке статуса окна; `+N` открывает поповер «Уведомления» с источником — кадром счётчика; кнопка действия зовёт `notification_run(id, Some(ReceiptSource::Button))`; часы потока `advance` по слоту; строки открытого списка следуют за потоком, пустой список закрывается
-- [ ] правка прототипа «Сцена рисует уведомления общей отрисовкой» с ключами `status.toast.*` и `status.toast.list.*`, рецепт и состояние `notification-list`, полный `make passports`; перенятые состояния строки статуса — по разделу «Перенятые состояния»
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio shellio-conformance"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 17.3».
+
+⚠️ Решение исполнителя: слот следует `docs/ux.md` — одно из трёх (префикс, сообщение, уведомление), а не живой строке прототипа, которая рисует сообщение и уведомление рядом; в сценах сверки они вместе не встречаются; там же, «Слот».
+
+⚠️ Решение исполнителя: шаг сцены `close_tab` прототипа закрывает вид без уведомления «… продолжает работу в фоне», а `S.sessionsOf` при `sessionsAbsent` сцены пуст: у терминала мира P1.7 сессии нет, и после общей отрисовки уведомлений `layout-empty-workbench` получал уведомление, которого у продукта нет, а `navigator-removed-current` — текст «3 сессии продолжают работу.»; там же, «Мир без сессий».
+
+⚠️ Правка вне списка файлов: `crates/shellio-appkit/src/status_line.rs` (`toast_in_slot`), `popover_view.rs` (строка шапки — интерлиньяж, заголовок — ширина набора: шапка была на 2 ниже паспорта), `apps/shellio/src/popover_ui.rs` (`set_rows`), `notifications.rs` (`is_empty`), `hint_targets.rs` (кнопки уведомления — цели меток после плашки режима, как в прототипе), `crates/shellio-conformance/src/cdp.rs` (типы элементов уведомления и списка), `prototype/js/conformance.js`, `prototype/js/core/projects.js`, рецепты `navigator-removed-current` и `navigator-unlisted-current` (контролы строки статуса), `docs/ux.md`; там же, «Правки».
+
+⚠️ Сцена `hints-f-label` не менялась: в ней нет уведомлений (рабочая область `fresh_bench`, событий проектов до пункта нет), кнопки уведомления в счёт 29 целей не входят, `keyboard.sh` не правился; там же, «Метки».
+
+- [x] уведомление потока в строке статуса окна; `+N` открывает поповер «Уведомления» с источником — кадром счётчика; кнопка действия зовёт `notification_run(id, Some(ReceiptSource::Button))`; часы потока `advance` по слоту; строки открытого списка следуют за потоком, пустой список закрывается (`sync_notifications` в `bump`, часы `arm_clock`/`clock_tick` шагом 500 мс; живая проба: `+1` нажат AXPress — поповер над счётчиком, при пущенных часах список 2 → 1 → закрыт, «Вернуть проект» — `notification.run` с источником `button`)
+- [x] правка прототипа «Сцена рисует уведомления общей отрисовкой» с ключами `status.toast.*` и `status.toast.list.*`, рецепт и состояние `notification-list`, полный `make passports`; перенятые состояния строки статуса — по разделу «Перенятые состояния» (уведомление в кадре у `navigator-removed-current` и `navigator-unlisted-current`, у остальных — только штамп; запись окна `notification-list` против паспорта: части уведомления и списка сходятся с точностью до сдвига 56 от ширины плашки режима 112 против 56 — `fail` с передачей задаче 19 вместе с перенятыми `status.*`)
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio shellio-conformance"` (код 0)
 
 ### Task 18: Уведомления (этап 6): пункты
+
+Передача задачи 17.3: уведомление видно в слоте строки статуса и закрывает подсказки клавиш; часы идут шагом 500 мс, время действия в слоте — только у видимого окна, `ui notifications hold on|off` их останавливает. Пункты, которые после событий проектов ждут подсказки или пустой слот, должны дождаться ухода уведомления или остановить часы до события. Нажатие кнопок уведомления — AXPress по кадру `status.toast.action` и `status.toast.more` из `ui.inspect` (`target/runs/20261128-navigator-panel/task-17.3/rec.sh`).
 
 Передача задачи 16: поток читает `shellioctl ui notifications list` (`shown`, `more`, `items[].action`), действие из CLI — `ui notifications run <id>` с исходом `run`/`in_place`/`refused`; строка поповера пишет квитанцию `notification.run`. Скрытие проекта из CLI даёт уведомление «Показать» в активном воркспейсе — так проба задачи 16 готовила поток (`target/runs/20261128-navigator-panel/task-16/notify-probe.sh`).
 
@@ -954,6 +966,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 19: Рубеж этапа 6
+
+Передача задачи 17.3: запись окна `notification-list` сходится с паспортом, кроме сдвига x на 56 у `status.toast*` и `status.toast.list*` от ширины плашки режима (112 «НАВИГАЦИЯ» против 56 «НАВИ», перенятые `status.*` коммита владельца `412016b7`) — `fail`, судит этот рубеж вместе с уведомлениями в кадре `navigator-removed-current` и `navigator-unlisted-current`.
 
 Передача задачи 13: рубежи этапов 4 и 5 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): перенятые `conform-*`, `conform-layout-empty-workbench`, `conform-navigator-*` (в том числе тёмная тема и Increase Contrast, записями окна не судились) и пункты этапов 4 и 5 судит этот рубеж. `make check` наследует два отказа коммита владельца `412016b7` до плана `status-line-v2`.
 

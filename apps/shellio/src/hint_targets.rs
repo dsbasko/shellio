@@ -25,6 +25,9 @@ const CHROME: [&str; 9] = [
 ];
 /// Кнопки строки вкладок после вкладок.
 const TOOLS: [&str; 3] = ["split", "zoom", "menu"];
+/// Кнопки строки статуса в порядке прототипа: плашка режима, затем действие уведомления и
+/// счётчик `+N` (`toastHtml` после `statusLeft`).
+const STATUS: [&str; 3] = ["status.mode", "status.toast.action", "status.toast.more"];
 /// Корни плавающих поверхностей: цель под ними перекрыта.
 const FLOATING: [&str; 4] = ["picker", "palette", "menu", "whichkey"];
 
@@ -46,7 +49,7 @@ enum Place {
     Chrome(usize),
     /// Зона, часть, затем место внутри части.
     Part(usize, u32, InPart),
-    Status,
+    Status(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -123,8 +126,8 @@ fn place(
     if let Some(n) = CHROME.iter().position(|key| *key == ck) {
         return Some(Place::Chrome(n));
     }
-    if ck == "status.mode" {
-        return Some(Place::Status);
+    if let Some(n) = STATUS.iter().position(|key| *key == ck) {
+        return Some(Place::Status(n));
     }
     let parts: Vec<&str> = ck.split('.').collect();
     let ["zone", zone, "part", part, rest @ ..] = parts.as_slice() else {
@@ -389,6 +392,28 @@ mod tests {
                 "right.list.row.a",
                 "status.mode",
             ]
+        );
+    }
+
+    #[test]
+    fn toast_buttons_follow_the_mode_plate() {
+        let mut nodes = window();
+        nodes.push(node(
+            "status.toast.more",
+            Some("status.toast.more"),
+            Some("status"),
+            [600.0, 3.0, 24.0, 18.0],
+        ));
+        nodes.push(node(
+            "status.toast.action",
+            Some("status.toast.action"),
+            Some("status"),
+            [520.0, 1.0, 70.0, 22.0],
+        ));
+        let keys = keys(&nodes);
+        assert_eq!(
+            keys[keys.len() - 3..],
+            ["status.mode", "status.toast.action", "status.toast.more"]
         );
     }
 

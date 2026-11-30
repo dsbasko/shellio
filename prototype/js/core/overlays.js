@@ -119,8 +119,8 @@
 
   S.cmd({ id: 'toast.list', title: '', hidden: true, pal: false, run: () => {
     S.popover(document.querySelector('.toast-n'), {
-      title: 'Уведомления', width: 360,
-      body: () => S.toasts().slice().reverse().map((t) => K.row({ k: t.id, title: t.title, sub: t.text, trail: t.action ? t.action.label : null, do: t.action ? 'act' : null, arg: t.id, quiet: !t.action })).join(''),
+      title: 'Уведомления', width: 360, ck: 'status.toast.list',
+      body: () => S.toasts().slice().reverse().map((t, i) => K.row({ k: t.id, title: t.title, sub: t.text, trail: t.action ? t.action.label : null, do: t.action ? 'act' : null, arg: t.id, quiet: !t.action, ck: `status.toast.list.row.${i + 1}` })).join(''),
       on: { act: (id, o) => { S.ov.pop(o); S.run('toast.act', id); } },
     });
   } });
