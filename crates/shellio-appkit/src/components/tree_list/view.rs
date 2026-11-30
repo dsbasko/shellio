@@ -23,6 +23,7 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
 };
+use objc2_app_kit::NSAttributedStringNSStringDrawing;
 use objc2_app_kit::{
     NSAccessibility, NSBezierPath, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
     NSFocusRingType, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
@@ -41,6 +42,7 @@ use super::model::{
 };
 use super::parts::{self, TreeKeys, TreePart};
 use super::row_layout::{self, Size, TreeRowInput, TreeRowPlan, TreeSlot, TreeStyle};
+use crate::Frame;
 use crate::app::App;
 use crate::components::text_field::{TextField, TextFieldIntent, TextFieldState};
 use crate::components::virtual_list::model::{reveal, visible_rows};
@@ -1783,6 +1785,8 @@ struct CellShown {
 struct CellIvars {
     _live: Live,
     label: Retained<NSTextField>,
+    /// Текст узла как его дал владелец: заголовок раздела набран прописными, а имя у него прежнее.
+    title: RefCell<String>,
     /// Подпись заголовка раздела и отметка у правого края: только в стиле `Nav`.
     sub: Retained<NSTextField>,
     trail: Retained<NSTextField>,
@@ -1861,6 +1865,15 @@ fn measured(field: &NSTextField) -> Size {
     Size::new(size.width.ceil(), size.height.ceil())
 }
 
+/// Набор подписи одной строкой без полей ячейки: естественная ширина текста с его интервалом,
+/// высота — до целых точек вверх.
+fn typeset(field: &NSTextField) -> Size {
+    Size::new(
+        field.attributedStringValue().size().width,
+        field.fittingSize().height.ceil(),
+    )
+}
+
 /// Высота текста без выбора с переносом по ширине `width`: кегль `small`, до целых точек вверх.
 fn note_height(mtm: MainThreadMarker, text: &str, theme: &AppTheme, width: f64) -> f64 {
     let field = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
@@ -1872,6 +1885,19 @@ fn note_height(mtm: MainThreadMarker, text: &str, theme: &AppTheme, width: f64) 
     )));
     field.setPreferredMaxLayoutWidth(width);
     field.fittingSize().height.ceil()
+}
+
+/// Узел подписи стиля `Nav`: кадр — место набора без полей ячейки, обрезка — набор шире места.
+fn typeset_part(mut node: InspectNode, field: &NSTextField) -> InspectNode {
+    let bounds = field.bounds();
+    let width = (bounds.size.width - 2.0 * style::LABEL_INSET).max(0.0);
+    let rect = NSRect::new(
+        NSPoint::new(bounds.origin.x + style::LABEL_INSET, bounds.origin.y),
+        NSSize::new(width, bounds.size.height),
+    );
+    node.facts.frame = inspect::frame_of(field.convertRect_toView(rect, None));
+    node.truncated = Some(field.attributedStringValue().size().width > width + 0.5);
+    node
 }
 
 fn label(mtm: MainThreadMarker) -> Retained<NSTextField> {
@@ -1886,6 +1912,7 @@ impl TreeCell {
         let this = TreeCell::alloc(mtm).set_ivars(CellIvars {
             _live: TREE_CELL.live(),
             label: label(mtm),
+            title: RefCell::new(String::new()),
             sub: label(mtm),
             trail: label(mtm),
             dot: NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO),
@@ -1919,6 +1946,7 @@ impl TreeCell {
     fn show(&self, id: &str, text: &str, shown: CellShown, expanded: bool, theme: &AppTheme) {
         let ivars = self.ivars();
         ivars.label.setStringValue(&NSString::from_str(text));
+        text.clone_into(&mut ivars.title.borrow_mut());
         let disclosure = ivars.disclosure.ivars();
         disclosure.id.replace(id.to_owned());
         disclosure.expandable.set(shown.expandable);
@@ -1987,15 +2015,25 @@ impl TreeCell {
         {
             row.setNeedsDisplay(true);
         }
+        // Подписи стиля `Nav` встают по месту набора: поле шире него на поля ячейки. Текст без
+        // выбора и стиль `Plain` ставят поле как есть.
+        let inset = shown.style == TreeStyle::Nav && shown.look.kind != TreeRowKind::Note;
+        let size = |field: &NSTextField| {
+            if inset {
+                typeset(field)
+            } else {
+                measured(field)
+            }
+        };
         let part = |text: &Option<String>, field: &NSTextField| {
-            text.as_ref().map(|_| measured(field)).unwrap_or_default()
+            text.as_ref().map(|_| size(field)).unwrap_or_default()
         };
         // Отметки внимания занимают место отметки, когда текстовой отметки нет: знак отказа
         // показывает та же подпись.
         let flags = shown_flags(&shown).filter(|_| shown.look.trail.is_none());
         let failed = flags
             .filter(|flags| flags.contains(&TreeFlag::Failed))
-            .map(|_| measured(&ivars.trail))
+            .map(|_| size(&ivars.trail))
             .unwrap_or_default();
         let input = TreeRowInput {
             style: shown.style,
@@ -2027,7 +2065,7 @@ impl TreeCell {
                             )
                         },
                     ),
-                _ => measured(&ivars.label),
+                _ => size(&ivars.label),
             },
             sub: part(&shown.look.sub, &ivars.sub),
             trail: match flags {
@@ -2045,11 +2083,26 @@ impl TreeCell {
                 ));
             }
         };
+        let put_label = |field: &NSTextField, slot: Option<TreeSlot>| match slot {
+            Some(slot) if inset => {
+                field.setHidden(false);
+                field.setFrame(style::label_field_rect(
+                    self,
+                    Frame::new(
+                        slot.x,
+                        slot.y_from_bottom(bounds.size.height),
+                        slot.width,
+                        slot.height,
+                    ),
+                ));
+            }
+            slot => put(field, slot),
+        };
         put(&ivars.disclosure, plan.chevron);
         put(&ivars.icon, plan.icon);
         // Место названия строки с полем имени занимает поле дерева.
-        put(&ivars.label, (!shows_edit(&shown)).then_some(plan.text));
-        put(&ivars.sub, plan.sub);
+        put_label(&ivars.label, (!shows_edit(&shown)).then_some(plan.text));
+        put_label(&ivars.sub, plan.sub);
         match (flags, plan.trail) {
             (Some(flags), Some(trail)) => {
                 let (dot, mark) = row_layout::flag_slots(flags, &trail, failed);
@@ -2058,11 +2111,11 @@ impl TreeCell {
                     self.addSubview(&ivars.dot);
                 }
                 put(&ivars.dot, dot);
-                put(&ivars.trail, mark);
+                put_label(&ivars.trail, mark);
             }
             (_, trail) => {
                 ivars.dot.setHidden(true);
-                put(&ivars.trail, trail);
+                put_label(&ivars.trail, trail);
             }
         }
         for (index, button) in ivars.buttons.borrow().iter().enumerate() {
@@ -2119,8 +2172,17 @@ impl TreeCell {
                         style.line_color =
                             style::rgba(&layer::ns_color(theme.mode_color(KeyMode::Input)));
                         style.line_width = Some(theme.metrics.line);
-                    } else if let Some(fill) = fill {
-                        style.fill = style::rgba(&layer::ns_color(band_color(&theme, fill)));
+                    } else {
+                        if let Some(fill) = fill {
+                            style.fill = style::rgba(&layer::ns_color(band_color(&theme, fill)));
+                        }
+                        // Линию курсора рисует вид строки при клавиатурном фокусе панели.
+                        if row.facts.selected == Some(true) && shown.keyboard {
+                            style.line_color =
+                                style::rgba(&layer::ns_color(theme.colors.accent_nav_line));
+                            style.line_width = Some(theme.metrics.line);
+                            style.line_sides = style::Side::ALL.to_vec();
+                        }
                     }
                 }
                 row.ck = key.map(str::to_owned);
@@ -2254,10 +2316,19 @@ impl TreeCell {
                         node.facts.frame = inspect::frame_of(self.convertRect_toView(rect, None));
                         node.facts.visible = row_shown;
                         node.ck = part_key.filter(|_| node.facts.visible);
+                    } else if let Some(field) = view.downcast_ref::<NSTextField>() {
+                        node = typeset_part(node, field);
                     }
                     nodes.push(node);
                 }
                 TreePart::Title | TreePart::Detail | TreePart::Label | TreePart::Input => {
+                    if let Some(field) = view.downcast_ref::<NSTextField>() {
+                        node = typeset_part(node, field);
+                    }
+                    if part == TreePart::Title && shown.look.kind == TreeRowKind::Section {
+                        // Название раздела набрано прописными, имя узла — название как есть.
+                        node.facts.label = Some(ivars.title.borrow().clone());
+                    }
                     nodes.push(node);
                 }
                 TreePart::Clear { icon } => {
@@ -2359,11 +2430,15 @@ impl TreeCell {
             }
             (TreeStyle::Nav, TreeRowKind::Section) => {
                 let face = font(sizes.caption, semibold);
-                let title = ivars.label.stringValue().to_string().to_uppercase();
+                let ink = layer::ns_color(colors.text_3);
+                let title = ivars.title.borrow().to_uppercase();
+                // Шрифт и цвет поля — те же, что у строки с интервалом: чтение берёт их у поля.
+                ivars.label.setFont(Some(&face));
+                ivars.label.setTextColor(Some(&ink));
                 ivars.label.setAttributedStringValue(&style::spaced_text(
                     &title,
                     &face,
-                    &layer::ns_color(colors.text_3),
+                    &ink,
                     SECTION_KERN * sizes.caption,
                 ));
             }

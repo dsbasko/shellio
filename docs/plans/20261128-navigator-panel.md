@@ -512,13 +512,37 @@
 
 Передача задачи 7.3: интерпретатор рецептов `scripts/e2e/conformance.sh` шаги четырёх рецептов разбирает (чтение кода: `focus` левой части 1 — панель колонки навигатора, `key` — `k`, `x` и `D` с `shift`, `filter` — `ui filter`), но ни один из них не исполнял; в шаге `key` квитанцию ждёт только последний аккорд, прежние семь аккордов `k x k x k x k x` идут подряд без ожидания.
 
-**Files:**
-- Modify: `crates/shellio-appkit/src/components/`, `plugins/navigator/src/`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-e2e/tests/fixtures/conform/`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 7.4».
 
-- [ ] расхождения тела навигатора с паспортом `layout-all-zones` на записи окна `p15` устранены правкой продукта: родитель узлов тела, название и число раздела, кнопка и значок раздела, кадры названий строк; прототип, паспорта, допуски и исключения не меняются, неустранённое — `fail` с передачей задаче 10
-- [ ] сверка записи окна мира `p17` с паспортами `navigator-left`, `navigator-filter`, `navigator-unlisted-current`, `navigator-removed-current` (`light-normal`) оракулом; расхождения устранены правкой продукта или переданы задаче 10
-- [ ] запись окна `p15` тестов `shellio-e2e` снята заново; тесты узлов дерева
-- [ ] рубеж `make check-fast PKGS="shellio-appkit plugin-navigator shellio shellio-e2e"`
+⚠️ Решение исполнителя: подписи строк стиля `Nav` встают по месту набора — поле шире него на поля ячейки, узел читает место набора; основание — паспорт называет кадр набора, а поле в месте раскладки сдвигало текст на две точки вправо и расширяло части на четыре; журнал, раздел «Task 7.4», «Подписи».
+
+⚠️ Сверх списка расхождений задачи исправлено по сверке мира `p17`: линия курсора читается у строки, курсор и кнопки строки при вводе в строку фильтра скрыты, узел строки фильтра колонки стоит под контейнером панели; там же, «Мир `p17`».
+
+⚠️ Мир `p17` собран штатным CLI вручную, без `conformance.sh` (на машине запущен AeroSpace): только воркспейс «Работа», без времени открытия; судилась ячейка `light-normal`; там же.
+
+⚠️ `navigator-filter` — шесть расхождений двух причин (заливка строки фильтра колонки, нечёткие совпадения в «Не в списке») — задача 7.5, а не задача 10; основание — вторая причина меняет выдачу `query.catalog` и в итерацию не помещается, а рубеж с известным `fail` бесполезен; там же, «Остаток».
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/components/`, `plugins/navigator/src/`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-e2e/tests/fixtures/conform/`, `crates/shellio-e2e/tests/conform.rs`
+
+- [x] расхождения тела навигатора с паспортом `layout-all-zones` на записи окна `p15` устранены правкой продукта: родитель узлов тела, название и число раздела, кнопка и значок раздела, кадры названий строк; прототип, паспорта, допуски и исключения не меняются, неустранённое — `fail` с передачей задаче 10 (оракул на новой записи: `layout-all-zones`, `chrome-titlebar`, `chrome-statusline` и `coverage` — код 0, расхождений нет)
+- [x] сверка записи окна мира `p17` с паспортами `navigator-left`, `navigator-filter`, `navigator-unlisted-current`, `navigator-removed-current` (`light-normal`) оракулом; расхождения устранены правкой продукта или переданы задаче 10 (`navigator-left`, `navigator-unlisted-current`, `navigator-removed-current` — код 0; `navigator-filter` — код 3, шесть расхождений переданы задаче 7.5, ⚠️ выше)
+- [x] запись окна `p15` тестов `shellio-e2e` снята заново; тесты узлов дерева (тест `navigator_body_of_the_recorded_p15_window_matches_the_passport`, раскладка кнопки раздела и значков, родитель узлов тела колонки, курсор при вводе)
+- [x] рубеж `make check-fast PKGS="shellio-appkit plugin-navigator shellio shellio-e2e"` (код 0)
+
+### Task 7.5: ➕ Навигатор (этап 4): выдача и строка фильтра колонки по паспорту
+
+Передача задачи 7.4: запись окна мира `p17` в состоянии `navigator-filter` (`light-normal`) расходится с паспортом в шести полях двух причин (отчёт `target/runs/20261128-navigator-panel/task7-4/conform-navigator-filter.json`, порядок записи — `p17.sh` и `judge.sh` там же). Заливка строки фильтра колонки — (255, 255, 255) против (250, 249, 246): `.pfilter` красится `--surface`, внутри плитки это `panel` (`prototype/css/app.css:61`), в колонке — `surface`; продукт красит строку `panel` всегда (`crates/shellio-appkit/src/components/text_field.rs`, `TextFieldKind::Filter`), строку заводит `apps/shellio/src/layout_ui.rs`. Раздел «Не в списке» по запросу `api` — две строки против трёх: прототип берёт каждое совпадение с баллом больше нуля, в том числе нечёткое `analytics-pipeline` (`prototype/js/plugins/navigator.js:34`, `prototype/js/core/util.js:14`), а `query.catalog` фильтрует подстрокой (`crates/shellio-core/src/catalog.rs`, тест `query_matches_name_and_root_and_ranks_by_prototype_score`: «нечёткое совпадение не входит»).
+
+Передача задачи 7.4: остальные три состояния навигатора и `layout-all-zones` на записях сходятся; `conformance.sh` рецепты по-прежнему не исполнял, ячейки кроме `light-normal` не судились, воркспейсы «Личное» и «Песочница» и время открытия в мире записи не заводились. Щелчок по строке выдачи при открытой строке фильтра оставляет строку хоста открытой (передача задачи 7.1); строки дерева — не цели меток (бэклог `navigator-rows-are-not-hint-targets`).
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/components/text_field.rs`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-core/src/catalog.rs`, `plugins/navigator/src/fetch.rs`
+
+- [ ] заливка строки фильтра колонки навигатора — токен `surface`, строка плитки остаётся `panel`; тест заливки
+- [ ] раздел «Не в списке» фильтра навигатора несёт те же совпадения, что прототип (балл больше нуля, нечёткие в том числе); выбор места правки — выдача `query.catalog` или отдельный признак запроса — делает исполнитель с записью ⚠️, тесты ядра и модели навигатора обновляются в той же задаче
+- [ ] запись окна мира `p17` в состоянии `navigator-filter` против паспорта оракулом: расхождений нет; неустранённое — `fail` с передачей задаче 10
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio-core plugin-navigator shellio shellio-e2e"`
 
 ### Task 8: Навигатор (этап 4): пустая рабочая область
 

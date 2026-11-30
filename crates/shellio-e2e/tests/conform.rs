@@ -1764,6 +1764,28 @@ fn conform_subcommand_judges_the_recorded_p15_window() {
     }
 }
 
+/// Тело навигатора в записи окна сходится с паспортом: родитель узлов тела, название и число
+/// раздела, кнопка раздела со значком и названия строк.
+#[test]
+fn navigator_body_of_the_recorded_p15_window_matches_the_passport() {
+    let window = recorded("p15-light-normal.window.json");
+    let (code, report) = conform_recorded("layout-all-zones", &window, &[]);
+    assert!(matches!(code, Some(0 | 3)), "{code:?} {report:#}");
+    let body: Vec<&Value> = report["mismatches"]
+        .as_array()
+        .map(|m| {
+            m.iter()
+                .filter(|m| {
+                    m["ck"]
+                        .as_str()
+                        .is_some_and(|ck| ck.starts_with("zone.left.part.1.body"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(body.is_empty(), "{body:#?}");
+}
+
 /// `coverage` на записи окна `inspect`: код и отчёт.
 fn coverage_recorded(inspect: &str) -> (Option<i32>, Value) {
     let passport = root()

@@ -1031,16 +1031,27 @@ impl LayoutUi {
                     variant: self.bodies.variant(*panel).map(str::to_owned),
                 })));
                 nodes.push(component);
+                let column = body.as_ref().map(|body| body.id.clone());
                 nodes.extend(body.map(window_ui::component));
                 if let Some(body) = self.bodies.view(*panel) {
-                    nodes.extend(body_nodes(*panel, body, body_ck.as_deref()));
+                    nodes.extend(body_nodes(
+                        *panel,
+                        body,
+                        body_ck.as_deref(),
+                        column.as_deref(),
+                    ));
                 }
             }
             for (panel, row) in &self.filters {
                 let Some(slot) = bench.views.get(panel) else {
                     continue;
                 };
-                let parent = host_id(slot.host);
+                // Строка колонки навигатора стоит в контейнере её панели: место части — он.
+                let parent = if matches!(slot.host, Host::Navigator) {
+                    panel_id(*panel)
+                } else {
+                    host_id(slot.host)
+                };
                 let id = format!("{}.filter", panel_id(*panel));
                 let base = host_ck(slot.host, zoomed).filter(|_| row.open);
                 let list = row.field.inspect(&id, Some(&parent));
@@ -1800,11 +1811,26 @@ fn icon(registry: &Registry, plugin: &str) -> &'static str {
 
 /// Узлы тела панели для `ui.inspect`: id начинаются с `layout.panel.<PanelId>.`, кадры тело уже
 /// отдаёт в точках окна, поэтому перевод один — тот же, что у остальных узлов окна. `ck` — ключ
-/// сверки тела: от него вид строит ключи своих узлов.
-fn body_nodes(panel: PanelId, body: &dyn PluginView, ck: Option<&str>) -> Vec<ComponentView> {
-    body.inspect_keyed(&format!("{}.", panel_id(panel)), ck)
+/// сверки тела: от него вид строит ключи своих узлов. `column` — производное тело колонки
+/// навигатора: ключ тела несёт оно, поэтому узлы вида, стоящие под контейнером панели, встают
+/// под него.
+fn body_nodes(
+    panel: PanelId,
+    body: &dyn PluginView,
+    ck: Option<&str>,
+    column: Option<&str>,
+) -> Vec<ComponentView> {
+    let holder = panel_id(panel);
+    body.inspect_keyed(&format!("{holder}."), ck)
         .into_iter()
-        .map(window_ui::component)
+        .map(|mut node| {
+            if let Some(column) = column
+                && node.parent.as_deref() == Some(holder.as_str())
+            {
+                node.parent = Some(column.to_owned());
+            }
+            window_ui::component(node)
+        })
         .collect()
 }
 
@@ -2498,7 +2524,7 @@ mod tests {
         };
         let (first, second) = (panel(1), panel(2));
         let ids = |panel| -> Vec<String> {
-            body_nodes(panel, &body, None)
+            body_nodes(panel, &body, None, None)
                 .into_iter()
                 .map(|node| node.id)
                 .collect()
@@ -2514,7 +2540,7 @@ mod tests {
             ids(first).iter().all(|id| !ids(second).contains(id)),
             "id узлов двух панелей одного плагина не совпадают"
         );
-        let nodes = body_nodes(second, &body, None);
+        let nodes = body_nodes(second, &body, None, None);
         assert_eq!(
             nodes[0].parent.as_deref(),
             Some(format!("layout.panel.{second}").as_str()),
@@ -2530,7 +2556,7 @@ mod tests {
             offset: (0.0, 0.0),
         };
         let keys = |ck| -> Vec<Option<String>> {
-            body_nodes(panel(1), &body, ck)
+            body_nodes(panel(1), &body, ck, None)
                 .into_iter()
                 .map(|node| node.ck)
                 .collect()
@@ -2544,12 +2570,36 @@ mod tests {
     }
 
     #[test]
+    fn column_body_holds_the_top_nodes_of_the_view() {
+        let body = FakeBody {
+            frame: Frame::new(0.0, 40.0, 222.0, 600.0),
+            offset: (0.0, 0.0),
+        };
+        let nodes = body_nodes(
+            panel(1),
+            &body,
+            Some("zone.left.part.1.body"),
+            Some("layout.navigator.body"),
+        );
+        assert_eq!(
+            nodes[0].parent.as_deref(),
+            Some("layout.navigator.body"),
+            "узел вида под контейнером панели встаёт под производное тело колонки"
+        );
+        assert_eq!(
+            nodes[1].parent.as_deref(),
+            Some(nodes[0].id.as_str()),
+            "вложенный узел родителя не меняет"
+        );
+    }
+
+    #[test]
     fn nested_node_keeps_its_window_frame_without_a_second_shift() {
         let body = FakeBody {
             frame: Frame::new(900.0, 40.0, 280.0, 600.0),
             offset: (112.0, 36.0),
         };
-        let nodes = body_nodes(panel(1), &body, None);
+        let nodes = body_nodes(panel(1), &body, None, None);
         let (outer, nested) = (&nodes[0].frame, &nodes[1].frame);
         assert_eq!(
             (outer.x, outer.y),

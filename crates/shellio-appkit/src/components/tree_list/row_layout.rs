@@ -17,6 +17,8 @@ const NAV_CHEVRON_PULL: f64 = 2.0;
 pub(super) const NAV_ICON: f64 = 14.0;
 /// `.tree-more`: кнопка строки.
 const NAV_ACTION: f64 = 20.0;
+/// Значок кнопки строки и заголовка раздела: `icon(…, 13)` прототипа.
+const NAV_ACTION_ICON: f64 = 13.0;
 /// `.sect`: высота, поля сверху (обычное и у первой строки части) и снизу, промежутки.
 const SECTION_ROW: f64 = 22.0;
 const SECTION_TOP: f64 = 14.0;
@@ -24,6 +26,8 @@ const SECTION_TOP_LEADING: f64 = 2.0;
 const SECTION_BOTTOM: f64 = 2.0;
 const SECTION_GAP: f64 = 6.0;
 const SECTION_ACTION_GAP: f64 = 2.0;
+/// Кнопка заголовка раздела `.sect-a .ib`.
+const SECTION_ACTION: f64 = 22.0;
 /// `.nav-none`: поля текста.
 const NOTE_PAD_X: f64 = 8.0;
 const NOTE_PAD_Y: f64 = 6.0;
@@ -382,10 +386,10 @@ fn section(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
         if !actions.is_empty() {
             right -= SECTION_ACTION_GAP;
         }
-        right -= NAV_ACTION;
+        right -= SECTION_ACTION;
         actions.push((
             index,
-            middle(&band, right, Size::new(NAV_ACTION, NAV_ACTION)),
+            middle(&band, right, Size::new(SECTION_ACTION, SECTION_ACTION)),
         ));
     }
     if !actions.is_empty() {
@@ -469,7 +473,7 @@ fn query(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
 pub(super) fn action_icon(kind: TreeRowKind) -> f64 {
     match kind {
         TreeRowKind::Query => QUERY_CLEAR,
-        TreeRowKind::Item | TreeRowKind::Section | TreeRowKind::Note => NAV_ICON,
+        TreeRowKind::Item | TreeRowKind::Section | TreeRowKind::Note => NAV_ACTION_ICON,
     }
 }
 
@@ -773,7 +777,7 @@ mod tests {
         assert_eq!((plan.text.x, plan.text.y), (8.0, 14.0 + 3.0));
         assert_eq!(plan.sub.unwrap().x, 8.0 + 60.0 + 6.0);
         assert_eq!(plan.actions.len(), 1);
-        assert_eq!(plan.actions[0].1.x, 240.0 - 8.0 - 20.0);
+        assert_eq!(plan.actions[0].1.x, 240.0 - 8.0 - 22.0);
         assert_eq!(plan.paint, TreeRowPaint::default());
 
         let leading = TreeRowInput {
@@ -800,7 +804,7 @@ mod tests {
                 .iter()
                 .map(|(index, slot)| (*index, slot.x))
                 .collect::<Vec<_>>(),
-            [(0, 190.0), (1, 212.0)]
+            [(0, 186.0), (1, 210.0)]
         );
     }
 
@@ -928,7 +932,8 @@ mod tests {
         assert!(plan.actions.is_empty());
         assert_eq!(plan.text.width, 188.0);
         assert_eq!(action_icon(TreeRowKind::Query), 11.0);
-        assert_eq!(action_icon(TreeRowKind::Item), 14.0);
+        assert_eq!(action_icon(TreeRowKind::Item), 13.0);
+        assert_eq!(action_icon(TreeRowKind::Section), 13.0);
     }
 
     #[test]
