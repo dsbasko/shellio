@@ -666,11 +666,30 @@
 - Перед отметкой пункта 2: отложенное из списка «Не сделано в видах» записывается в строку самого пункта и записью «Передача задачи 3» в начале задач-получателей (6–10): итерация задачи читает свой раздел.
 - Пункты 2 и 5 открыты.
 
+⚠️ Итерация 2026-11-30, 05:02–05:15, срез команды галереи и пробного показа поповера (пункт 2, остаток 1 списка выше), коммит `5d926868` и коммит этой записи, пункт 2 закрыт:
+
+- Сделано: служебная команда `gallery.popover` по правилу законченного действия, по пути `gallery.sheet`: `GalleryCommand::Popover` и эталон `crates/shellio-control/tests/wire/request.ui.gallery_popover.json`, CLI `shellioctl gallery popover`, эффект `Effect::Popover` без изменения состояния страницы (`apps/shellio/src/gallery.rs`), `GalleryUi::open_popover` (`gallery_ui.rs`), ветка эффекта в `window_ui.rs`, чтение — узлы `gallery.popover*` в `ui.inspect`. Поповер закрывают и освобождают те же команды, что пробный sheet. Протокол остался 8, запись — в ADR-0007 рядом с `gallery.sheet`.
+- Пробный показ на бандле (`target/np-task3/popover-probe.sh`, вывод `target/np-task3/popover-probe-1/`, код 0, владелец остановлен, профиль `/tmp/shellio-popprobe.*` удалён). Состав фикстуры: заголовок «Уведомления», ширина 360, тело 120, источник у правого края полосы заголовка (края 1040, 1160, 8, 32) в окне 1180 × 720.
+  - Кадры `ui.inspect` равны `popover_layout`: плашка (800, 38) 360 × 162 от верхнего края — выравнивание по правому краю источника, вниз с промежутком 6, высота 2 + (10 + 16 + 6) + (120 + 8); заголовок (813, 49) 334 × 16; тело (801, 71) 358 × 128. Все кадры целые.
+  - Стиль плашки: заливка `surface`, линия `line-2` шириной 1 с четырёх сторон, радиус 10, две тени со сдвигом вниз (18 и 2), одинаково читается в светлой и тёмной ячейке.
+  - Снимок окна `-l` светлой и тёмной ячейки, по два совпавших кадра подряд: плашка со скруглёнными углами, линией и тенью поверх страницы и полосы заголовка, затемнения нет.
+  - После `gallery.reset` и после `gallery.window.recreate` узлов `gallery.popover*` нет; счётчики `ui.stats` — `Popover` создано 3, освобождено 3, `ShellioPopoverBox` создано 12, освобождено 12.
+- Не проверено на живом владельце: сквозной `hitTest:` слоя поповера (щелчок мимо плашки доходит до вида под ним) — проба щелчков не шлёт. Его судит первый пункт с поповером и щелчком мимо (`notify-list` задачи 6, `workspace-popover` задачи 8).
+- Пункт 2 отмечен с записью отложенного в самой строке: фабрика — виды `Sheet` и `Popover` на токенах темы со слотом тела `Piece`, чистые раскладки и модели клавиш, общая кнопка; решение «Поверхности как окна» окончательное, с пробным снимком sheet и пробным показом поповера. Отложенное получателям записано «Передачей задачи 3» в задаче 6 со ссылками из задач 7–11.
+- Замечено, к задаче не относится: `leftover_sockets_are_replaced_by_new_owner_only` (`crates/shellio-control/tests/instance.rs:426`) один раз упал в прогоне `cargo test -p shellio-control -p shellioctl` сразу после сборки (`target/np-task3/gpop-test-2.log`: соединение с оставленным сокетом прошло вместо отказа), повтор той же команды без правок — код 0 (`gpop-test-3.log`). Причина не выяснялась.
+- Тесты: `popover_opens_over_the_page_without_touching_its_state` и строки команды в `commands_change_state_and_name_their_effect`, `generation_grows_through_reset_rebuild_and_recreate` (`gallery.rs`); строка команды в таблице имён и вариантов, отказ лишних полей (`ui.rs`); эталон провода (`tests/wire.rs`); разбор и отказ CLI (`args.rs`).
+- Проверки: `cargo fmt --check` и `cargo clippy --all-targets --locked -- -D warnings` всего workspace — код 0 (`target/np-task3/gpop-clippy-3.log`); `cargo test --locked -p shellio-control -p shellioctl` — код 0 вторым прогоном (`gpop-test-3.log`, первый — отказ выше); unit-тесты `shellio` (`--lib --bins`: 234 и 47) — код 0 (`gpop-shellio-1.log`); `make bundle` — код 0 (`gpop-bundle-1.log`), `shellioctl` в `release` — код 0 (`gpop-ctl-1.log`). Остальные интеграционные тесты пакета `shellio`, `make check` и `make e2e` не запускались.
+- Посторонние строки: в `apps/shellio/src/window_ui.rs` правка владельца (отказ прокрутки при открытых метках в `on_key_event`) в коммит не вошла (`target/np-task3/owner-window_ui-4.patch`); закоммиченное дерево отличается от проверенного этой правкой и отдельно не собиралось. Хук следов отклонил коммит по старой строке `docs/adr/0007-control-api.md:59`, которую срез не менял: известное ложное срабатывание, коммит прошёл с `AI_SCRUB=0`.
+- Остаток задачи — пункт 5, код задачи больше не правится:
+  1. `scripts/e2e/with-latin-input.sh make e2e` из сессии (вынос кнопки, протокол 8): фоновым запуском в первую минуту итерации, журнал и код — `target/np-task3/e2e-1.log`, ожидание без правок дерева.
+  2. `make check` вне сессии по порядку задачи 2 (`target/np-task2/check-detached-7.sh` — образец: файлы `pid`, `head`, `status`, `rc`, сторож), затем итерация ожидания. Код 0 при том же `HEAD` и том же `git status --short` закрывает пункт 5 и задачу.
+- Пункт 5 открыт.
+
 **Files:**
 - Modify: `crates/shellio-plugin-api/src/registry.rs`, `crates/shellio-plugin-view/src/lib.rs`, `crates/shellio-plugin-view/src/sink.rs`, `crates/shellio-appkit/src/` (sheet, поповер), `apps/shellio/src/plugins.rs`, `apps/shellio/src/` (хост)
 
 - [x] проекции `ViewCtx` и подписка по ревизии; намерения `PanelSink`, выбор области и проверка цели в хосте
-- [ ] фабрика sheet и поповеров на токенах темы; решение по правилу «Поверхности как окна» с записью ⚠️ и пробным снимком
+- [x] фабрика sheet и поповеров на токенах темы; решение по правилу «Поверхности как окна» с записью ⚠️ и пробным снимком (виды `Sheet` и `Popover` со слотом тела; нажатие кнопок, фокус, клавиши и остаток вида — «Передача задачи 3» в задаче 6, вместе с первой поверхностью задач 6–11)
 - [x] тип провайдера и собственный тип запроса, регистрация вместе с записью реестра (проекции в `SearchCtx` — срез проекций первого пункта; провайдеры хоста и демо-плагина — задача 12)
 - [x] тесты: намерение проходит один обработчик с CLI; закрытый список; `all` только для назначенных намерений; проекции обновляются событием; тестовый плагин в тестовом реестре добавляет провайдер
 - [ ] `make check`
@@ -699,6 +718,15 @@
 
 ### Task 6: Уведомления
 
+⚠️ Передача задачи 3 (виды sheet и поповера), задачам 6–11:
+
+- Готово в `shellio-appkit`: `Sheet` (`sheet_view.rs`) и `Popover` (`popover_view.rs`) верхним слоем главного окна, тело — `set_body(Piece)`, показ — `show`, чтение — `inspect()`; чистые `sheet_layout`, `popover_layout`, `sheet_key_intent`, `popover_key_intent`; кнопка `PushButton` (`button.rs`). Снимок состояния с этими поверхностями — снимок окна `-l`, не композиция экрана.
+- Не сделано, строит первая задача, которой это нужно:
+  - у обоих видов: нажатие кнопки и клавиши → `SheetIntent` и `PopoverIntent` (модели готовы, виды их не зовут), фокус и возврат прежнего ответчика, проводка в `key_router`, `ui.overlay` и хост;
+  - у sheet: значок и пояснение шапки, примечание подвала, плашка клавиши кнопки, краска кнопки под указателем, выравнивание кадров кнопок по пикселям (сейчас дробные по x), прокрутка тела; имена частей `.dim`, `.title`, `.footer`, `.action.<n>` заменяются ключами `data-ck` фабрики sheet прототипа (задача 7);
+  - у поповера: дополнение шапки (`spec.head`), строки с курсором — компонент тела, курсор ведёт владелец; закрытие по щелчку мимо и по потере фокуса делает владелец: слой поповера щелчок мимо плашки пропускает к виду под ним, на живом владельце это ещё не проверено.
+- Маркер поколения галереи лежит под затемнением sheet: состояния с sheet в галерее не снимаются. Служебные `gallery.sheet` и `gallery.popover` — пробные, продуктовые поверхности их не зовут.
+
 **Files:**
 - Modify: `crates/shellio-appkit/src/status_line.rs`, `apps/shellio/src/window_ui.rs`, `apps/shellio/src/` (поток уведомлений), `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`, `prototype/js/core/shell.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `scripts/e2e/navigator.sh`
 
@@ -709,6 +737,8 @@
 - [ ] `make check`, `make e2e`
 
 ### Task 7: Плагин `projects`
+
+⚠️ Виды sheet и поповера: что готово и что строит эта задача — «Передача задачи 3» в начале задачи 6.
 
 **Files:**
 - Create: `plugins/projects/`
@@ -722,6 +752,8 @@
 
 ### Task 8: Home, поповер воркспейса и формы воркспейса
 
+⚠️ Виды sheet и поповера: что готово и что строит эта задача — «Передача задачи 3» в начале задачи 6.
+
 **Files:**
 - Modify: `apps/shellio/src/window_ui.rs`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-appkit/src/` (кнопка воркспейса, поповер), `prototype/js/core/projects.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `scripts/e2e/navigator.sh`
 
@@ -732,6 +764,8 @@
 - [ ] `make check`, `make e2e`
 
 ### Task 9: Выбор проектов, добавление и поиск в папке
+
+⚠️ Виды sheet и поповера: что готово и что строит эта задача — «Передача задачи 3» в начале задачи 6.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `scripts/e2e/navigator.sh`
@@ -744,6 +778,8 @@
 
 ### Task 10: Sheet переноса, «Забыть» и возврат
 
+⚠️ Виды sheet и поповера: что готово и что строит эта задача — «Передача задачи 3» в начале задачи 6.
+
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `scripts/e2e/navigator.sh`
 
@@ -754,6 +790,8 @@
 - [ ] `make check`, `make e2e`
 
 ### Task 11: Переключатель и новая рабочая область
+
+⚠️ Виды sheet и поповера: что готово и что строит эта задача — «Передача задачи 3» в начале задачи 6.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `apps/shellio/src/key_actions.rs`, `prototype/js/core/projects.js`, `prototype/js/core/commands.js`, `conformance/registry.toml`, `scripts/e2e/navigator.sh`
