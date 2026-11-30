@@ -647,11 +647,11 @@
 Передача задачи 10: прототип рисует линию курсора строки навигатора только при `St.kbNav` (нажатие клавиши ставит, щелчок мыши снимает; `prototype/js/plugins/navigator.js:140`, `keyboard.js:100`, `shell.js:310`), продукт — всегда в панели с фокусом (`cursor_shown`); нужен признак «ввод с клавиатуры» от хоста для списков видов. Сверка — запись окна `p15` в `layout-empty-workbench` против паспорта оракулом, как в задаче 8.1.
 
 **Files:**
-- Modify: `crates/shellio-appkit/src/tree_list/`, `apps/shellio/src/window_ui.rs`, `plugins/navigator/src/view.rs`
+- Modify: `plugins/navigator/src/view.rs` (`cursor_shown`), `apps/shellio/src/window_ui.rs`, `crates/shellio-plugin-view/`
 
 - [ ] признак «ввод с клавиатуры» от хоста для списков: нажатие клавиши ставит, щелчок мыши снимает; линия курсора строки рисуется только при нём
 - [ ] тесты признака и линии курсора; запись окна `p15` в `layout-empty-workbench` против паспорта оракулом: `row.2` сходится
-- [ ] рубеж `make check-fast PKGS="shellio-appkit plugin-navigator shellio"`
+- [ ] рубеж `make check-fast PKGS="shellio-plugin-view plugin-navigator shellio"`
 
 ### Task 11: Навигатор (этап 5): центр и низ за фабрикой
 
