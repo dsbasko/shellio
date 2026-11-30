@@ -34,8 +34,6 @@ use shellio_plugin_view::ViewIntent;
 
 /// Сообщение области зон без открытой рабочей области.
 pub const NO_WORKBENCH: &str = "Рабочая область не открыта";
-/// Сообщение на месте центра, когда вне колонки навигатора панелей нет.
-pub const NO_PANELS: &str = "Нет открытых панелей. Откройте панель: Вид → Открыть панель";
 
 /// Часть зоны по месту в раскладке.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -216,15 +214,19 @@ impl Scene {
         }
     }
 
-    /// Сообщение на месте области зон и его кадр; `None` — сообщения нет.
+    /// Сообщение на месте области зон и его кадр; `None` — рабочая область открыта.
     pub fn note(&self) -> Option<(&'static str, Rect)> {
         match &self.bench {
             None => Some((NO_WORKBENCH, self.area)),
-            Some(bench) if bench.zoomed.is_none() => {
-                bench.frames.no_panels.map(|rect| (NO_PANELS, rect))
-            }
             Some(_) => None,
         }
+    }
+
+    /// Место плитки пустой рабочей области: вне колонки навигатора панелей нет. `None` — панели
+    /// есть или рабочая область не открыта.
+    pub fn empty_place(&self) -> Option<Rect> {
+        let bench = self.bench.as_ref()?;
+        bench.frames.no_panels.filter(|_| bench.zoomed.is_none())
     }
 
     /// Элементы сплитов по кадрам модели без `zoom`. Без рабочей области всё свёрнуто.
@@ -834,14 +836,25 @@ fn toggle_target<P: Copy + Ord>(layout: &Layout<P>, toggle: ZoneToggle) -> Hidea
 impl Scene {
     /// Кнопки зон; `None` — рабочая область не открыта, кнопки недоступны.
     pub fn zone_buttons(&self) -> Option<ZoneButtons> {
-        let layout = &self.bench.as_ref()?.layout;
+        let bench = self.bench.as_ref()?;
+        let layout = &bench.layout;
         let side = side_target(layout);
         Some(ZoneButtons {
             navigator: target_shown(layout, Hideable::Navigator),
-            bottom: target_shown(layout, Hideable::Bottom),
+            bottom: button_shown(bench, Hideable::Bottom),
             side,
             side_shown: target_shown(layout, side),
         })
+    }
+}
+
+/// Цель кнопки зон показана. В пустой рабочей области, где вне колонки навигатора панелей нет,
+/// кнопка нижней зоны несёт само скрытие: зона пуста, но не скрыта, и следующая панель встанет в
+/// неё видимой (ADR-0037, «Пустая рабочая область»).
+fn button_shown(bench: &Bench, target: Hideable) -> bool {
+    match target {
+        Hideable::Bottom if bench.frames.no_panels.is_some() => !bench.layout.hidden.bottom,
+        _ => target_shown(&bench.layout, target),
     }
 }
 
@@ -874,7 +887,7 @@ fn visibility_command(bench: &Bench, target: Hideable) -> Command {
     Command::LayoutVisibility {
         workbench: Some(bench.workbench),
         target,
-        visible: !target_shown(&bench.layout, target),
+        visible: !button_shown(bench, target),
     }
 }
 
@@ -2072,13 +2085,48 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn empty_center_shows_no_panels_note_only_without_tiles() {
+    fn empty_center_gives_the_place_of_the_empty_plate_only_without_tiles() {
         let mut fixture = fixture();
+        assert_eq!(scene(&fixture).empty_place(), None, "панели есть");
         layout_mut(&mut fixture).zones.center.parts.clear();
         let scene = scene(&fixture);
-        let (text, rect) = scene.note().unwrap();
-        assert_eq!(text, NO_PANELS);
-        assert_eq!(rect.x, 236.0);
+        assert_eq!(scene.note(), None, "сообщение — только без рабочей области");
+        let rect = scene.empty_place().unwrap();
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (236.0, 46.0, 938.0, 642.0),
+            "место плитки — кадр центра паспорта `layout-empty-workbench`"
+        );
+    }
+
+    /// Пустая рабочая область: кнопка нижней зоны несёт скрытие, а не занятость (паспорт
+    /// `layout-empty-workbench`), и команда кнопки меняет то же скрытие.
+    #[test]
+    fn bottom_button_of_the_empty_workbench_follows_the_hidden_flag() {
+        let mut fixture = fixture();
+        let workbench = fixture.workbench;
+        layout_mut(&mut fixture).zones.center.parts.clear();
+        let shown = scene(&fixture);
+        assert!(shown.zone_buttons().unwrap().bottom);
+        assert_eq!(
+            toggle_command(&shown, ZoneToggle::Bottom),
+            Some(Command::LayoutVisibility {
+                workbench: Some(workbench),
+                target: Hideable::Bottom,
+                visible: false,
+            })
+        );
+        layout_mut(&mut fixture).hidden.bottom = true;
+        let hidden = scene(&fixture);
+        assert!(!hidden.zone_buttons().unwrap().bottom);
+        assert_eq!(
+            toggle_command(&hidden, ZoneToggle::Bottom),
+            Some(Command::LayoutVisibility {
+                workbench: Some(workbench),
+                target: Hideable::Bottom,
+                visible: true,
+            })
+        );
     }
 
     #[test]

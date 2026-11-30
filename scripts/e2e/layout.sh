@@ -1954,7 +1954,7 @@ item_hide_zones() {
 }
 
 # Единственная вкладка центра уходит в нижнюю зону: центра нет, нижняя зона на всю высоту столбца, пустой рамки и
-# сообщения «Нет открытых панелей» нет. Затем панель возвращается в центр.
+# плитки пустой рабочей области нет. Затем панель возвращается в центр.
 item_center_empty() {
   local item=center-empty dir="$run/center-empty" panel
   failures=()
@@ -1976,7 +1976,7 @@ item_center_empty() {
   [[ "$(lv "$dir/empty.layout.stdout" frames.zones.center)" == null ]] ||
     failures+=("кадр центра есть: $(lv "$dir/empty.layout.stdout" frames.zones.center)")
   [[ "$(lv "$dir/empty.layout.stdout" frames.no_panels)" == null ]] ||
-    failures+=("место «Нет открытых панелей» есть: $(lv "$dir/empty.layout.stdout" frames.no_panels)")
+    failures+=("место пустой рабочей области есть: $(lv "$dir/empty.layout.stdout" frames.no_panels)")
   local column bottom
   column="$(lv "$dir/empty.layout.stdout" frames.zones.column || echo null)"
   bottom="$(lv "$dir/empty.layout.stdout" frames.zones.bottom || echo null)"
@@ -1991,10 +1991,12 @@ item_center_empty() {
     failures+=("ui.inspect: видимые узлы центра $(oneline "$dir/left.txt")")
   [[ "$(comp "$dir/empty.inspect.stdout" layout.note visible || echo false)" != true ]] ||
     failures+=("сообщение $(comp "$dir/empty.inspect.stdout" layout.note label) видимо")
+  [[ "$(comp "$dir/empty.inspect.stdout" layout.empty visible || echo false)" != true ]] ||
+    failures+=("плитка пустой рабочей области видима при панели в нижней зоне")
   [[ -z "$FRAMES" ]] || failures+=("кадры: $(printf '%s' "$FRAMES" | tr '\n' ';')")
   core_cmd "$profile" "$dir/back" panel move "$panel" --zone center --workspace "$ws" || fatal "$item: $WHY"
   settle_layout "$profile" "$dir/settle-back" "$wb" "$REV" || fatal "$item: $WHY"
-  conclude "$item" "единственная вкладка центра $panel перенесена в нижнюю зону: частей и кадра центра нет, нижняя зона равна столбцу по query.layout, строки вкладок центра нет по AX, видимых узлов центра нет по ui.inspect, сообщения «Нет открытых панелей» нет, кадры совпали; затем панель возвращена в центр"
+  conclude "$item" "единственная вкладка центра $panel перенесена в нижнюю зону: частей и кадра центра нет, нижняя зона равна столбцу по query.layout, строки вкладок центра нет по AX, видимых узлов центра нет по ui.inspect, плитки пустой рабочей области нет, кадры совпали; затем панель возвращена в центр"
 }
 
 # Окно 1180×720, правая зона открыта, центр — одна часть: деление центра даёт две части не меньше min_size.

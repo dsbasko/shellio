@@ -584,15 +584,29 @@
 
 Передача задачи 8: сцена `p15` состояния `layout-empty-workbench` не называет `capabilities_absent` — без `plugin.agent` и `plugin.nvim` в ней правка прототипа кнопки в паспорте недоступными не сделает; плашки клавиш кнопок ключей сверки не имеют — строка «ключи трёх действий» таблицы правок может значить `data-ck` плашек (`K.kbd` принимает `ck`, шаблона `…empty.action.{n}.key` в `keys.rs` нет, узлы `.action.<n>.key.<k>` вида готовы); плашка `Space` — 41,5 в прототипе, `key_width` продукта округляет вверх. Порядок без второго пересъёма: черновик прототипа и сцены на копии, быстрый съём одного состояния, продукт, запись окна и оракул по черновику, затем полный `make passports` (журнал, раздел «Task 8», «Передача»).
 
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 8.1».
+
+⚠️ Решение исполнителя: недоступные «Агент» и «nvim» несут плашки клавиш прототипа `Space a` и `Space e`, прототип добавляет только недоступность; основание — выбор по умолчанию задачи 8, продукт отличается от прототипа только по записанному исключению; журнал, раздел «Task 8.1», «Клавиши недоступных кнопок».
+
+⚠️ Решение исполнителя: плашка клавиши округляется до пикселя экрана, а не до целой точки, ширина берётся по набору; заголовок пустого состояния — однострочное поле; обрезку `typeset_node` судит ширина набора; основание — кадр блока и обрезка заголовка расходились с паспортом; там же, «Сверка».
+
+⚠️ Препятствие: владелец закоммитил строку статуса v2 в прототипе (`412016b7`) во время итерации без пересъёма; второй полный `make passports` снят на прототипе `HEAD` с правками задачи, изменения перенятых паспортов сверх штампа идут от этого коммита; там же, «Пересъём».
+
+⚠️ Правка вне списка файлов: `crates/shellio-appkit/src/empty_state.rs`, `lib.rs`, `key_badge.rs`, `inspect.rs`, `status_line.rs`, `panel_stub.rs`, `crates/shellio-layout/src/geometry.rs`, `crates/shellio-e2e/src/conform.rs` и тесты, `crates/shellio-conformance/tests/library.rs`, `apps/shellio/src/empty_workbench.rs`, `prototype/js/core/commands.js`, `kit.js`, `scripts/e2e/plugins.sh`, `layout.sh`, `conformance/inventory.json`; `conformance/registry.toml` не менялся; там же.
+
 **Files:**
 - Modify: `apps/shellio/src/layout_ui.rs`, `apps/shellio/src/window_ui.rs`, `apps/shellio/src/scene.rs`, `prototype/js/core/shell.js`, `conformance/scenes/p15.json`, `conformance/registry.toml`, `conformance/passports/`
 
-- [ ] пустая рабочая область по разделу «`layout-empty-workbench`»: «Здесь пока ничего нет» в плитке видимого центра, «Терминал» открывает заполнитель `terminal`, «Агент» и «nvim» недоступны с объяснением по `capabilities_absent`, кнопка нижней зоны включена; узлы и ключи `ui.inspect`, состав для сверки
-- [ ] правка прототипа «Пустая рабочая область» вместе с `capabilities_absent` сцены `p15`, полный `make passports`; перенятые паспорта меняют только штамп, кроме `layout-empty-workbench`
-- [ ] запись окна `p15` в состоянии `layout-empty-workbench` против паспорта оракулом: расхождений нет; неустранённое — `fail` с передачей задаче 10; ожидания пустой области в `scripts/e2e/plugins.sh` и `layout.sh` сверены
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-e2e"`
+- [x] пустая рабочая область по разделу «`layout-empty-workbench`»: «Здесь пока ничего нет» в плитке видимого центра, «Терминал» открывает заполнитель `terminal`, «Агент» и «nvim» недоступны с объяснением по `capabilities_absent`, кнопка нижней зоны включена; узлы и ключи `ui.inspect`, состав для сверки (`EmptyPlate`, `Scene::empty_place`, `PanelAction::Empty`, `button_shown`; тесты `empty_plate_nodes_take_the_keys_of_the_first_center_part`, `bottom_button_of_the_empty_workbench_follows_the_hidden_flag`, `tabless_plate_with_the_empty_state_is_an_empty_part_and_its_veil_is_judged`)
+- [x] правка прототипа «Пустая рабочая область» вместе с `capabilities_absent` сцены `p15`, полный `make passports`; перенятые паспорта меняют только штамп, кроме `layout-empty-workbench` (первый съём — только штамп; второй съём после коммита владельца `412016b7`, ⚠️ выше)
+- [x] запись окна `p15` в состоянии `layout-empty-workbench` против паспорта оракулом: расхождений нет; неустранённое — `fail` с передачей задаче 10; ожидания пустой области в `scripts/e2e/plugins.sh` и `layout.sh` сверены (`fail`: линия курсора строки навигатора `row.2`, передача задаче 10; `coverage` — код 0; узлы ожиданий сценариев в записи есть)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-e2e"` (код 2, не `pass`: один отказ — `coverage_subcommand_passes_the_recorded_p15_window`, причина — коммит владельца `412016b7`, ⚠️ ниже; остальные тесты пакетов проходят, `--no-fail-fast`)
+
+⚠️ Препятствие: рубеж красный только от коммита владельца `412016b7`: запись окна `p15` несёт подсказки строки статуса, которых в прототипе больше нет; все расхождения перенятых паспортов сверх штампа и все отказы теста — ключи `status.*`; задача тест не ослабляет и строку статуса продукта не меняет; журнал, раздел «Task 8.1», «Рубеж».
 
 ### Task 9: Навигатор (этап 4): пункты `navigator.sh`
+
+Передача задачи 8.1: рубеж `shellio-e2e` красный от коммита владельца `412016b7` (строка статуса v2 в прототипе впереди продукта): `coverage_subcommand_passes_the_recorded_p15_window` находит узлы `status.hint.*` без элементов паспорта (журнал, раздел «Task 8.1», «Рубеж»).
 
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
@@ -602,6 +616,10 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 10: Рубеж этапа 4
+
+Передача задачи 8.1: `conform-layout-empty-workbench` на записи `light-normal` расходится в одном поле — `zone.left.part.1.body.row.2 line_width` (ждали 0, есть 1): прототип рисует линию курсора строки только после ввода с клавиатуры (`St.kbNav`, `navigator.js:140`), продукт — всегда в панели с фокусом (`cursor_shown`); нужен признак «ввод с клавиатуры» от хоста для видов. Остальное сходится (журнал, раздел «Task 8.1», «Сверка»).
+
+Передача задачи 8.1: коммит владельца `412016b7` (строка статуса v2) опережает продукт: сверка строки статуса во всех состояниях расходится по его решению.
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: перенятые `pass`, `conform-layout-empty-workbench` — `pass`, пункты этапа 4 `pass`

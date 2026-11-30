@@ -836,6 +836,8 @@ mod tests {
         assert_eq!(key_width(6.3), 17.0);
         assert_eq!(key_width(0.0), 17.0);
         assert_eq!(key_width(12.6), 23.0);
+        assert_eq!(key_width(31.5), 41.5);
+        assert_eq!(key_width(31.6), 42.0);
     }
 
     #[test]

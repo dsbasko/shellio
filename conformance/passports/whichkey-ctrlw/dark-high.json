@@ -2621,7 +2621,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght2BC0000",
-            "glyphs": 9
+            "glyphs": 4
           }
         ],
         "family": "-apple-system",
@@ -2630,7 +2630,7 @@
       },
       "frame": {
         "h": 25.000000,
-        "w": 112.000000,
+        "w": 56.000000,
         "x": 0.000000,
         "y": 695.000000
       },
@@ -2646,7 +2646,7 @@
       },
       "parent": "status",
       "radius": 0.000000,
-      "text": "НАВИГАЦИЯ",
+      "text": "НАВИ",
       "truncated": false,
       "visible": true
     },
@@ -4320,9 +4320,9 @@
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "37bbf1726057818822ce600b465575e3a600fd7bb7297fdb5268f453e65e3b1b",
+    "prototype": "d430c0fd0b9a12bb5a9bd383da0f7783336aaf11dab669e29ba2b7d75e2ddbff",
     "recipe": "09dd7bbbe40c4b827c3b9b68ae328fd2c99f28eefb0b80b4b811a1336e017dc8",
-    "scene": "51e345a5a0134a4d6c1e9fe749311ea1a2c4c13eddae553fa9f5fcde3dd590cf",
+    "scene": "0753f3265b7f7b24a963b5ec434296c4528cedc67c4b6a7de22a49f4cb0df117",
     "schema": 8
   },
   "window": {

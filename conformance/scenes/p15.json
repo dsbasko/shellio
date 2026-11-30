@@ -167,5 +167,12 @@
     "part": 1
   },
   "appearance": "system",
-  "mode": "nav"
+  "mode": "nav",
+  "capabilities_absent": [
+    "clone",
+    "worktree",
+    "workbench_templates",
+    "plugin.agent",
+    "plugin.nvim"
+  ]
 }

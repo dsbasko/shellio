@@ -1468,6 +1468,40 @@ fn pseudo_element_of_an_absent_owner_is_left_to_the_owner_mismatch() {
     assert!(staged.unjudged.iter().all(|u| u.ck != line));
 }
 
+/// Пустая рабочая область: плитка без строки вкладок с пустым состоянием на месте тела — часть
+/// без вкладок с телом `empty`, а её вуаль судится по телу, свободному вокруг блока.
+#[test]
+fn tabless_plate_with_the_empty_state_is_an_empty_part_and_its_veil_is_judged() {
+    let state = "layout-empty-workbench";
+    let veil = "zone.center.part.1::after";
+    let body = "zone.center.part.1.body";
+    let passport = passport(state, "light-normal");
+    let mut tree = mirror(&passport);
+    let report = run(state, &passport, &tree);
+    assert!(
+        report
+            .mismatches
+            .iter()
+            .all(|m| m.field != Field::Composition),
+        "{:#?}",
+        report.mismatches
+    );
+    // Тело без заливки основой не служит: слой остаётся несуждённым.
+    let (_, staged) = staged_in(state, &passport, &tree, [244, 243, 242]);
+    assert!(staged.unjudged.iter().any(|u| u.ck == veil));
+    // Тело продукта несёт заливку панели: вуаль 0,22 над белым — (244, 243, 242).
+    let node = tree["components"]
+        .as_array_mut()
+        .and_then(|nodes| nodes.iter_mut().find(|n| n["ck"] == body))
+        .unwrap_or_else(|| panic!("узел тела"));
+    node["style"] = serde_json::json!({"fill": {"r": 255, "g": 255, "b": 255, "a": 1.0}});
+    let (_, staged) = staged_in(state, &passport, &tree, [244, 243, 242]);
+    assert!(staged.unjudged.iter().all(|u| u.ck != veil));
+    assert!(staged.mismatches.iter().all(|m| m.ck != veil));
+    let (_, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+    assert!(staged.mismatches.iter().any(|m| m.ck == veil));
+}
+
 fn oracle(args: &[&str]) -> (Option<i32>, Value) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellio-e2e-oracle"))
         .args(args)

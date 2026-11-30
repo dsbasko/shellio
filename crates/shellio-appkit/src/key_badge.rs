@@ -20,11 +20,13 @@ const KEY_PAD: f64 = 4.0;
 const KEY_RADIUS: f64 = 4.0;
 const KEY_FONT: f64 = 10.5;
 
-/// Ширина плашки клавиши с набором подписи `text_width`.
+/// Ширина плашки клавиши с набором подписи `text_width`, вверх до пикселя экрана с масштабом 2:
+/// `Space` прототипа — 41,5, целая точка уводила ряд кнопок на полточки за плашку.
 pub(crate) fn key_width(text_width: f64) -> f64 {
-    (text_width.max(0.0) + 2.0 * KEY_PAD + 2.0)
+    ((text_width.max(0.0) + 2.0 * KEY_PAD + 2.0) * 2.0)
         .ceil()
-        .max(KEY_SIZE)
+        .max(2.0 * KEY_SIZE)
+        / 2.0
 }
 
 /// Плашка с подписью внутри.
@@ -53,9 +55,14 @@ impl KeyBadge {
         self.label.stringValue().to_string()
     }
 
-    /// Ширина плашки по набору подписи.
+    /// Ширина плашки по набору подписи: `intrinsicContentSize` округляет набор до целой точки.
     pub(crate) fn width(&self) -> f64 {
-        key_width(self.label.intrinsicContentSize().width)
+        key_width(
+            objc2_app_kit::NSAttributedStringNSStringDrawing::size(
+                &*self.label.attributedStringValue(),
+            )
+            .width,
+        )
     }
 
     /// Ставит плашку левым верхним углом в (`x`, `y`) вида-родителя, подпись — по её середине.

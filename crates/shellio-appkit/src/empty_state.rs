@@ -1,19 +1,20 @@
 //! Пустое состояние — `.empty` прототипа (`K.empty`): значок, заголовок, пояснение и кнопки
 //! действий с плашками клавиш по центру места. Чистая часть — раскладка [`empty_layout`], вид —
 //! [`EmptyState`]. Недоступное действие видно бледным, не нажимается и несёт объяснение в
-//! подсказке и `accessibilityHelp`.
+//! подсказке и `accessibilityHelp`. [`EmptyPlate`] — плитка без строки вкладок с пустым состоянием
+//! на месте тела: пустая часть зоны прототипа (`.group.panel` с `.zone-empty`).
 
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityGroupRole, NSControl, NSFont, NSFontWeightRegular,
-    NSFontWeightSemibold, NSImageView, NSLineBreakMode, NSResponder, NSTextAlignment, NSTextField,
-    NSView,
+    NSAccessibility, NSAccessibilityGroupRole, NSAutoresizingMaskOptions, NSControl, NSFont,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImageView, NSLineBreakMode, NSResponder,
+    NSTextAlignment, NSTextField, NSView,
 };
 use objc2_foundation::{NSAlignmentOptions, NSObject, NSPoint, NSRect, NSSize, NSString};
-use shellio_theme::AppTheme;
+use shellio_theme::{AppTheme, KeyMode};
 
 use crate::app::App;
 use crate::button::{
@@ -30,9 +31,11 @@ use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::panel_stub::{centered_text, label, layered};
 use crate::piece::ns_rect;
+use crate::plate::plate_spec;
 use crate::runloop;
 use crate::status_line::key_badges;
 use crate::style;
+use crate::surface::Surface;
 
 counter!(EMPTY_OWNER, Owner, "EmptyState");
 counter!(EMPTY_VIEW, Class, "ShellioEmptyState");
@@ -297,8 +300,9 @@ impl EmptyState {
         self.view.view()
     }
 
-    /// Узлы `ui.inspect`: блок `<id>`, `<id>.icon`, `<id>.title`, `<id>.hint` и кнопки
-    /// `<id>.action.<n>` с подписью `.label` и плашками `.key.<k>`, номера с единицы.
+    /// Узлы `ui.inspect`: место `<id>`, блок `<id>.block` по центру места и его части — `.icon`,
+    /// `.title`, `.hint` и кнопки `.action.<n>` с подписью `.label` и плашками `.key.<k>`, номера с
+    /// единицы.
     pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
         let view = self.view.view();
         let parts = view.ivars();
@@ -307,34 +311,51 @@ impl EmptyState {
             .icon
             .contentTintColor()
             .and_then(|color| style::rgba(&color));
+        let root = inspect::node(id, "EmptyState", parent, view, None, None);
+        let block = format!("{id}.block");
+        // У блока вида нет: его кадр — кадр раскладки в точках окна.
+        let mut frame = inspect::rect_node(
+            &block,
+            "EmptyBlock",
+            id,
+            inspect::object_id(view),
+            inspect::frame_of(view.convertRect_toView(ns_rect(parts.block.get()), None)),
+        );
+        frame.facts.visible &= root.facts.visible;
         let mut nodes = vec![
-            inspect::node(id, "EmptyState", parent, view, None, None),
+            root,
+            frame,
             inspect::node(
-                &format!("{id}.icon"),
+                &format!("{block}.icon"),
                 "Icon",
-                Some(id),
+                Some(&block),
                 &parts.icon,
                 None,
                 None,
             )
             .with_icon(card.icon, ICON, tint),
-            inspect::typeset_node(&format!("{id}.title"), "EmptyTitle", id, &parts.title),
+            inspect::typeset_node(
+                &format!("{block}.title"),
+                "EmptyTitle",
+                &block,
+                &parts.title,
+            ),
         ];
         if !parts.hint.isHidden() {
             nodes.push(inspect::typeset_node(
-                &format!("{id}.hint"),
+                &format!("{block}.hint"),
                 "EmptyHint",
-                id,
+                &block,
                 &parts.hint,
             ));
         }
         let keys = parts.keys.borrow();
         for (index, button) in parts.buttons.iter().enumerate() {
-            let action = format!("{id}.action.{}", index + 1);
+            let action = format!("{block}.action.{}", index + 1);
             nodes.push(inspect::node(
                 &action,
                 "EmptyAction",
-                Some(id),
+                Some(&block),
                 button,
                 Some(button.isEnabled()),
                 None,
@@ -447,6 +468,95 @@ impl EmptyState {
     }
 }
 
+/// Плитка пустой части зоны на главном потоке: подложка плитки без фокуса и пустое состояние на
+/// месте тела внутри её линии. Строки вкладок у неё нет. Освобождение убирает её из иерархии.
+pub struct EmptyPlate {
+    // Порядок полей — порядок освобождения: сначала пустое состояние внутри подложки.
+    state: EmptyState,
+    surface: Surface,
+}
+
+impl EmptyPlate {
+    /// Плитка с пустым состоянием `card`; `on_action` — как у [`EmptyState::new`].
+    pub fn new(
+        app: &App,
+        theme: &AppTheme,
+        card: EmptyCard,
+        on_action: impl Fn(usize) + 'static,
+    ) -> EmptyPlate {
+        // Фокуса у пустой части нет: подложка несёт вуаль, цвет режима ей не нужен.
+        let surface = Surface::new(app, theme, plate_spec(false, KeyMode::Navigation));
+        let state = EmptyState::new(app, theme, card, on_action);
+        surface.place(&state, Frame::new(0.0, 0.0, 0.0, 0.0));
+        state.ns_view().setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        EmptyPlate { state, surface }
+    }
+
+    /// Подложка плитки для размещения в иерархии; после размещения — [`EmptyPlate::fit`].
+    pub fn surface(&self) -> &Surface {
+        &self.surface
+    }
+
+    pub fn card(&self) -> EmptyCard {
+        self.state.card()
+    }
+
+    /// Как [`EmptyState::set_card`].
+    pub fn set_card(&self, card: EmptyCard) -> bool {
+        self.state.set_card(card)
+    }
+
+    pub fn set_theme(&self, theme: &AppTheme) {
+        self.surface.set_theme(theme);
+        self.state.set_theme(theme);
+    }
+
+    /// Прячет или показывает плитку без неявных анимаций.
+    pub fn set_hidden(&self, hidden: bool) {
+        let view = self.surface.ns_view();
+        if view.isHidden() != hidden {
+            without_actions(|| view.setHidden(hidden));
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.surface.ns_view().isHidden()
+    }
+
+    /// Ставит тело внутрь линии плитки по её текущему размеру; дальше тело идёт за плиткой само.
+    pub fn fit(&self) {
+        let size = self.surface.ns_view().bounds().size;
+        let line = self.surface.paint().line_width;
+        let rect = ns_rect(Frame::new(
+            line,
+            line,
+            (size.width - 2.0 * line).max(0.0),
+            (size.height - 2.0 * line).max(0.0),
+        ));
+        let body = self.state.ns_view();
+        if body.frame() != rect {
+            body.setFrame(rect);
+        }
+    }
+
+    /// Узлы `ui.inspect`: плитка `<id>` и её тело `<id>.body` с узлами [`EmptyState::inspect`].
+    pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
+        let mut nodes = vec![inspect::node(
+            id,
+            "Plate",
+            parent,
+            self.surface.ns_view(),
+            None,
+            None,
+        )];
+        nodes.extend(self.state.inspect(&format!("{id}.body"), Some(id)));
+        nodes
+    }
+}
+
 struct EmptyIvars {
     _live: Live,
     owner: Callback<EmptyModel>,
@@ -456,6 +566,8 @@ struct EmptyIvars {
     buttons: Vec<Retained<PushButton>>,
     /// Плашки клавиш кнопок по порядку действий.
     keys: RefCell<Vec<Vec<KeyBadge>>>,
+    /// Кадр блока последней раскладки в точках места.
+    block: Cell<Frame>,
 }
 
 define_class!(
@@ -519,17 +631,26 @@ impl EmptyView {
             field.setMaximumNumberOfLines(0);
             field
         };
+        // Заголовок `.empty b` прототипа — одна строка: поле впритык к набору перенос не замеряет.
+        let single = || {
+            let field = label(mtm);
+            field.setAlignment(NSTextAlignment::Center);
+            field.setLineBreakMode(NSLineBreakMode::ByClipping);
+            field.setMaximumNumberOfLines(1);
+            field
+        };
         let this = EmptyView::alloc(mtm).set_ivars(EmptyIvars {
             _live: EMPTY_VIEW.live(),
             owner,
             icon: NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO),
-            title: wrapped(),
+            title: single(),
             hint: wrapped(),
             buttons: titles
                 .iter()
                 .map(|title| PushButton::new(mtm, title))
                 .collect(),
             keys: RefCell::new(Vec::new()),
+            block: Cell::new(Frame::new(0.0, 0.0, 0.0, 0.0)),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<EmptyView> = unsafe {
@@ -608,6 +729,7 @@ impl EmptyView {
                 NSAlignmentOptions::AlignAllEdgesNearest,
             )
         };
+        parts.block.set(frames.block);
         parts.icon.setFrame(aligned(frames.icon));
         parts
             .title

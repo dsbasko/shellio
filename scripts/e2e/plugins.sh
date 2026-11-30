@@ -91,8 +91,8 @@ MISSING_BENCH="019a8f2e-0000-7000-8000-00000000c201"
 MISSING_PANEL="019a8f2e-0000-7000-8000-00000000e203"
 MISSING_ROW='1|7B2278223A317D'
 MISSING_STUB="Плагин «gone-plugin» недоступен"
-# Сообщение рабочей области без панелей с подсказкой меню и пометка занятого singleton в выборе новой части.
-NO_PANELS_TEXT="Нет открытых панелей. Откройте панель: Вид → Открыть панель"
+# Заголовок пустой рабочей области без панелей и пометка занятого singleton в выборе новой части.
+NO_PANELS_TEXT="Здесь пока ничего нет"
 PICKER_TAKEN="(уже открыт)"
 # «Демо: поле»: название пункта меню, имя поля в AX и подпись отказа на 257 символов.
 NATIVE_TITLE="Демо: поле"
@@ -2395,7 +2395,7 @@ item_open_menu() {
   conclude "$item" "AXPress «Вид → Открыть панель → Демо: список» в A2: одна новая квитанция ui.receipts $((last0 + 1)) — panel.open demo-list created, панель $panel равна панели query.layout и стоит в правой зоне окна, кадры совпали с ui.inspect и AX"
 }
 
-# A2 без панелей: сообщение «Нет открытых панелей» с подсказкой меню; меню «Терминал» открывает терминал в центре.
+# A2 без панелей: плитка пустой рабочей области «Здесь пока ничего нет»; меню «Терминал» открывает терминал в центре.
 item_empty_workbench_open() {
   local item=empty-workbench-open dir="$run/empty-workbench-open" nav panel last0 rev n=0
   failures=()
@@ -2416,11 +2416,13 @@ item_empty_workbench_open() {
   [[ "$(lv "$dir/empty.layout.stdout" 'panels[#]' || echo ?)" == 0 ]] ||
     fatal "условие пункта: в A2 остались панели: $(lv "$dir/empty.layout.stdout" panels | cut -c 1-200)"
   [[ "$(lv "$dir/empty.layout.stdout" frames.no_panels || echo null)" != null ]] ||
-    failures+=("в query.layout нет места сообщения frames.no_panels")
-  wait_inspect "$profile" "$dir/empty.note" layout.note label "$NO_PANELS_TEXT" ||
-    failures+=("сообщение в окне: $WHY")
-  [[ "$(comp "$dir/empty.note.stdout" layout.note visible || echo false)" == true ]] ||
-    failures+=("узел layout.note не видим")
+    failures+=("в query.layout нет места пустой рабочей области frames.no_panels")
+  wait_inspect "$profile" "$dir/empty.note" layout.empty.body.block.title label "$NO_PANELS_TEXT" ||
+    failures+=("пустая рабочая область в окне: $WHY")
+  [[ "$(comp "$dir/empty.note.stdout" layout.empty visible || echo false)" == true ]] ||
+    failures+=("узел layout.empty не видим")
+  [[ "$(comp "$dir/empty.note.stdout" layout.note visible || echo false)" != true ]] ||
+    failures+=("сообщение $(comp "$dir/empty.note.stdout" layout.note label) видимо при открытой рабочей области")
   wait_ax_text "$owner_pid" "$dir/empty.note.ax.json" "$NO_PANELS_TEXT" ||
     failures+=("в AX окна нет элемента «${NO_PANELS_TEXT}»")
   front_ok "$owner_pid" "$dir" || fatal "условие пункта: $WHY"
@@ -2449,13 +2451,13 @@ item_empty_workbench_open() {
       failures+=("терминал в «$(place_of "$dir/opened.layout.stdout" "$panel")», а не в центре")
     [[ "$(panels_of "$dir/opened.layout.stdout" terminal)" == "$panel" ]] ||
       failures+=("панели terminal в чтениях «$(panels_of "$dir/opened.layout.stdout" terminal)», в квитанции $panel")
-    [[ "$(comp "$dir/opened.inspect.stdout" layout.note visible || echo false)" != true ]] ||
-      failures+=("сообщение «Нет открытых панелей» осталось видимым")
+    [[ "$(comp "$dir/opened.inspect.stdout" layout.empty visible || echo false)" != true ]] ||
+      failures+=("плитка пустой рабочей области осталась видимой")
     [[ -z "$FRAMES" ]] || failures+=("кадры: $(printf '%s' "$FRAMES" | tr '\n' ';')")
   else
     failures+=("в квитанции нет ревизии: $(oneline "$dir/receipts.stdout")")
   fi
-  conclude "$item" "A2 без панелей (закрыто $n вне колонки и навигатор): сообщение «${NO_PANELS_TEXT}» в query.layout, ui.inspect и AX; меню «Терминал» — квитанция created, терминал $panel в центре, кадры совпали с ui.inspect и AX"
+  conclude "$item" "A2 без панелей (закрыто $n вне колонки и навигатор): пустая рабочая область «${NO_PANELS_TEXT}» в query.layout, ui.inspect и AX; меню «Терминал» — квитанция created, терминал $panel в центре, кадры совпали с ui.inspect и AX"
 }
 
 # Общая часть open-race и race-multi: окно показывает B, курсор и номер квитанции снимаются до действия, меню и CLI

@@ -50,7 +50,7 @@ window.K = {};
     return k ? `${k.ctrl ? 'Ctrl-' : ''}${k.signs.join('')}${k.key}` : (KEY[tok] || tok);
   }).join(' ');
 
-  K.btn = (label, o = {}) => `<button type="button" class="${cx('btn', o.kind, o.small && 'small', o.icon && !label && 'only')}"${data(o)}${o.disabled ? ' disabled' : ''}>${o.icon ? icon(o.icon, 13, o.ck && `${o.ck}.icon`) : ''}${label ? `<span${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${label}</span>` : ''}${o.key ? `<span class="btn-k">${K.kbd(o.key)}</span>` : ''}</button>`;
+  K.btn = (label, o = {}) => `<button type="button" class="${cx('btn', o.kind, o.small && 'small', o.icon && !label && 'only')}"${data(o)}${o.disabled ? ` disabled${o.tip ? ` aria-description="${esc(o.tip)}"` : ''}` : ''}>${o.icon ? icon(o.icon, 13, o.ck && `${o.ck}.icon`) : ''}${label ? `<span${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${label}</span>` : ''}${o.key ? `<span class="btn-k">${K.kbd(o.key)}</span>` : ''}</button>`;
 
   K.iconBtn = (name, o = {}) => K.btn('', { ...o, icon: name, kind: cx('flat', o.kind) });
 

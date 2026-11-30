@@ -4,6 +4,10 @@
   const { icon } = S;
   const need = (id, fn) => (...args) => { if (!S.plugins[id]) { S.notify({ title: 'Панель пока недоступна', text: id, tone: 'wait' }); return; } fn(...args); };
   const anchor = (sel) => document.querySelector(sel);
+  // Возможность, которой в версии сцены ещё нет (`capabilities_absent`): объяснение для подсказки контрола, иначе пусто.
+  const CAP_LATER = { 'plugin.agent': 'Агенты появятся позже', 'plugin.nvim': 'Встроенный nvim появится позже' };
+  S.capLater = (cap) => (S.st.sceneInputs && S.st.sceneInputs.capabilitiesAbsent.includes(cap) ? CAP_LATER[cap] || '' : '');
+  const capable = (cap, fn) => (...args) => { const later = S.capLater(cap); if (later) { S.notify({ title: 'Пока недоступно', text: later, tone: 'wait' }); return; } fn(...args); };
 
   S.stateName = (s) => {
     if (s.host === 'lost') return 'хост потерян';
@@ -54,9 +58,9 @@
   C('demo.welcome', 'Как пользоваться прототипом', [], () => S.welcome(), {});
 
   C('terminal.new', 'Новый терминал', ['Space t'], need('terminal', () => S.open('terminal', { zone: 'center' })), { grp: 'Запуск', icon: 'term', when: inWb });
-  C('agent.new', 'Новый агент', ['Space a'], need('agent', () => S.newAgent()), { grp: 'Запуск', icon: 'agent', when: inWb });
+  C('agent.new', 'Новый агент', ['Space a'], capable('plugin.agent', need('agent', () => S.newAgent())), { grp: 'Запуск', icon: 'agent', when: inWb });
   C('agents.find', 'Найти агента', [], () => S.palette('sess'), { grp: 'Агенты', icon: 'agent', when: inWb });
-  C('editor.open', 'nvim', ['Space e'], need('editor', () => S.open('editor', { zone: 'center' })), { grp: 'Запуск', icon: 'file', when: inWb, sub: 'один на рабочую область' });
+  C('editor.open', 'nvim', ['Space e'], capable('plugin.nvim', need('editor', () => S.open('editor', { zone: 'center' }))), { grp: 'Запуск', icon: 'file', when: inWb, sub: 'один на рабочую область' });
   C('ask', 'Спросить агента', ['Space q'], () => S.composer('ask'), { grp: 'Агенты', icon: 'help', when: inWb });
   C('task', 'Попросить агента', ['Space d'], () => S.composer('task'), { grp: 'Агенты', icon: 'agent', when: inWb });
   C('threads', 'Переписка', ['Space h'], need('threads', () => S.open('threads', {})), { grp: 'Агенты', icon: 'hub', when: inWb });

@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use shellio::bodies::{self, Failure, KeyOutcome, KeyRefusal, PageTicket, Ticket};
 use shellio::causes_cache::{self, CausesCache};
+use shellio::empty_workbench;
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
 use shellio::history::{History, Jump};
@@ -901,6 +902,7 @@ impl OwnerWindow {
             return;
         };
         layout.set_button_keys(strip_keys());
+        layout.set_empty_card(empty_card());
         let visible = self.window.is_visible();
         let open = MIRROR.with(|mirror| {
             let mirror = mirror.borrow();
@@ -2835,10 +2837,11 @@ pub fn set_keymap(snapshot: Arc<KeymapSnapshot>) {
         // Меню окну не принадлежит: его клавиши поколения окна не меняют.
         owner.menu.set_keys(menu_keys(&owner.open_rows));
         let keys = strip_keys();
-        let buttons = owner
-            .layout
-            .as_mut()
-            .is_some_and(|layout| layout.set_button_keys(keys));
+        let card = empty_card();
+        let buttons = owner.layout.as_mut().is_some_and(|layout| {
+            let keys = layout.set_button_keys(keys);
+            layout.set_empty_card(card) || keys
+        });
         if owner.show_keymap_note(true) || buttons {
             owner.bump();
         }
@@ -2882,6 +2885,14 @@ fn strip_keys() -> StripKeys {
             stack: keys.stack,
             zoom: keys.zoom,
         }
+    })
+}
+
+/// Карточка пустой рабочей области по действующей таблице.
+fn empty_card() -> shellio_appkit::EmptyCard {
+    KEYMAP.with(|slot| {
+        let snapshot = slot.borrow().clone();
+        empty_workbench::card(snapshot.as_ref().map(|snapshot| &snapshot.keymap))
     })
 }
 
@@ -2963,9 +2974,25 @@ fn panel_action_tag(action: &PanelAction) -> Option<(&'static str, ReceiptSource
         PanelAction::Menu(..) | PanelAction::Open { .. } => Some((MENU_ITEM, ReceiptSource::Menu)),
         PanelAction::Focus(_)
         | PanelAction::StubPress(_)
+        | PanelAction::Empty(_)
         | PanelAction::Drag { .. }
         | PanelAction::Drop { .. } => None,
     }
+}
+
+/// Кнопка пустой рабочей области: доступная исполняет своё действие keymap общим обработчиком с
+/// источником `button`, недоступная действия не несёт.
+fn on_empty(app: &App, index: usize) {
+    let Some(empty_workbench::Handled::Action(name)) =
+        empty_workbench::Choice::at(index).map(empty_workbench::Choice::handle)
+    else {
+        return;
+    };
+    let action = Action {
+        name: name.to_owned(),
+        args: None,
+    };
+    run_action(app, action, Some(ReceiptSource::Button));
 }
 
 /// Действие в раскладке: щелчок по вкладке или в тело панели (`panel.select`, `panel.focus`, если
@@ -2974,6 +3001,9 @@ fn panel_action_tag(action: &PanelAction) -> Option<(&'static str, ReceiptSource
 /// заглушки «Развернуть», отпускание перетаскиваемой вкладки. Каждое — одна команда ядра; движение
 /// перетаскивания только подсвечивает цель.
 fn on_panel(app: &App, action: PanelAction) {
+    if let PanelAction::Empty(index) = action {
+        return on_empty(app, index);
+    }
     let tag = panel_action_tag(&action);
     let command = with_window(|owner| {
         owner.show_status(None);
@@ -2989,6 +3019,7 @@ fn on_panel(app: &App, action: PanelAction) {
             PanelAction::Open { panel, plugin } => Some(scene::open_command(panel, plugin)),
             PanelAction::Expand(host) => scene::expand_command(scene, host),
             PanelAction::StubPress(host) => scene::stub_focus_command(scene, host),
+            PanelAction::Empty(_) => None,
             PanelAction::Drag { panel, point } => {
                 layout.drag_over(panel, point);
                 None

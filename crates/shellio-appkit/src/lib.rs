@@ -140,8 +140,8 @@ pub use counters::{
 };
 pub use display_ticks::DisplayTicks;
 pub use empty_state::{
-    EmptyAction, EmptyCard, EmptyFrames, EmptyState, empty_action_width, empty_hint_limit,
-    empty_layout,
+    EmptyAction, EmptyCard, EmptyFrames, EmptyPlate, EmptyState, empty_action_width,
+    empty_hint_limit, empty_layout,
 };
 pub use hint_overlay::{HintItem, HintOverlay, HintOverlayState};
 pub use inspect::{

@@ -23,6 +23,7 @@ use shellio::bodies::{
     self, Bodies, Build, KeyOutcome, KeyRefusal, PageTicket, SharedPages, SharedRequests, Shell,
     Ticket,
 };
+use shellio::empty_workbench;
 use shellio::key_router::PanelFocus;
 use shellio::plugins::{self, Factories};
 use shellio::scene::{
@@ -30,11 +31,11 @@ use shellio::scene::{
     SplitPlan,
 };
 use shellio_appkit::{
-    App, ButtonKeys, EmptyNote, ExpandStub, FILTER_PLACEHOLDER, FilterGround, Frame, Insets,
-    MainWindow, Menu, MenuEntry, MenuIntent, MenuItem, Pane, PanelView, Plate, Presentation,
-    SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, StubCard, StubIntent, Tab, TabDrag,
-    TabIntent, TabStatus, TabStripState, TextField, TextFieldIntent, TextFieldState, ZoneSide,
-    filter_size,
+    App, ButtonKeys, EmptyCard, EmptyNote, EmptyPlate, ExpandStub, FILTER_PLACEHOLDER,
+    FilterGround, Frame, Insets, MainWindow, Menu, MenuEntry, MenuIntent, MenuItem, Pane,
+    PanelView, Plate, Presentation, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView,
+    StubCard, StubIntent, Tab, TabDrag, TabIntent, TabStatus, TabStripState, TextField,
+    TextFieldIntent, TextFieldState, ZoneSide, filter_size,
 };
 use shellio_control::{ComponentState, ComponentView, ModeReceiver, PanelNodeView, PartNodeView};
 use shellio_core::{CausesView, Command, PanelId, PluginId, Revision, State, layout_metrics};
@@ -52,6 +53,8 @@ const COLUMN_SPLIT_ID: &str = "layout.split.column";
 const NAVIGATOR_ID: &str = "layout.navigator";
 const ZOOM_ID: &str = "layout.zoom";
 const NOTE_ID: &str = "layout.note";
+/// Плитка пустой рабочей области на месте центра.
+const EMPTY_ID: &str = "layout.empty";
 const PICKER_ID: &str = "layout.picker";
 /// Заголовок меню выбора для новой части (ADR-0031).
 const PICKER_TITLE: &str = "Открыть в новой части";
@@ -84,6 +87,8 @@ pub enum PanelAction {
     Expand(Host),
     /// Щелчок в тело заглушки мимо кнопки — `panel.focus` её панели.
     StubPress(Host),
+    /// Кнопка пустой рабочей области по номеру с нуля ([`empty_workbench::Choice`]).
+    Empty(usize),
 }
 
 /// Запрос тела панели хосту: номер запроса, по которому вернётся исход, и сам запрос.
@@ -208,6 +213,8 @@ pub struct LayoutUi {
     plates: BTreeMap<PartKey, Plate>,
     zoom: Option<Plate>,
     note: EmptyNote,
+    /// Плитка пустой рабочей области: вне колонки навигатора панелей нет.
+    empty: EmptyPlate,
     /// Выбор «Открыть в новой части»: одно меню на окно, открывается у кнопки «Разделить».
     /// `None` — меню не построено: отказ `split_needs_panel` идёт в строку статуса.
     picker: Option<Menu>,
@@ -292,6 +299,14 @@ impl LayoutUi {
         column.with_pane(1, |pane| pane.place(&zones.bottom, Insets::ZERO));
         container.place(&note, Insets::ZERO);
         let on_panel: Rc<dyn Fn(PanelAction)> = Rc::new(on_panel);
+        let empty = {
+            let on_panel = Rc::clone(&on_panel);
+            EmptyPlate::new(app, &theme, empty_workbench::card(None), move |index| {
+                on_panel(PanelAction::Empty(index));
+            })
+        };
+        container.place(empty.surface(), Insets::ZERO);
+        empty.set_hidden(true);
         let picker_panel = Rc::new(Cell::new(None));
         let picker = picker_menu(
             app,
@@ -307,6 +322,7 @@ impl LayoutUi {
             plates: BTreeMap::new(),
             zoom: None,
             note,
+            empty,
             picker,
             picker_panel,
             drop_at: Cell::new(None),
@@ -463,6 +479,14 @@ impl LayoutUi {
             stub.set_key(self.keys.zoom.as_deref());
         }
         true
+    }
+
+    /// Карточка пустой рабочей области по действующей таблице keymap. `true` — карточка изменилась.
+    pub fn set_empty_card(&mut self, card: EmptyCard) -> bool {
+        if self.empty.card() == card {
+            return false;
+        }
+        self.empty.set_card(card)
     }
 
     /// Панели в режиме `Input` по маршрутизатору клавиш: строки вкладок показанных плиток получают
@@ -898,6 +922,7 @@ impl LayoutUi {
             row.field.set_theme(theme);
         }
         self.note.set_theme(theme);
+        self.empty.set_theme(theme);
     }
 
     /// Узлы `ui.inspect` раскладки.
@@ -1133,6 +1158,13 @@ impl LayoutUi {
                     .with_root_ck(NOTE_CK),
             ));
         }
+        if self.scene.as_ref().and_then(Scene::empty_place).is_some() {
+            nodes.extend(
+                empty_nodes(self.empty.inspect(EMPTY_ID, Some(ROOT_ID)))
+                    .into_iter()
+                    .map(window_ui::component),
+            );
+        }
         if let Some(picker) = &self.picker {
             let node = match self.picker_plate() {
                 Some(plate) => picker.inspect_at(PICKER_ID, Some(ROOT_ID), plate.strip()),
@@ -1353,6 +1385,15 @@ impl LayoutUi {
             }
             None => self.note.set_hidden(true),
         }
+        match next.empty_place() {
+            Some(rect) => {
+                self.container
+                    .place(self.empty.surface(), to_insets(scene::insets(rect, area)));
+                self.empty.fit();
+                self.empty.set_hidden(false);
+            }
+            None => self.empty.set_hidden(true),
+        }
     }
 }
 
@@ -1541,6 +1582,48 @@ fn host_ck(host: Host, zoomed: bool) -> Option<String> {
         Host::Navigator => Some("zone.left.part.1".to_owned()),
         Host::Part(key) => Some(format!("{}.part.{}", zone_ck(key.zone), part_number(key))),
     }
+}
+
+/// Ключ сверки плитки пустой рабочей области: прототип рисует её первой частью центра.
+const EMPTY_CK: &str = "zone.center.part.1";
+
+/// Ключ узла плитки пустой рабочей области по хвосту его id; `None` — плашка клавиши: ключа у неё
+/// в прототипе нет.
+fn empty_ck(suffix: &str) -> Option<String> {
+    let part = match suffix {
+        "" => return Some(EMPTY_CK.to_owned()),
+        ".body" => return Some(format!("{EMPTY_CK}.body")),
+        ".body.block" => return Some(format!("{EMPTY_CK}.body.empty")),
+        _ => suffix.strip_prefix(".body.block.")?,
+    };
+    (!part.contains(".key.")).then(|| format!("{EMPTY_CK}.body.empty.{part}"))
+}
+
+/// Узлы плитки пустой рабочей области с ключами сверки: перед плиткой — производный контейнер
+/// зоны центра того же кадра, плитка — его ребёнок.
+fn empty_nodes(list: Vec<shellio_appkit::InspectNode>) -> Vec<shellio_appkit::InspectNode> {
+    let mut nodes = Vec::with_capacity(list.len() + 1);
+    for mut node in list {
+        let ck = empty_ck(node.id.get(EMPTY_ID.len()..).unwrap_or_default())
+            .filter(|_| node.facts.visible);
+        if node.id == EMPTY_ID && ck.is_some() {
+            let mut zone = derived(
+                &node,
+                zone_id(Zone::Center),
+                "Zone",
+                zone_ck(Zone::Center),
+                node.behind,
+            );
+            zone.parent = node.parent.clone();
+            node.parent = Some(zone.id.clone());
+            nodes.push(zone);
+        }
+        nodes.push(match ck {
+            Some(ck) => node.with_ck(ck),
+            None => node,
+        });
+    }
+    nodes
 }
 
 /// Производный узел сверки без собственного вида: кадр и видимость — вида `source`, из свойств
@@ -2373,6 +2456,75 @@ mod tests {
         ];
         assert_eq!(keys, expected.map(|key| key.map(str::to_owned)).to_vec());
         assert!(keyed(list, "p", None).iter().all(|node| node.ck.is_none()));
+    }
+
+    /// Узлы плитки пустой рабочей области: каждый выданный ключ — ключ словаря сверки, плашка
+    /// клавиши ключа не несёт, контейнер зоны центра стоит перед плиткой и держит её.
+    #[test]
+    fn empty_plate_nodes_take_the_keys_of_the_first_center_part() {
+        use shellio_conformance::keys::check_key;
+
+        let frame = Frame::new(236.0, 32.0, 938.0, 642.0);
+        let ids = [
+            ("layout.empty", "layout"),
+            ("layout.empty.body", "layout.empty"),
+            ("layout.empty.body.block", "layout.empty.body"),
+            ("layout.empty.body.block.icon", "layout.empty.body.block"),
+            ("layout.empty.body.block.title", "layout.empty.body.block"),
+            ("layout.empty.body.block.hint", "layout.empty.body.block"),
+            (
+                "layout.empty.body.block.action.1",
+                "layout.empty.body.block",
+            ),
+            (
+                "layout.empty.body.block.action.1.label",
+                "layout.empty.body.block.action.1",
+            ),
+            (
+                "layout.empty.body.block.action.1.key.1",
+                "layout.empty.body.block.action.1",
+            ),
+        ];
+        let nodes = empty_nodes(ids.map(|(id, parent)| node(id, parent, frame)).to_vec());
+        let seen: Vec<_> = nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node.parent.as_deref(), node.ck.as_deref()))
+            .collect();
+        let base = "zone.center.part.1";
+        assert_eq!(
+            seen[..3],
+            [
+                ("layout.zone.center", Some("layout"), Some("zone.center")),
+                ("layout.empty", Some("layout.zone.center"), Some(base)),
+                (
+                    "layout.empty.body",
+                    Some("layout.empty"),
+                    Some("zone.center.part.1.body")
+                ),
+            ]
+        );
+        let keys: Vec<_> = nodes.iter().map(|node| node.ck.as_deref()).collect();
+        assert_eq!(
+            keys[3..],
+            [
+                Some("zone.center.part.1.body.empty"),
+                Some("zone.center.part.1.body.empty.icon"),
+                Some("zone.center.part.1.body.empty.title"),
+                Some("zone.center.part.1.body.empty.hint"),
+                Some("zone.center.part.1.body.empty.action.1"),
+                Some("zone.center.part.1.body.empty.action.1.label"),
+                None,
+            ]
+        );
+        for key in keys.into_iter().flatten() {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+        }
+        // Скрытая плитка ключей не несёт, контейнера зоны нет.
+        let mut hidden = node("layout.empty", "layout", frame);
+        hidden.facts.visible = false;
+        let nodes = empty_nodes(vec![hidden]);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].ck, None);
     }
 
     /// Под показанной заглушкой тело части — производный узел с её кадром, родитель заглушки;

@@ -62,10 +62,15 @@ impl Choice {
     }
 }
 
-/// Карточка пустой рабочей области по действующей таблице `keymap`: клавишу несёт только
-/// доступное действие — первая последовательность в контекстах `navigation` и `global`, по
-/// аккорду на плашку. У недоступного действия привязки нет, плашки тоже.
-pub fn card(keymap: &Keymap) -> EmptyCard {
+/// Клавиши недоступных действий: в таблице keymap этих действий ещё нет, плашки несут клавиши
+/// прототипа (`prototype/js/core/shell.js`), с которыми действия придут.
+const AGENT_KEYS: [&str; 2] = ["Space", "a"];
+const NVIM_KEYS: [&str; 2] = ["Space", "e"];
+
+/// Карточка пустой рабочей области по действующей таблице `keymap`: клавиша доступного действия —
+/// первая последовательность в контекстах `navigation` и `global`, по аккорду на плашку; без
+/// таблицы плашки у него нет. Недоступное действие несёт клавишу прототипа и объяснение.
+pub fn card(keymap: Option<&Keymap>) -> EmptyCard {
     let contexts = [Context::Navigation, Context::Global];
     let actions = Choice::ALL
         .into_iter()
@@ -73,14 +78,19 @@ pub fn card(keymap: &Keymap) -> EmptyCard {
             Handled::Action(name) => EmptyAction {
                 title: choice.title().to_owned(),
                 keys: keymap
-                    .key_for(&contexts, name, None)
+                    .and_then(|keymap| keymap.key_for(&contexts, name, None))
                     .map(|sequence| sequence.to_string().split(' ').map(str::to_owned).collect())
                     .unwrap_or_default(),
                 unavailable: None,
             },
             Handled::Unavailable(reason) => EmptyAction {
                 title: choice.title().to_owned(),
-                keys: Vec::new(),
+                keys: match choice {
+                    Choice::Nvim => NVIM_KEYS,
+                    Choice::Terminal | Choice::Agent => AGENT_KEYS,
+                }
+                .map(str::to_owned)
+                .to_vec(),
                 unavailable: Some(reason.to_owned()),
             },
         })
@@ -141,10 +151,10 @@ mod tests {
     }
 
     /// Карточка: три кнопки по порядку прототипа; клавиша `Space t` двумя плашками у «Терминала»,
-    /// недоступные кнопки без плашек и с объяснением в подсказке и AX-help.
+    /// недоступные кнопки — с плашками клавиш прототипа и объяснением в подсказке и AX-help.
     #[test]
-    fn card_lists_three_actions_with_the_key_of_the_available_one() {
-        let card = card(&defaults());
+    fn card_lists_three_actions_with_the_keys_of_the_prototype() {
+        let card = card(Some(&defaults()));
         assert_eq!((card.icon, card.title.as_str()), (ICON, TITLE));
         assert_eq!(card.hint, HINT);
         let titles: Vec<&str> = card.actions.iter().map(|a| a.title.as_str()).collect();
@@ -155,8 +165,11 @@ mod tests {
         assert_eq!(terminal.keys, ["Space", "t"]);
         assert_eq!(terminal.unavailable, None);
         assert_eq!(terminal.help(), "Space t");
-        for (action, reason) in [(agent, AGENT_LATER), (nvim, NVIM_LATER)] {
-            assert!(action.keys.is_empty());
+        for (action, reason, keys) in [
+            (agent, AGENT_LATER, ["Space", "a"]),
+            (nvim, NVIM_LATER, ["Space", "e"]),
+        ] {
+            assert_eq!(action.keys, keys);
             assert_eq!(action.unavailable.as_deref(), Some(reason));
             assert_eq!(action.tooltip(), reason);
             assert_eq!(action.help(), reason);
@@ -176,9 +189,14 @@ mod tests {
         std::fs::write(&path, "[navigation]\n\"<leader>t\" = false\n").unwrap();
         let keymap = crate::keymap_service::load(&defaults, &path, &actions).unwrap();
         assert_eq!(keymap.diagnostics(), []);
-        let card = card(&keymap);
+        let card = card(Some(&keymap));
         assert!(card.actions[0].keys.is_empty());
         assert_eq!(card.actions[0].unavailable, None);
         assert_eq!(card.actions[0].help(), "Клавиша не назначена");
+        assert_eq!(
+            super::card(None).actions,
+            card.actions,
+            "без таблицы — то же"
+        );
     }
 }

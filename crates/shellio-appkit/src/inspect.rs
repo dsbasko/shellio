@@ -564,7 +564,11 @@ pub(crate) fn typeset_node(
     );
     node.facts.frame = frame_of(field.convertRect_toView(typeset, None));
     if !style::wraps(field) {
-        node.truncated = Some(field.intrinsicContentSize().width > typeset.size.width + 0.5);
+        // Ширина набора, а не `intrinsicContentSize`: у атрибутной строки тот уже несёт поля ячейки.
+        let typeset_width =
+            objc2_app_kit::NSAttributedStringNSStringDrawing::size(&*field.attributedStringValue())
+                .width;
+        node.truncated = Some(typeset_width > typeset.size.width + 0.5);
     }
     node
 }

@@ -1336,7 +1336,17 @@ fn p15_holds_one_workspace_with_one_project_and_one_workbench() {
         scene.world.route.workbench.as_deref(),
         Some("conformance-wb")
     );
-    assert!(scene.capabilities_absent.is_empty());
+    // Мир P1.7: «Агент» и «nvim» пустой рабочей области недоступны по признакам сцены.
+    assert_eq!(
+        scene.capabilities_absent,
+        [
+            "clone",
+            "worktree",
+            "workbench_templates",
+            "plugin.agent",
+            "plugin.nvim"
+        ]
+    );
 }
 
 #[test]

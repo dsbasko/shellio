@@ -281,14 +281,25 @@ pub fn composition(product: &Product, titlebar: &[String], statusline: &[String]
             let strip = product
                 .keyed(&format!("{key}.tabs"))
                 .and_then(|n| n.state.as_ref()?.tab_strip.clone());
+            // Пустая часть: плитка без строки вкладок с пустым состоянием на месте тела — как у
+            // съёмщика прототипа, часть без вкладок.
+            let vacant = strip.is_none() && shown(&format!("{key}.body.empty"));
             let body = if shown(&format!("{key}.body.stub")) {
                 BodyMode::Stub
+            } else if vacant {
+                BodyMode::Empty
             } else if shown(&format!("{key}.body")) || strip.is_none() {
                 BodyMode::Ready
             } else {
                 BodyMode::Empty
             };
             parts.push(match strip {
+                None if vacant => PartComposition {
+                    tabs: Vec::new(),
+                    active: None,
+                    body,
+                    tools: Vec::new(),
+                },
                 Some(strip) => PartComposition {
                     active: strip.selected.as_ref().and_then(|selected| {
                         strip
@@ -1588,7 +1599,14 @@ pub fn snapshot_stage(
                         let strip = format!("{owner}.tabs");
                         let tab = format!("{strip}.tab.");
                         let stub = format!("{owner}.body.stub");
-                        // Порядок основ: полоса, затем вкладки по порядку узлов, затем заглушка.
+                        // У пустой части полосы нет: основа — её тело, свободное вокруг блока
+                        // пустого состояния.
+                        let vacant = format!("{owner}.body");
+                        let is_vacant = product
+                            .keyed(&format!("{vacant}.empty"))
+                            .is_some_and(|n| n.visible);
+                        // Порядок основ: полоса, затем вкладки по порядку узлов, затем заглушка,
+                        // затем тело пустой части.
                         let rank = |key: &str| {
                             if key == strip {
                                 Some(0)
@@ -1597,8 +1615,10 @@ pub fn snapshot_stage(
                                 .is_some_and(|rest| !rest.contains('.'))
                             {
                                 Some(1)
+                            } else if key == stub {
+                                Some(2)
                             } else {
-                                (key == stub).then_some(2)
+                                (is_vacant && key == vacant).then_some(3)
                             }
                         };
                         let mut bases: Vec<(u8, &Node)> = product
