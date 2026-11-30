@@ -209,6 +209,9 @@ pub enum GalleryCommand {
     /// `gallery.sheet`: открыть пробный sheet поверх страницы галереи; `gallery.reset`, пересборка
     /// дерева и новое окно его закрывают.
     Sheet,
+    /// `gallery.popover`: открыть пробный поповер поверх страницы галереи; закрывают его те же
+    /// команды, что пробный sheet.
+    Popover,
     /// `gallery.input.reset`: очистить журнал приёмника ввода; приёмник и его поколение прежние.
     InputReset,
 }
@@ -232,6 +235,7 @@ impl GalleryCommand {
             Self::TreeMutate { .. } => "gallery.tree.mutate",
             Self::Calibration => "gallery.calibration",
             Self::Sheet => "gallery.sheet",
+            Self::Popover => "gallery.popover",
             Self::InputReset => "gallery.input.reset",
         }
     }
@@ -662,6 +666,8 @@ enum WireUiRequest {
     GalleryCalibration(NoArgs),
     #[serde(rename = "gallery.sheet")]
     GallerySheet(NoArgs),
+    #[serde(rename = "gallery.popover")]
+    GalleryPopover(NoArgs),
     #[serde(rename = "gallery.input.journal")]
     GalleryInputJournal(NoArgs),
     #[serde(rename = "gallery.input.reset")]
@@ -806,6 +812,7 @@ impl From<WireUiRequest> for UiRequest {
                 Self::Gallery(GalleryCommand::Calibration)
             }
             WireUiRequest::GallerySheet(NoArgs {}) => Self::Gallery(GalleryCommand::Sheet),
+            WireUiRequest::GalleryPopover(NoArgs {}) => Self::Gallery(GalleryCommand::Popover),
             WireUiRequest::GalleryInputJournal(NoArgs {}) => Self::InputJournal,
             WireUiRequest::GalleryInputReset(NoArgs {}) => {
                 Self::Gallery(GalleryCommand::InputReset)
@@ -914,6 +921,7 @@ impl From<UiRequest> for WireUiRequest {
                 GalleryCommand::TreeMutate { op } => Self::GalleryTreeMutate(TreeMutateArgs { op }),
                 GalleryCommand::Calibration => Self::GalleryCalibration(NoArgs {}),
                 GalleryCommand::Sheet => Self::GallerySheet(NoArgs {}),
+                GalleryCommand::Popover => Self::GalleryPopover(NoArgs {}),
                 GalleryCommand::InputReset => Self::GalleryInputReset(NoArgs {}),
             },
         }
@@ -2532,6 +2540,11 @@ mod tests {
                 "gallery.sheet",
                 true,
             ),
+            (
+                UiRequest::Gallery(GalleryCommand::Popover),
+                "gallery.popover",
+                true,
+            ),
         ];
         // Номер варианта без `_`: новый вариант не соберётся, пока его нет здесь, а проверка ниже
         // требует его строки в таблице.
@@ -2552,6 +2565,7 @@ mod tests {
             GalleryCommand::Calibration => 13,
             GalleryCommand::InputReset => 14,
             GalleryCommand::Sheet => 15,
+            GalleryCommand::Popover => 16,
         };
         let covered: std::collections::BTreeSet<usize> = cases
             .iter()
@@ -2560,7 +2574,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(covered, (0..16).collect());
+        assert_eq!(covered, (0..17).collect());
         for (request, name, mutation) in cases {
             assert_eq!(request.name(), name);
             assert_eq!(request.is_mutation(), mutation, "{name}");
@@ -2638,6 +2652,8 @@ mod tests {
             json!({"gallery.calibration": null}),
             json!({"gallery.sheet": {"open": true}}),
             json!({"gallery.sheet": null}),
+            json!({"gallery.popover": {"open": true}}),
+            json!({"gallery.popover": null}),
             json!({"gallery.tabs.select": {"strip": "top", "tab": 0}}),
             json!({"gallery.tabs.select": {"strip": "side", "tab": -1}}),
             json!({"gallery.tabs.select": {"strip": "side"}}),

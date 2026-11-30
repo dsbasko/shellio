@@ -301,6 +301,7 @@ fn request_golden_static(request: &Request) -> &'static str {
             GalleryCommand::TreeMutate { .. } => "request.ui.gallery_tree_mutate",
             GalleryCommand::Calibration => "request.ui.gallery_calibration",
             GalleryCommand::Sheet => "request.ui.gallery_sheet",
+            GalleryCommand::Popover => "request.ui.gallery_popover",
             GalleryCommand::InputReset => "request.ui.gallery_input_reset",
         },
     }
@@ -661,6 +662,11 @@ fn requests() -> Vec<Request> {
         request(
             68,
             RequestBody::Ui(UiRequest::Gallery(GalleryCommand::Sheet)),
+        ),
+        // Та же задача: пробный поповер галереи.
+        request(
+            69,
+            RequestBody::Ui(UiRequest::Gallery(GalleryCommand::Popover)),
         ),
         // P1.6, задача 3: запросы службы keymap.
         request(45, RequestBody::Keymap(KeymapRequest::Query)),

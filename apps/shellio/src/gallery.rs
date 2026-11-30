@@ -59,6 +59,8 @@ pub mod ids {
     pub const CALIBRATION: &str = "gallery.calibration";
     /// Ключ пробного sheet: его узлы — `gallery.sheet`, `gallery.sheet.dim` и части плашки.
     pub const SHEET: &str = "gallery.sheet";
+    /// Ключ пробного поповера: его узлы — `gallery.popover` и части плашки.
+    pub const POPOVER: &str = "gallery.popover";
     /// Подложка приёмника ввода и сам приёмник.
     pub const INPUT_PLATE: &str = "gallery.input.plate";
     pub const INPUT: &str = "gallery.input";
@@ -669,6 +671,8 @@ pub enum Effect {
     InputReset,
     /// Открыть пробный sheet поверх построенной страницы.
     Sheet,
+    /// Открыть пробный поповер поверх построенной страницы.
+    Popover,
 }
 
 /// Часть вида, которую намерение изменило.
@@ -794,6 +798,7 @@ impl Gallery {
             GalleryCommand::InputReset => Effect::InputReset,
             // Sheet живёт в виде, а не в состоянии: его закрывают сброс, пересборка и новое окно.
             GalleryCommand::Sheet => Effect::Sheet,
+            GalleryCommand::Popover => Effect::Popover,
             GalleryCommand::ListTicks { enabled } => {
                 self.state.list_ticks = enabled;
                 Effect::ListTicks
@@ -1081,6 +1086,7 @@ mod tests {
             },
             GalleryCommand::InputReset,
             GalleryCommand::Sheet,
+            GalleryCommand::Popover,
             GalleryCommand::Calibration,
         ]
     }
@@ -1149,6 +1155,20 @@ mod tests {
     }
 
     #[test]
+    fn popover_opens_over_the_page_without_touching_its_state() {
+        let mut gallery = Gallery::new();
+        let mut generation = Generation::default();
+        let before = gallery.clone();
+        assert_eq!(
+            gallery.apply(GalleryCommand::Popover, &mut generation),
+            Effect::Popover
+        );
+        // Поповер — слой вида, как пробный sheet: состояние страницы прежнее.
+        assert_eq!(gallery, before);
+        assert_eq!(generation.get(), 1);
+    }
+
+    #[test]
     fn generation_grows_through_reset_rebuild_and_recreate() {
         let mut gallery = Gallery::new();
         let mut generation = Generation::default();
@@ -1210,6 +1230,7 @@ mod tests {
                 Effect::Tree,
                 Effect::InputReset,
                 Effect::Sheet,
+                Effect::Popover,
                 Effect::Rebuild,
             ]
         );

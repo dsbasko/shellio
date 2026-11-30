@@ -118,6 +118,7 @@ pub const USAGE: &str = "\
   gallery tree mutate <insert|reorder|collapse_parent_of_selected>
   gallery calibration
   gallery sheet
+  gallery popover
   gallery input <journal|reset>
 
 У команд с целью-воркспейсом --target по умолчанию равен --workspace, с --all он обязателен.
@@ -1787,13 +1788,18 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 ))),
             }
         }
-        "gallery rebuild" | "gallery reset" | "gallery calibration" | "gallery sheet" => {
+        "gallery rebuild"
+        | "gallery reset"
+        | "gallery calibration"
+        | "gallery sheet"
+        | "gallery popover" => {
             given.only(call, &[])?;
             operands::<0>(call, rest)?;
             Ok(gallery(match call {
                 "gallery rebuild" => GalleryCommand::Rebuild,
                 "gallery reset" => GalleryCommand::Reset,
                 "gallery sheet" => GalleryCommand::Sheet,
+                "gallery popover" => GalleryCommand::Popover,
                 _ => GalleryCommand::Calibration,
             }))
         }
@@ -2479,6 +2485,10 @@ mod tests {
             gallery(GalleryCommand::Sheet)
         );
         assert_eq!(
+            action_of(&["gallery", "popover"]),
+            gallery(GalleryCommand::Popover)
+        );
+        assert_eq!(
             action_of(&["gallery", "input", "journal"]),
             Action::Ui(UiRequest::InputJournal)
         );
@@ -2518,7 +2528,7 @@ mod tests {
 
     #[test]
     fn gallery_calls_check_operands() {
-        let cases: [(&[&str], &str); 21] = [
+        let cases: [(&[&str], &str); 22] = [
             (&["gallery"], "не указано действие"),
             (&["gallery", "cell", "light"], "операндов"),
             (
@@ -2561,6 +2571,7 @@ mod tests {
             (&["gallery", "reset", "now"], "операндов"),
             (&["gallery", "calibration", "text"], "операндов"),
             (&["gallery", "sheet", "open"], "операндов"),
+            (&["gallery", "popover", "open"], "операндов"),
         ];
         for (args, expected) in cases {
             let message = refused(args);

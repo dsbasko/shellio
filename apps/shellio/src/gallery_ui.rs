@@ -15,10 +15,11 @@ use shellio::gallery::{
 use shellio_appkit::{
     App, ButtonKind, CalibrationSheet, FocusLayer, Frame, GenerationMarker, InspectNode, KeySink,
     KeySinkEvent, ListIntent, ListKey, ListState, LoopMonitor, MainWindow, MenuButton, MenuEntry,
-    MenuIntent, MenuItem, MenuKey, Piece, Presentation, Row, Sheet, SheetButton, SheetContent,
-    Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, Tab, TabIntent, TabStatus, TabStrip,
-    TabStripState, TextField, TextFieldIntent, TextFieldState, Transition, TreeList,
-    TreeListIntent, TreeListState, TreeNode, ViewWatch, VirtualList, ZoneSide, text_field_height,
+    MenuIntent, MenuItem, MenuKey, Piece, Popover, PopoverAnchor, PopoverContent, Presentation,
+    Row, Sheet, SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, Tab,
+    TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent, TextFieldState,
+    Transition, TreeList, TreeListIntent, TreeListState, TreeNode, ViewWatch, VirtualList,
+    ZoneSide, text_field_height,
 };
 use shellio_control::{
     ClassAliveView, GalleryFocus, GalleryStrip, GalleryTreeView, KeyLatencyView, KeyPressView,
@@ -87,6 +88,8 @@ pub struct GalleryUi {
     /// Пробный sheet `gallery.sheet` поверх построенной страницы. Он привязан к корневому виду
     /// окна, поэтому уходит вместе с деревом и не переживает окно.
     sheet: Option<Sheet>,
+    /// Пробный поповер `gallery.popover`: живёт по тем же правилам, что пробный sheet.
+    popover: Option<Popover>,
     retired: VecDeque<Retired>,
     on_intent: Rc<dyn Fn(Intent)>,
     input: InputHooks,
@@ -111,6 +114,7 @@ impl GalleryUi {
             tree: None,
             calibration: None,
             sheet: None,
+            popover: None,
             retired: VecDeque::new(),
             on_intent: Rc::new(on_intent),
             input,
@@ -385,13 +389,27 @@ impl GalleryUi {
         sheet.show(window);
     }
 
-    /// Закрывает и освобождает пробный sheet.
+    /// Открывает пробный поповер верхним слоем окна у источника фикстуры; повтор раскладывает
+    /// его заново.
+    pub fn open_popover(&mut self, app: &App, window: &MainWindow) {
+        let theme = window.selection().theme();
+        let popover = self
+            .popover
+            .get_or_insert_with(|| Popover::new(app, &theme));
+        popover.set_theme(&theme);
+        popover.set_content(popover_fixture());
+        popover.show(window, Some(POPOVER_ANCHOR));
+    }
+
+    /// Закрывает и освобождает пробные sheet и поповер.
     pub fn close_sheet(&mut self) {
         self.sheet = None;
+        self.popover = None;
     }
 
     fn retire(&mut self, window: &MainWindow, with_window: bool) {
         self.sheet = None;
+        self.popover = None;
         // Ввод в поле заканчивается до того, как поле уходит из окна: вид поля, снятый посреди ввода,
         // оставляет клип-вид field editor живым после окна (`window-cycle` (в), P1.3).
         window.clear_focus();
@@ -419,6 +437,9 @@ impl GalleryUi {
     pub fn set_theme(&self, theme: &AppTheme, motion: Motion) -> Vec<(&'static str, Transition)> {
         if let Some(sheet) = &self.sheet {
             sheet.set_theme(theme);
+        }
+        if let Some(popover) = &self.popover {
+            popover.set_theme(theme);
         }
         if let Some(page) = &self.calibration {
             page.sheet.set_theme(theme);
@@ -713,11 +734,14 @@ impl GalleryUi {
         transitions
     }
 
-    /// Узлы галереи для `ui.inspect`: страница, над ней пробный sheet.
+    /// Узлы галереи для `ui.inspect`: страница, над ней пробные sheet и поповер.
     pub fn inspect(&self) -> Vec<InspectNode> {
         let mut nodes = self.page_inspect();
         if let Some(sheet) = &self.sheet {
             nodes.extend(sheet.inspect());
+        }
+        if let Some(popover) = &self.popover {
+            nodes.extend(popover.inspect());
         }
         nodes
     }
@@ -781,6 +805,25 @@ impl GalleryUi {
                     .collect(),
             })
             .collect()
+    }
+}
+
+/// Источник пробного поповера у правого края полосы заголовка: поповер выравнивается по правому
+/// краю источника и открывается вниз.
+const POPOVER_ANCHOR: PopoverAnchor = PopoverAnchor {
+    left: 1040.0,
+    right: 1160.0,
+    top: 8.0,
+    bottom: 32.0,
+};
+
+/// Состав пробного поповера: заголовок и пустое тело.
+fn popover_fixture() -> PopoverContent {
+    PopoverContent {
+        ck: ids::POPOVER.to_owned(),
+        title: Some("Уведомления".to_owned()),
+        width: Some(360.0),
+        body: 120.0,
     }
 }
 

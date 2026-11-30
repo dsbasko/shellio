@@ -1140,6 +1140,7 @@ impl OwnerWindow {
             Effect::Page => {}
             Effect::InputReset => INPUT_SINK.with(|sink| sink.borrow_mut().reset()),
             Effect::Sheet => gallery.open_sheet(app, &self.window),
+            Effect::Popover => gallery.open_popover(app, &self.window),
         }
         self.sync_theme();
         self.publish();
