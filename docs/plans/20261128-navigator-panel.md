@@ -853,11 +853,23 @@
 **Files:**
 - Modify: `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`, `apps/shellio/src/`
 
-- [ ] действия `notifications.open` и `notification.run`: команда, обработчик, CLI, чтение `ui.notifications`, имя в keymap
-- [ ] тесты через сокет; `shellioctl ui notifications`
-- [ ] рубеж `make check-fast PKGS="shellio shellioctl shellio-control"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 16».
+
+⚠️ Правка вне списка файлов: `crates/shellio-core/src/ui_command.rs` (`UiCommand::NotificationsOpen`), `crates/shellio-plugin-api/src/registry.rs` (пространства имён `notification`, `notifications`), `crates/shellio-control/src/ui.rs` и эталоны провода, ADR-0007 и `docs/ux.md`; рубеж расширен на `shellio-core shellio-plugin-api`; там же, «Команды».
+
+⚠️ Решение исполнителя: `notification.run` отвечает исходом `ui.notification` (`run` с командой ядра, `in_place`, `refused` с причиной и сообщением), а не квитанцией `accepted`: поток снимает уведомление при любом исходе, и чтение после вызова исходы не различает; протокол остаётся 8 по прецеденту задач 7.5 и 15; там же, «Ответ `notification.run`» и «Протокол».
+
+⚠️ Решение исполнителя: поповер «Уведомления» — владелец `notifications`, ключ сверки `status.toast.list`, строки новые сверху с id уведомления, строка исполняется по своему id; пустой поток, модальное наложение, скрытое окно и галерея поповер не открывают; там же, «Поповер».
+
+⚠️ Решение исполнителя: строки списка снимаются с потока при открытии и с потоком не обновляются (прототип перестраивает тело при каждой отрисовке); пока часы потока не идут, список не устаревает, строку ушедшего уведомления исполнение отклоняет `stale`; обновление — передача задаче 17; там же, «Поповер».
+
+- [x] действия `notifications.open` и `notification.run`: команда, обработчик, CLI, чтение `ui.notifications`, имя в keymap (`notifications.open` — `UiCommand` с именем keymap без клавиши, `notification.run` — служебный запрос без имени; чтение — поток активного воркспейса с `shown` и `more`)
+- [x] тесты через сокет; `shellioctl ui notifications` (сокет `ui_notifications_reach_the_owner`, провод и эталоны, модель `view`/`rows`/`run_view`; живая проба на бандле в обычном окне — 23 проверки `pass`: поповер держит ввод, `Down Enter` исполняет строку, CLI `run` и отказ `stale`)
+- [x] рубеж `make check-fast PKGS="shellio shellioctl shellio-control shellio-core shellio-plugin-api"` (код 0)
 
 ### Task 17: Уведомления (этап 6): видимый срез
+
+Передача задачи 16: `+N` открывает список действием `notifications.open` (`on_notifications_open`, `window_ui.rs`); источник поповера пока `None` — поставить кадр счётчика `+N` строки статуса. Ключ сверки поповера в продукте — `status.toast.list` (строки `status.toast.list.rows.row.<id>`): правка прототипа ставит тот же ключ у `toast.list`. Кнопка действия уведомления в строке статуса зовёт `notification_run(id, Some(ReceiptSource::Button))`. Строки открытого списка — снимок при открытии: с часами `advance` уведомления уходят под открытым списком, поэтому смена потока должна обновлять строки (`PopoverUi` и `set_popover_rows` маршрутизатора) или закрывать пустой список.
 
 Передача задачи 14: часы потока ведёт окно — `advance(id уведомления в слоте или None, прошедшие мс)`; `None`, пока слот закрыт префиксом или сообщением и пока показан другой воркспейс (ux.md, «Слот сообщения»).
 
@@ -869,6 +881,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-appkit shellio shellio-conformance"`
 
 ### Task 18: Уведомления (этап 6): пункты
+
+Передача задачи 16: поток читает `shellioctl ui notifications list` (`shown`, `more`, `items[].action`), действие из CLI — `ui notifications run <id>` с исходом `run`/`in_place`/`refused`; строка поповера пишет квитанцию `notification.run`. Скрытие проекта из CLI даёт уведомление «Показать» в активном воркспейсе — так проба задачи 16 готовила поток (`target/runs/20261128-navigator-panel/task-16/notify-probe.sh`).
 
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`

@@ -15,12 +15,15 @@ use shellio_theme::AppTheme;
 pub enum PopoverOwner {
     /// Пробный поповер галереи `gallery.popover`.
     Gallery,
+    /// Список уведомлений `notifications.open`: строка с действием исполняет `notification.run`.
+    Notifications,
 }
 
 impl PopoverOwner {
     fn view(self) -> PopoverOwnerView {
         match self {
             Self::Gallery => PopoverOwnerView::Gallery,
+            Self::Notifications => PopoverOwnerView::Notifications,
         }
     }
 }
@@ -90,6 +93,12 @@ impl PopoverUi {
 
     pub fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    /// Id строки с действием номер `at` открытого поповера.
+    pub fn action_row(&self, at: usize) -> Option<String> {
+        self.open.as_ref()?;
+        self.rows.state().action_row(at).map(|row| row.id.clone())
     }
 
     /// Ввод окна у поповера.

@@ -748,6 +748,8 @@ fn ui_text(reply: &UiReply) -> String {
         UiReply::History(history) => history_text(history),
         UiReply::Overlay(overlay) => overlay_text(overlay),
         UiReply::Cmdline(run) => cmdline_text(run),
+        UiReply::Notifications(view) => notifications_text(view),
+        UiReply::Notification(run) => notification_run_text(run),
         UiReply::InputJournal(journal) => input_journal_text(journal),
         UiReply::Accepted(accepted) => format!(
             "принято: {}, PID {}, поколение {}\n",
@@ -934,6 +936,57 @@ fn cmdline_text(run: &CmdlineRunView) -> String {
     }
     if let Some(message) = &run.message {
         out.push_str(&format!("{message}\n"));
+    }
+    out
+}
+
+/// Поток уведомлений воркспейса: итог и по строке на уведомление, показанное отмечено `*`.
+fn notifications_text(view: &shellio_control::NotificationsView) -> String {
+    let workspace = view
+        .workspace
+        .map_or_else(|| "нет".to_owned(), |workspace| workspace.to_string());
+    let mut out = format!(
+        "уведомления: {}, +{}, воркспейс {workspace}, PID {}\n",
+        view.items.len(),
+        view.more,
+        view.pid
+    );
+    for item in &view.items {
+        let mark = if view.shown == Some(item.id) {
+            '*'
+        } else {
+            ' '
+        };
+        out.push_str(&format!(
+            "{mark} {} [{}] {}",
+            item.id,
+            item.tone.as_str(),
+            item.title
+        ));
+        if !item.text.is_empty() {
+            out.push_str(&format!(" — {}", item.text));
+        }
+        if let Some(action) = &item.action {
+            out.push_str(&format!(" → {action}"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Исход действия уведомления: команда ядра или сообщение отказа.
+fn notification_run_text(run: &shellio_control::NotificationRunView) -> String {
+    let mut out = format!(
+        "уведомление {} — {}, PID {}\n",
+        run.id,
+        run.outcome.as_str(),
+        run.pid
+    );
+    if let Some(command) = &run.command {
+        out.push_str(&format!("команда: {command}\n"));
+    }
+    if let (Some(reason), Some(message)) = (&run.reason, &run.message) {
+        out.push_str(&format!("{reason}: {message}\n"));
     }
     out
 }
@@ -1887,6 +1940,77 @@ mod tests {
         assert_eq!(
             ui_text(&UiReply::InputJournal(empty)),
             "журнал ввода: событий 0, приёмник 3, режим navigation, PID 42\n"
+        );
+    }
+
+    #[test]
+    fn ui_notifications_have_text() {
+        use shellio_control::{
+            NotificationOutcome, NotificationRunView, NotificationTone, NotificationView,
+            NotificationsView,
+        };
+
+        let empty = NotificationsView {
+            pid: 42,
+            workspace: None,
+            items: Vec::new(),
+            shown: None,
+            more: 0,
+        };
+        assert_eq!(
+            ui_text(&UiReply::Notifications(empty.clone())),
+            "уведомления: 0, +0, воркспейс нет, PID 42\n"
+        );
+        let two = NotificationsView {
+            items: vec![
+                NotificationView {
+                    id: 1,
+                    tone: NotificationTone::Ok,
+                    title: "Проект забыт".into(),
+                    text: String::new(),
+                    action: None,
+                },
+                NotificationView {
+                    id: 2,
+                    tone: NotificationTone::Info,
+                    title: "Проект «web» убран из каталога".into(),
+                    text: "Папки на диске не затронуты.".into(),
+                    action: Some("Вернуть проект".into()),
+                },
+            ],
+            shown: Some(2),
+            more: 1,
+            ..empty
+        };
+        assert_eq!(
+            ui_text(&UiReply::Notifications(two)),
+            "уведомления: 2, +1, воркспейс нет, PID 42\n\
+             \x20 1 [ok] Проект забыт\n\
+             * 2 [info] Проект «web» убран из каталога — Папки на диске не затронуты. → Вернуть проект\n"
+        );
+        let run = NotificationRunView {
+            pid: 42,
+            id: 2,
+            outcome: NotificationOutcome::Run,
+            command: Some("project.restore".into()),
+            reason: None,
+            message: None,
+        };
+        assert_eq!(
+            ui_text(&UiReply::Notification(run)),
+            "уведомление 2 — run, PID 42\nкоманда: project.restore\n"
+        );
+        let refused = NotificationRunView {
+            pid: 42,
+            id: 9,
+            outcome: NotificationOutcome::Refused,
+            command: None,
+            reason: Some("stale".into()),
+            message: Some("Уведомления уже нет".into()),
+        };
+        assert_eq!(
+            ui_text(&UiReply::Notification(refused)),
+            "уведомление 9 — refused, PID 42\nstale: Уведомления уже нет\n"
         );
     }
 

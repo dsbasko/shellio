@@ -603,7 +603,9 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         | UiRequest::Overlay
         | UiRequest::PaletteOpen { .. }
         | UiRequest::OverlayClose(_)
-        | UiRequest::CmdlineRun { .. } => Ok(()),
+        | UiRequest::CmdlineRun { .. }
+        | UiRequest::Notifications
+        | UiRequest::NotificationRun { .. } => Ok(()),
     }
 }
 
@@ -976,6 +978,9 @@ mod tests {
             UiRequest::Receipts { after: None },
             UiRequest::Command(UiCommand::WindowClose),
             UiRequest::Command(UiCommand::PanelFilter),
+            UiRequest::Command(UiCommand::NotificationsOpen),
+            UiRequest::Notifications,
+            UiRequest::NotificationRun { id: 1 },
             UiRequest::Filter {
                 text: "вид".into()
             },

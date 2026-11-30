@@ -101,6 +101,8 @@ pub const USAGE: &str = "\
   ui hints <open|close>
   ui cmdline <open|close>
   ui cmdline run <текст>
+  ui notifications <list|open>
+  ui notifications run <id>
   window close
   app quit
   gallery cell <light|dark|auto> <normal|increased|auto>
@@ -1715,6 +1717,27 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 _ => Err(usage(format!(
                     "{call}: ожидается open, close или run <текст>"
                 ))),
+            }
+        }
+        "ui notifications" => {
+            given.only(call, &[])?;
+            match rest {
+                [verb] if verb == "list" => Ok(Action::Ui(UiRequest::Notifications)),
+                [verb] if verb == "open" => {
+                    Ok(Action::Ui(UiRequest::Command(UiCommand::NotificationsOpen)))
+                }
+                [verb, id] if verb == "run" => {
+                    let id = id.parse::<u64>().map_err(|_| {
+                        usage(format!(
+                            "{call} run: id уведомления — число из ui notifications list, получено «{id}»"
+                        ))
+                    })?;
+                    Ok(Action::Ui(UiRequest::NotificationRun { id }))
+                }
+                [verb, ..] if verb == "run" => {
+                    Err(usage(format!("{call} run: ожидается один id уведомления")))
+                }
+                _ => Err(usage(format!("{call}: ожидается list, open или run <id>"))),
             }
         }
         "ui filter" => {
@@ -3839,6 +3862,18 @@ mod tests {
             })
         );
         assert_eq!(
+            action_of(&["ui", "notifications", "list"]),
+            Action::Ui(UiRequest::Notifications)
+        );
+        assert_eq!(
+            action_of(&["ui", "notifications", "open"]),
+            Action::Ui(UiRequest::Command(UiCommand::NotificationsOpen))
+        );
+        assert_eq!(
+            action_of(&["ui", "notifications", "run", "12"]),
+            Action::Ui(UiRequest::NotificationRun { id: 12 })
+        );
+        assert_eq!(
             action_of(&["ui", "latency", "reset"]),
             Action::Ui(UiRequest::Latency { ticks: false })
         );
@@ -3881,6 +3916,12 @@ mod tests {
             (&["ui", "cmdline"], "open, close или run"),
             (&["ui", "cmdline", "run"], "один текст"),
             (&["ui", "cmdline", "run", "a", "b"], "один текст"),
+            (&["ui", "notifications"], "list, open или run"),
+            (&["ui", "notifications", "close"], "list, open или run"),
+            (&["ui", "notifications", "run"], "один id"),
+            (&["ui", "notifications", "run", "1", "2"], "один id"),
+            (&["ui", "notifications", "run", "toast1"], "число"),
+            (&["ui", "notifications", "list", "--all"], "не применим"),
         ] {
             let message = refused(args);
             assert!(message.contains(part), "{args:?}: {message}");

@@ -1,0 +1,13 @@
+{
+  "id": 70,
+  "ok": {
+    "ui": {
+      "notification": {
+        "pid": 4242,
+        "id": 3,
+        "outcome": "run",
+        "command": "project.restore"
+      }
+    }
+  }
+}

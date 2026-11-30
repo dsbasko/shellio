@@ -45,6 +45,9 @@ use shellio_control::{
 use shellio_control::{
     KeymapDiagnostic, KeymapRequest, KeymapRow, KeymapSource, KeymapView, ReceiptSource,
 };
+use shellio_control::{
+    NotificationOutcome, NotificationRunView, NotificationTone, NotificationView, NotificationsView,
+};
 use shellio_core::test_support::{
     ManualClock as CoreClock, MemoryPersist, SequentialIds, registry,
 };
@@ -286,6 +289,11 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Ui(UiRequest::Latency { .. }) => "request.ui.latency",
         RequestBody::Ui(UiRequest::MoveLock { .. }) => "request.ui.move_lock",
         RequestBody::Ui(UiRequest::Drop { .. }) => "request.ui.drop",
+        RequestBody::Ui(UiRequest::Notifications) => "request.ui.notifications",
+        RequestBody::Ui(UiRequest::Command(UiCommand::NotificationsOpen)) => {
+            "request.ui.notifications_open"
+        }
+        RequestBody::Ui(UiRequest::NotificationRun { .. }) => "request.ui.notification_run",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
             GalleryCommand::Motion(_) => "request.ui.gallery_motion",
@@ -476,6 +484,13 @@ fn requests() -> Vec<Request> {
                 path: PathBuf::from("/src/shellio"),
             }),
         ),
+        // `navigator-panel`, задача 16: поток уведомлений, его список и действие.
+        request(68, RequestBody::Ui(UiRequest::Notifications)),
+        request(
+            69,
+            RequestBody::Ui(UiRequest::Command(UiCommand::NotificationsOpen)),
+        ),
+        request(70, RequestBody::Ui(UiRequest::NotificationRun { id: 3 })),
         // `prototype-conformance`, задача 7: ячейка обычного окна.
         request(
             43,
@@ -819,6 +834,8 @@ fn response_golden(response: &Response) -> &'static str {
             }
             UiReply::Overlay(_) => "response.ok.ui.overlay",
             UiReply::Cmdline(_) => "response.ok.ui.cmdline",
+            UiReply::Notifications(_) => "response.ok.ui.notifications",
+            UiReply::Notification(_) => "response.ok.ui.notification",
             UiReply::Inspect(inspect)
                 if inspect
                     .components
@@ -992,6 +1009,14 @@ fn responses() -> Result<Vec<Response>, String> {
         ok(
             64,
             OkValue::Ui(UiReply::Cmdline(Box::new(cmdline_run_view()))),
+        ),
+        ok(
+            68,
+            OkValue::Ui(UiReply::Notifications(notifications_view())),
+        ),
+        ok(
+            70,
+            OkValue::Ui(UiReply::Notification(notification_run_view())),
         ),
         // P1.3, задача 7: состояния `TextField` и меню кнопки; эталон `response.ok.ui.inspect`
         // не меняется.
@@ -1552,6 +1577,42 @@ fn overlay_popover_view() -> OverlayView {
             cursor: Some("r1".into()),
             focused: true,
         }),
+    }
+}
+
+fn notifications_view() -> NotificationsView {
+    NotificationsView {
+        pid: 4242,
+        workspace: Some(workspace_id()),
+        items: vec![
+            NotificationView {
+                id: 2,
+                tone: NotificationTone::Ok,
+                title: "Проект забыт".into(),
+                text: String::new(),
+                action: None,
+            },
+            NotificationView {
+                id: 3,
+                tone: NotificationTone::Info,
+                title: "Проект «web» убран из каталога".into(),
+                text: "Папки на диске не затронуты.".into(),
+                action: Some("Вернуть проект".into()),
+            },
+        ],
+        shown: Some(3),
+        more: 1,
+    }
+}
+
+fn notification_run_view() -> NotificationRunView {
+    NotificationRunView {
+        pid: 4242,
+        id: 3,
+        outcome: NotificationOutcome::Run,
+        command: Some("project.restore".into()),
+        reason: None,
+        message: None,
     }
 }
 
@@ -2616,6 +2677,14 @@ fn ui_replies_answer_only_their_request() {
         ("overlay", UiReply::Overlay(Box::new(overlay_view()))),
         ("cmdline", UiReply::Cmdline(Box::new(cmdline_run_view()))),
         (
+            "notifications",
+            UiReply::Notifications(notifications_view()),
+        ),
+        (
+            "notification",
+            UiReply::Notification(notification_run_view()),
+        ),
+        (
             "accepted",
             UiReply::Accepted(Accepted {
                 command: "window.close".into(),
@@ -2641,6 +2710,9 @@ fn ui_replies_answer_only_their_request() {
         (UiRequest::History, "history"),
         (UiRequest::InputJournal, "input_journal"),
         (UiRequest::Overlay, "overlay"),
+        (UiRequest::Notifications, "notifications"),
+        (UiRequest::NotificationRun { id: 3 }, "notification"),
+        (UiRequest::Command(UiCommand::NotificationsOpen), "accepted"),
         (
             UiRequest::CmdlineRun {
                 text: "zoom".into(),

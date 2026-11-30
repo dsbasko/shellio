@@ -33,7 +33,7 @@ use shellio::key_actions::{self, KeyAction};
 use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, WindowMode};
-use shellio::notifications::Notifications;
+use shellio::notifications::{self, NotificationId, Notifications};
 use shellio::owner;
 use shellio::palette_latency::{self, Change, PaletteLatency, Sample, Shown};
 use shellio::palette_source::{self, Facts};
@@ -47,11 +47,12 @@ use shellio_appkit::{
     DisplayTicks, FieldFocus, Frame, HintItem, HintOverlay, HintOverlayState, InspectNode,
     KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor, MENU_ACTIONS, MainMenu,
     MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState, MonitorEvent,
-    NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow, PopoverIntent,
-    PopoverRowsIntent, Regime, SplitAxis, SplitDrag, Startup, StatusHint, StatusLine, TabStatus,
-    TabStripFacts, TextFieldIntent, TextFieldState, ThemeSelection, Transition, TransitionPath,
-    TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem,
-    WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
+    NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow, PopoverContent,
+    PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SplitAxis, SplitDrag, Startup,
+    StatusHint, StatusLine, TabStatus, TabStripFacts, TextFieldIntent, TextFieldState,
+    ThemeSelection, Transition, TransitionPath, TreeListFacts, Verdict, VirtualListFacts,
+    WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton, ZoneSide, chip_badges,
+    instance_counts, key_line, late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -2015,7 +2016,7 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
         WindowMode::Gallery => None,
     };
     let popover = PopoverUi::new(app, &window.selection().theme(), |intent| {
-        defer(move |app| on_popover_row(app, intent));
+        defer(move |_| on_popover_row(intent));
     });
     let projection = MIRROR.with(|mirror| mirror.borrow().as_ref().map(Projection::of));
     let applied = window.selection();
@@ -2505,9 +2506,9 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
             Verdict::Swallow
         }
         Some(Decision::Popover(intent)) => {
-            defer_measured(event, move |app| {
+            defer_measured(event, move |_| {
                 forget_status(seen);
-                on_popover_key(app, intent);
+                on_popover_key(intent);
             });
             Verdict::Swallow
         }
@@ -3745,6 +3746,14 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
             owner.accepted_named(name)
         }),
         UiRequest::Overlay => overlay_view().map(|view| UiReply::Overlay(Box::new(view))),
+        UiRequest::Notifications => with_window(|_| ()).map(|()| {
+            UiReply::Notifications(
+                NOTIFICATIONS
+                    .with(|stream| stream.borrow().view(std::process::id(), active_workspace())),
+            )
+        }),
+        UiRequest::NotificationRun { id } => with_window(|_| ())
+            .map(|()| UiReply::Notification(notification_run(NotificationId(id), None))),
         UiRequest::PaletteOpen { query, category } => with_window(|_| ()).and_then(|()| {
             let command = UiCommand::OverlayOpen(OverlayKind::Palette);
             handle(app, command, None);
@@ -3839,6 +3848,170 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
         UiCommand::Mode(action) => on_mode(action, source),
         UiCommand::History(step) => on_history(step, source),
         UiCommand::OverlayOpen(kind) => on_overlay_open(app, kind, source),
+        UiCommand::NotificationsOpen => on_notifications_open(source),
+    }
+}
+
+/// Активный воркспейс зеркала; `None` — ядра или воркспейса нет.
+fn active_workspace() -> Option<WorkspaceId> {
+    MIRROR.with(|mirror| {
+        mirror
+            .borrow()
+            .as_ref()
+            .and_then(|mirror| mirror.state().window.active_workspace)
+    })
+}
+
+/// Действие `notifications.open`: поповер «Уведомления» со строками потока активного воркспейса,
+/// новые сверху (`toast.list` прототипа). Строка с действием исполняет `notification.run`.
+/// Скрытое окно, галерея, открытое модальное наложение и пустой поток — показывать нечего.
+fn on_notifications_open(source: Option<ReceiptSource>) {
+    let tag = source.map(|source| Sent::action(UiCommand::NotificationsOpen.keymap_name(), source));
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    let rows = active_workspace()
+        .map(|workspace| NOTIFICATIONS.with(|stream| stream.borrow().rows(workspace)))
+        .unwrap_or_default();
+    if modal || shown != Some(true) || rows.is_empty() {
+        return note_receipt(tag, Ending::NotApplicable);
+    }
+    let open = PopoverOpen {
+        owner: PopoverOwner::Notifications,
+        content: PopoverContent {
+            ck: NOTIFICATIONS_CK.to_owned(),
+            title: Some("Уведомления".to_owned()),
+            width: Some(NOTIFICATIONS_WIDTH),
+            body: 0.0,
+        },
+        rows: rows
+            .into_iter()
+            .map(|row| PopoverRow {
+                id: row.id.row_id(),
+                title: row.title,
+                sub: row.text,
+                action: row.action.is_some(),
+                trail: row.action,
+            })
+            .collect(),
+        // Источник — счётчик `+N` строки статуса, его ставит видимый срез уведомлений.
+        anchor: None,
+    };
+    with_window(|owner| {
+        owner.open_popover(open);
+        owner.bump();
+    });
+    note_receipt(tag, Ending::Done);
+}
+
+/// Ключ сверки поповера «Уведомления».
+const NOTIFICATIONS_CK: &str = "status.toast.list";
+/// Ширина поповера «Уведомления» (`toast.list` прототипа).
+const NOTIFICATIONS_WIDTH: f64 = 360.0;
+/// Имя действия уведомления в кольце квитанций: имени keymap у него нет.
+const NOTIFICATION_RUN: &str = "notification.run";
+
+/// Действие уведомления `id`: поток проверяет цель по зеркалу и снимает уведомление, команда
+/// уходит ядру в области уведомления тем же путём, что клавиша и CLI. Исход отмены поток получает
+/// в `settle` на каждом исходе команды. Отказ без команды — сообщение строки статуса.
+fn notification_run(
+    id: NotificationId,
+    source: Option<ReceiptSource>,
+) -> shellio_control::NotificationRunView {
+    let outcome = MIRROR.with(|mirror| {
+        let mirror = mirror.borrow();
+        let Some(mirror) = mirror.as_ref() else {
+            return Err(notifications::no_core());
+        };
+        NOTIFICATIONS.with(|stream| stream.borrow_mut().run(id, mirror.state()))
+    });
+    let view = notifications::run_view(std::process::id(), id, &outcome);
+    match outcome {
+        Err(refusal) => {
+            with_window(|owner| {
+                owner.show_status(Some(&refusal.message));
+                owner.bump();
+            });
+            note_receipt(
+                source.map(|source| Sent::action(NOTIFICATION_RUN, source)),
+                Ending::NotApplicable,
+            );
+        }
+        Ok(None) => {
+            with_window(|owner| owner.bump());
+            note_receipt(
+                source.map(|source| Sent::action(NOTIFICATION_RUN, source)),
+                Ending::Done,
+            );
+        }
+        Ok(Some(run)) => {
+            with_window(|owner| {
+                owner.show_status(None);
+                owner.bump();
+            });
+            send_notification_run(run, source);
+        }
+    }
+    view
+}
+
+/// Команда действия уведомления: исход приходит в очередь главного потока.
+fn send_notification_run(run: notifications::Run, source: Option<ReceiptSource>) {
+    let notifications::Run {
+        command,
+        scope,
+        echo,
+    } = run;
+    let tag = source.map(|source| Sent::command(NOTIFICATION_RUN, &command, source));
+    let sent = command.clone();
+    let done = move |outcome: Result<Reply, Failure>| {
+        defer(move |app| finish_notification_run(app, &sent, echo, tag, outcome));
+    };
+    let mut done = Some(done);
+    CORE.with(|slot| {
+        if let Ok(link) = slot.try_borrow()
+            && let Some(link) = link.as_ref()
+            && let Some(done) = done.take()
+        {
+            link.request(scope, command, done);
+        }
+    });
+    if let Some(done) = done {
+        done(Err(Failure::NoCore));
+    }
+}
+
+/// Конец действия уведомления: исход отмены — потоку, запись — кольцу квитанций, отказ — строке
+/// статуса.
+fn finish_notification_run(
+    app: &App,
+    sent: &Command,
+    echo: Option<notifications::EchoToken>,
+    tag: Option<Sent>,
+    outcome: Result<Reply, Failure>,
+) {
+    if let Some(echo) = echo {
+        let reply = outcome.as_ref().ok().map(|reply| reply.revision);
+        let seen = MIRROR.with(|mirror| mirror.borrow().as_ref().map(Mirror::revision));
+        NOTIFICATIONS.with(|stream| {
+            stream
+                .borrow_mut()
+                .settle(echo, reply, seen.unwrap_or_default());
+        });
+    }
+    match outcome {
+        Ok(reply) => note_receipt(tag, Ending::Reply(&reply)),
+        Err(Failure::Core(error)) => {
+            on_refused(app, sent, &error);
+            note_receipt(tag, Ending::Refused(&error));
+        }
+        Err(Failure::NoReply | Failure::NoCore) => {
+            note_receipt(tag, Ending::NoReply);
+            owner::say_err(format_args!(
+                "shellio: {} отклонена: ядро не ответило",
+                sent.name()
+            ));
+            with_window(|owner| owner.show_status(Some("Ядро не ответило")));
+        }
     }
 }
 
@@ -3899,9 +4072,9 @@ fn on_overlay_open(app: &App, kind: OverlayKind, source: Option<ReceiptSource>) 
 /// Клавиша открытого поповера. `Esc` слой уже снял, `Down`/`Up` уже поставили курсор слоя: вид
 /// следует за слоем. `Enter` исполняет строку под курсором. Нажатие контрола и обход фокуса
 /// получат тела с контролами (выбор проектов, формы).
-fn on_popover_key(app: &App, intent: PopoverIntent) {
+fn on_popover_key(intent: PopoverIntent) {
     match intent {
-        PopoverIntent::Activate(at) => run_popover_row(app, at),
+        PopoverIntent::Activate(at) => run_popover_row(at, ReceiptSource::Key),
         PopoverIntent::Cancel | PopoverIntent::Cursor(_) => {
             with_window(|owner| owner.bump());
         }
@@ -3915,26 +4088,30 @@ fn on_popover_key(app: &App, intent: PopoverIntent) {
 }
 
 /// Щелчок строки поповера.
-fn on_popover_row(app: &App, intent: PopoverRowsIntent) {
+fn on_popover_row(intent: PopoverRowsIntent) {
     match intent {
-        PopoverRowsIntent::Activate(at) => run_popover_row(app, at),
+        PopoverRowsIntent::Activate(at) => run_popover_row(at, ReceiptSource::Button),
     }
 }
 
 /// Строка с действием номер `at` открытого поповера: что она делает, решает его владелец.
-fn run_popover_row(_app: &App, _at: usize) {
-    with_window(|owner| {
-        let Some(kind) = owner.popover.owner() else {
-            return;
-        };
-        match kind {
-            // Строка пробного поповера закрывает его, как строка уведомления прототипа.
-            PopoverOwner::Gallery => {
-                owner.close_popover();
-            }
-        }
+fn run_popover_row(at: usize, source: ReceiptSource) {
+    let notification = with_window(|owner| {
+        let kind = owner.popover.owner()?;
+        // Строка закрывает поповер до своего действия, как строка уведомления прототипа.
+        let row = owner.popover.action_row(at);
+        owner.close_popover();
         owner.bump();
-    });
+        match kind {
+            PopoverOwner::Gallery => None,
+            // Строка ведёт к уведомлению по своему id: поток мог измениться с открытия.
+            PopoverOwner::Notifications => row.as_deref().and_then(NotificationId::of_row),
+        }
+    })
+    .flatten();
+    if let Some(id) = notification {
+        notification_run(id, Some(source));
+    }
 }
 
 /// Служебное закрытие наложения вида `kind`: как `Esc`, источник восстанавливается. Другое

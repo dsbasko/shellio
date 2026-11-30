@@ -275,12 +275,15 @@ pub enum UiCommand {
     /// Открыть наложение модального слоя. Запрос, категория и служебное закрытие идут
     /// отдельными запросами `ui` без имени keymap.
     OverlayOpen(OverlayKind),
+    /// Открыть поповер «Уведомления» со списком потока активного воркспейса. Исполнение действия
+    /// уведомления — служебный запрос `notification.run` без имени keymap.
+    NotificationsOpen,
 }
 
 impl UiCommand {
     /// Все действия: по одному на каждое значение выбора оформления, каждую цель скрытия, каждое
     /// движение списка, каждое действие режима, каждый шаг истории и каждое наложение.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::WindowClose,
         Self::AppQuit,
         Self::AppearanceSet(AppearanceChoice::Light),
@@ -310,6 +313,7 @@ impl UiCommand {
         Self::OverlayOpen(OverlayKind::Palette),
         Self::OverlayOpen(OverlayKind::Hints),
         Self::OverlayOpen(OverlayKind::Cmdline),
+        Self::NotificationsOpen,
     ];
 
     /// Имя команды в управляющем API.
@@ -324,7 +328,8 @@ impl UiCommand {
             | Self::PanelFilter
             | Self::Mode(_)
             | Self::History(_)
-            | Self::OverlayOpen(_) => self.keymap_name(),
+            | Self::OverlayOpen(_)
+            | Self::NotificationsOpen => self.keymap_name(),
         }
     }
 
@@ -347,6 +352,7 @@ impl UiCommand {
             Self::Mode(action) => action.keymap_name(),
             Self::History(step) => step.keymap_name(),
             Self::OverlayOpen(kind) => kind.keymap_name(),
+            Self::NotificationsOpen => "notifications.open",
         }
     }
 
@@ -396,6 +402,7 @@ mod tests {
             ("palette.open", "palette.open"),
             ("hints.open", "hints.open"),
             ("cmdline.open", "cmdline.open"),
+            ("notifications.open", "notifications.open"),
         ];
         assert_eq!(UiCommand::ALL.len(), expected.len());
         for (command, (name, keymap)) in UiCommand::ALL.into_iter().zip(expected) {
@@ -406,12 +413,13 @@ mod tests {
         let unique: BTreeSet<_> = UiCommand::ALL.map(UiCommand::keymap_name).into();
         assert_eq!(unique.len(), UiCommand::ALL.len(), "имена keymap различны");
         assert_eq!(UiCommand::from_keymap_name("ui.appearance.set"), None);
-        // Служебное закрытие и запуск строки `:` — не действия keymap.
+        // Служебное закрытие, запуск строки `:` и действие уведомления — не действия keymap.
         for service in [
             "palette.close",
             "hints.close",
             "cmdline.run",
             "cmdline.close",
+            "notification.run",
         ] {
             assert_eq!(UiCommand::from_keymap_name(service), None, "{service}");
         }

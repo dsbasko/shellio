@@ -10,6 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use shellio_control::{
+    NotificationOutcome, NotificationRunView, NotificationTone, NotificationView, NotificationsView,
+};
 use shellio_core::{
     Change, Command, Event, ListSlot, Origin, Project, ProjectId, Revision, State, TreeScope,
     WorkspaceId,
@@ -46,6 +49,14 @@ impl Tone {
         [Tone::Info, Tone::Ok, Tone::Wait]
             .into_iter()
             .find(|tone| tone.name() == name)
+    }
+
+    const fn wire(self) -> NotificationTone {
+        match self {
+            Tone::Info => NotificationTone::Info,
+            Tone::Ok => NotificationTone::Ok,
+            Tone::Wait => NotificationTone::Wait,
+        }
     }
 }
 
@@ -164,6 +175,27 @@ impl Notification {
         if let (Some(bulk), Some((_, action))) = (self.bulk, &self.action) {
             self.title = bulk.title(action.targets().len());
         }
+    }
+}
+
+/// Строка списка «Уведомления» (`toast.list` прототипа): заголовок, текст и подпись действия.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListRow {
+    pub id: NotificationId,
+    pub title: String,
+    pub text: Option<String>,
+    pub action: Option<String>,
+}
+
+impl NotificationId {
+    /// Id строки списка в чтениях и в имени узла `ui.inspect`: номер уведомления.
+    pub fn row_id(self) -> String {
+        self.0.to_string()
+    }
+
+    /// Номер уведомления по id строки списка.
+    pub fn of_row(row: &str) -> Option<Self> {
+        row.parse().ok().map(Self)
     }
 }
 
@@ -289,6 +321,51 @@ impl Notifications {
 
     pub fn get(&self, id: NotificationId) -> Option<&Notification> {
         self.items.iter().find(|item| item.id == id)
+    }
+
+    /// Чтение `ui.notifications`: поток воркспейса `workspace` в порядке появления, показанное и
+    /// `+N`. Без воркспейса поток пуст.
+    pub fn view(&self, pid: u32, workspace: Option<WorkspaceId>) -> NotificationsView {
+        let Some(workspace) = workspace else {
+            return NotificationsView {
+                pid,
+                workspace: None,
+                items: Vec::new(),
+                shown: None,
+                more: 0,
+            };
+        };
+        NotificationsView {
+            pid,
+            workspace: Some(workspace),
+            items: self
+                .list(workspace)
+                .map(|item| NotificationView {
+                    id: item.id.0,
+                    tone: item.tone.wire(),
+                    title: item.title.clone(),
+                    text: item.text.clone(),
+                    action: item.action_label().map(str::to_owned),
+                })
+                .collect(),
+            shown: self.shown(workspace).map(|item| item.id.0),
+            more: u64::try_from(self.more(workspace)).unwrap_or(u64::MAX),
+        }
+    }
+
+    /// Строки списка «Уведомления» воркспейса: новые сверху, как `toast.list` прототипа.
+    pub fn rows(&self, workspace: WorkspaceId) -> Vec<ListRow> {
+        let mut rows: Vec<ListRow> = self
+            .list(workspace)
+            .map(|item| ListRow {
+                id: item.id,
+                title: item.title.clone(),
+                text: (!item.text.is_empty()).then(|| item.text.clone()),
+                action: item.action_label().map(str::to_owned),
+            })
+            .collect();
+        rows.reverse();
+        rows
     }
 
     /// Прошло `elapsed` мс, слот строки статуса показывал уведомление `on_screen`. Уведомление без
@@ -725,6 +802,36 @@ impl Notifications {
         self.echoes
             .retain(|echo| echo.until.is_none_or(|until| until > revision));
     }
+}
+
+/// Ответ `notification.run` по исходу [`Notifications::run`].
+pub fn run_view(
+    pid: u32,
+    id: NotificationId,
+    outcome: &Result<Option<Run>, Refusal>,
+) -> NotificationRunView {
+    let (outcome, command, refusal) = match outcome {
+        Ok(Some(run)) => (
+            NotificationOutcome::Run,
+            Some(run.command.name().to_owned()),
+            None,
+        ),
+        Ok(None) => (NotificationOutcome::InPlace, None, None),
+        Err(refusal) => (NotificationOutcome::Refused, None, Some(refusal)),
+    };
+    NotificationRunView {
+        pid,
+        id: id.0,
+        outcome,
+        command,
+        reason: refusal.map(|refusal| refusal.reason.clone()),
+        message: refusal.map(|refusal| refusal.message.clone()),
+    }
+}
+
+/// Отказ действия уведомления без ядра: цель проверить не по чему.
+pub fn no_core() -> Refusal {
+    Refusal::new("id", "no_core", "Ядро не подключено")
 }
 
 fn parse_post(args: &Value) -> Result<Draft, Refusal> {
@@ -1408,5 +1515,143 @@ mod tests {
         ] {
             assert_eq!(projects_word(count), text);
         }
+    }
+
+    #[test]
+    fn view_reads_the_workspace_stream_in_order_with_slot_and_more() {
+        let mut stream = Notifications::default();
+        assert_eq!(
+            stream.view(7, None),
+            NotificationsView {
+                pid: 7,
+                workspace: None,
+                items: Vec::new(),
+                shown: None,
+                more: 0,
+            }
+        );
+        let acted = stream.post(
+            ws(1),
+            Draft::new(Tone::Info, "Проект «web» убран из каталога")
+                .text("Папки на диске не затронуты.")
+                .act("Вернуть проект", Action::Restore { project: pr(1) }),
+        );
+        let plain = stream.post(ws(1), Draft::new(Tone::Ok, "Проект забыт"));
+        stream.post(ws(2), Draft::new(Tone::Wait, "чужой"));
+        let view = stream.view(7, Some(ws(1)));
+        assert_eq!(view.workspace, Some(ws(1)));
+        assert_eq!(
+            view.items,
+            vec![
+                NotificationView {
+                    id: acted.0,
+                    tone: NotificationTone::Info,
+                    title: "Проект «web» убран из каталога".into(),
+                    text: "Папки на диске не затронуты.".into(),
+                    action: Some("Вернуть проект".into()),
+                },
+                NotificationView {
+                    id: plain.0,
+                    tone: NotificationTone::Ok,
+                    title: "Проект забыт".into(),
+                    text: String::new(),
+                    action: None,
+                },
+            ]
+        );
+        assert_eq!(view.shown, Some(acted.0));
+        assert_eq!(view.more, 1);
+        assert_eq!(
+            stream.view(7, Some(ws(2))).items[0].tone,
+            NotificationTone::Wait
+        );
+    }
+
+    #[test]
+    fn list_rows_are_newest_first_and_resolve_by_row_id() {
+        let mut stream = Notifications::default();
+        let acted = stream.post(
+            ws(1),
+            Draft::new(Tone::Info, "убран")
+                .act("Вернуть проект", Action::Restore { project: pr(1) }),
+        );
+        let plain = stream.post(
+            ws(1),
+            Draft::new(Tone::Ok, "забыт").text("Папки на диске не затронуты."),
+        );
+        let rows = stream.rows(ws(1));
+        assert_eq!(
+            rows,
+            vec![
+                ListRow {
+                    id: plain,
+                    title: "забыт".into(),
+                    text: Some("Папки на диске не затронуты.".into()),
+                    action: None,
+                },
+                ListRow {
+                    id: acted,
+                    title: "убран".into(),
+                    text: None,
+                    action: Some("Вернуть проект".into()),
+                },
+            ]
+        );
+        assert!(stream.rows(ws(2)).is_empty());
+        for row in &rows {
+            assert_eq!(NotificationId::of_row(&row.id.row_id()), Some(row.id));
+        }
+        assert_eq!(NotificationId::of_row("toast1"), None);
+    }
+
+    #[test]
+    fn run_view_names_the_command_or_the_refusal() {
+        let (mut stream, mut state) = (Notifications::default(), world());
+        feed(
+            &mut stream,
+            &mut state,
+            1,
+            Some(Origin::Interface),
+            vec![hide(2, 1)],
+        );
+        let id = stream.shown(ws(1)).unwrap().id;
+        let outcome = stream.run(id, &state);
+        let view = run_view(7, id, &outcome);
+        assert_eq!(view.outcome, NotificationOutcome::Run);
+        assert_eq!(view.command.as_deref(), Some("project.show"));
+        assert_eq!((view.reason, view.message), (None, None));
+
+        // Уведомления уже нет: отказ с причиной и сообщением, команды нет.
+        let outcome = stream.run(id, &state);
+        let view = run_view(7, id, &outcome);
+        assert_eq!(view.outcome, NotificationOutcome::Refused);
+        assert_eq!(view.command, None);
+        assert_eq!(view.reason.as_deref(), Some("stale"));
+        assert_eq!(view.message.as_deref(), Some("Уведомления уже нет"));
+
+        // Цели уже на месте: команды нет, отказа нет.
+        let plain = stream.post(
+            ws(1),
+            Draft::new(Tone::Info, "скрыт").act(
+                "Показать",
+                Action::Unhide {
+                    slots: vec![ListSlot {
+                        project: pr(1),
+                        workspace: ws(1),
+                        position: 0,
+                    }],
+                },
+            ),
+        );
+        let outcome = stream.run(plain, &state);
+        assert_eq!(outcome, Ok(None));
+        assert_eq!(
+            run_view(7, plain, &outcome).outcome,
+            NotificationOutcome::InPlace
+        );
+        assert_eq!(
+            run_view(7, plain, &Err(no_core())).reason.as_deref(),
+            Some("no_core")
+        );
     }
 }

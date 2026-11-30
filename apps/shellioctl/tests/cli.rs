@@ -19,7 +19,8 @@ use shellio_control::{
     Accepted, Axis, AxisSource, CellContrast, CellMotion, CellView, ComponentView, Contrast,
     ExitChordState, FontView, GalleryCommand, GalleryFocus, HistoryPoint, HistoryView,
     InputEventKind, InputEventView, InputJournalView, InspectView, Lightness, ModeReceiver,
-    ModeView, Motion, PanelMode, Rect, Size, StyleView,
+    ModeView, Motion, NotificationOutcome, NotificationRunView, NotificationTone, NotificationView,
+    NotificationsView, PanelMode, Rect, Size, StyleView,
 };
 use shellio_control::{
     Activation, ControlErrorCode, LOCK_FILE, Launch, LaunchHandler, LaunchReceipt, OkValue,
@@ -2163,6 +2164,212 @@ async fn ui_mode_reaches_the_owner() -> TestResult {
         assert_eq!(get().await?.mode, mode, "после ui mode {action}");
     }
     assert_eq!(revision(&dir).await?, before, "режим ревизию не меняет");
+    owner.stop().await
+}
+
+/// Порт UI с потоком из двух уведомлений: `notification.run` снимает уведомление и отдаёт команду
+/// действия или отказ, `ui.notifications` читает поток, `notifications.open` принимается.
+#[derive(Clone)]
+struct NotificationsUi {
+    items: Arc<Mutex<Vec<NotificationView>>>,
+    opened: Arc<Mutex<u32>>,
+}
+
+impl UiHandler for NotificationsUi {
+    fn ui(
+        &self,
+        request: UiRequest,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send {
+        let mut items = self
+            .items
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let reply = match request {
+            UiRequest::Notifications if gate.begin() => {
+                Ok(UiReply::Notifications(NotificationsView {
+                    pid: std::process::id(),
+                    workspace: None,
+                    shown: items.last().map(|item| item.id),
+                    more: u64::try_from(items.len().saturating_sub(1)).unwrap_or(0),
+                    items: items.clone(),
+                }))
+            }
+            UiRequest::Command(UiCommand::NotificationsOpen) if gate.begin() => {
+                *self
+                    .opened
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) += 1;
+                Ok(UiReply::Accepted(Accepted {
+                    command: request.name().to_owned(),
+                    pid: std::process::id(),
+                    generation: 1,
+                }))
+            }
+            UiRequest::NotificationRun { id } if gate.begin() => {
+                let at = items.iter().position(|item| item.id == id);
+                let item = at.map(|at| items.remove(at));
+                let (outcome, command, reason, message) = match item {
+                    Some(NotificationView {
+                        action: Some(_), ..
+                    }) => (
+                        NotificationOutcome::Run,
+                        Some("project.restore".to_owned()),
+                        None,
+                        None,
+                    ),
+                    _ => (
+                        NotificationOutcome::Refused,
+                        None,
+                        Some("stale".to_owned()),
+                        Some("Уведомления уже нет".to_owned()),
+                    ),
+                };
+                Ok(UiReply::Notification(NotificationRunView {
+                    pid: std::process::id(),
+                    id,
+                    outcome,
+                    command,
+                    reason,
+                    message,
+                }))
+            }
+            _ => Err(UiRefusal::NoUi),
+        };
+        ready(reply)
+    }
+}
+
+/// `ui notifications` отдельным процессом: `list` читает поток, `open` доходит до порта под именем
+/// keymap, `run <id>` возвращает исход действия и снимает уведомление, повтор — отказ `stale`;
+/// ревизия ядра прежняя.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ui_notifications_reach_the_owner() -> TestResult {
+    let dir = Dir::new()?;
+    let items = vec![
+        NotificationView {
+            id: 1,
+            tone: NotificationTone::Ok,
+            title: "Проект забыт".into(),
+            text: String::new(),
+            action: None,
+        },
+        NotificationView {
+            id: 2,
+            tone: NotificationTone::Info,
+            title: "Проект «web» убран из каталога".into(),
+            text: "Папки на диске не затронуты.".into(),
+            action: Some("Вернуть проект".into()),
+        },
+    ];
+    let ui = NotificationsUi {
+        items: Arc::new(Mutex::new(items.clone())),
+        opened: Arc::new(Mutex::new(0)),
+    };
+    let owner = Owner::start_with(&dir, ui.clone()).await?;
+    let before = revision(&dir).await?;
+    let list = async || -> TestResult<NotificationsView> {
+        match dir
+            .run(&["ui", "notifications", "list", "--json"])
+            .await?
+            .expect(0)?
+            .frame()?
+        {
+            Response::Ok {
+                value: OkValue::Ui(UiReply::Notifications(view)),
+                ..
+            } => Ok(view),
+            other => {
+                Err(format!("ui notifications list: ожидался поток, получено {other:?}").into())
+            }
+        }
+    };
+    let run = async |id: &str| -> TestResult<NotificationRunView> {
+        match dir
+            .run(&["ui", "notifications", "run", id, "--json"])
+            .await?
+            .expect(0)?
+            .frame()?
+        {
+            Response::Ok {
+                value: OkValue::Ui(UiReply::Notification(view)),
+                ..
+            } => Ok(view),
+            other => {
+                Err(format!("ui notifications run: ожидался исход, получено {other:?}").into())
+            }
+        }
+    };
+    let first = list().await?;
+    assert_eq!(first.items, items);
+    assert_eq!((first.shown, first.more), (Some(2), 1));
+    let text = dir.run(&["ui", "notifications", "list"]).await?.expect(0)?;
+    assert!(
+        text.stdout.starts_with("уведомления: 2, +1, ")
+            && text
+                .stdout
+                .contains("* 2 [info] Проект «web» убран из каталога"),
+        "{}",
+        text.stdout
+    );
+
+    match dir
+        .run(&["ui", "notifications", "open", "--json"])
+        .await?
+        .expect(0)?
+        .frame()?
+    {
+        Response::Ok {
+            value: OkValue::Ui(UiReply::Accepted(accepted)),
+            ..
+        } => assert_eq!(accepted.command, "notifications.open"),
+        other => {
+            return Err(
+                format!("ui notifications open: ожидалась квитанция, получено {other:?}").into(),
+            );
+        }
+    }
+    assert_eq!(
+        *ui.opened
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()),
+        1
+    );
+
+    let done = run("2").await?;
+    assert_eq!(done.outcome, NotificationOutcome::Run);
+    assert_eq!(done.command.as_deref(), Some("project.restore"));
+    assert_eq!(
+        list()
+            .await?
+            .items
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![1]
+    );
+    let again = run("2").await?;
+    assert_eq!(again.outcome, NotificationOutcome::Refused);
+    assert_eq!(again.reason.as_deref(), Some("stale"));
+    let text = dir
+        .run(&["ui", "notifications", "run", "2"])
+        .await?
+        .expect(0)?;
+    assert_eq!(
+        text.stdout,
+        format!(
+            "уведомление 2 — refused, PID {}\nstale: Уведомления уже нет\n",
+            std::process::id()
+        )
+    );
+    dir.run(&["ui", "notifications", "run", "toast2"])
+        .await?
+        .expect(2)?;
+    assert_eq!(
+        revision(&dir).await?,
+        before,
+        "уведомления ревизию не меняют"
+    );
     owner.stop().await
 }
 

@@ -5,7 +5,7 @@
 //! Кадр запроса — объект с одним ключом, именем запроса: `{"ui.window": {}}`,
 //! `{"ui.appearance.set": {"appearance": "light"}}`. Ответ лежит под ключом `ui` значения `ok`
 //! и тоже несёт один ключ: `window`, `inspect`, `stats`, `receipts`, `cell`, `mode`, `history`,
-//! `overlay`, `cmdline`, `input_journal` или `accepted`.
+//! `overlay`, `cmdline`, `notifications`, `notification`, `input_journal` или `accepted`.
 //!
 //! Служебные команды галереи [`GalleryCommand`] (`gallery.*`) выполняются только в режиме галереи,
 //! иначе отказ `gallery_only`. Ответ — та же квитанция `accepted` с поколением состояния, которое
@@ -90,6 +90,12 @@ pub enum UiRequest {
     /// настоящее перетаскивание, у владельца с явным `SHELLIO_STATE_DIR` (ADR-0007, «Уточнено в P1.7
     /// (планирование)»). Исход читает `ui.receipts` с источником `drop`.
     Drop { path: PathBuf },
+    /// `ui.notifications`: поток уведомлений активного воркспейса, показанное и `+N`. Чтение ничего
+    /// не меняет.
+    Notifications,
+    /// `notification.run`: исполнить действие уведомления `id` после повторной проверки цели, как
+    /// нажатие строки списка. Имени keymap нет.
+    NotificationRun { id: u64 },
 }
 
 /// Категория выдачи палитры на проводе и в CLI.
@@ -357,6 +363,8 @@ impl UiRequest {
             Self::CmdlineRun { .. } => "cmdline.run",
             Self::MoveLock { .. } => "ui.move_lock",
             Self::Drop { .. } => "ui.drop",
+            Self::Notifications => "ui.notifications",
+            Self::NotificationRun { .. } => "notification.run",
         }
     }
 
@@ -370,6 +378,7 @@ impl UiRequest {
             | Self::Mode
             | Self::History
             | Self::Overlay
+            | Self::Notifications
             | Self::InputJournal => false,
             Self::Command(_)
             | Self::Filter { .. }
@@ -381,7 +390,8 @@ impl UiRequest {
             | Self::OverlayClose(_)
             | Self::CmdlineRun { .. }
             | Self::MoveLock { .. }
-            | Self::Drop { .. } => true,
+            | Self::Drop { .. }
+            | Self::NotificationRun { .. } => true,
         }
     }
 
@@ -398,6 +408,8 @@ impl UiRequest {
                 | (Self::InputJournal, UiReply::InputJournal(_))
                 | (Self::Overlay, UiReply::Overlay(_))
                 | (Self::CmdlineRun { .. }, UiReply::Cmdline(_))
+                | (Self::Notifications, UiReply::Notifications(_))
+                | (Self::NotificationRun { .. }, UiReply::Notification(_))
                 | (
                     Self::Command(_)
                         | Self::Filter { .. }
@@ -497,6 +509,12 @@ struct MoveLockArgs {
 #[serde(deny_unknown_fields)]
 struct DropArgs {
     path: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotificationRunArgs {
+    id: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -620,6 +638,12 @@ enum WireUiRequest {
     MoveLock(MoveLockArgs),
     #[serde(rename = "ui.drop")]
     Drop(DropArgs),
+    #[serde(rename = "ui.notifications")]
+    Notifications(NoArgs),
+    #[serde(rename = "notifications.open")]
+    NotificationsOpen(NoArgs),
+    #[serde(rename = "notification.run")]
+    NotificationRun(NotificationRunArgs),
     #[serde(rename = "ui.overlay")]
     Overlay(NoArgs),
     #[serde(rename = "palette.open")]
@@ -753,6 +777,13 @@ impl From<WireUiRequest> for UiRequest {
                 Self::MoveLock { projects, on }
             }
             WireUiRequest::Drop(DropArgs { path }) => Self::Drop { path },
+            WireUiRequest::Notifications(NoArgs {}) => Self::Notifications,
+            WireUiRequest::NotificationsOpen(NoArgs {}) => {
+                Self::Command(UiCommand::NotificationsOpen)
+            }
+            WireUiRequest::NotificationRun(NotificationRunArgs { id }) => {
+                Self::NotificationRun { id }
+            }
             WireUiRequest::Overlay(NoArgs {}) => Self::Overlay,
             WireUiRequest::PaletteOpen(PaletteOpenArgs {
                 query: None,
@@ -875,6 +906,9 @@ impl From<UiRequest> for WireUiRequest {
             UiRequest::Latency { ticks } => Self::Latency(LatencyArgs { ticks }),
             UiRequest::MoveLock { projects, on } => Self::MoveLock(MoveLockArgs { projects, on }),
             UiRequest::Drop { path } => Self::Drop(DropArgs { path }),
+            UiRequest::Notifications => Self::Notifications(NoArgs {}),
+            UiRequest::Command(UiCommand::NotificationsOpen) => Self::NotificationsOpen(NoArgs {}),
+            UiRequest::NotificationRun { id } => Self::NotificationRun(NotificationRunArgs { id }),
             UiRequest::Overlay => Self::Overlay(NoArgs {}),
             UiRequest::Command(UiCommand::OverlayOpen(kind)) => match kind {
                 OverlayKind::Palette => Self::PaletteOpen(PaletteOpenArgs {
@@ -948,6 +982,10 @@ pub enum UiReply {
     Overlay(Box<OverlayView>),
     /// Исход строки `:`: ответ `cmdline.run`.
     Cmdline(Box<CmdlineRunView>),
+    /// Поток уведомлений активного воркспейса: ответ `ui.notifications`.
+    Notifications(NotificationsView),
+    /// Исход действия уведомления: ответ `notification.run`.
+    Notification(NotificationRunView),
     /// Действие принято обработчиком на главном потоке.
     Accepted(Accepted),
 }
@@ -1070,12 +1108,15 @@ pub struct WhichKeyView {
 pub enum PopoverOwnerView {
     /// Пробный поповер галереи `gallery.popover`.
     Gallery,
+    /// Список уведомлений `notifications.open`.
+    Notifications,
 }
 
 impl PopoverOwnerView {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Gallery => "gallery",
+            Self::Notifications => "notifications",
         }
     }
 }
@@ -1169,6 +1210,97 @@ pub struct CmdlineRunView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<serde_json::Value>,
     /// Сообщение строки статуса при исходе `unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Тон уведомления.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationTone {
+    Info,
+    Ok,
+    Wait,
+}
+
+impl NotificationTone {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Ok => "ok",
+            Self::Wait => "wait",
+        }
+    }
+}
+
+/// Действующее уведомление потока.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationView {
+    /// Номер уведомления окна: аргумент `notification.run`.
+    pub id: u64,
+    pub tone: NotificationTone,
+    pub title: String,
+    /// Текст под заголовком; пустой — текста нет.
+    pub text: String,
+    /// Подпись действия; `null` — действия нет.
+    pub action: Option<String>,
+}
+
+/// Ответ `ui.notifications` (ADR-0007, «Уточнено в P1.7 (планирование): навигатор», «Чтения»).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationsView {
+    /// PID владельца.
+    pub pid: u32,
+    /// Активный воркспейс, поток которого прочитан; `null` — его нет.
+    pub workspace: Option<WorkspaceId>,
+    /// Уведомления воркспейса в порядке появления.
+    pub items: Vec<NotificationView>,
+    /// Id уведомления слота строки статуса: последнее с действием, иначе последнее.
+    pub shown: Option<u64>,
+    /// Число `+N`: уведомления воркспейса, кроме показанного.
+    pub more: u64,
+}
+
+/// Исход `notification.run`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationOutcome {
+    /// Команда действия подана ядру в области уведомления; её исход читают `ui.receipts` и
+    /// чтения ядра.
+    Run,
+    /// Цели уже в нужном состоянии: команды и сообщения нет, уведомление снято.
+    InPlace,
+    /// Действия нет или цель ушла: сообщение в строке статуса, команды нет.
+    Refused,
+}
+
+impl NotificationOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::InPlace => "in_place",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+/// Ответ `notification.run`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationRunView {
+    /// PID владельца.
+    pub pid: u32,
+    pub id: u64,
+    pub outcome: NotificationOutcome,
+    /// Имя команды ядра при исходе `run`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Причина отказа при исходе `refused`: `stale`, `no_action` или `no_core`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Сообщение строки статуса при исходе `refused`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -2462,6 +2594,17 @@ mod tests {
                 "cmdline.run",
                 true,
             ),
+            (UiRequest::Notifications, "ui.notifications", false),
+            (
+                UiRequest::Command(UiCommand::NotificationsOpen),
+                "notifications.open",
+                true,
+            ),
+            (
+                UiRequest::NotificationRun { id: 3 },
+                "notification.run",
+                true,
+            ),
             (
                 UiRequest::Gallery(GalleryCommand::InputReset),
                 "gallery.input.reset",
@@ -3186,6 +3329,101 @@ mod tests {
         assert_eq!(
             serde_json::to_value(UiReply::Cmdline(Box::new(run))).unwrap()["cmdline"]["outcome"],
             "unknown"
+        );
+    }
+
+    #[test]
+    fn notification_requests_and_replies_keep_their_wire_shape() {
+        for (request, frame) in [
+            (UiRequest::Notifications, json!({"ui.notifications": {}})),
+            (
+                UiRequest::Command(UiCommand::NotificationsOpen),
+                json!({"notifications.open": {}}),
+            ),
+            (
+                UiRequest::NotificationRun { id: 7 },
+                json!({"notification.run": {"id": 7}}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&request).unwrap(), frame);
+            assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), request);
+        }
+        for strict in [
+            json!({"ui.notifications": {"all": true}}),
+            json!({"notifications.open": {"id": 1}}),
+            json!({"notification.run": {}}),
+            json!({"notification.run": {"id": "7"}}),
+            json!({"notification.run": {"id": 7, "scope": "all"}}),
+        ] {
+            assert!(
+                serde_json::from_value::<UiRequest>(strict.clone()).is_err(),
+                "{strict}"
+            );
+        }
+
+        let list = NotificationsView {
+            pid: 42,
+            workspace: None,
+            items: vec![
+                NotificationView {
+                    id: 1,
+                    tone: NotificationTone::Ok,
+                    title: "Проект забыт".into(),
+                    text: String::new(),
+                    action: None,
+                },
+                NotificationView {
+                    id: 2,
+                    tone: NotificationTone::Info,
+                    title: "Проект «web» убран из каталога".into(),
+                    text: "Папки на диске не затронуты.".into(),
+                    action: Some("Вернуть проект".into()),
+                },
+            ],
+            shown: Some(2),
+            more: 1,
+        };
+        let json = serde_json::to_value(UiReply::Notifications(list.clone())).unwrap();
+        assert_eq!(json["notifications"]["items"][0]["tone"], "ok");
+        assert_eq!(json["notifications"]["items"][0]["action"], Value::Null);
+        assert_eq!(json["notifications"]["shown"], 2);
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Notifications(list.clone())
+        );
+        assert!(UiRequest::Notifications.answered_by(&UiReply::Notifications(list.clone())));
+        assert!(!UiRequest::Overlay.answered_by(&UiReply::Notifications(list)));
+
+        let refused = NotificationRunView {
+            pid: 42,
+            id: 9,
+            outcome: NotificationOutcome::Refused,
+            command: None,
+            reason: Some("stale".into()),
+            message: Some("Уведомления уже нет".into()),
+        };
+        let json = serde_json::to_value(UiReply::Notification(refused.clone())).unwrap();
+        assert_eq!(json["notification"]["outcome"], "refused");
+        assert!(json["notification"].get("command").is_none());
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Notification(refused.clone())
+        );
+        let run = UiRequest::NotificationRun { id: 9 };
+        assert!(run.answered_by(&UiReply::Notification(refused)));
+        assert!(!run.answered_by(&UiReply::Accepted(Accepted {
+            command: "notification.run".into(),
+            pid: 42,
+            generation: 1,
+        })));
+        assert!(
+            UiRequest::Command(UiCommand::NotificationsOpen).answered_by(&UiReply::Accepted(
+                Accepted {
+                    command: "notifications.open".into(),
+                    pid: 42,
+                    generation: 1,
+                }
+            ))
         );
     }
 }

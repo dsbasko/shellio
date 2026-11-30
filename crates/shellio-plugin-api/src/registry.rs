@@ -27,6 +27,8 @@ pub const HOST_NAMESPACES: &[&str] = &[
     "layout",
     "list",
     "mode",
+    "notification",
+    "notifications",
     "palette",
     "panel",
     "project",
