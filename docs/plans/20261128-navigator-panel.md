@@ -631,6 +631,8 @@
 
 Передача задачи 9: пункты этапа 4 `navigator.sh` прошли только копией без проверки оконного менеджера (прогон `target/e2e/navigator/20261130-200452-23220/`); сам сценарий в `make e2e` остановится на предусловии, пока запущен AeroSpace. Сценарий набирает текст `keystroke` — латинский источник ввода обязателен (`with-latin-input.sh`).
 
+Передача итерации 2026-11-30 20:07–20:55 (не закончена, пункты открыты): `make check` — код 2, cargo остановился на первом отказе `coverage_subcommand_passes_the_recorded_p15_window` (ключи `status.*`, `412016b7`); тесты пакетов до `shellio-e2e` прошли, остаток workspace и doc-тесты не судились. Добор — `cargo test --locked --no-fail-fast -p shellio-e2e -p shellio-ghostty -p shellio-keymap -p shellio-layout -p shellio-plugin-api -p shellio-plugin-view -p shellio-store -p shellio-sys-ghostty -p shellio-theme -p shellioctl` и `--doc` по workspace без проб; полный `--workspace --no-fail-fast` повис на тестах наблюдателя keymap (`watcher_applies_an_edit_*`, FSEvents, 16 минут). Затем `make e2e`: AeroSpace по-прежнему запущен (pid 71386), исполнитель его не выключает. Записи — журнал, раздел «Task 10».
+
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: перенятые `pass`, `conform-layout-empty-workbench` — `pass`, пункты этапа 4 `pass`
 
