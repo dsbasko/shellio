@@ -419,7 +419,8 @@ pub enum TreeOp {
     Text(Vec<String>),
     /// Раскрыть узлы в прямом порядке: родитель раньше ребёнка. Уже раскрытые вид пропускает.
     Expand(Vec<String>),
-    /// Выбор по id; `reveal` — прокрутить выбранный узел в видимую часть.
+    /// Выбор по id; `reveal` — прокрутить выбранный узел в видимую часть: при первом наполнении,
+    /// смене выбора и перезагрузке детей.
     Select {
         id: Option<String>,
         reveal: bool,
@@ -486,6 +487,7 @@ pub fn diff(before: Option<&TreeListState>, after: &TreeListState) -> Vec<TreeOp
     // Узлы, раскрытие которых вид мог забыть: перезагруженные узлы и их поддеревья.
     let mut reloaded: HashSet<&str> = HashSet::new();
     let mut all_reloaded = false;
+    let mut any_reloaded = false;
     if structure {
         let old = children_map(&before.roots);
         let new = children_map(&after.roots);
@@ -514,6 +516,7 @@ pub fn diff(before: Option<&TreeListState>, after: &TreeListState) -> Vec<TreeOp
             }
         }
         if !reload.is_empty() {
+            any_reloaded = true;
             ops.push(TreeOp::Reload(reload));
         }
         if !all_reloaded {
@@ -565,7 +568,8 @@ pub fn diff(before: Option<&TreeListState>, after: &TreeListState) -> Vec<TreeOp
     {
         ops.push(TreeOp::Select {
             id: after.selected.clone(),
-            reveal: structure || selection_changed,
+            // Смена текста или оформления строки не сдвигает: прокрутка остаётся на месте.
+            reveal: any_reloaded || selection_changed,
         });
     }
     ops
@@ -596,6 +600,28 @@ pub enum TreeListIntent {
     Toggle { id: String, expand: bool },
     /// Открыть узел: `Enter`.
     Activate { id: String },
+    /// Нажата кнопка строки `action` узла `id`.
+    Action { id: String, action: String },
+}
+
+/// Намерение щелчка по строке узла `id`: обычная строка выбирается, заголовок раздела, текст без
+/// выбора и узел, которого в дереве нет, щелчок не принимают.
+pub fn click_intent(state: &TreeListState, id: &str) -> Option<TreeListIntent> {
+    find(&state.roots, id)
+        .filter(|node| node.is_selectable())
+        .map(|node| TreeListIntent::Select {
+            id: node.id.clone(),
+        })
+}
+
+/// Намерение кнопки `action` строки узла `id`: кнопка должна быть в оформлении узла.
+pub fn action_intent(state: &TreeListState, id: &str, action: &str) -> Option<TreeListIntent> {
+    find(&state.roots, id)
+        .filter(|node| node.look.actions.iter().any(|button| button.id == action))
+        .map(|node| TreeListIntent::Action {
+            id: node.id.clone(),
+            action: action.to_owned(),
+        })
 }
 
 /// Клавиша, которую дерево обрабатывает само при фокусе в нём.
@@ -761,6 +787,111 @@ mod tests {
         let ops = diff(Some(&before), &after);
         assert!(ops.contains(&TreeOp::Text(vec!["b".to_owned()])), "{ops:?}");
         assert!(!ops.iter().any(|op| matches!(op, TreeOp::Reload(_))));
+    }
+
+    #[test]
+    fn text_and_look_changes_keep_the_scroll_and_a_reload_reveals_the_selection() {
+        let state = |nodes: Vec<TreeNode>| TreeListState::new("t", nodes, [], Some("b"));
+        let before = state(vec![TreeNode::leaf("a", "a"), TreeNode::leaf("b", "b")]);
+        let renamed = state(vec![
+            TreeNode::leaf("a", "другое"),
+            TreeNode::leaf("b", "b"),
+        ]);
+        assert_eq!(
+            diff(Some(&before), &renamed),
+            vec![
+                TreeOp::Text(vec!["a".to_owned()]),
+                TreeOp::Select {
+                    id: Some("b".to_owned()),
+                    reveal: false,
+                },
+            ],
+            "смена текста выбор повторяет, но к нему не прокручивает"
+        );
+        let same = state(vec![TreeNode::leaf("a", "a"), TreeNode::leaf("b", "b")]);
+        assert_eq!(
+            diff(Some(&before), &same),
+            vec![TreeOp::Select {
+                id: Some("b".to_owned()),
+                reveal: false,
+            }],
+            "те же узлы в новых корнях"
+        );
+        let grown = state(vec![
+            TreeNode::leaf("c", "c"),
+            TreeNode::leaf("a", "a"),
+            TreeNode::leaf("b", "b"),
+        ]);
+        assert_eq!(
+            diff(Some(&before), &grown).last(),
+            Some(&TreeOp::Select {
+                id: Some("b".to_owned()),
+                reveal: true,
+            }),
+            "строка выбора сдвинулась"
+        );
+    }
+
+    #[test]
+    fn click_selects_an_item_only_and_a_button_belongs_to_its_row() {
+        let button = TreeRowAction {
+            id: "hide".to_owned(),
+            icon: Some("eye-off".to_owned()),
+            title: None,
+            tip: "Скрыть".to_owned(),
+            pinned: false,
+        };
+        let state = TreeListState::new(
+            "t",
+            vec![
+                TreeNode::leaf("s", "Проекты").with_look(TreeLook {
+                    kind: TreeRowKind::Section,
+                    actions: vec![TreeRowAction {
+                        id: "add".to_owned(),
+                        ..button.clone()
+                    }],
+                    ..TreeLook::default()
+                }),
+                TreeNode::leaf("p", "shellio").with_look(TreeLook {
+                    actions: vec![button],
+                    ..TreeLook::default()
+                }),
+                TreeNode::leaf("n", "Ничего не найдено").with_look(TreeLook {
+                    kind: TreeRowKind::Note,
+                    ..TreeLook::default()
+                }),
+            ],
+            [],
+            None,
+        );
+        assert_eq!(
+            click_intent(&state, "p"),
+            Some(TreeListIntent::Select { id: "p".to_owned() })
+        );
+        assert_eq!(click_intent(&state, "s"), None, "заголовок раздела");
+        assert_eq!(click_intent(&state, "n"), None, "текст без выбора");
+        assert_eq!(click_intent(&state, "gone"), None);
+        assert_eq!(
+            action_intent(&state, "p", "hide"),
+            Some(TreeListIntent::Action {
+                id: "p".to_owned(),
+                action: "hide".to_owned(),
+            })
+        );
+        assert_eq!(
+            action_intent(&state, "s", "add"),
+            Some(TreeListIntent::Action {
+                id: "s".to_owned(),
+                action: "add".to_owned(),
+            }),
+            "кнопка заголовка работает, хотя строка не выбирается"
+        );
+        assert_eq!(
+            action_intent(&state, "p", "add"),
+            None,
+            "кнопка другой строки"
+        );
+        assert_eq!(action_intent(&state, "gone", "hide"), None);
     }
 
     /// Дерево `roots` × `branches` × `leaves` глубины 3, как в галерее: `n000`, `n000.0`,

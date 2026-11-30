@@ -413,5 +413,10 @@ mod tests {
             ])
         );
         assert!(!ops.iter().any(|op| matches!(op, TreeOp::Reload(_))));
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, TreeOp::Select { reveal: true, .. })),
+            "правка оформления дерево не прокручивает"
+        );
     }
 }

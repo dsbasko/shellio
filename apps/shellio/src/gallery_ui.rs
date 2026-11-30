@@ -326,6 +326,8 @@ impl GalleryUi {
                 TreeListIntent::Select { id } => TreeAction::Select(id),
                 TreeListIntent::Toggle { id, expand } => TreeAction::Toggle(id, expand),
                 TreeListIntent::Activate { id } => TreeAction::Activate(id),
+                // Кнопок строк у дерева галереи нет.
+                TreeListIntent::Action { .. } => return,
             }));
         }) {
             Ok(tree_list) => tree_list,

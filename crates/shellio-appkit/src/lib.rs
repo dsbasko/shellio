@@ -116,8 +116,9 @@ pub use components::text_field::{
 };
 pub use components::tree_list::model::{
     TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode, TreeOp, TreeRow,
-    TreeRowAction, TreeRowKind, check as check_tree_list, collapse as tree_list_collapse,
-    diff as tree_list_diff, expand as tree_list_expand, key_intent as tree_list_key_intent,
+    TreeRowAction, TreeRowKind, action_intent as tree_list_action_intent, check as check_tree_list,
+    click_intent as tree_list_click_intent, collapse as tree_list_collapse, diff as tree_list_diff,
+    expand as tree_list_expand, key_intent as tree_list_key_intent,
     set_expanded as tree_list_set_expanded,
 };
 pub use components::tree_list::{TreeList, TreeListFacts, TreeRowFacts};

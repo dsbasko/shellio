@@ -122,6 +122,18 @@ impl TreeModel {
         self.items.borrow().get(id).cloned()
     }
 
+    /// Щелчок по строке узла: строки без выбора его не принимают.
+    fn click(&self, id: &str) {
+        let intent = self
+            .shown
+            .borrow()
+            .as_ref()
+            .and_then(|state| model::click_intent(state, id));
+        if let Some(intent) = intent {
+            (self.on_intent)(intent);
+        }
+    }
+
     fn key(&self, key: TreeListKey) {
         let intent = self
             .shown
@@ -165,6 +177,7 @@ fn graft_node(
     if *item.ivars().text.borrow() != node.text {
         item.ivars().text.replace(node.text.clone());
     }
+    item.ivars().chevron.set(node.look.chevron);
     let children = node
         .children
         .iter()
@@ -491,7 +504,7 @@ impl TreeList {
         while let Some(item) = stack.pop() {
             let children = item.ivars().children.borrow().clone();
             // SAFETY: узел — объект источника.
-            if !children.is_empty() && unsafe { outline.isItemExpanded(Some(&item)) } {
+            if unsafe { outline.isItemExpanded(Some(&item)) } {
                 expanded.push(item.ivars().id.clone());
                 stack.extend(children.into_iter().rev());
             }
@@ -597,6 +610,8 @@ struct ItemIvars {
     _live: Live,
     id: String,
     text: RefCell<String>,
+    /// Узел раскрывается и без детей (`TreeLook::chevron`).
+    chevron: Cell<bool>,
     /// Дети узла: их держит родитель, ссылки на родителя нет.
     children: RefCell<Vec<Retained<TreeItem>>>,
 }
@@ -616,10 +631,16 @@ impl TreeItem {
             _live: TREE_ITEM.live(),
             id: id.to_owned(),
             text: RefCell::new(String::new()),
+            chevron: Cell::new(false),
             children: RefCell::new(Vec::new()),
         });
         // SAFETY: `init` у NSObject, ivars уже заданы.
         unsafe { msg_send![super(this), init] }
+    }
+
+    /// Раскрыть можно узел с детьми и узел с собственным треугольником.
+    fn is_expandable(&self) -> bool {
+        self.ivars().chevron.get() || !self.ivars().children.borrow().is_empty()
     }
 }
 
@@ -781,7 +802,7 @@ define_class!(
         // SAFETY: селектор, аргументы и результат — как у `outlineView:isItemExpandable:`.
         #[unsafe(method(outlineView:isItemExpandable:))]
         fn is_expandable(&self, _outline: &NSOutlineView, item: &AnyObject) -> bool {
-            tree_item(Some(item)).is_some_and(|item| !item.ivars().children.borrow().is_empty())
+            tree_item(Some(item)).is_some_and(TreeItem::is_expandable)
         }
     }
 
@@ -832,13 +853,12 @@ define_class!(
 
         // SAFETY: селектор, аргументы и результат — как у `outlineView:shouldSelectItem:`. Выбор
         // принадлежит модели: щелчок отдаёт намерение, дерево меняется по новому состоянию.
+        // Заголовок раздела и текст без выбора намерения не дают.
         #[unsafe(method(outlineView:shouldSelectItem:))]
         fn should_select_item(&self, _outline: &NSOutlineView, item: &AnyObject) -> bool {
             if let Some(item) = tree_item(Some(item)) {
-                let id = item.ivars().id.clone();
-                self.ivars()
-                    .owner
-                    .call(|model| (model.on_intent)(TreeListIntent::Select { id }));
+                let id = &item.ivars().id;
+                self.ivars().owner.call(|model| model.click(id));
             }
             false
         }
@@ -885,7 +905,7 @@ impl TreeSource {
             cell.show(
                 &ivars.id,
                 &ivars.text.borrow(),
-                !ivars.children.borrow().is_empty(),
+                item.is_expandable(),
                 expanded,
                 &model.theme.get(),
             );
