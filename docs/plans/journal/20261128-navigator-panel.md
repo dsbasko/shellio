@@ -2888,3 +2888,36 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio-e2e"` (`check-fast.log`) — код 2: `clippy` прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (бэклог `status-line-v2-breaks-recorded-window-coverage`); `cargo test -p shellio-e2e --no-fail-fast` (`no-fail-fast.log`) других отказов не нашёл.
+
+## Task 32: Рубеж этапа 8
+
+⚠️ Итерация 2026-12-02, 02:44–03:20 — `make check`, добор тестов, `make e2e`, дополнительные прогоны копий `conformance.sh`, `navigator.sh`, `appkit.sh`, `plugins.sh`, `keyboard.sh` и `layout.sh`. Сырые данные — `target/runs/20261128-navigator-panel/task-32/`. Экран — только встроенный «Color LCD» (Liquid Retina XDR, масштаб 2), внешнего монитора нет.
+
+### Проверки
+
+- `make check` (`check-1.log`, 02:44–02:46) — код 2: `--verify`, `fmt`, `clippy` всего workspace прошли; тесты прошли до `shellio-e2e`, `tests/conform.rs` — 41 из 42, отказ `coverage_subcommand_passes_the_recorded_p15_window`: расхождения только `status.hint.*` (коммит владельца `412016b7`, как в задачах 10, 13, 19 и 26). Cargo остановился на `conform`.
+- Добор (`test-rest.log`) — `cargo test --locked --workspace --no-fail-fast` с исключением семи пакетов `SPIKE_PACKAGES`, все пакеты и doc-тесты (19), код 101 от двух двоичных файлов: `shellio-e2e --test conform` (тот же отказ) и `shellio-theme --test icons` (`every_prototype_icon_has_contours`, `product_icons_equal_prototype_icons` — значок `awake`, коммит `412016b7`). Регрессий этапа 8 в тестах нет. Первые два запуска добора отфильтровали все тесты: zsh не делит `$ex` на слова, строка исключений ушла фильтром имени; третий — с явными `--exclude`.
+- `make e2e` (`e2e-1.log`, 02:49–02:50, под `with-latin-input.sh`) — код 2 цели, итог сценариев 1: `single-instance.sh` — код 0 (`target/e2e/single-instance/20261202-024930-5693/`, 141 строка шума уборки «No such file or directory»), `appkit.sh` — ошибка исполнения до первого пункта «предусловие: запущен оконный менеджер AeroSpace (pid 71386)» (`target/e2e/appkit/20261202-025005-9338/`), остальные сценарии не запускались. Формальные `conform-*` и пункты этапов 4–8 — `not_run`, обязательство — задаче 37.
+- Копии сценариев — заново из текущих `scripts/e2e/*.sh`, отличия только абсолютные `here`, `root` и `WINDOW_MANAGERS=(NoSuchWindowManager)` (три строки), запуск по одному под `with-latin-input.sh` на бандле прогона `make e2e`.
+
+### Копии
+
+- `navigator-nowm.sh` (`navigator-1.log`, `target/e2e/navigator/20261202-025803-61576/`) — код 0: обязательные пункты этапов 4–8 — `pass`, в том числе `workspace-popover` и `list-restore`; `home` и `nav-show-hide` (этап 9) — `pass`; остальные — `not_run` своих этапов, `clone-unavailable` — с причиной.
+- `appkit-nowm.sh --single-instance <result.json прогона make e2e>` (`appkit-1.log`, `target/e2e/appkit/20261202-025915-68959/`) — код 1: пункт `single-instance` — `pass`, затем ошибка исполнения на снимке self-check служебного владельца галереи: «оракул — ошибка исполнения (код 1): участок `tabs.wide.selected` ближе 4 точек к узлу `gallery.tabs.wide.tab.build.icon`». Копий `appkit.sh` в журнале плана до этого нет; последний прогон дальше предусловий — `20261130-083158-47598` (код 3), self-check тогда проходил. Причина не исследовалась — задача ➕ 32.2.
+- `plugins-nowm.sh` (`plugins-1.log`, `target/e2e/plugins/20261202-025929-70451/`) — код 0: 26 `pass`, `voiceover-speech` — `not_run`.
+- `keyboard-nowm.sh` (`keyboard-1.log`, `target/e2e/keyboard/20261202-030207-76732/`) — код 3: 48 `pass`, `exit-chord-hid` и `folder-drop-hid` — `not_run`, единственный `fail` — известный `palette-latency` (p95 закрытия 24,63 и 23,82 мс, открытия 16,89 и 16,84 мс в блоках B при бюджете 16 мс; бэклог `palette-close-latency-over-budget`). `hot-reload` — `pass`.
+- `layout-nowm.sh` (`layout-1.log`, `target/e2e/layout/20261202-030910-4590/`) — код 0: 20 `pass`, 2 `not_run`.
+
+### Сверка копией
+
+`conformance-nowm.sh` (`conformance-1.log`, `target/e2e/conformance/20261202-025012-10704/`, 02:50–02:58) — код 3, ошибки исполнения нет: `pass` — `cell-override`, `fonts-bundled`, `conform-chrome-titlebar`, три `palette-*`; `voiceover-speech` — `not_run`; 46 — `fail`. Разбор всех `report.json` ячеек — `judge.pl` задачи 26 (`judge-1.txt`). `unjudged` всех отчётов пуст, отчёт есть у каждой ячейки.
+
+- Передачи задач 26.1 и 26.2: на встроенном экране у всех перенятых состояний (`layout-*`, `tabs-*`, `navigator-*` кроме `list-empty`, `cmdline`, `hints-*`, `menu-panel`, `picker-new-part`, `notification-list`, `status-*`, `whichkey-*`, `projects-left|right|center-compact`) вне `status.*` — ноль расхождений во всех четырёх ячейках: заливка частей и маски `dark-high` чистые, кольца фокуса нет. First responder в 426 чтениях `ui.inspect` (`first-responder.txt`): нет у 316, `TextField` — 58, `Popover` — 20, `FilterInput` — 16, `VirtualList` — 16; `TabStrip` и кнопок — ни одного.
+- Передача задачи 30.1.6: `ws-empty` — только `chrome.zones.left|bottom` (`fill` не читается, цвет значка), `navigator-list-empty` — те же четыре и `row.1.folder.label` (`frame`, `truncated`) — решение владельца, бэклоги `home-zone-buttons-prototype-vs-ux`, `prototype-folder-span-measured-past-cell-clip`.
+- Переданный набор `projects-*`: `projects-center` и `projects-bulk` — 13 `row.N.folder.label` (`frame`, `truncated`) и 4 `row.N.opened.label` (`text`, `frame`), 34 во всех ячейках, в светлых сверх того маски `row.20.action.{1,2}.icon`. `projects-bottom` в светлых ячейках — маски `list.row.5.icon`, `.action.{1,2}.icon` (0,687; 0,770; 0,708).
+- Новое вне `status.*` и вне переданного:
+  - `projects-bottom`, все ячейки: `detail.fact` 237×102 против 254×102,5, `fact.1…5.value` шириной 123,86 против 140,86. В прогоне задачи 26 (`task-26/judge-1.txt`) его не было; паспорта с тех пор пересняты, продукт это или паспорт — не устанавливалось. ➕ 32.2.
+  - `workspace-popover` (первый вердикт оракула): переданное задачей 30.2.1 — поповер и строки на 3 точки левее и на 0,5 ниже (81 против 84), подписи `.label` и `.title` 16 против 18 (32–33 расхождения); новое — во всех ячейках нет линии `zone.center.part.1.tabs.tab.1::after` #48678C, в тёмных — `chrome.workspace.chevron` (138, 132, 122) против (143, 137, 126). ➕ 32.1.
+  - `workspace-edit` (первый вердикт оракула): переданное — `sheet.title` 374×19 против 81,09×18; новое — `sheet.dim` (74, 71, 64) с прозрачностью 0,22 (светлые) и 0,32 (тёмные) против непрозрачной, радиус `sheet` 10 против 0, у поля `sheet.body.content.form.field` `truncated`, `font`, `color` не читаются, `line_width` и `shadow` 2 против 1, заливки `zone.center|bottom|right.part.1::after` темнее паспорта (вуаль), нет линии вкладки центра, шеврон кнопки (кроме `light-high`). Переданные сдвиг хрома на 1 и подписи кнопок 15 против 18 оракул в этом прогоне не назвал. ➕ 32.1.
+- Почему вынесено, а не исправлено здесь: рубеж судит и передаёт; причина (продукт или мера оракула на открытом наложении) не установлена; прецедент задач 19 → 19.1, 19.2 и 26 → 26.1, 26.2.
+- Передача задачи 28 (поздний `PluginHost.done` в «late» `window-cycle` `appkit.sh`) не судилась: копия `appkit.sh` до пунктов не дошла; передана задачам ➕ 32.2 и 37.

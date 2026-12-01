@@ -1905,8 +1905,40 @@
 
 Передача задачи 30.1.6: `conform-ws-empty` и `conform-navigator-list-empty` — `fail` вне `status.*` только на `chrome.zones.left|bottom` (кнопки зон на Home, бэклог `home-zone-buttons-prototype-vs-ux`) и у `navigator-list-empty` на `….row.1.folder.label` (бэклог `prototype-folder-span-measured-past-cell-clip`): оба — решение владельца, исключений нет.
 
-- [ ] `make check`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–8 `pass`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 32».
+
+⚠️ Препятствие: `make e2e` — пятый раз ошибка исполнения по неподконтрольному предусловию: запущен AeroSpace (pid 71386), исполнитель его не выключает (правило «GUI-проверки до финала и окружение»); `single-instance.sh` — код 0, `appkit.sh` — код 1 до первого пункта, остальные сценарии не запускались; формальные `conform-*` и пункты этапов 4–8 — `not_run`, обязательство перенесено в задачу 37; там же.
+
+⚠️ Решение исполнителя: дополнительно, не вместо пункта, прогнаны копии `conformance.sh`, `navigator.sh`, `appkit.sh`, `plugins.sh`, `keyboard.sh` и `layout.sh` без проверки оконного менеджера на бандле прогона `make e2e`, как в задачах 19 и 26; сверка шла на встроенном экране (внешнего нет). Новые расхождения вне `status.*` и вне переданного набора вынесены задачами ➕ 32.1 (поповер и sheet воркспейса) и ➕ 32.2 (факты деталей `projects-bottom`, self-check `appkit.sh`) по прецеденту задач 26 → 26.1 и 26.2; там же, «Сверка копией».
+
+⚠️ Передачи задач 26.1 и 26.2 решены на встроенном экране: заливка частей и маски `dark-high` чистые, first responder без запроса хоста нет (вне `status.*` у `layout-*`, `tabs-*`, `navigator-left|center` и прочих перенятых — ноль расхождений во всех ячейках; в 426 чтениях `ui.inspect` first responder — только поля, поповеры, строки фильтра и списки, `TabStrip` и кнопок нет); там же.
+
+- [x] `make check` (код 2, не `pass`: отказ `coverage_subcommand_passes_the_recorded_p15_window` — расхождения только `status.hint.*`, коммит владельца `412016b7`; добор `cargo test --workspace --no-fail-fast` без проб — ещё только `shellio-theme --test icons` (значок `awake`); других отказов нет, ⚠️ задачи 10)
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–8 `pass` (код 2 цели, итог сценариев 1, не `pass`: AeroSpace запущен, `appkit.sh` остановился на предусловии; формальные пункты — `not_run`, перенос в задачу 37; ⚠️ выше. Дополнительно, не вместо: копия `navigator.sh` — код 0, обязательные пункты этапов 4–8, в том числе `workspace-popover`, `list-restore`, и `home`, `nav-show-hide` — `pass`; копии `plugins.sh` и `layout.sh` — код 0; копия `keyboard.sh` — код 3 только от известного `palette-latency` (бэклог `palette-close-latency-over-budget`), `hot-reload` — `pass`; копия `appkit.sh` — код 1: self-check оракула на галерее «участок `tabs.wide.selected` ближе 4 точек к узлу `gallery.tabs.wide.tab.build.icon`», пункты не судились (➕ 32.2); копия `conformance.sh` на встроенном экране — код 3: `ws-empty` и `navigator-list-empty` — только переданное (кнопки зон Home, `row.1.folder.label`), `projects-center|bulk` — только переданные 34 и маски `row.20` светлых ячеек, `projects-bottom` — переданные маски строки 5 и новое: ширина `detail.fact` 237 против 254 во всех ячейках, в прогоне задачи 26 её не было (➕ 32.2); `workspace-popover` — переданные задачей 30.2.1 сдвиг на 3 и высоты подписей 16 против 18, новое: нет линии под активной вкладкой центра, цвет шеврона кнопки в тёмных ячейках (➕ 32.1); `workspace-edit` — переданная строка заголовка 374×19 и новое: заливка `sheet.dim` с прозрачностью, радиус `sheet` 10 против 0, свойства поля формы, заливки частей под вуалью, линия вкладки, шеврон (➕ 32.1))
+
+### Task 32.1: ➕ Сверка (этап 8): поповер и sheet воркспейса по паспорту
+
+Передача задачи 32: копия `conformance.sh` на встроенном экране (`target/e2e/conformance/20261202-025012-10704/`, разбор — `target/runs/20261128-navigator-panel/task-32/judge-1.txt`). `workspace-popover`: поповер и все строки на 3 точки левее и на 0,5 ниже (81 против 84 — с кнопкой, исключение «Начало кнопки воркспейса» покрывает только `chrome.workspace`), подписи `.label` и `.title` 16 против 18; во всех ячейках нет линии `zone.center.part.1.tabs.tab.1::after` (#48678C), в тёмных — `chrome.workspace.chevron` (138, 132, 122) против (143, 137, 126).
+Там же `workspace-edit`: `sheet.dim` (74, 71, 64) с прозрачностью 0,22/0,32 против непрозрачной, радиус `sheet` 10 против 0, `sheet.title` 374×19 против 81×18, поле `sheet.body.content.form.field` — `truncated`, `font`, `color` не читаются, `line_width` и `shadow` 2 против 1; заливки `zone.*.part.1::after` под вуалью темнее паспорта, нет линии вкладки центра, шеврон кнопки воркспейса.
+Первым шагом установить, что из этого — продукт, а что — мера оракула на открытом наложении (вуаль, фокус у наложения), по паспорту `passport.json` ячеек и правилу «Поверхности как окна» (sheet AppKit — отдельное окно, снимок — композицией экрана по области окна владельца).
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/`
+
+- [ ] причина каждого расхождения `workspace-popover` и `workspace-edit` установлена (продукт или мера) и устранена в продукте; прототип, паспорта, допуски и исключения не меняются; неустранённое — `fail` с передачей задаче 37
+- [ ] сверка `workspace-popover` и `workspace-edit` копией `conformance.sh` во всех четырёх ячейках на встроенном экране: вне `status.*` расхождений нет
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
+
+### Task 32.2: ➕ Сверка (этап 8): факты деталей `projects-bottom` и self-check `appkit.sh`
+
+Передача задачи 32: `projects-bottom` во всех ячейках — `zone.bottom.part.1.body.detail.fact` 237×102 против 254×102,5, значения `fact.1…5.value` шириной 123,86 против 140,86 (в прогоне задачи 26 их не было, `target/runs/20261128-navigator-panel/task-26/judge-1.txt`; паспорта с тех пор пересняты — первым шагом сравнить элемент `detail.fact` в `passport.json` двух прогонов: сдвиг паспорта — не продукт). Копия `appkit.sh` (`target/e2e/appkit/20261202-025915-68959/`) — ошибка исполнения на self-check оракула служебной галереи: «участок `tabs.wide.selected` ближе 4 точек к узлу `gallery.tabs.wide.tab.build.icon`»; последний прогон `appkit.sh` дальше предусловий — 2026-11-30 08:31 (`20261130-083158-47598`, код 3), self-check тогда проходил. Передача задачи 28 не судилась: поздний `PluginHost.done` чтения страницы Home при закрытии вида может попасть в счёт «late» `window-cycle` `appkit.sh`.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/`, `plugins/projects/src/`, `crates/shellio-e2e/src/`
+
+- [ ] причина ширины фактов деталей `projects-bottom` установлена и устранена, если это продукт; сверка `projects-bottom` копией `conformance.sh`: вне `status.*` только переданные маски строки 5
+- [ ] причина отказа self-check `appkit.sh` установлена (галерея, оракул или окружение) и устранена; копия `appkit.sh` проходит предусловия, её пункты судятся; неустранённое — `fail` с передачей задаче 37
+- [ ] рубеж `make check-fast PKGS="shellio-appkit plugin-projects shellio-e2e"`
 
 ### Task 33: Выбор проектов (этап 9): модель и действие
 
@@ -1955,6 +1987,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 37: Рубеж этапа 9
+
+Передача задачи 32: рубежи этапов 4–8 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): формальные `conform-*` и пункты этапов 4–8 судит этот рубеж. Копии задачи 32 (`target/runs/20261128-navigator-panel/task-32/`): `navigator.sh`, `plugins.sh`, `layout.sh` — код 0, `keyboard.sh` — код 3 только от `palette-latency`, `appkit.sh` — код 1 на self-check (➕ 32.2), его пункты, в том числе `window-cycle` передачи задачи 28, не судились, `conformance.sh` на встроенном экране — код 3: вне `status.*` только переданный набор `projects-*`, `ws-empty`, `navigator-list-empty` и расхождения задач ➕ 32.1 и 32.2. `make check` наследует отказы коммита `412016b7` (`coverage_subcommand_passes_the_recorded_p15_window`, `shellio-theme --test icons`).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–9 `pass`
