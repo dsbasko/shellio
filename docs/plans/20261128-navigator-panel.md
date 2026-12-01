@@ -1663,7 +1663,27 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] дымовой прогон Home задачи 30 (`make bundle`, изолированный `SHELLIO_STATE_DIR`): на свежем профиле узлы `home.navigator` и `home.catalog` с кадрами и телами, `layout.note` нет; `ui projects manage` — квитанция `done`, first responder под `home.catalog` и после `project add`; в галерее под `home.*` first responder нет; `project open` и возврат на Home снимают и возвращают узлы `home.*`, процесс жив
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.1».
+
+⚠️ Деление задачи: в итерацию вошли дымовой прогон Home и правка имён узлов тел Home. Плитка части центра, заглушка, ключи `ck`, строка фильтра, пустые состояния навигатора, главная кнопка `EmptyPlate`, sheet тела Home, `ws-empty`, `navigator-list-empty` и полный `make passports` — задача 30.1.1 ➕. Журнал, «Деление».
+
+⚠️ Решение исполнителя: ожидание «first responder под `home.catalog`» не выполнено и снято как неверно поставленное. У эталона, панели «Проекты» с фокусом в рабочей области, first responder тоже нет: `focus_preferred` у плагинов `projects` и `navigator` пуст. То, что клавиши списков на Home ведёт маршрутизатор, прочитано из кода, в окне не наблюдалось и передано задаче 30.1.1. Журнал, «First responder».
+
+⚠️ Правка вне пунктов: узлы тел Home назывались `home.<часть>.bodybody…`, потому что `HomeHost::inspect` отдавал префикс без точки. Теперь префикс с точкой, как у тел панелей: `home.<часть>.body`. Без этого ключи `ck` задачи 30.1.1 встали бы на неверные id. Журнал, «Имена узлов».
+
+- [x] дымовой прогон Home задачи 30 (`make bundle`, изолированный `SHELLIO_STATE_DIR`): на свежем профиле узлы `home.navigator` и `home.catalog` с кадрами и телами, `layout.note` нет; `ui projects manage` — квитанция `done`, first responder под `home.catalog` и после `project add`; в галерее под `home.*` first responder нет; `project open` и возврат на Home снимают и возвращают узлы `home.*`, процесс жив (`task-30.1/smoke.sh`, `smoke.log`: узлы с кадрами 222×640 и 936×606 и телами `home.<часть>.body`, `layout.note` нет; квитанция `projects.manage` «выполнено» — со строки «Управление проектами…» поповера, CLI `ui projects manage` квитанции не пишет, ответ «принято»; first responder нет ни под `home.catalog`, ни у панели «Проекты» рабочей области: ожидание не выполнено и снято, ⚠️ выше; в галерее Home нет, first responder нет; `project open` снимает узлы `home.*`, Home второго воркспейса их возвращает, возврат в первый — рабочая область; процесс жив)
+- [x] имена узлов тел Home с префиксом `home.<часть>.` (тест `home_ui::tests::body_nodes_take_the_part_prefix_with_a_dot`)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` (код 0 со второго прогона, первый — `cargo fmt`)
+
+### Task 30.1.1: ➕ Home (этап 8): плитка части центра, пустые состояния и пересъём
+
+Передача задачи 30.1: узлы Home — `home.navigator`, `home.catalog`, тела — `home.<часть>.body…` без `ck` (`HomeHost::inspect` зовёт `inspect`, а не `inspect_keyed`). Ключи дать через `inspect_keyed` по прототипу (`zone.left.nav…`, `zone.center.part.1…`). First responder у списков Home и рабочей области нет. Если ключам или строке фильтра `/` он понадобится, он появляется вместе с полем фильтра. Сценарий дымового прогона — `target/runs/20261128-navigator-panel/task-30.1/smoke.sh`. В окне не проверено (`not_run`, передача задачи 30): клавиши keymap контекста плагина на Home (`key_focus` идёт только через `scene.bench`), щелчок в тело Home переводит фокус части, `ui list down` после `project add` двигает выбор в теле с фокусом.
+
+Передачи задачи 30 из задач 4, 24.6.2 и 28 — в начале задачи 30: кнопка и ссылка пустых состояний навигатора в `TreeList` стиля `Nav`; главная кнопка `EmptyPlate` с `KeyMark`; sheet тела Home — `SheetOwner` для Home, `with_sheet` в `home::sink` (рубеж расширяется `shellio-control shellioctl`).
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/`, `conformance/registry.toml`, `conformance/recipes/`
+
 - [ ] плитка части центра Home (`Plate`: поверхность, строка вкладок, тон фокуса) и заглушка «Развернуть» по `stub` кадров Home, ключи `ck` тел Home; строка фильтра `/` на Home (сейчас она по `PanelId` и `open_filter` идёт через `bench`); кнопка и ссылка пустых состояний навигатора; главная кнопка `EmptyPlate`; sheet тела Home
 - [ ] состояния `ws-empty`, `navigator-list-empty` с рецептами и правкой прототипа, если её требуют ключи, полный `make passports`; сцена `hints-f-label` — ровно 29 целей
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"`

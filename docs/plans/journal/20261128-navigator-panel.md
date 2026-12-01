@@ -2419,3 +2419,33 @@
 
 - `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (`check-fast.log`). Первый прогон упал на `cargo fmt` правленого теста, после форматирования повтор — код 0.
 - Дымовой прогон бандла не запускался: рубеж и деление заняли итерацию. Home в живом окне впервые судят задача 30.1 (`ws-empty`) и пункт `home` задачи 31.
+
+## Task 30.1: Home (этап 8): строка вкладок Home, пустые состояния и пересъём
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-30.1/`.
+
+### Деление
+
+- Задача несёт дымовой прогон, шесть частей вида, два состояния с рецептами, правку прототипа и полный `make passports`. Дымовой прогон с двумя сборками бандла (`bundle.log`, `bundle2.log`) и рубеж заняли итерацию. Исполнитель разделил задачу по правилу плана: прогон и правка имён узлов — здесь, остальное — задача 30.1.1 ➕ без изменений состава.
+
+### Дымовой прогон
+
+- `smoke.sh` на бандле с временным профилем, затем галерея (`--gallery`). Вывод — `smoke.log`, снимок `ui.inspect` при старте — `smoke-inspect-start.json`.
+- Свежий профиль: окно на Home, узлы `home.navigator` (8, 34, 222×640) и `home.catalog` (237, 33, 936×606), видимы, тела `home.navigator.body` и `home.catalog.body`, 43 узла `home.*`; `layout.note` нет.
+- `ui projects manage` из CLI отвечает «принято», а квитанции не пишет: у вызова CLI нет `ReceiptSource` (`on_projects_manage`, `window_ui.rs`). Квитанция `projects.manage (key): выполнено` — со строки «Управление проектами…» (`cat`) поповера, `Enter` кодом System Events владельцу на переднем плане.
+- `project add` на Home: узлов `home.*` 68, тела те же. `project open` снимает все узлы `home.*`. Возврат на Home проверен через Home второго воркспейса (`workspace new`, `workspace focus`): узлы возвращаются с теми же кадрами. Возврат в первый воркспейс открывает его рабочую область (`last_workbench`), узлов `home.*` нет. Команды, которая вернула бы окно из рабочей области на Home того же воркспейса, в CLI нет.
+- Галерея: вида Home нет, узлов `home.*` нет, first responder нет. Процесс жив после обоих прогонов.
+
+### First responder
+
+- first responder нет ни в одном узле `ui.inspect`: ни при старте, ни на переднем плане, ни после «Управления проектами…», ни после `project add`.
+- Эталон — панель «Проекты» с фокусом в открытой рабочей области (`ui projects manage` открывает её): first responder тоже нет. Рабочая область передаёт ввод телу через тот же `focus_preferred` (`bodies.rs`, `layout_ui.rs`), а у плагинов `projects` и `navigator` он пуст (`plugins/projects/src/view.rs`, `plugins/navigator/src/view.rs`). Клавиши списков ведёт маршрутизатор по фокусу части, а не AppKit.
+- ⚠️ Ожидание пункта не выполнено и снято как неверно поставленное: Home здесь не расходится с рабочей областью. То, что клавиши списков на Home ведёт маршрутизатор, прочитано из кода и в окне не наблюдалось. Клавиши keymap контекста плагина, щелчок в тело и `ui list down` на Home — `not_run`, передача задаче 30.1.1. Поле, которое может держать ввод, у тела Home появится вместе со строкой фильтра `/` — тоже задача 30.1.1.
+
+### Имена узлов
+
+- `HomeHost::inspect` отдавал телу префикс `home.<часть>.body`, а виды плагинов сами дописывают `body` к префиксу с точкой (`format!("{prefix}body")`, родитель — префикс без точки). Узлы назывались `home.catalog.bodybody`, `home.catalog.bodybar…`. Теперь префикс — `home.<часть>.`, как `layout.panel.<id>.` у тел панелей (`body_nodes` в `home_ui.rs`), тест `body_nodes_take_the_part_prefix_with_a_dot`. Второй бандл (`bundle2.log`) показывает `home.catalog.body` и ни одного `bodybody`.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` (`check-fast.log`). Первый прогон упал на `cargo fmt` импорта `home_ui.rs`, после форматирования повтор — код 0.

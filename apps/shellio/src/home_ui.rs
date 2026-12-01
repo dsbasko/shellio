@@ -23,7 +23,7 @@ use shellio_appkit::{App, Insets, InspectNode, Pane, PanelView};
 use shellio_core::WorkspaceId;
 use shellio_layout::{Geometry, Rect};
 use shellio_plugin_api::{PageRequest, PluginId, Presentation, Projections, Registry};
-use shellio_plugin_view::{Body, Done, Handled, PageDone, PanelRequest, ViewIntent};
+use shellio_plugin_view::{Body, Done, Handled, PageDone, PanelRequest, PluginView, ViewIntent};
 use shellio_theme::AppTheme;
 
 /// Запрос тела Home окну: номер запроса, воркспейс Home и сам запрос.
@@ -277,18 +277,7 @@ impl HomeHost {
             }
             let id = format!("home.{}", part.part.name());
             nodes.push(part.view.inspect(&id, Some(parent)));
-            nodes.extend(
-                part.body
-                    .view()
-                    .inspect(&format!("{id}.body"))
-                    .into_iter()
-                    .map(|mut node| {
-                        if node.parent.is_none() {
-                            node.parent = Some(id.clone());
-                        }
-                        node
-                    }),
-            );
+            nodes.extend(body_nodes(&id, part.body.view()));
         }
         nodes
     }
@@ -328,11 +317,99 @@ impl HomeHost {
     }
 }
 
+/// Узлы тела части `holder`: префикс с точкой, как у тел панелей (`layout.panel.<id>.`), поэтому
+/// тело — `<holder>.body`, а узлы без родителя встают под контейнер части.
+fn body_nodes(holder: &str, body: &dyn PluginView) -> Vec<InspectNode> {
+    body.inspect(&format!("{holder}."))
+        .into_iter()
+        .map(|mut node| {
+            if node.parent.is_none() {
+                node.parent = Some(holder.to_owned());
+            }
+            node
+        })
+        .collect()
+}
+
 fn to_insets([left, top, right, bottom]: [f64; 4]) -> Insets {
     Insets {
         left,
         top,
         right,
         bottom,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shellio_appkit::{Frame, Piece, ViewFacts};
+
+    use super::*;
+
+    /// Тело, которое называет узлы от префикса, как виды плагинов: `<префикс>body` под
+    /// `<префикс>` без точки и строка списка без родителя.
+    struct FakeBody;
+
+    fn node(id: &str, parent: Option<&str>) -> InspectNode {
+        InspectNode {
+            id: id.to_owned(),
+            class: "Surface",
+            object: 1,
+            parent: parent.map(str::to_owned),
+            ck: None,
+            style: None,
+            truncated: None,
+            under: None,
+            behind: None,
+            facts: ViewFacts {
+                frame: Frame::new(0.0, 0.0, 1.0, 1.0),
+                visible: true,
+                first_responder: false,
+                enabled: None,
+                role: None,
+                label: None,
+                help: None,
+                selected: None,
+                expanded: None,
+                animation_keys: 0,
+            },
+            state: None,
+        }
+    }
+
+    impl PluginView for FakeBody {
+        fn body(&self) -> Piece<'_> {
+            unimplemented!("тесты без NSApplication тело не размещают")
+        }
+        fn adapt(&mut self, _geometry: &Geometry, _presentation: &Presentation) {}
+        fn update(&mut self, _state: &Value) {}
+        fn set_theme(&mut self, _theme: &AppTheme) {}
+        fn set_active(&mut self, _active: bool) {}
+        fn set_focused(&mut self, _focused: bool) {}
+        fn focus_preferred(&self) {}
+        fn inspect(&self, prefix: &str) -> Vec<InspectNode> {
+            let parent = prefix.strip_suffix('.').unwrap_or(prefix);
+            vec![
+                node(&format!("{prefix}body"), Some(parent)),
+                node(&format!("{prefix}list.row.1"), None),
+            ]
+        }
+        fn close_view(&mut self) {}
+    }
+
+    #[test]
+    fn body_nodes_take_the_part_prefix_with_a_dot() {
+        let nodes = body_nodes("home.catalog", &FakeBody);
+        let ids: Vec<_> = nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node.parent.as_deref()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("home.catalog.body", Some("home.catalog")),
+                ("home.catalog.list.row.1", Some("home.catalog")),
+            ]
+        );
     }
 }
