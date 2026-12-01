@@ -1511,8 +1511,32 @@
 
 Передача задачи 25: копия `plugins.sh` (`target/e2e/plugins/20261201-154423-14333/`) — код 3: `native-zones` (первая правка поля в правой зоне не сохранена: AX — «z-right», `data.value` прежнее, правок на одну меньше; причина не установлена, в прогоне `20261130-052125-37452` до регистрации каталога пункт проходил, повтор не делался) и `demo-snapshot` (`tile.fill` тёмной темы, расхождение 4 при допуске 3 — уход тона вне встроенного экрана, известен с плана [`plugin-host`](completed/20261124-plugin-host.md), задача 12); пункты регистрации каталога — `pass`.
 
-- [ ] `make check`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–7 `pass`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 26».
+
+⚠️ Препятствие: `make e2e` — четвёртый раз ошибка исполнения по неподконтрольному предусловию: запущен AeroSpace (pid 71386), исполнитель его не выключает (правило «GUI-проверки до финала и окружение»); `single-instance.sh` — код 0, `appkit.sh` — код 1 до первого пункта, остальные сценарии не запускались; формальные `conform-*` и пункты этапов 4–7 — `not_run`, обязательство перенесено в задачу 32; там же.
+
+⚠️ Решение исполнителя: дополнительно, не вместо пункта, прогнаны копии `navigator.sh`, `conformance.sh`, `plugins.sh`, `keyboard.sh` и `layout.sh` без проверки оконного менеджера на бандле прогона `make e2e`, как в задаче 19; вне `status.*` и вне переданного набора `projects-*` сверка нашла новые расхождения — вынесены задачей ➕ 26.1 по прецеденту задач 19 → 19.1 и 19.2; там же, «Сверка копией».
+
+⚠️ Передача задачи 25 решена: копия `plugins.sh` — код 0, `native-zones` и `demo-snapshot` — `pass`, отказ задачи 25 не воспроизвёлся; там же.
+
+- [x] `make check` (код 2, не `pass`: отказ `coverage_subcommand_passes_the_recorded_p15_window` — 14 расхождений, все `status.hint.*`, коммит владельца `412016b7`; добор `--no-fail-fast` пакетов после `shellio-e2e` — ещё только `shellio-theme --test icons` (значок `awake`); других отказов нет, ⚠️ задачи 10)
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–7 `pass` (код 2 цели, итог сценариев 1, не `pass`: AeroSpace запущен, `appkit.sh` остановился на предусловии; формальные пункты — `not_run`, перенос в задачу 32; ⚠️ выше. Дополнительно, не вместо: копия `navigator.sh` — код 0, двенадцать обязательных пунктов этапов 4–7 и `nav-show-hide` — `pass`; копии `plugins.sh` и `layout.sh` — код 0; копия `keyboard.sh` — код 3: `palette-latency` — известный отказ (бэклог `palette-close-latency-over-budget`), `hot-reload` — новый отказ (➕ 26.1); копия `conformance.sh` — код 3: `projects-center` и `projects-bulk` — только переданные 34 расхождения «Папка» и «Открыт» и маски `row.20` в светлых ячейках, `projects-bottom` — маски строки 5 в светлых ячейках, `projects-left|right` вне `dark-high` чистые; новые вне `status.*` — заливка неактивных частей и маски значков в `dark-high` почти всех состояний, кольцо фокуса на первой вкладке центра в `hints-full`, `layout-stub`, `tabs-wide` и сопутствующие — ➕ 26.1)
+
+### Task 26.1: ➕ Сверка (этап 7): заливка частей в `dark-high`, кольцо фокуса вкладки центра и `hot-reload`
+
+Передача задачи 26: копия `conformance.sh` (`target/e2e/conformance/20261201-164549-3711/`, разбор — `target/runs/20261128-navigator-panel/task-26/judge-1.txt`, `judge.pl`) в ячейке `dark-high` почти всех состояний даёт заливку неактивных частей `zone.<зона>.part.<n>::after` (39, 38, 36) против (34, 33, 31) паспорта и маски значков вкладок и строк ниже 0,98; в прогоне задачи 19 (`20261201-042400-90842`) `dark-high` вне `status.*` был чист. Элемент `::after` в `passport.json` ячейки (`conform-cmdline/dark-high`) в обоих прогонах тот же (белый, 0,07), но файлы паспортов различаются — первым шагом сравнить паспорта двух прогонов: сдвиг паспорта — не продукт (правило «Пересъём»).
+Там же: тень-кольцо фокуса (72, 103, 140) на `zone.center.part.1.tabs.tab.1` и в `hints-full`, `layout-stub`, `tabs-wide` во всех ячейках, линия под вкладкой 4 вместо 3 — в ячейках Increase Contrast ( бэклог `layout-split-center-stray-tab-strip-first-responder`), заливка `zone.center|right.part.1::after` в `dark-normal` `layout-split-center`, `layout-stub`, `panel-filter`, маски крестиков `layout-stub` `dark-normal` и `chrome.zones.right.icon` 0,978 в `hints-full`.
+Там же: копия `keyboard.sh` (`target/e2e/keyboard/20261201-165533-54701/`) — `hot-reload` `fail`: после правки keymap клавиша `h` шага `after-h` за 3000 мс не дала квитанции UI, первый ответчик окна пуст; в прогонах 2026-11-28 и 2026-11-30 пункт проходил.
+Переданный набор `projects-*` (бэклог `prototype-folder-span-measured-past-cell-clip`, `prototype-when-opened-ignores-scene-offsets`, `icon-mask-shell-background-at-fg-threshold`) — не предмет задачи.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/`
+
+- [ ] причина заливки частей в `dark-high` установлена (продукт, окружение или сценарий) и устранена, если это продукт; прототип, паспорта, допуски и исключения не меняются; неустранённое — `fail` с передачей задаче 32
+- [ ] причина кольца фокуса первой вкладки центра и сопутствующих расхождений `dark-normal` установлена и устранена, если это продукт; неустранённое — `fail` с передачей задаче 32
+- [ ] `hot-reload` копии `keyboard.sh`: повтор; воспроизведённый отказ — причина установлена и устранена, если это продукт, иначе `fail` с передачей задаче 32
+- [ ] сверка всех состояний копией `conformance.sh` во всех четырёх ячейках: вне `status.*` — только переданный набор `projects-*`
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
 
 ### Task 27: Home (этап 8): `projects.manage` и пути хоста
 
@@ -1569,6 +1593,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 32: Рубеж этапа 8
+
+Передача задачи 26: рубежи этапов 4–7 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): формальные `conform-*` и пункты этапов 4–7 судит этот рубеж. Копии задачи 26 (`target/runs/20261128-navigator-panel/task-26/`): `navigator.sh` и `plugins.sh` — код 0, `conformance.sh` — код 3 (переданный набор `projects-*` задач 24.6.1, 24.6.2, 24.7.3 и расхождения задачи ➕ 26.1). `make check` наследует отказы коммита владельца `412016b7`: `coverage_subcommand_passes_the_recorded_p15_window` и `shellio-theme --test icons` (значок `awake`).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–8 `pass`
