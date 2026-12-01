@@ -2186,3 +2186,29 @@
   - тень (72, 103, 140) — кольцо фокуса — на `zone.center.part.1.tabs.tab.1` и линия под вкладкой 4 вместо 3 в `hints-full`, `layout-stub`, `tabs-wide` во всех ячейках (линия 4 вместо 3 — в ячейках Increase Contrast); в задаче 19.2 такое кольцо было разовым в `layout-split-center` (бэклог `layout-split-center-stray-tab-strip-first-responder`).
   - `dark-normal`: заливка `zone.center|right.part.1::after` (17, 20, 21) против (16, 16, 17) в `layout-split-center`, `layout-stub`, `panel-filter`; маски крестиков второй и третьей частей `layout-stub` (0,075 и 0,045); `chrome.zones.right.icon` 0,978 в `hints-full` светлых ячеек.
 - Почему вынесено, а не исправлено здесь: рубеж судит и передаёт; причина (продукт этапа 7, окружение или сценарий) не установлена, а заливка частей — общая для перенятых ячеек; прецедент задач 19 → 19.1 и 19.2. Вынесено задачей ➕ 26.1.
+
+## Task 26.1: Сверка (этап 7): заливка частей в `dark-high`, кольцо фокуса вкладки центра и `hot-reload`
+
+⚠️ Итерация 2026-12-01, 17:08–17:30. Разобраны артефакты задач 19 и 26, повторены копии `conformance.sh` и `keyboard.sh` на бандле задачи 26 (`target/bundle/shellio.app`, 16:34) и проведён рубеж. Продукт, сценарии, `prototype/`, паспорта, допуски и исключения не менялись. Сырые данные — `target/runs/20261128-navigator-panel/task-26.1/`.
+
+### Заливка частей и маски
+
+- Паспорта. `passport.json` в `conform-cmdline/dark-high` прогонов `20261201-042400-90842` (задача 19) и `20261201-164549-3711` (задача 26) после `json.tool` различаются двумя строками — хешами `prototype` и `scene`. Элементы и заливки те же, сдвига паспорта нет.
+- Продукт. Стили `ui.inspect` частей `zone.{right,center,bottom}.part.1` в обоих прогонах одинаковые: заливка (10, 9, 8), линия (92, 89, 82). Ось ячейки (`cell.stdout`) — `dark` и `increased` от `override`, как раньше.
+- Экран. В `1.window.stdout` всех ячеек прогона `-3711` (180 файлов) экран 0 — «Redmi 27 NU», 60 кадров в секунду, окно в (690, 517). Прогон задачи 19 (156 файлов) и прогоны 19.1 и 19.2 шли на «Built-in Retina Display». `sips -g profile` у `1.raw.png`: `Display P3` против `Redmi 27 NU`. Те же точки снимка расходятся на 1–4 единицы канала: тело терминала (17, 18, 19) против (18, 21, 23), (61, 59, 56) против (64, 62, 59). Вуаль `::after` судится медианой свободного промежутка полосы вкладок (`crates/shellio-e2e/src/conform.rs`, ветка полупрозрачного участка), поэтому сдвиг профиля дал (39, 38, 36) против (34, 33, 31).
+- Повтор `conformance-nowm.sh` (копия задачи 26) под `with-latin-input.sh` на встроенном экране (единственном подключённом; `conformance-1.log`, `target/e2e/conformance/20261201-171243-96977/`, разбор — `judge-1.txt`, `judge.pl` задачи 26) — код 3. Заливки `::after` в `dark-high` и `dark-normal`, маски значков и крестиков, маски крестиков `layout-stub` и `chrome.zones.right.icon` в `hints-full` исчезли все.
+- Вывод: окружение — профиль внешнего экрана, а не продукт. Сценарий экран не проверяет, `window_ok` проверяет только масштаб: бэклог `conformance-screen-color-profile-not-checked`.
+
+### Кольцо фокуса
+
+- В прогоне `-3711` полоса `zone.center.part.1.tabs` (`TabStrip`) — first responder в `hints-full`, `layout-stub`, `tabs-wide` и `palette-groups`. `hints-partial` с теми же шагами (`hide_zone` left, right, `hints`) чист, то есть шаги рецепта сбой не определяют.
+- В повторе `-96977` эти состояния чистые. Полоса — first responder в `navigator-left` (рецепт без шагов) и `navigator-center` (кольцо на вкладке 3). В `layout-zoom` first responder — `ZoneButton` `chrome.zones.left`: синяя подложка, маска значка 0,533 во всех ячейках (кадры — `zoom-left-icon.png`).
+- В 32 прогонах сверки с 2026-11-27, где есть чтения `ui.inspect`, полоса или кнопка (`TabStrip`, `ZoneButton`, `Button`, `IconButton`, `MenuButton`) стала first responder только в `-045440-82519` (задача 19.2, `layout-split-center`), `-3711` и `-96977`. Первый случай — рабочее дерево коммита `09eca9cb` (`reveal_pending` полосы), но правка first responder не трогает. Связь не установлена.
+- Код. В хосте `TabStrip::focus()` не вызывается. У полосы `acceptsFirstResponder` и `canBecomeKeyView` (пока она не скрыта) — `true`. У кнопки зоны `canBecomeKeyView` переопределён. У окна `setAutorecalculatesKeyViewLoop(true)`, сценарий не щёлкает. Гипотеза: AppKit отдаёт фокус следующему виду цепочки, когда прячется вид, державший first responder (`park`, скрытие зоны, `zoom`), или выбирает первый вид при первом показе окна. В `layout-zoom` прогона `-96977` обычная полоса центра `layout.part.center.0.tabs` скрыта, видима `layout.zoom.tabs`, а first responder — кнопка зоны. Если раньше фокус был у скрытой полосы, AppKit отдал бы его следующему виду цепочки, поэтому этот случай с гипотезой согласуется. Инструментальный прогон (стек `becomeFirstResponder`) не проводился, это вынесено задачей ➕ 26.2.
+- Итог — `fail`. Установление причины и правка вынесены задачей ➕ 26.2, строка передачи остаётся и в задаче 32: пока причины нет, кольцо может уронить сверку любой задачи. Улики — в бэклоге `layout-split-center-stray-tab-strip-first-responder`, пункт обновлён.
+
+### `hot-reload` и рубеж
+
+- Разбор отказа задачи 26: после `l` (`panel.focus.right`, квитанция 96) клавиша `h` (код 4) квитанции не дала. Справа в обоих прогонах терминал, подмены `h` контекстом плагина нет. После отказа `Ctrl-w` дошёл, строка статуса показала префикс.
+- Повтор `keyboard-nowm.sh` (`keyboard-1.log`, `target/e2e/keyboard/20261201-171903-37986/`) — код 3: 48 `pass`, `exit-chord-hid` и `folder-drop-hid` — `not_run`. Единственный `fail` — известный `palette-latency` (p95 закрытия 22,45 и 23,12 мс), бэклог `palette-close-latency-over-budget`. `hot-reload` — `pass`, отказ не воспроизвёлся.
+- Рубеж `make check-fast PKGS="shellio-appkit shellio"` (`check-fast.log`) — код 0.
