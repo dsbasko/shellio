@@ -1109,11 +1109,32 @@
 **Files:**
 - Modify: `plugins/projects/`
 
-- [ ] виды четырёх зон: центр — таблица (от ширины тела 720 колонки «Папка», «Области», «Открыт»), боковые — список и детали вглубь (`l`/`h`), низ — список и детали рядом; ниже `min_size` — «Развернуть»; массовые команды открывают sheet с `preview`
-- [ ] тесты адаптации
-- [ ] рубеж `make check-fast PKGS="plugin-projects"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 23».
+
+⚠️ Решение исполнителя: вид за фабрикой собран из `VirtualList` (верх, таблица или список, детали) и `EmptyState`, верх и ячейки — текстом строк; рисунок по прототипу (сегменты, колонки, флажки, кнопки строки) — видимый срез задачи 24; там же.
+
+⚠️ Решение исполнителя: путь значения `preview` к виду и sheet окна из панели меняют `shellio-plugin-view` и хост — вынесены задачей 23.1 ➕; здесь массовые клавиши и кнопки начинают `bulk::Flow` и шлют `preview`; там же.
+
+⚠️ Решение исполнителя: `a` (форма добавления, этап 9), `m` (sheet переноса, этап 10) и `r` (поле имени в строке — видимая часть, передано задаче 24) отвечают `NotApplicable`; там же.
+
+- [x] виды четырёх зон: центр — таблица (от ширины тела 720 колонки «Папка», «Области», «Открыт»), боковые — список и детали вглубь (`l`/`h`), низ — список и детали рядом; ниже `min_size` — «Развернуть»; массовые команды начинают `preview`, sheet с составом — задача 23.1 ➕ (`face.rs` — что показывает зона, `screen.rs` — клавиши, намерения и чтения, `view.rs` — фабрика и просмотр по воркспейсу; заглушку «Развернуть» ниже `min_size` ставит хост по контракту геометрии)
+- [x] тесты адаптации (27 новых тестов, всего 57 `plugin-projects`)
+- [x] рубеж `make check-fast PKGS="plugin-projects"` (итоговый — `make check-fast PKGS="plugin-projects shellio"` код 0; `Cargo.lock` изменился — `make check-spikes` код 0)
+
+### Task 23.1: ➕ Каталог `projects` (этап 7): ответ `preview` и sheet массовых действий
+
+Передача задачи 23: после `preview` `Screen::flow` держит `bulk::Flow` в `Stage::Preview`, исход `PanelSink` значения не несёт; отказ `preview` бросает действие (`Screen::drop_flow`). Кнопки и клавиши массовых действий уже ведут к `Flow::start`.
+
+**Files:**
+- Modify: `crates/shellio-plugin-view/src/sink.rs`, `apps/shellio/src/` (хост панели, `sheet_ui.rs`), `plugins/projects/`
+
+- [ ] путь значения `preview` от хоста к виду с переводом ответа ядра в `bulk::Composition`; запрос вида открыть sheet окна с составом, подтверждение `Flow::confirm` и повтор `preview` после `set_changed`/`move_blocked` (`Flow::refused`)
+- [ ] тесты перевода ответа, sheet владельца-панели и хода `Flow` через хост
+- [ ] рубеж `make check-fast PKGS="shellio-plugin-view plugin-projects plugin-navigator shellio"`
 
 ### Task 24: Каталог `projects` (этап 7): видимый срез
+
+Передача задачи 23: `r` каталога — поле имени в строке таблицы и списка (`Screen::act` отвечает `NotApplicable`), вид — `plugins/projects/src/view.rs` поверх `face::Face`.
 
 Передача задачи 20: регистрация снимает `UNREGISTERED` в `apps/shellio/tests/model_imports.rs` (тест падает, пока `projects` в нём и зарегистрирован); зависимость `plugin-projects` у `apps/shellio` уже есть.
 
