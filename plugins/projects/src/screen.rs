@@ -3,11 +3,11 @@
 //! или изменением только вида.
 
 use serde_json::json;
-use shellio_plugin_api::{CatalogPage, Intent, PageRequest};
-use shellio_plugin_view::{ListMove, ViewIntent};
+use shellio_plugin_api::{CatalogPage, Intent, PageRequest, Refusal};
+use shellio_plugin_view::{Answer, ListMove, ViewIntent};
 
 use crate::browse::{Browse, Catalog, Step};
-use crate::bulk::{Action, Ask, Flow};
+use crate::bulk::{Action, Ask, Flow, Stage};
 use crate::face::{BulkButton, BulkKind, Face, ListButton, Pane, face};
 
 /// Исход действия или намерения.
@@ -17,6 +17,9 @@ pub enum Acted {
     Read(PageRequest),
     /// Намерение для хоста.
     Ask(Ask),
+    /// Шаг массового действия для хоста: `preview` или подтверждение. Его исход вид отдаёт
+    /// [`Screen::answer`], поэтому он идёт через `PanelSink`, а не ответом клавиши.
+    Bulk(Ask),
     /// Изменился только вид.
     Local,
     /// К строке под курсором или к представлению действие не относится.
@@ -227,7 +230,7 @@ impl Screen {
         match Flow::start(action, projects) {
             Some((flow, ask)) => {
                 self.flow = Some(flow);
-                Acted::Ask(ask)
+                Acted::Bulk(ask)
             }
             None => Acted::NotApplicable,
         }
@@ -245,6 +248,58 @@ impl Screen {
     /// Массовое действие закончено или брошено.
     pub fn drop_flow(&mut self) {
         self.flow = None;
+    }
+
+    /// Шаг массового действия ждёт исхода от хоста: `preview` или подтверждение.
+    #[must_use]
+    pub fn awaits(&self) -> bool {
+        self.flow
+            .as_ref()
+            .is_some_and(|flow| matches!(flow.stage(), Stage::Preview | Stage::Confirm))
+    }
+
+    /// Исход шага массового действия. Состав `preview` переводит его к sheet; исход
+    /// подтверждения заканчивает действие, а отказ `set_changed` или `move_blocked` снова просит
+    /// `preview` того же набора. Отказ `preview`, ответ без состава и любой другой отказ
+    /// действие бросают.
+    pub fn answer(&mut self, outcome: Result<Answer, Refusal>) -> Acted {
+        let Some(flow) = self.flow.as_mut() else {
+            return Acted::NotApplicable;
+        };
+        let next = match (flow.stage(), outcome) {
+            (Stage::Preview, Ok(Answer::Composition(composition))) => {
+                if flow.composition(composition).is_ok() {
+                    return Acted::Local;
+                }
+                None
+            }
+            (Stage::Confirm, Err(refusal)) => flow.refused(&refusal.reason),
+            // Состав уже показан: исход прежнего шага его не меняет.
+            (Stage::Sheet(_), _) => return Acted::NotApplicable,
+            (Stage::Preview | Stage::Confirm, _) => None,
+        };
+        match next {
+            Some(ask) => Acted::Bulk(ask),
+            None => {
+                self.flow = None;
+                Acted::Local
+            }
+        }
+    }
+
+    /// Подтверждение показанного состава: команда с проектами, которые проходят. Подтверждать
+    /// нечего — действие брошено.
+    pub fn confirm(&mut self) -> Acted {
+        let Some(flow) = self.flow.as_mut() else {
+            return Acted::NotApplicable;
+        };
+        match flow.confirm() {
+            Some(ask) => Acted::Bulk(ask),
+            None => {
+                self.flow = None;
+                Acted::NotApplicable
+            }
+        }
     }
 
     /// Действие манифеста `name`, вызванное клавишей. `None` — действие не каталога.
@@ -285,7 +340,7 @@ mod tests {
     use shellio_plugin_api::{CatalogLine, PageSection, PageTotals};
 
     use super::*;
-    use crate::bulk::Stage;
+    use crate::bulk::Composition;
     use crate::face::Body;
     use crate::model::ACTION_KEYS;
 
@@ -380,7 +435,7 @@ mod tests {
         let mut all = screen(PageSection::All);
         all.catalog.toggle(Some("a"));
         all.catalog.toggle(Some("b"));
-        let Some(Acted::Ask(ask)) = all.act("projects.remove") else {
+        let Some(Acted::Bulk(ask)) = all.act("projects.remove") else {
             panic!();
         };
         assert_eq!(ask.intent, Intent::ProjectRemove);
@@ -392,12 +447,125 @@ mod tests {
 
         let mut removed = screen(PageSection::Removed);
         assert_eq!(removed.act("projects.remove"), Some(Acted::NotApplicable));
-        let Some(Acted::Ask(ask)) = removed.act("projects.forget") else {
+        let Some(Acted::Bulk(ask)) = removed.act("projects.forget") else {
             panic!();
         };
         assert_eq!(ask.args, json!({"projects": ["r"], "preview": true}));
         removed.drop_flow();
         assert_eq!(removed.flow(), None);
+    }
+
+    fn refusal(reason: &str) -> Refusal {
+        Refusal::new("", reason, "отказ")
+    }
+
+    #[test]
+    fn preview_composition_leads_to_the_sheet_and_confirmation_ends_the_action() {
+        let mut screen = screen(PageSection::All);
+        screen.catalog.toggle(Some("a"));
+        screen.catalog.toggle(Some("b"));
+        assert_eq!(
+            screen.answer(Ok(Answer::Done)),
+            Acted::NotApplicable,
+            "действия нет"
+        );
+        assert!(matches!(
+            screen.act("projects.remove"),
+            Some(Acted::Bulk(_))
+        ));
+        assert!(screen.awaits());
+        assert_eq!(screen.confirm(), Acted::NotApplicable, "состава ещё нет");
+        assert_eq!(
+            screen.flow(),
+            None,
+            "подтверждение без состава бросает действие"
+        );
+
+        assert!(matches!(
+            screen.act("projects.remove"),
+            Some(Acted::Bulk(_))
+        ));
+        let shown = Composition::Set {
+            ready: vec!["a".to_owned()],
+            refused: vec![crate::bulk::Refused {
+                project: "b".to_owned(),
+                state: crate::bulk::MemberState::Unchanged,
+            }],
+        };
+        assert_eq!(
+            screen.answer(Ok(Answer::Composition(shown.clone()))),
+            Acted::Local
+        );
+        assert!(!screen.awaits());
+        assert_eq!(screen.flow().map(Flow::stage), Some(&Stage::Sheet(shown)));
+        assert_eq!(
+            screen.answer(Err(refusal("busy"))),
+            Acted::NotApplicable,
+            "показанный состав исход прежнего шага не трогает"
+        );
+        assert_eq!(
+            screen.confirm(),
+            Acted::Bulk(Ask {
+                intent: Intent::ProjectRemove,
+                args: json!({"projects": ["a"]}),
+            })
+        );
+        assert!(screen.awaits());
+        assert_eq!(screen.answer(Ok(Answer::Done)), Acted::Local);
+        assert_eq!(screen.flow(), None);
+    }
+
+    #[test]
+    fn changed_set_asks_a_new_preview_and_other_refusals_drop_the_action() {
+        let mut screen = screen(PageSection::All);
+        screen.catalog.toggle(Some("a"));
+        screen.catalog.toggle(Some("b"));
+        let composition = Composition::Set {
+            ready: vec!["a".to_owned(), "b".to_owned()],
+            refused: Vec::new(),
+        };
+        let confirm = |screen: &mut Screen| {
+            assert!(matches!(
+                screen.act("projects.remove"),
+                Some(Acted::Bulk(_))
+            ));
+            screen.answer(Ok(Answer::Composition(composition.clone())));
+            assert!(matches!(screen.confirm(), Acted::Bulk(_)));
+        };
+        confirm(&mut screen);
+        assert_eq!(
+            screen.answer(Err(refusal("set_changed"))),
+            Acted::Bulk(Ask {
+                intent: Intent::ProjectRemove,
+                args: json!({"projects": ["a", "b"], "preview": true}),
+            })
+        );
+        assert_eq!(screen.flow().map(Flow::stage), Some(&Stage::Preview));
+        assert_eq!(screen.answer(Err(refusal("busy"))), Acted::Local);
+        assert_eq!(screen.flow(), None, "отказ `preview` бросает действие");
+
+        confirm(&mut screen);
+        assert_eq!(screen.answer(Err(refusal("not_found"))), Acted::Local);
+        assert_eq!(screen.flow(), None);
+
+        // Ответ без состава и состав не того действия тоже бросают действие.
+        assert!(matches!(
+            screen.act("projects.remove"),
+            Some(Acted::Bulk(_))
+        ));
+        assert_eq!(screen.answer(Ok(Answer::Done)), Acted::Local);
+        assert_eq!(screen.flow(), None);
+        assert!(matches!(
+            screen.act("projects.remove"),
+            Some(Acted::Bulk(_))
+        ));
+        let forget = Composition::Forget {
+            free: Vec::new(),
+            blocked: Vec::new(),
+            refused: Vec::new(),
+        };
+        assert_eq!(screen.answer(Ok(Answer::Composition(forget))), Acted::Local);
+        assert_eq!(screen.flow(), None);
     }
 
     #[test]
@@ -422,7 +590,7 @@ mod tests {
         );
         assert!(matches!(
             screen.bulk(&BulkButton::Sheet(BulkKind::Remove)),
-            Acted::Ask(Ask {
+            Acted::Bulk(Ask {
                 intent: Intent::ProjectRemove,
                 ..
             })

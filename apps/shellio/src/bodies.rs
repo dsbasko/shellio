@@ -374,6 +374,8 @@ pub enum KeyOutcome {
     Request(PanelRequest),
     /// Вид исполнил действие сам, команды нет.
     Local,
+    /// Вид сам отправил запрос через `PanelSink`: квитанцию клавиши пишет его исход.
+    Sent,
 }
 
 impl KeyRefusal {
@@ -837,6 +839,7 @@ impl Bodies {
             None => match view.key(name) {
                 Some(KeyAnswer::Request(request)) => return Ok(KeyOutcome::Request(request)),
                 Some(KeyAnswer::Local) => return Ok(KeyOutcome::Local),
+                Some(KeyAnswer::Sent) => return Ok(KeyOutcome::Sent),
                 Some(KeyAnswer::NotApplicable) => return Err(KeyRefusal::NotApplicable),
                 None => view.resolve_args(name).ok_or(KeyRefusal::NoArgs)?,
             },
@@ -2272,6 +2275,86 @@ mod tests {
         assert_eq!((busy.field.as_str(), busy.reason.as_str()), ("", "busy"));
         assert_eq!(refusal(&Failure::NoReply).reason, "no_reply");
         assert_eq!(refusal(&Failure::NoCore).reason, "no_core");
+    }
+
+    /// Ход массового действия каталога через хост: состав `preview` из ответа ядра доходит до
+    /// `bulk::Flow`, подтверждение уходит тем же маршрутом намерения, а настоящие отказы ядра
+    /// `set_changed` и `move_blocked` сохраняют причину и снова просят `preview`.
+    #[test]
+    fn bulk_flow_of_the_catalog_runs_through_the_host() {
+        use plugin_projects::bulk::{Action, Flow, Stage};
+        use shellio_core::{
+            Cause, CauseKind, CommandValue, MemberState, Reply, ReplyValue, Revision, SetMember,
+        };
+        use shellio_plugin_view::Answer;
+
+        let fixture = fixture();
+        let state = Some(&fixture.state);
+        let (a, b): (ProjectId, ProjectId) = (id(0x61), id(0x62));
+        let (mut flow, ask) =
+            Flow::start(Action::Remove, vec![a.to_string(), b.to_string()]).expect("набор не пуст");
+        let route = |ask: plugin_projects::bulk::Ask| match request_command(
+            state,
+            fixture.terminal,
+            PanelRequest::from(ask),
+        ) {
+            Ok(Routed::Core { command, .. }) => command,
+            other => panic!("намерение ушло не ядру: {other:?}"),
+        };
+        assert!(matches!(
+            route(ask),
+            Command::ProjectRemove { projects, preview: true } if projects == [a, b]
+        ));
+
+        let reply = Reply {
+            revision: Revision(7),
+            value: ReplyValue::Command(CommandValue::Composition {
+                ready: vec![a],
+                refused: vec![SetMember {
+                    project: b,
+                    state: MemberState::Unchanged,
+                }],
+            }),
+        };
+        let Answer::Composition(composition) = projections::answer(&reply) else {
+            panic!("ответ `preview` без состава");
+        };
+        flow.composition(composition).expect("состав «Убрать»");
+        assert!(matches!(flow.stage(), Stage::Sheet(_)));
+        let confirm = flow.confirm().expect("один проект проходит");
+        assert!(matches!(
+            route(confirm),
+            Command::ProjectRemove { projects, preview: false } if projects == [a]
+        ));
+
+        let changed = refusal(&Failure::Core(CoreError::set_changed(
+            "project.remove",
+            &[SetMember {
+                project: a,
+                state: MemberState::Missing,
+            }],
+        )));
+        assert_eq!(changed.reason, "set_changed");
+        let again = flow.refused(&changed.reason).expect("новый состав");
+        assert!(matches!(
+            route(again),
+            Command::ProjectRemove { projects, preview: true } if projects == [a, b]
+        ));
+
+        let cause = Cause {
+            id: "c1".to_owned(),
+            kind: CauseKind::Assignment,
+            project: a,
+            title: "поручение".to_owned(),
+            related: Vec::new(),
+        };
+        let blocked = refusal(&Failure::Core(CoreError::move_blocked(&[cause])));
+        assert_eq!(blocked.reason, "move_blocked");
+        assert_eq!(
+            refusal(&Failure::Core(CoreError::busy())).reason,
+            "busy",
+            "другой отказ — своей причиной"
+        );
     }
 
     /// Зеркало ядра ведут события; тело получает проекции воркспейса своей панели при построении

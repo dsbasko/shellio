@@ -5,7 +5,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use serde_json::Value;
-use shellio_plugin_api::{Intent, Refusal};
+use shellio_plugin_api::{Composition, Intent, Refusal};
 
 /// Запрос тела. Хост превращает его в `panel.command` панели тела или в `panel.open` с её рабочей
 /// областью.
@@ -28,13 +28,25 @@ pub enum KeyAnswer {
     Request(PanelRequest),
     /// Вид исполнил действие сам, запроса нет.
     Local,
+    /// Вид сам отправил запрос через [`PanelSink`]: исход получает его обратный вызов, квитанцию
+    /// клавиши хост пишет по исходу этого запроса под именем действия.
+    Sent,
     /// К строке под курсором действие не относится.
     NotApplicable,
 }
 
-/// Исход запроса на главном потоке: успех или отказ, ранний `busy` — тоже отказ. Хост вызывает его,
-/// только если тело живо и запрос у тела последний.
-pub type Done = Box<dyn FnOnce(Result<(), Refusal>)>;
+/// Значение успешного запроса.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Запрос исполнен, значения для вида нет.
+    Done,
+    /// Состав намерения с `preview`.
+    Composition(Composition),
+}
+
+/// Исход запроса на главном потоке: значение или отказ, ранний `busy` — тоже отказ. Хост вызывает
+/// его, только если тело живо и запрос у тела последний.
+pub type Done = Box<dyn FnOnce(Result<Answer, Refusal>)>;
 
 /// Отправитель запросов тела. Отправка не ждёт актора.
 #[derive(Clone)]
@@ -77,7 +89,7 @@ mod tests {
             move |request, done| inbox.borrow_mut().push((request, done))
         });
         let outcomes = Rc::new(RefCell::new(Vec::new()));
-        let record = |outcomes: &Rc<RefCell<Vec<Result<(), String>>>>| -> Done {
+        let record = |outcomes: &Rc<RefCell<Vec<Result<Answer, String>>>>| -> Done {
             let outcomes = Rc::clone(outcomes);
             Box::new(move |outcome| {
                 outcomes
@@ -103,8 +115,15 @@ mod tests {
         let (second, refuse) = sent.remove(1);
         let (first, accept) = sent.remove(0);
         assert_eq!((first, second), (command, open));
-        accept(Ok(()));
+        let composition = Composition::Set {
+            ready: vec!["a".to_owned()],
+            refused: Vec::new(),
+        };
+        accept(Ok(Answer::Composition(composition.clone())));
         refuse(Err(Refusal::new("plugin", "busy", "ядро занято")));
-        assert_eq!(*outcomes.borrow(), [Ok(()), Err("busy".to_owned())]);
+        assert_eq!(
+            *outcomes.borrow(),
+            [Ok(Answer::Composition(composition)), Err("busy".to_owned())]
+        );
     }
 }

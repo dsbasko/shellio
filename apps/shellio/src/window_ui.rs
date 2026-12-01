@@ -80,7 +80,7 @@ use shellio_keymap::{
     which_key_delay,
 };
 use shellio_plugin_api::{CatalogPage, PageRequest, Refusal};
-use shellio_plugin_view::{Handled, PanelRequest, ViewIntent};
+use shellio_plugin_view::{Answer, Handled, PanelRequest, ViewIntent};
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 
@@ -125,6 +125,10 @@ thread_local! {
     /// Панель с фокусом видимого окна для решения о клавише. Пишет её отрисовка раскладки:
     /// обработчик монитора работает внутри AppKit и окно не заимствует.
     static KEY_PANEL: RefCell<Option<PanelFocus<ModeReceiver>>> = const { RefCell::new(None) };
+    /// Квитанция клавиши действия плагина, пока вид отвечает на неё: запрос, который вид при этом
+    /// отправил сам ([`KeyOutcome::Sent`]), пишет её по своему исходу вместо квитанции нажатия.
+    /// Внутренний `None` — клавиша без квитанции.
+    static KEY_RECEIPT: RefCell<Option<Option<Sent>>> = const { RefCell::new(None) };
     /// Активный воркспейс и открытая рабочая область последней отрисовки раскладки: по их смене
     /// сбрасываются последовательность и поповеры и возвращается режим панели с фокусом.
     static SHOWN: Cell<(Option<WorkspaceId>, Option<WorkbenchId>)> = const { Cell::new((None, None)) };
@@ -374,6 +378,8 @@ impl CoreLink {
 /// запроса.
 fn send_request(ticket: Ticket, request: PanelRequest) {
     let intent = matches!(request, PanelRequest::Intent { .. });
+    // Запрос, отправленный видом в ответ на клавишу, пишет квитанцию клавиши.
+    let keyed = KEY_RECEIPT.with(|slot| slot.borrow_mut().take());
     let routed = MIRROR.with(|mirror| {
         let mirror = mirror.try_borrow().ok();
         let state = mirror
@@ -392,14 +398,21 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
         }) => {
             return defer(move |_| {
                 let outcome = run_host(intent, source, &args);
-                deliver_request(ticket, intent.name(), outcome);
+                note_keyed(keyed, outcome.as_ref().err());
+                deliver_request(ticket, intent.name(), outcome.map(|()| Answer::Done));
             });
         }
-        Err(refusal) => return defer(move |_| deliver_request(ticket, "намерение", Err(refusal))),
+        Err(refusal) => {
+            return defer(move |_| {
+                note_keyed(keyed, Some(&refusal));
+                deliver_request(ticket, "намерение", Err(refusal));
+            });
+        }
     };
     let name = command.name();
-    // Запрос вида плагина — нажатие в теле панели.
-    let sent = Sent::requested(&command, intent, ReceiptSource::Button);
+    let keyed_tag = keyed.is_some();
+    // Запрос вида плагина — нажатие в теле панели или клавиша, на которую вид ответил запросом.
+    let sent = keyed.unwrap_or_else(|| Sent::requested(&command, intent, ReceiptSource::Button));
     let finish = move |outcome: Result<Reply, Failure>| {
         defer(move |_| {
             if let Some(sent) = sent {
@@ -411,7 +424,11 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
                     Err(Failure::NoCore) => {}
                 }
             }
-            finish_request(ticket, name, outcome.map(|_| ()));
+            // Отказ ядра на клавишу виден в строке статуса, как у запроса, которым ответил вид.
+            if keyed_tag && let Err(Failure::Core(error)) = &outcome {
+                with_window(|owner| owner.show_status(Some(error.message())));
+            }
+            finish_request(ticket, name, outcome.as_ref().map(projections::answer));
         });
     };
     // Исход уходит ровно один раз: ядру вместе с командой или сразу, если ядра нет.
@@ -426,6 +443,21 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
     });
     if let Some(finish) = finish {
         finish(Err(Failure::NoCore));
+    }
+}
+
+/// Квитанция клавиши, на которую вид ответил запросом, отказанным до ядра или исполненным окном.
+/// `None` — запрос пришёл не с клавиши.
+fn note_keyed(keyed: Option<Option<Sent>>, refusal: Option<&Refusal>) {
+    let Some(sent) = keyed else {
+        return;
+    };
+    match refusal {
+        None => note_receipt(sent, Ending::Done),
+        Some(refusal) => {
+            with_window(|owner| owner.show_status(Some(&refusal.message)));
+            note_receipt(sent, Ending::NotApplicable);
+        }
     }
 }
 
@@ -511,16 +543,12 @@ fn deliver_page(ticket: PageTicket, outcome: Result<CatalogPage, Refusal>) {
 }
 
 /// Исход запроса тела `ticket`: его получает тело, если оно живо и запрос у него последний.
-fn finish_request(ticket: Ticket, name: &'static str, outcome: Result<(), Failure>) {
-    deliver_request(
-        ticket,
-        name,
-        outcome.map_err(|failure| bodies::refusal(&failure)),
-    );
+fn finish_request(ticket: Ticket, name: &'static str, outcome: Result<Answer, &Failure>) {
+    deliver_request(ticket, name, outcome.map_err(bodies::refusal));
 }
 
 /// Исход запроса тела `ticket` с готовым отказом: отказ ядра или отказ хоста до ядра.
-fn deliver_request(ticket: Ticket, name: &'static str, outcome: Result<(), Refusal>) {
+fn deliver_request(ticket: Ticket, name: &'static str, outcome: Result<Answer, Refusal>) {
     if let Err(refusal) = &outcome {
         owner::say_err(format_args!(
             "shellio: {name} панели {} отклонена: {refusal}",
@@ -2833,6 +2861,8 @@ fn run_action_with(
             name: plugin_action,
             args,
         } => {
+            let tag = source.map(|source| Sent::action(name, source));
+            KEY_RECEIPT.with(|slot| *slot.borrow_mut() = Some(tag));
             let request = with_window(|owner| {
                 if !owner.window.is_visible() {
                     return None;
@@ -2846,11 +2876,20 @@ fn run_action_with(
                 })
             })
             .flatten();
+            // Квитанция, которую не забрал запрос вида: её пишет исход клавиши ниже.
+            let unsent = KEY_RECEIPT.with(|slot| slot.borrow_mut().take());
             match request {
                 Some(Ok((_, KeyOutcome::Local))) => note_receipt(
                     source.map(|source| Sent::action(name, source)),
                     Ending::Done,
                 ),
+                // Квитанцию пишет исход запроса, который вид отправил сам; тело, которого уже нет,
+                // запрос не отправило.
+                Some(Ok((_, KeyOutcome::Sent))) => {
+                    if let Some(tag) = unsent {
+                        note_receipt(tag, Ending::NotApplicable);
+                    }
+                }
                 Some(Ok((panel, KeyOutcome::Request(request)))) => {
                     let routed = MIRROR.with(|mirror| {
                         let mirror = mirror.borrow();

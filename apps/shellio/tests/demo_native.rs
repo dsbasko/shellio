@@ -16,7 +16,7 @@ use plugin_demo_native::model::State as FieldState;
 use plugin_demo_native::view;
 use shellio::bodies::{self, Failure, LATE_DONE, Requests, SharedRequests, Ticket};
 use shellio::intents::Routed;
-use shellio::plugins;
+use shellio::{plugins, projections};
 use shellio_appkit::late_callbacks;
 use shellio_core::test_support::{
     FakeRootResolver, ManualClock, MemoryPersist, SequentialIds, TestPlugin, registry_of,
@@ -27,7 +27,7 @@ use shellio_core::{
 };
 use shellio_layout::Viewport;
 use shellio_plugin_api::{Cardinality, Intent, Registry};
-use shellio_plugin_view::{PanelRequest, PanelSink};
+use shellio_plugin_view::{Answer, PanelRequest, PanelSink};
 use tokio::runtime::Handle;
 
 type TestResult<T> = Result<T, Box<dyn Error>>;
@@ -193,7 +193,7 @@ impl Port {
     /// Исход запроса возвращается телу, если его ещё ждут. `true` — тело его получило.
     fn settle(&self, ticket: Ticket, outcome: &Result<Reply, CoreError>) -> bool {
         let for_body = match outcome {
-            Ok(_) => Ok(()),
+            Ok(reply) => Ok(projections::answer(reply)),
             Err(error) => Err(bodies::refusal(&Failure::Core(error.clone()))),
         };
         match bodies::settle_request(&self.requests, ticket) {
@@ -229,7 +229,7 @@ async fn view_of_one_plugin_opens_a_panel_of_another_through_the_sink() -> TestR
     let outcomes = Rc::new(RefCell::new(Vec::new()));
     let record = || {
         let outcomes = Rc::clone(&outcomes);
-        Box::new(move |outcome: Result<(), _>| outcomes.borrow_mut().push(outcome.is_ok()))
+        Box::new(move |outcome: Result<Answer, _>| outcomes.borrow_mut().push(outcome.is_ok()))
     };
     let request = PanelRequest::Open {
         plugin: "beta".into(),
@@ -385,7 +385,7 @@ fn submit(form: &Rc<RefCell<Form>>, sink: &PanelSink, text: &str) {
     let form = Rc::clone(form);
     sink.send(
         view::request(&value),
-        Box::new(move |outcome| form.borrow_mut().done(outcome)),
+        Box::new(move |outcome| form.borrow_mut().done(outcome.map(drop))),
     );
 }
 

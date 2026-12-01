@@ -11,15 +11,17 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use shellio_core::{
-    CatalogMatch, CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView, Project,
-    ProjectId, Query, Revision, Route, State, TreeProject, TreeScope, TreeView, TreeWorkbench,
+    CatalogMatch, CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView,
+    CommandValue, MemberState as CoreMemberState, Project, ProjectId, Query, Reply, ReplyValue,
+    Revision, Route, SetMember, State, TreeProject, TreeScope, TreeView, TreeWorkbench,
     WorkspaceId,
 };
 use shellio_plugin_api::{
-    CatalogLine, CatalogPage, CauseKindView, CauseView, PageMatch, PageOrder, PageRequest,
-    PageSection, PageTotals, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS, WorkbenchNode,
-    WorkspaceBrief,
+    Blocked, CatalogLine, CatalogPage, CauseKindView, CauseView, Composition, MemberState,
+    PageMatch, PageOrder, PageRequest, PageSection, PageTotals, ProjectNode, Projections, Refused,
+    RouteView, WORKSPACE_NUMBERS, WorkbenchNode, WorkspaceBrief,
 };
+use shellio_plugin_view::Answer;
 
 /// Данные, от которых зависит `query.catalog` воркспейса: записи его проектов вместе с убранными,
 /// пути их корней и число рабочих областей каждого. Ключ шире ответа ядра: лишнее перечитывание
@@ -219,6 +221,64 @@ fn removed_node(state: &State, project: &Project) -> ProjectNode {
     }
 }
 
+/// Значение успешного запроса тела: состав, если ядро ответило на намерение с `preview`.
+pub fn answer(reply: &Reply) -> Answer {
+    match &reply.value {
+        ReplyValue::Command(value) => composition(value).map_or(Answer::Done, Answer::Composition),
+        _ => Answer::Done,
+    }
+}
+
+/// Состав `preview` ответа ядра в типах контракта; другой ответ состава не несёт.
+pub fn composition(value: &CommandValue) -> Option<Composition> {
+    let ids = |projects: &[ProjectId]| projects.iter().map(ToString::to_string).collect();
+    let refused = |members: &[SetMember]| {
+        members
+            .iter()
+            .map(|member| Refused {
+                project: member.project.to_string(),
+                state: match member.state {
+                    CoreMemberState::Missing => MemberState::Missing,
+                    CoreMemberState::Unchanged => MemberState::Unchanged,
+                    CoreMemberState::NameTaken => MemberState::NameTaken,
+                    CoreMemberState::NotRemoved => MemberState::NotRemoved,
+                },
+            })
+            .collect()
+    };
+    match value {
+        CommandValue::Composition { ready, refused: no } => Some(Composition::Set {
+            ready: ids(ready),
+            refused: refused(no),
+        }),
+        CommandValue::ForgetPreview {
+            free,
+            blocked,
+            refused: no,
+        } => Some(Composition::Forget {
+            free: ids(free),
+            blocked: blocked
+                .iter()
+                .map(|blocked| Blocked {
+                    project: blocked.project.to_string(),
+                    causes: blocked.causes.iter().map(cause).collect(),
+                })
+                .collect(),
+            refused: refused(no),
+        }),
+        CommandValue::MovePreview {
+            moving,
+            obstacles,
+            conflicts,
+        } => Some(Composition::Move {
+            moving: ids(moving),
+            obstacles: obstacles.iter().map(cause).collect(),
+            conflicts: ids(conflicts),
+        }),
+        _ => None,
+    }
+}
+
 fn cause(cause: &Cause) -> CauseView {
     CauseView {
         id: cause.id.clone(),
@@ -289,5 +349,125 @@ pub fn page(revision: Revision, request: PageRequest, view: &CatalogView) -> Cat
             removed: view.totals.removed,
             found: view.totals.found,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shellio_core::{Blocked as CoreBlocked, OpenOutcome, PanelId, WorkbenchId};
+
+    use super::*;
+    use crate::scene::tests::id;
+
+    fn pid(n: u8) -> ProjectId {
+        id(n)
+    }
+
+    fn core_cause(project: ProjectId) -> Cause {
+        Cause {
+            id: "c1".to_owned(),
+            kind: CauseKind::ExternalWrite,
+            project,
+            title: "MR !318".to_owned(),
+            related: vec![pid(9)],
+        }
+    }
+
+    #[test]
+    fn previews_of_the_core_become_compositions_of_the_contract() {
+        let (a, b, c) = (pid(1), pid(2), pid(3));
+        let member = |project, state| SetMember { project, state };
+        let set = CommandValue::Composition {
+            ready: vec![a],
+            refused: vec![
+                member(b, CoreMemberState::Missing),
+                member(c, CoreMemberState::NameTaken),
+            ],
+        };
+        assert_eq!(
+            composition(&set),
+            Some(Composition::Set {
+                ready: vec![a.to_string()],
+                refused: vec![
+                    Refused {
+                        project: b.to_string(),
+                        state: MemberState::Missing,
+                    },
+                    Refused {
+                        project: c.to_string(),
+                        state: MemberState::NameTaken,
+                    },
+                ],
+            })
+        );
+
+        let forget = CommandValue::ForgetPreview {
+            free: vec![a],
+            blocked: vec![CoreBlocked {
+                project: b,
+                causes: vec![core_cause(b)],
+            }],
+            refused: vec![
+                member(c, CoreMemberState::NotRemoved),
+                member(pid(4), CoreMemberState::Unchanged),
+            ],
+        };
+        let Some(Composition::Forget {
+            free,
+            blocked,
+            refused,
+        }) = composition(&forget)
+        else {
+            panic!("состав «Забыть»");
+        };
+        assert_eq!(free, [a.to_string()]);
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0].project, b.to_string());
+        assert_eq!(blocked[0].causes, [cause(&core_cause(b))]);
+        assert_eq!(blocked[0].causes[0].kind, CauseKindView::ExternalWrite);
+        assert_eq!(blocked[0].causes[0].related, [pid(9).to_string()]);
+        assert_eq!(
+            refused.iter().map(|no| no.state).collect::<Vec<_>>(),
+            [MemberState::NotRemoved, MemberState::Unchanged]
+        );
+
+        let moving = CommandValue::MovePreview {
+            moving: vec![a, b],
+            obstacles: vec![core_cause(a)],
+            conflicts: vec![b],
+        };
+        assert_eq!(
+            composition(&moving),
+            Some(Composition::Move {
+                moving: vec![a.to_string(), b.to_string()],
+                obstacles: vec![cause(&core_cause(a))],
+                conflicts: vec![b.to_string()],
+            })
+        );
+    }
+
+    #[test]
+    fn replies_without_a_preview_answer_done() {
+        let removed = CommandValue::Removed {
+            removed: vec![pid(1)],
+        };
+        assert_eq!(composition(&removed), None);
+        let opened = Reply {
+            revision: Revision(3),
+            value: ReplyValue::Command(CommandValue::Opened {
+                panel: id::<PanelId>(5),
+                workbench: id::<WorkbenchId>(6),
+                outcome: OpenOutcome::Created,
+            }),
+        };
+        assert_eq!(answer(&opened), Answer::Done);
+        let preview = Reply {
+            revision: Revision(4),
+            value: ReplyValue::Command(CommandValue::Composition {
+                ready: vec![pid(1)],
+                refused: Vec::new(),
+            }),
+        };
+        assert!(matches!(answer(&preview), Answer::Composition(_)));
     }
 }

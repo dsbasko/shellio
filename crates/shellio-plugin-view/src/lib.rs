@@ -24,7 +24,7 @@ pub use body::Body;
 pub use intent::{Handled, IntentRefusal, ListMove, ViewIntent, check_intents};
 pub use neutral::{NeutralFactory, neutral_card};
 pub use pages::{PageDone, PageReader};
-pub use sink::{Done, KeyAnswer, PanelRequest, PanelSink};
+pub use sink::{Answer, Done, KeyAnswer, PanelRequest, PanelSink};
 pub use work::{ViewWork, WorkToken};
 
 /// Фабрика вида плагина. Живёт на главном потоке в таблице фабрик хоста.

@@ -336,7 +336,7 @@ impl Shared {
         };
         let sink = self.sink.clone();
         let asked = ask.clone();
-        let done = move |outcome: Result<(), Refusal>| {
+        let done = move |outcome: Result<shellio_plugin_view::Answer, Refusal>| {
             if let Err(refusal) = outcome
                 && let Some(note) = rename_refused(&asked, &refusal)
             {

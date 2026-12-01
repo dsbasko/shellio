@@ -1128,9 +1128,30 @@
 **Files:**
 - Modify: `crates/shellio-plugin-view/src/sink.rs`, `apps/shellio/src/` (хост панели, `sheet_ui.rs`), `plugins/projects/`
 
-- [ ] путь значения `preview` от хоста к виду с переводом ответа ядра в `bulk::Composition`; запрос вида открыть sheet окна с составом, подтверждение `Flow::confirm` и повтор `preview` после `set_changed`/`move_blocked` (`Flow::refused`)
-- [ ] тесты перевода ответа, sheet владельца-панели и хода `Flow` через хост
-- [ ] рубеж `make check-fast PKGS="shellio-plugin-view plugin-projects plugin-navigator shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 23.1».
+
+⚠️ Решение исполнителя: состав — типы `shellio-plugin-api` рядом с `CauseView` (`Composition`, `Refused`, `Blocked`, `MemberState`), `bulk` их реэкспортирует; `Done` несёт `Answer` (`Done`, `Composition`), ответ ядра переводит `projections::composition` хоста; там же.
+
+⚠️ Решение исполнителя: шаг массового действия с клавиши вид отправляет сам через `PanelSink` и отвечает `KeyAnswer::Sent` — исход доходит до вида, квитанцию клавиши под именем действия пишет исход запроса (`KEY_RECEIPT` окна); другой запрос тела через `PanelSink` бросает ждущий шаг; там же.
+
+⚠️ Задача разделена по правилу деления: sheet окна с владельцем-панелью и его жизненный цикл — задача 23.2 ➕; рубеж расширен потребителями `Done` (`shellio-plugin-api`, `plugin-demo-native`); там же.
+
+- [x] путь значения `preview` от хоста к виду с переводом ответа ядра в `bulk::Composition`; ход `Flow` вида: состав → `Stage::Sheet`, подтверждение `Screen::confirm`, повтор `preview` после `set_changed`/`move_blocked` (`Screen::answer` → `Flow::refused`); sheet окна — задача 23.2 ➕
+- [x] тесты перевода ответа и хода `Flow` через хост (`previews_of_the_core_become_compositions_of_the_contract`, `replies_without_a_preview_answer_done`, `bulk_flow_of_the_catalog_runs_through_the_host` с настоящими отказами ядра, два теста `Screen::answer`)
+- [x] рубеж `make check-fast PKGS="shellio-plugin-view plugin-projects plugin-navigator shellio"` (итоговый — `make check-fast PKGS="shellio-plugin-api shellio-plugin-view plugin-projects plugin-navigator plugin-demo-native shellio"` код 0)
+
+### Task 23.2: ➕ Каталог `projects` (этап 7): sheet массовых действий в окне
+
+Передача задачи 23.1: состав `preview` доходит до `Screen::answer` (`Stage::Sheet`), `Screen::confirm` даёт подтверждение (`Acted::Bulk`), отказ `set_changed`/`move_blocked` снова просит `preview` через `Screen::answer`; шаги идут `Shared::step` через `PanelSink`. Sheet пока не открывается.
+Путь клавиши (`KeyAnswer::Sent`, квитанция `KEY_RECEIPT`, отказ в строке статуса) тестами и живым окном не наблюдался: наблюдение — живая проба задачи или пункт `bulk-remove` задачи 25.
+
+**Files:**
+- Modify: `crates/shellio-plugin-view/src/` (запрос sheet, исход sheet у вида), `docs/adr/0008-plugin-system.md`, `apps/shellio/src/sheet_ui.rs`, `apps/shellio/src/window_ui.rs`, `apps/shellio/src/bodies.rs`, `crates/shellio-control/src/ui.rs`, `apps/shellioctl/src/output.rs`, `plugins/projects/`
+
+- [ ] запрос вида открыть sheet окна с составом данными `SheetContent` (тексты `S.projBulk` и `S.projForget` прототипа); владелец sheet — панель и поколение тела, нажатие и закрытие доходят до вида методом вида, а не исходом в `Requests`; подтверждение `Screen::confirm`, новый состав после повтора `preview` — снова sheet
+- [ ] жизненный цикл: закрытие sheet любым путём (`Esc` через `sync_sheet_view`, `WindowClose`, пересоздание окна, замена другим sheet) бросает действие; закрытие, парковка или пересборка тела закрывает его sheet; владелец `panel` в `ui.overlay.sheet` (провод, эталон, `shellioctl`, запись о `PROTOCOL`)
+- [ ] тесты sheet владельца-панели и хода `Flow` через хост
+- [ ] рубеж `make check-fast PKGS="shellio-plugin-view plugin-projects shellio shellio-control shellioctl"`
 
 ### Task 24: Каталог `projects` (этап 7): видимый срез
 

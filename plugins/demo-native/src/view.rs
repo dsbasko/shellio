@@ -129,7 +129,7 @@ impl Shared {
                     request(&value),
                     Box::new(move |outcome| {
                         if let Some(shared) = shared.upgrade() {
-                            shared.done(outcome);
+                            shared.done(outcome.map(drop));
                         }
                     }),
                 );
@@ -422,7 +422,7 @@ mod tests {
         let form = Rc::clone(form);
         sink.send(
             request(&value),
-            Box::new(move |outcome| form.borrow_mut().done(outcome)),
+            Box::new(move |outcome| form.borrow_mut().done(outcome.map(drop))),
         );
     }
 
@@ -456,7 +456,7 @@ mod tests {
         // Следующее успешное сохранение убирает причину.
         submit(&form, &sink, "shellio-check");
         let (_request, done) = sent.borrow_mut().remove(0);
-        done(Ok(()));
+        done(Ok(shellio_plugin_view::Answer::Done));
         form.borrow_mut().update(State {
             value: "shellio-check".into(),
             edits: 1,

@@ -424,19 +424,27 @@ impl Shared {
         self.show();
     }
 
-    /// Намерение уходит хосту. Исход показывают новые проекции; отказ `preview` бросает
-    /// массовое действие.
+    /// Намерение уходит хосту, исход показывают новые проекции. Хост держит исход только
+    /// последнего запроса тела: ждущий шаг массового действия после него исхода не получит и
+    /// бросается.
     fn ask(&self, ask: Ask) {
-        let preview = ask.args.get("preview").is_some();
+        let mut screen = self.screen.borrow_mut();
+        if screen.awaits() {
+            screen.drop_flow();
+        }
+        drop(screen);
+        self.sink.send(ask.into(), Box::new(|_| {}));
+    }
+
+    /// Шаг массового действия уходит хосту; исход ведёт действие дальше.
+    fn step(&self, ask: Ask) {
         let me = self.me.clone();
         self.sink.send(
             ask.into(),
             Box::new(move |outcome| {
-                if preview
-                    && outcome.is_err()
-                    && let Some(shared) = me.upgrade()
-                {
-                    shared.screen.borrow_mut().drop_flow();
+                if let Some(shared) = me.upgrade() {
+                    let next = shared.screen.borrow_mut().answer(outcome);
+                    shared.run(next);
                 }
             }),
         );
@@ -446,6 +454,7 @@ impl Shared {
         match acted {
             Acted::Read(request) => self.read(request),
             Acted::Ask(ask) => self.ask(ask),
+            Acted::Bulk(ask) => self.step(ask),
             Acted::Local | Acted::NotApplicable => {}
         }
         self.show();
@@ -680,7 +689,7 @@ impl PluginView for CatalogView {
     }
 
     /// Действие строки под курсором или выбора: намерение уходит хосту ответом — квитанцию
-    /// клавиши хост пишет под именем действия.
+    /// клавиши хост пишет под именем действия; шаг массового действия вид отправляет сам.
     fn key(&self, action: &str) -> Option<KeyAnswer> {
         let acted = self.shared.screen.borrow_mut().act(action)?;
         let answer = match acted {
@@ -689,6 +698,11 @@ impl PluginView for CatalogView {
                 KeyAnswer::Local
             }
             Acted::Ask(ask) => KeyAnswer::Request(ask.into()),
+            // Исход шага массового действия нужен виду: запрос идёт через `PanelSink`.
+            Acted::Bulk(ask) => {
+                self.shared.step(ask);
+                KeyAnswer::Sent
+            }
             Acted::Local => KeyAnswer::Local,
             Acted::NotApplicable => KeyAnswer::NotApplicable,
         };

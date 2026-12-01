@@ -12,6 +12,7 @@ mod id;
 mod intent;
 mod manifest;
 mod model;
+mod preview;
 mod projection;
 mod registry;
 mod search;
@@ -27,6 +28,7 @@ pub use manifest::{Cardinality, CommandSpec, KeyDefault, Manifest, PluginInfo, Z
 pub use model::{
     DynModel, PanelModel, Presentation, Reach, Refusal, Region, STATE_LIMIT, Step, Via,
 };
+pub use preview::{Blocked, Composition, MemberState, Refused};
 pub use projection::{
     CauseKindView, CauseView, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS,
     WorkbenchNode, WorkspaceBrief,

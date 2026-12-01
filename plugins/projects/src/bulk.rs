@@ -2,11 +2,13 @@
 //! `projects`»): сначала `preview` с составом и препятствиями, затем подтверждение sheet. Показ и
 //! скрытие идут без sheet ([`crate::browse::Catalog::toggle_list`]).
 //!
-//! Состав `preview` хост переводит из ответа ядра в типы этого модуля, как страницу каталога:
-//! плагин от ядра не зависит, id идут строкой проводной формы.
+//! Состав `preview` хост переводит из ответа ядра в типы `shellio-plugin-api`, как страницу
+//! каталога, и отдаёт исходом запроса тела: плагин от ядра не зависит, id идут строкой проводной
+//! формы.
 
 use serde_json::{Value, json};
-use shellio_plugin_api::{CauseView, Intent, PageSection};
+pub use shellio_plugin_api::{Blocked, Composition, MemberState, Refused};
+use shellio_plugin_api::{Intent, PageSection};
 use shellio_plugin_view::PanelRequest;
 
 /// Намерение для хоста: имя из закрытого списка и поля его команды объектом JSON.
@@ -74,80 +76,31 @@ impl Action {
     }
 }
 
-/// Почему участник набора не проходит.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MemberState {
-    /// Проекта нет: забыт, не существовал или его воркспейс удалён.
-    Missing,
-    /// Уже в целевом состоянии.
-    Unchanged,
-    /// Имя возвращаемого проекта занято.
-    NameTaken,
-    /// Забыть можно только убранный проект.
-    NotRemoved,
-}
-
-/// Участник набора, который не проходит.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refused {
-    pub project: String,
-    pub state: MemberState,
-}
-
-/// Проект с препятствиями «Забыть».
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Blocked {
-    pub project: String,
-    pub causes: Vec<CauseView>,
-}
-
-/// Состав `preview`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Composition {
-    /// «Убрать» и «Вернуть»: пройдут `ready`, не пройдут `refused`.
-    Set {
-        ready: Vec<String>,
-        refused: Vec<Refused>,
-    },
-    /// «Забыть»: свободные, занятые с препятствиями и не проходящие.
-    Forget {
-        free: Vec<String>,
-        blocked: Vec<Blocked>,
-        refused: Vec<Refused>,
-    },
-    /// «Перенести»: проекты набора, препятствия и проекты с именем, занятым в цели.
-    Move {
-        moving: Vec<String>,
-        obstacles: Vec<CauseView>,
-        conflicts: Vec<String>,
-    },
-}
-
-impl Composition {
-    const fn fits(&self, action: &Action) -> bool {
-        match self {
-            Self::Set { .. } => matches!(action, Action::Remove | Action::Restore),
-            Self::Forget { .. } => matches!(action, Action::Forget),
-            Self::Move { .. } => matches!(action, Action::Move { .. }),
-        }
+/// Состав не того действия: «Убрать» и «Вернуть» ждут `Set`, «Забыть» — `Forget`, перенос — `Move`.
+const fn fits(composition: &Composition, action: &Action) -> bool {
+    match composition {
+        Composition::Set { .. } => matches!(action, Action::Remove | Action::Restore),
+        Composition::Forget { .. } => matches!(action, Action::Forget),
+        Composition::Move { .. } => matches!(action, Action::Move { .. }),
     }
+}
 
-    /// Проекты, которые несёт подтверждение. Пусто — подтверждать нечего.
-    #[must_use]
-    pub fn confirmed(&self) -> &[String] {
-        match self {
-            Self::Set { ready, .. } => ready,
-            Self::Forget { free, .. } => free,
-            Self::Move {
-                moving,
-                obstacles,
-                conflicts,
-            } => {
-                if obstacles.is_empty() && conflicts.is_empty() {
-                    moving
-                } else {
-                    &[]
-                }
+/// Проекты, которые несёт подтверждение состава. Пусто — подтверждать нечего: перенос с
+/// препятствиями или конфликтом имени не подтверждается.
+#[must_use]
+pub fn confirmed(composition: &Composition) -> &[String] {
+    match composition {
+        Composition::Set { ready, .. } => ready,
+        Composition::Forget { free, .. } => free,
+        Composition::Move {
+            moving,
+            obstacles,
+            conflicts,
+        } => {
+            if obstacles.is_empty() && conflicts.is_empty() {
+                moving
+            } else {
+                &[]
             }
         }
     }
@@ -216,7 +169,7 @@ impl Flow {
 
     /// Состав `preview`: sheet показывает его.
     pub fn composition(&mut self, composition: Composition) -> Result<(), Unexpected> {
-        if self.stage != Stage::Preview || !composition.fits(&self.action) {
+        if self.stage != Stage::Preview || !fits(&composition, &self.action) {
             return Err(Unexpected);
         }
         self.stage = Stage::Sheet(composition);
@@ -228,7 +181,7 @@ impl Flow {
         let Stage::Sheet(composition) = &self.stage else {
             return None;
         };
-        let projects = composition.confirmed().to_vec();
+        let projects = confirmed(composition).to_vec();
         if projects.is_empty() {
             return None;
         }
@@ -249,7 +202,7 @@ impl Flow {
 
 #[cfg(test)]
 mod tests {
-    use shellio_plugin_api::CauseKindView;
+    use shellio_plugin_api::{CauseKindView, CauseView};
 
     use super::*;
 
