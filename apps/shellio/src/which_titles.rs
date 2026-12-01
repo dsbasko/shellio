@@ -6,7 +6,7 @@ use shellio_keymap::Binding;
 use shellio_plugin_api::Registry;
 
 /// Действия хоста с названием.
-const HOST: [(&str, &str); 20] = [
+const HOST: [(&str, &str); 21] = [
     ("palette.open", "Поиск и команды"),
     ("panel.focus.left", "Фокус влево"),
     ("panel.focus.down", "Фокус вниз"),
@@ -28,6 +28,7 @@ const HOST: [(&str, &str); 20] = [
     ("ui.appearance.cycle", "Сменить тему"),
     ("app.quit", "Выйти из shellio"),
     ("mode.toggle", "Переключить режим"),
+    ("workspace.popover", "Переключить воркспейс"),
 ];
 
 const PANEL_OPEN: &str = "panel.open.";
@@ -96,6 +97,7 @@ mod tests {
                 row("Space", "Поиск и команды", false),
                 row("t", "Открыть: Терминал", false),
                 row("z", "Зоны", true),
+                row("W", "Переключить воркспейс", false),
             ]
         );
         assert_eq!(
@@ -177,6 +179,7 @@ mod tests {
             [
                 row("Space", "Поиск и команды", false),
                 row("z", "Зоны", true),
+                row("W", "Переключить воркспейс", false),
                 row("t", "Открыть: Демо: список", false),
             ]
         );

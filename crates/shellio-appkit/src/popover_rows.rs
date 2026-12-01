@@ -401,6 +401,14 @@ fn shapes(state: &PopoverRowsState) -> impl Iterator<Item = (bool, bool)> + '_ {
         .map(|row| (row.sub.is_some(), row.separated))
 }
 
+/// Часть узла знака слева и его значок; без значка — пустое место отметки.
+fn lead_part(lead: &PopoverLead) -> (&'static str, Option<&str>) {
+    match lead {
+        PopoverLead::Check(on) => ("check", on.then_some("check")),
+        PopoverLead::Icon(name) => ("icon", Some(name.as_str())),
+    }
+}
+
 /// Сторона значка знака слева.
 fn lead_icon(lead: &PopoverLead) -> f64 {
     match lead {
@@ -543,10 +551,7 @@ impl PopoverRows {
                 ));
             }
             if let Some(lead) = &row.lead {
-                let (part, name) = match lead {
-                    PopoverLead::Check(on) => ("check", on.then_some("check")),
-                    PopoverLead::Icon(name) => ("icon", Some(name.as_str())),
-                };
+                let (part, name) = lead_part(lead);
                 let node = inspect::node(
                     &format!("{row_id}.{part}"),
                     "Icon",
@@ -555,11 +560,11 @@ impl PopoverRows {
                     None,
                     None,
                 );
-                let node = match name {
-                    Some(name) => node.with_icon(name, lead_icon(lead), icon_ink),
+                // Пустое место отметки ключа не несёт: у прототипа ключ `.check` — у самой галочки.
+                nodes.push(match name {
+                    Some(name) => keyed(node.with_icon(name, lead_icon(lead), icon_ink), part),
                     None => node,
-                };
-                nodes.push(keyed(node, part));
+                });
             }
             if row.trail.is_some() {
                 nodes.push(keyed(
@@ -817,6 +822,20 @@ mod tests {
         assert_eq!(slots.title.x, 32.0);
         assert_eq!(slots.trail, Some(Frame::new(223.0, 5.0, 30.0, 18.0)));
         assert_eq!(slots.key, Some(Frame::new(259.0, 5.5, 17.0, 17.0)));
+    }
+
+    /// Ключ сверки получает только нарисованный знак: пустое место отметки — без значка.
+    #[test]
+    fn only_a_drawn_lead_has_an_icon() {
+        assert_eq!(
+            lead_part(&PopoverLead::Check(true)),
+            ("check", Some("check"))
+        );
+        assert_eq!(lead_part(&PopoverLead::Check(false)), ("check", None));
+        assert_eq!(
+            lead_part(&PopoverLead::Icon("plus".to_owned())),
+            ("icon", Some("plus"))
+        );
     }
 
     /// Курсор и щелчок считают только строки с действием.

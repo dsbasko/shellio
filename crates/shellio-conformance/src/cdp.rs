@@ -102,7 +102,14 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         // Часть зоны — плитка с рамкой и радиусом; меню, выбор, палитра и which-key — плавающие плитки.
         "section" if numbered(".part.") => ElementKind::Plate,
         _ if last == "menu"
-            || matches!(ck, "picker" | "palette" | "whichkey" | "status.toast.list") =>
+            || matches!(
+                ck,
+                "picker"
+                    | "palette"
+                    | "whichkey"
+                    | "status.toast.list"
+                    | "chrome.workspace.popover"
+            ) =>
         {
             ElementKind::Plate
         }

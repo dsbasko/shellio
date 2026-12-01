@@ -38,9 +38,9 @@
   const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const starts = (a, p) => a.length > p.length && p.every((x, i) => x === a[i]);
 
-  // Лидер мира P1.6 сцены сверки: продолжения `Space` есть только у действий продукта — палитра,
-  // открытие терминала и зоны. Терминал называется как строка палитры того же действия.
-  const LEADER_P16 = { palette: null, 'terminal.new': 'Открыть: Терминал', 'zone.left': null, 'zone.bottom': null, 'zone.right': null };
+  // Лидер мира сцены сверки: продолжения `Space` есть только у действий продукта — палитра,
+  // открытие терминала, зоны и поповер воркспейса. Терминал называется как строка палитры того же действия.
+  const LEADER_P16 = { palette: null, 'terminal.new': 'Открыть: Терминал', 'zone.left': null, 'zone.bottom': null, 'zone.right': null, 'ws.switch': null };
 
   S.bindings = () => {
     const out = [];

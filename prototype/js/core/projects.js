@@ -624,9 +624,21 @@
     const had = S.ov.has('pop'); if (had && had.wsPop) { S.ov.pop(had); return; }
     const marks = S.crossAttention();
     const openCatalog = () => S.open('projects', { zone: 'center' });
+    // Ключи сверки строк — `chrome.workspace.popover.row.<n>` сверху вниз через обе группы.
+    const ck = 'chrome.workspace.popover';
     const o = S.popover(anchor('.ws-btn'), {
-      title: 'Воркспейсы', width: 300,
-      body: () => `${S.workspaces().map((w, i) => K.row({ k: w.id, lead: `<span class="ws-check">${w.id === St.route.ws ? icon('check', 13) : ''}</span>`, title: esc(w.title), sub: projWord(S.projectsIn(w.id).filter((p) => !p.removedAt).length), do: 'go', arg: w.id, quiet: true, trail: `${marks[w.id] ? `<span class="ws-n">${marks[w.id]}</span>` : ''}${i < 9 ? K.kbd(`Cmd-${i + 1}`) : ''}` })).join('')}<div class="pop-sep"></div>${K.row({ k: 'sw', icon: 'branch', title: 'Проект и рабочая область…', do: 'sw', quiet: true, trail: K.kbd('s') })}${K.row({ k: 'new', icon: 'plus', title: 'Новый воркспейс', do: 'new', quiet: true, trail: K.kbd('n') })}${K.row({ k: 'edit', icon: 'gear', title: `Изменить «${esc(S.ws().title)}»…`, do: 'edit', quiet: true, trail: K.kbd('e') })}${K.row({ k: 'cat', icon: 'grid', title: 'Управление проектами…', do: 'cat', quiet: true, trail: K.kbd('c') })}`,
+      title: 'Воркспейсы', width: 300, ck,
+      body: () => {
+        const list = S.workspaces();
+        const acts = [
+          { k: 'sw', icon: 'branch', title: 'Проект и рабочая область…', key: 's' },
+          { k: 'new', icon: 'plus', title: 'Новый воркспейс', key: 'n' },
+          { k: 'edit', icon: 'gear', title: `Изменить «${esc(S.ws().title)}»…`, key: 'e' },
+          { k: 'cat', icon: 'grid', title: 'Управление проектами…', key: 'c' },
+        ];
+        const ws = list.map((w, i) => { const rk = `${ck}.row.${i + 1}`; return K.row({ k: w.id, ck: rk, lead: `<span class="ws-check">${w.id === St.route.ws ? icon('check', 13, `${rk}.check`) : ''}</span>`, title: esc(w.title), sub: projWord(S.projectsIn(w.id).filter((p) => !p.removedAt).length), do: 'go', arg: w.id, quiet: true, trail: marks[w.id] ? `<span class="ws-n">${marks[w.id]}</span>` : '', key: i < 9 ? `Cmd-${i + 1}` : null }); });
+        return `${ws.join('')}<div class="pop-sep"></div>${acts.map((a, i) => K.row({ ...a, do: a.k, quiet: true, ck: `${ck}.row.${list.length + i + 1}` })).join('')}`;
+      },
       on: { go: (id) => S.goWs(id), sw: (_, x) => { S.ov.pop(x); S.switcher(); }, new: (_, x) => { S.ov.pop(x); S.wsNew(); }, edit: (_, x) => { S.ov.pop(x); S.wsEdit(); }, cat: (_, x) => { S.ov.pop(x); openCatalog(); } },
       onKey: (e, tok, x) => {
         if (/^[1-9]$/.test(tok)) { const w = S.workspaces()[+tok - 1]; if (w) S.goWs(w.id); return true; }

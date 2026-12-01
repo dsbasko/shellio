@@ -1846,11 +1846,19 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `prototype/js/core/keyboard.js`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] дымовой прогон бандла: вид строк поповера, `1`–`9`, `s`, `n`, `e`, `c`, повторный щелчок по кнопке воркспейса
-- [ ] название which-key `<leader>W` «Переключить воркспейс» (`which_titles::HOST`, `LEADER_P16` прототипа); правка прототипа «`data-ck` поповера воркспейса», состояние `workspace-popover` с рецептом, полный `make passports` (из перенятых меняется только `whichkey-leader`)
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-keymap"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.2.1».
+
+⚠️ Решение исполнителя: плашка клавиши строки — `K.row({key})`, ключ `<строка>.key` у `kbd`, `.row-r` такой строки ключа `.trail` не несёт; `.check` — у самой галочки активного, пустое место отметки ключа не несёт ни в прототипе, ни в продукте (`lead_part`). Журнал, «Прототип», «Продукт».
+
+⚠️ Правка вне списка файлов: `crates/shellio-keymap/src/defaults.rs` — `<leader>W` после `<leader>z l` (порядок which-key прототипа: `W` после `z`), `crates/shellio-conformance/src/keys.rs` и `cdp.rs` — шаблоны и род ключей `chrome.workspace.popover…`, `prototype/js/core/kit.js` — `K.row` с `key`, `docs/ux.md` — кнопка и поповер воркспейса. Журнал, «Продукт».
+
+- [x] дымовой прогон бандла: вид строк поповера, `1`–`9`, `s`, `n`, `e`, `c`, повторный щелчок по кнопке воркспейса (`task-30.2.1/smoke.sh`: ключи и кадры против паспорта `light-normal` в пределах точки, подписи на 2 ниже по высоте строки — судит оракул задачи 32; щелчок мышью открывает, повторный закрывает, `1` активного закрывает, `2` переходит, `n`/`e` — формы, `s` — «Действие пока недоступно», `c` — `projects.manage`, `Space ⇧W` открывает; `keystroke` цифры System Events шлёт кодом цифрового блока — бэклог `keypad-digits-are-not-chords`)
+- [x] название which-key `<leader>W` «Переключить воркспейс» (`which_titles::HOST`, `LEADER_P16` прототипа); правка прототипа «`data-ck` поповера воркспейса», состояние `workspace-popover` с рецептом, полный `make passports` (из перенятых меняется только `whichkey-leader`) (`make passports` — код 0, 192 ячейки, у 184 перенятых только штамп, `whichkey-leader` — пункт `W` четвёртым; тесты `only_a_drawn_lead_has_an_icon`, `workspace_popover_keys_take_their_element_kinds`, `leader_continuations_follow_the_prototype`)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-keymap"` (код 0 с первого прогона, `task-30.2.1/check-fast.log`)
 
 ### Task 30.2.2: ➕ Формы воркспейса (этап 8): `workspace-edit` и пересъём
+
+Передача задачи 30.2.1: `conform-workspace-popover` через `conformance.sh` не прогонялся (нажатие AXPress и оракул — `not_run`, судит задача 32). Плашка поповера в продукте на x=81 против 84 вместе с кнопкой: исключение «Начало кнопки воркспейса» покрывает только `chrome.workspace` — расхождение поповера `fail` с передачей задаче 32; подписи `.label` и `.title` строк — высоты 16 против 18. Цифра активного воркспейса и `s` закрывают поповер, прототип его оставляет (журнал «Task 30.2»).
 
 Передача задачи 29.1: части формы в `ui.inspect` — `sheet.body.content.form.{label,field,order.label,order.key,order.up,order.down,note}` без `ck` (`crates/shellio-appkit/src/sheet_form.rs`), ключ плашки — `sheet` (`workspace_form::CK`). Ширины малых кнопок «Выше» и «Ниже» дробные (`small_width` без округления). Среди состояний реестра sheet ещё нет: путь съёма sheet — правило «Поверхности как окна».
 

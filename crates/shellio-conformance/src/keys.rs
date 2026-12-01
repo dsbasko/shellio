@@ -24,6 +24,15 @@ pub const TEMPLATES: &[&str] = &[
     "chrome.workspace.label",
     "chrome.workspace.count",
     "chrome.workspace.chevron",
+    // Поповер воркспейса: строки воркспейсов и действий сверху вниз через обе группы.
+    "chrome.workspace.popover",
+    "chrome.workspace.popover.title",
+    "chrome.workspace.popover.row.{n}",
+    "chrome.workspace.popover.row.{n}.check",
+    "chrome.workspace.popover.row.{n}.icon",
+    "chrome.workspace.popover.row.{n}.label",
+    "chrome.workspace.popover.row.{n}.sub",
+    "chrome.workspace.popover.row.{n}.key",
     "chrome.search",
     "chrome.search.icon",
     "chrome.search.label",
@@ -604,6 +613,52 @@ mod tests {
             assert_eq!(check_key(key), Ok(()), "{key}");
             assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
         }
+    }
+
+    #[test]
+    fn workspace_popover_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        use crate::registry::Surface;
+        for (tag, key, kind) in [
+            ("div", "chrome.workspace.popover", ElementKind::Plate),
+            ("span", "chrome.workspace.popover.title", ElementKind::Text),
+            (
+                "div",
+                "chrome.workspace.popover.row.2",
+                ElementKind::Container,
+            ),
+            (
+                "svg",
+                "chrome.workspace.popover.row.2.check",
+                ElementKind::Icon,
+            ),
+            (
+                "svg",
+                "chrome.workspace.popover.row.4.icon",
+                ElementKind::Icon,
+            ),
+            (
+                "span",
+                "chrome.workspace.popover.row.1.label",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "chrome.workspace.popover.row.1.sub",
+                ElementKind::Text,
+            ),
+            (
+                "kbd",
+                "chrome.workspace.popover.row.7.key",
+                ElementKind::Badge,
+            ),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+            assert!(Surface::Layout.owns(key), "{key}");
+        }
+        assert!(check_key("chrome.workspace.popover.row.1.trail").is_err());
     }
 
     #[test]

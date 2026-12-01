@@ -97,11 +97,9 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 63] = [
     // прототипа (`commands.js`): клавиша `:`, в палитре не показывается.
     (Ctx::Navigation, ":", "cmdline.open", None),
     // Лидер P1.6 (ADR-0010, «Уточнено в P1.6 (планирование): наложения») в порядке команд
-    // прототипа: палитра, терминал, зоны.
+    // прототипа: палитра, терминал, зоны, поповер воркспейса.
     (Ctx::Navigation, "<leader><leader>", "palette.open", None),
     (Ctx::Navigation, "<leader>t", "panel.open.terminal", None),
-    // Поповер воркспейса (`ws.switch` прототипа, `Space W`).
-    (Ctx::Navigation, "<leader>W", "workspace.popover", None),
     (
         Ctx::Navigation,
         "<leader>z h",
@@ -110,6 +108,8 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 63] = [
     ),
     (Ctx::Navigation, "<leader>z j", "layout.toggle.bottom", None),
     (Ctx::Navigation, "<leader>z l", "layout.toggle.side", None),
+    // Поповер воркспейса (`ws.switch` прототипа, `Space W`): команда прототипа идёт после зон.
+    (Ctx::Navigation, "<leader>W", "workspace.popover", None),
     (Ctx::Navigation, "Ctrl-o", "history.back", None),
     (Ctx::Navigation, "Ctrl-i", "history.forward", None),
 ];
