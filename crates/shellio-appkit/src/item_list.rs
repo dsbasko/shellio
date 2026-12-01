@@ -458,7 +458,8 @@ impl ItemRowView {
             colors.text_3,
         );
         ivars.count.setHidden(row.count.is_none());
-        let tint = layer::ns_color(colors.text_3);
+        // Значок любой кнопки строки — `text-2` (`.row svg.i`), а не `text-3` кнопки-значка.
+        let tint = layer::ns_color(colors.text_2);
         for (button, action) in ivars.buttons.borrow().iter().zip(&row.actions) {
             button.describe(
                 &action.icon,

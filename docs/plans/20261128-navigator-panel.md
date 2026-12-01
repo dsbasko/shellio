@@ -1437,14 +1437,24 @@
 Передача задачи 24.7.2: детали — `FactSheet`, ключи `detail` (узел), `detail.fact` (класс `FactList`, прямоугольник `dl`), `detail.fact.<n>.key|value` — кадр ячейки сетки, а не набора (`dt`/`dd` у `kind_of` сейчас `Container`), `detail.action.<n>` с `.label|.key`; линия — `divider.1` (класс `Divider`). Баннер аккаунта (`K.banner`) продукт не строит: у `p17` аккаунты обычного мира есть — проверить по записи. Кнопки деталей в живом окне не нажимались (стенд `task-24.7.2/`, `STATE=detail|bottom`).
 Передача задачи 24.7.1: строки списка — `ItemList`, ключи `list.row.<n>` с `.check` (флажок — `span.check`, плитка), `.icon`, `.label`, `.sub`, `.trail` (`.row-r` с кнопками: у `kind_of` это `span` — текст, нужен контейнер), `.action.<n>` с `.icon` (`span`-кнопка вне `.body.row.` — проверить `kind_of`); высота строки 36, подпись и название — высота поля 16 при строке 18. Щелчки флажка, «+»/«−» строки списка в живом окне не нажимались — проверить первыми (стенд `task-24.7.1/`).
 
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 24.7.3».
+
+⚠️ Решение исполнителя: `projects-left` скрывает правую зону (`hide_zone right`, как `layout-left-plate`): без этого левая плитка уводит центр и низ ниже `min_size` в заглушки, и съём падает на постусловии; журнал, раздел «Task 24.7.3», «Рецепты».
+
+⚠️ Правка вне списка файлов: по записи окна — цвет значков кнопок строки списка `text-2` (`.row svg.i`, `item_list.rs`), узел деталей без ключа `detail` (`K.scroll` без ключа, `fact_sheet.rs`), высота крошки деталей 18 (`context_bar.rs`), `.trail` строки списка — контейнер в `kind_of` (`cdp.rs`); там же, «Первая запись» и «Ключи».
+
+⚠️ `fail` с передачей задаче 26: маски значков строки 5 `projects-bottom` у края прокрутки — фон зоны 231 против 232 на пороге `ICON_FG`, как в задаче 24.6.2; продукт совпадает, бэклог `icon-mask-shell-background-at-fg-threshold` дополнен; там же, «Повторная запись».
+
 **Files:**
 - Modify: `crates/shellio-conformance/src/keys.rs`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
 
-- [ ] состояния `projects-left`, `projects-right`, `projects-bottom` с рецептами и назначения пар `projects` × зона (вместе с `projects × center`); `make passports STATES="…"`
-- [ ] запись окна `p17` трёх состояний против паспортов оракулом: расхождения — правка продукта; неустранённое — `fail` с передачей
-- [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
+- [x] состояния `projects-left`, `projects-right`, `projects-bottom` с рецептами и назначения пар `projects` × зона (вместе с `projects × center`); `make passports STATES="…"` (код 0, 12 ячеек)
+- [x] запись окна `p17` трёх состояний против паспортов оракулом: расхождения — правка продукта; неустранённое — `fail` с передачей (`light-normal`: слева и справа вне `status.*` 0; внизу 3 маски строки 5 у края прокрутки — `fail` с передачей задаче 26; щелчки флажка, «−», кнопки деталей в живом окне — по прототипу; прочие ячейки — `not_run` до рубежа этапа 7)
+- [x] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"` (код 0)
 
 ### Task 25: Каталог `projects` (этап 7): пункты
+
+Передача задачи 24.7.3 пункту `projects-zones`: каталог в левой плитке при открытой правой зоне уводит центр и низ в заглушки в 1180×720 (рецепт `projects-left` скрывает правую зону); узел деталей (`FactSheet`) ключа `detail` не несёт — части читаются по `detail.fact`, `detail.action.<n>` или по имени узла.
 
 Передача задачи 24.2 пункту `bulk-remove`: ключ sheet каталога — `sheet`; строки тела читаются по имени узла `sheet.body.content.row.<ProjectId>`, ключ сверки `row.<n>` — только для паспорта.
 
@@ -1466,6 +1476,8 @@
 Передача задачи 24.6.1: `conform-projects-center` и `conform-projects-bulk` несут по 34 расхождения эталона — «Папка» (`row.N.folder.label` `frame`, `truncated`) и «Открыт» (`row.N.opened.label` `text`, `frame`): `fail` до правки прототипа владельцем (бэклог `prototype-folder-span-measured-past-cell-clip`, `prototype-when-opened-ignores-scene-offsets`).
 
 Передача задачи 24.6.2: там же маски `row.20.action.{1,2}.icon` (0,297 и 0,282) — `fail` до решения о мере маски у края прокрутки: фон зоны под плиткой в снимке продукта на пороге `ICON_FG` (бэклог `icon-mask-shell-background-at-fg-threshold`).
+
+Передача задачи 24.7.3: тот же случай в `conform-projects-bottom` — маски `list.row.5.icon`, `.action.{1,2}.icon` (0,687; 0,770; 0,708), тот же бэклог; `conform-projects-left|right` на записи `light-normal` вне `status.*` чистые.
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–7 `pass`

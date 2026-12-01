@@ -547,6 +547,35 @@ fn kinds_of_layout_keys() {
         kind_of("span", "zone.center.part.1.body.toolbar.sections.1.label"),
         ElementKind::Text
     );
+    // Каталог сбоку: правая часть строки списка и крошка деталей — группы, кнопки строки,
+    // «К списку» и действия деталей — контролы, пары деталей — ячейки сетки.
+    for ck in [
+        "zone.right.part.1.body.list.row.3.trail",
+        "zone.right.part.1.body.detail.crumbs",
+        "zone.bottom.part.1.body.detail.fact.2.value",
+        "zone.bottom.part.1.body.divider.1",
+    ] {
+        let tag = if ck.contains(".fact.") {
+            "dd"
+        } else if ck.ends_with("divider.1") {
+            "div"
+        } else {
+            "span"
+        };
+        assert_eq!(kind_of(tag, ck), ElementKind::Container, "{ck}");
+    }
+    for ck in [
+        "zone.right.part.1.body.list.row.3.action.1",
+        "zone.right.part.1.body.detail.back",
+        "zone.right.part.1.body.detail.action.2",
+        "zone.right.part.1.body.toolbar.section",
+    ] {
+        assert_eq!(kind_of("button", ck), ElementKind::Control, "{ck}");
+    }
+    assert_eq!(
+        kind_of("span", "zone.right.part.1.body.list.row.3.sub"),
+        ElementKind::Text
+    );
     assert_eq!(
         kind_of("span", "zone.center.part.1.tabs.tab.1.close"),
         ElementKind::Control

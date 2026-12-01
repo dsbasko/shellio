@@ -81,7 +81,9 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "span" if ck.contains(".body.") && (last == "chip" || numbered(".chip.")) => {
             ElementKind::Plate
         }
-        // Строка крошек и точка статуса строки тела своего текста не несут.
+        // Строка крошек, точка статуса строки тела и правая часть строки списка каталога (число
+        // сессий и кнопки) своего текста не несут.
+        "span" if ck.contains(".body.list.row.") && last == "trail" => ElementKind::Container,
         "span" if ck.contains(".body.") && matches!(last, "crumbs" | "status") => {
             ElementKind::Container
         }

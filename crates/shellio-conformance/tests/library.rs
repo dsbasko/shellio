@@ -492,6 +492,15 @@ fn key_templates_accept_semantic_paths() {
         "zone.center.part.1.body.table.head.check.box",
         "zone.center.part.1.body.table.row.12.title.mark",
         "zone.center.part.1.body.table.row.1.action.2.icon",
+        "zone.left.part.2.body.toolbar.section.key",
+        "zone.left.part.2.body.list.row.7.check",
+        "zone.left.part.2.body.list.row.7.trail",
+        "zone.left.part.2.body.list.row.7.action.2.icon",
+        "zone.right.part.1.body.detail.back.icon",
+        "zone.right.part.1.body.detail.crumbs.1",
+        "zone.right.part.1.body.detail.fact.5.value",
+        "zone.right.part.1.body.detail.action.3.key",
+        "zone.bottom.part.1.body.divider.1",
     ] {
         assert!(check_key(key).is_ok(), "{key}");
     }
@@ -521,6 +530,10 @@ fn key_templates_reject_names_ids_and_unknown_paths() {
         "status.toast.list.rows.row.1",
         "zone.center.part.1.body.table.row.1.name",
         "zone.center.part.1.body.table.head.check.icon",
+        "zone.left.part.2.body.list.row.p3",
+        "zone.left.part.2.body.list.row.1.check.box",
+        "zone.right.part.1.body.detail.fact.1",
+        "zone.right.part.1.body.detail.toolbar.back",
     ] {
         assert!(check_key(key).is_err(), "{key}");
     }

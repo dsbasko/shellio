@@ -973,7 +973,10 @@ impl ContextView {
     /// Части по [`context_bar_layout`] для текущего размера.
     fn place(&self) {
         let ivars = self.ivars();
-        let Some(state) = ivars.owner.call(|model| model.state.borrow().clone()) else {
+        let Some((state, theme)) = ivars
+            .owner
+            .call(|model| (model.state.borrow().clone(), model.theme.get()))
+        else {
             return;
         };
         let parts = ivars.parts.borrow();
@@ -1010,9 +1013,12 @@ impl ContextView {
                     },
                 ) => (
                     crumbs_width(texts, separators),
-                    texts
-                        .first()
-                        .map_or(0.0, |field| field.intrinsicContentSize().height),
+                    // `.crumb` — строка своего набора (`body` 13/18), а не поле подписи.
+                    if texts.is_empty() {
+                        0.0
+                    } else {
+                        theme.metrics.line_height.body
+                    },
                 ),
             })
             .collect();

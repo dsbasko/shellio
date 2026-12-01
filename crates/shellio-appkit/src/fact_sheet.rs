@@ -228,7 +228,8 @@ impl FactSheet {
     /// `.value` (кадр — ячейка сетки, а не набор), кнопки `<id>.action.<id кнопки>` с подписью
     /// `.label` и плашками клавиш `.key.<k>`. С ключом `ck` части получают ключи сверки `K.kv` и
     /// `K.btn` прототипа: `<ck>.fact`, `<ck>.fact.<n>.key|value`, `<ck>.action.<n>` с `.label` и
-    /// `.key` (одна плашка).
+    /// `.key` (одна плашка). Сам узел деталей ключа не несёт: прокрутка `K.scroll` прототипа без
+    /// ключа, родитель частей в сверке — тело.
     pub fn inspect_keyed(
         &self,
         id: &str,
@@ -241,12 +242,11 @@ impl FactSheet {
         let state = self.view.rust().state.borrow();
         let keyed = |node: InspectNode, part: Option<&str>| match (ck, part) {
             (Some(ck), Some(part)) => node.with_ck(format!("{ck}.{part}")),
-            (Some(ck), None) => node.with_ck(ck.to_owned()),
-            (None, _) => node,
+            _ => node,
         };
         let mut root = inspect::node(id, "FactSheet", parent, view, None, None);
         root.facts.label = Some(state.label.clone());
-        let mut nodes = vec![keyed(root, None)];
+        let mut nodes = vec![root];
         let frames = parts.frames.borrow();
         let Some(frames) = frames.as_ref() else {
             return nodes;
