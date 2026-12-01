@@ -1069,9 +1069,19 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/` (sheet), `apps/shellio/src/key_router.rs`, `apps/shellio/src/window_ui.rs`
 
-- [ ] нажатие кнопок и клавиши sheet → `SheetIntent`, фокус и возврат прежнего ответчика, проводка в `key_router`, `ui.overlay` и хост; чтение состава sheet в `ui.overlay`
-- [ ] тесты намерений, фокуса и чтения
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 21».
+
+⚠️ Решение исполнителя: sheet — свой модальный слой `KeyRouter` (`open_sheet`, `Decision::Sheet`), а не четвёртый `OverlayKind`; `Esc` снимает слой в решении, `Run` — нет (закрывает владелец, у прототипа есть `close: false`); там же, «Слой» и «Исходы».
+
+⚠️ Решение исполнителя: под sheet проходят `Cmd-q`, `Cmd-w` и `workspace.focus.index` (`Cmd-<n>`), остальные аккорды таблицы поглощаются и из поля; основание — `keyboard.js:105` и ADR-0010 (отказ `sheet_open` у обработчика); там же, «Сквозные аккорды».
+
+⚠️ Решение исполнителя: кнопка подвала — нажимаемый контрол (`Press` → `performClick:` той же целью, что щелчок), поле — однострочное; пробный sheet галереи стал sheet окна (`SheetUi`, владелец `Gallery`); там же, «Фокус внутри sheet» и «Окно».
+
+⚠️ Правка вне списка файлов: провод `ui.overlay` — необязательный ключ `sheet` (`crates/shellio-control/src/ui.rs`, эталон `response.ok.ui.overlay.sheet`, `apps/shellioctl/src/output.rs`), `PROTOCOL` остаётся 8; строка в ADR-0007 и правило 12 `docs/ux.md`; рубеж расширен на `shellio-control shellioctl`; там же, «Чтение».
+
+- [x] нажатие кнопок и клавиши sheet → `SheetIntent`, фокус и возврат прежнего ответчика, проводка в `key_router`, `ui.overlay` и хост; чтение состава sheet в `ui.overlay` (цели кнопок, фокус плашки и возврат ответчика, `focus_step`, `press` у `Sheet`; `SheetUi` окна; `ui.overlay.sheet`)
+- [x] тесты намерений, фокуса и чтения (шесть тестов `key_router`, `focus_cycle`, провод и эталон, текст CLI; живая проба на бандле через `gallery.sheet` — 29 проверок `pass`: обход `Tab`, `Esc` с возвратом ввода списку и полю, `Enter`, `Cmd-Enter`, `Space`, щелчки по кнопкам и затемнению, уход приложения, новое окно, сброс)
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio"` (итоговый — `make check-fast PKGS="shellio-appkit shellio shellio-control shellioctl"` код 0)
 
 ### Task 22: Sheet (этап 7): части вида
 

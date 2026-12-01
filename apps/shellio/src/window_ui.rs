@@ -49,9 +49,9 @@ use shellio_appkit::{
     KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor, MENU_ACTIONS, MainMenu,
     MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState, MonitorEvent,
     NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow, PopoverContent,
-    PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SplitAxis, SplitDrag, Startup,
-    StatusHint, StatusLine, StatusToast, TabStatus, TabStripFacts, TextFieldIntent, TextFieldState,
-    ThemeSelection, ToastTone, Transition, TransitionPath, TreeListFacts, Verdict,
+    PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SheetIntent, SplitAxis, SplitDrag,
+    Startup, StatusHint, StatusLine, StatusToast, TabStatus, TabStripFacts, TextFieldIntent,
+    TextFieldState, ThemeSelection, ToastTone, Transition, TransitionPath, TreeListFacts, Verdict,
     VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton,
     ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
 };
@@ -87,6 +87,7 @@ use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 use crate::gallery_ui::{self, GalleryUi, InputHooks};
 use crate::layout_ui::{LayoutUi, PanelAction, StripKeys};
 use crate::popover_ui::{PopoverOpen, PopoverOwner, PopoverUi};
+use crate::sheet_ui::{SheetOpen, SheetOwner, SheetUi};
 
 thread_local! {
     /// Окно владельца; создаётся один раз после выбора роли и живёт до выхода процесса.
@@ -637,6 +638,8 @@ struct OwnerWindow {
     cmdline: Option<CommandLine>,
     /// Поповер окна в обоих режимах: один вид, показ по слою поповера маршрутизатора.
     popover: PopoverUi,
+    /// Sheet окна в обоих режимах: один вид, показ по слою sheet маршрутизатора.
+    sheet: SheetUi,
     /// Плагины пунктов меню «Открыть панель» по порядку пунктов.
     open_rows: Vec<&'static str>,
     /// Размер окна для ядра.
@@ -651,6 +654,7 @@ impl OwnerWindow {
     fn bump(&mut self) {
         // Поповер, снятый открытием наложения, возвращает ввод раньше, чем строка `:` его берёт.
         self.sync_popover_view();
+        self.sync_sheet_view();
         self.sync_notifications();
         self.sync_which_view();
         self.sync_hint_view();
@@ -673,6 +677,29 @@ impl OwnerWindow {
             .flatten()
             .is_some();
         self.popover.close().is_some() || layer
+    }
+
+    /// Открывает sheet окна вместо открытого: вид получает ввод окна, слой маршрутизатора — его
+    /// действия. Открытие снимает поповер; модальное наложение закрывает вызывающий до открытия.
+    fn open_sheet(&mut self, open: SheetOpen) {
+        self.close_popover();
+        let actions = self.sheet.open(&self.window, open);
+        with_router(|router| router.open_sheet(actions));
+    }
+
+    /// Закрывает sheet окна: слой маршрутизатора снят, вид спрятан, ввод, который ещё у sheet,
+    /// возвращён прежнему ответчику. Возвращает владельца закрытого sheet.
+    fn close_sheet(&mut self) -> Option<SheetOwner> {
+        with_router(|router| router.close_sheet());
+        self.sheet.close()
+    }
+
+    /// Вид sheet следует за слоем маршрутизатора: слой, снятый клавишей, прячет вид.
+    fn sync_sheet_view(&mut self) {
+        let layer = with_router(|router| router.sheet().is_some()).unwrap_or(false);
+        if !layer && self.sheet.is_open() {
+            self.sheet.close();
+        }
     }
 
     /// Вид поповера следует за слоем маршрутизатора: снятый слой прячет вид, курсор слоя
@@ -891,6 +918,7 @@ impl OwnerWindow {
             cmdline.set_theme(&selection.theme());
         }
         self.popover.set_theme(&selection.theme());
+        self.sheet.set_theme(&selection.theme());
         true
     }
 
@@ -1238,6 +1266,7 @@ impl OwnerWindow {
             Effect::Rebuild => {
                 gallery.rebuild(app, &self.window, generation);
                 self.close_popover();
+                self.close_sheet();
             }
             Effect::RecreateWindow => self.recreate_window(app),
             Effect::Place(screen) => {
@@ -1250,12 +1279,12 @@ impl OwnerWindow {
                 }
             }
             Effect::Reset => {
-                gallery.close_sheet();
                 // Сброс со страницы «Калибровка» возвращает сцену компонентов новым деревом.
                 if gallery.built_page() != Some(gallery.model().state().page) {
                     gallery.rebuild(app, &self.window, generation);
                 }
                 self.close_popover();
+                self.close_sheet();
                 self.window.set_overrides(self.overrides());
                 let motion = self.window.selection().motion;
                 if let Some(gallery) = &self.gallery {
@@ -1273,7 +1302,7 @@ impl OwnerWindow {
             Effect::Tree => gallery.show_tree(),
             Effect::Page => {}
             Effect::InputReset => INPUT_SINK.with(|sink| sink.borrow_mut().reset()),
-            Effect::Sheet => gallery.open_sheet(app, &self.window),
+            Effect::Sheet => self.open_sheet(gallery_ui::sheet_open()),
             Effect::Popover => self.open_popover(gallery_ui::popover_open()),
         }
         self.sync_theme();
@@ -1290,6 +1319,7 @@ impl OwnerWindow {
     fn recreate_window(&mut self, app: &App) {
         let visible = self.window.is_visible();
         self.close_popover();
+        self.close_sheet();
         if let Some(gallery) = self.gallery.as_mut() {
             gallery.retire_with_window(&self.window);
         }
@@ -1452,6 +1482,7 @@ impl OwnerWindow {
         let hint_nodes = self.hint_layer.as_ref().map(HintOverlay::inspect);
         let cmdline_nodes = self.cmdline.as_ref().map(CommandLine::inspect);
         let popover_nodes = self.popover.inspect();
+        let sheet_nodes = self.sheet.inspect();
         InspectView {
             window_number: self.window.number(),
             content: Size { width, height },
@@ -1466,6 +1497,7 @@ impl OwnerWindow {
                 .chain(hint_nodes.into_iter().flatten())
                 .chain(cmdline_nodes.into_iter().flatten())
                 .chain(popover_nodes)
+                .chain(sheet_nodes)
                 .map(component)
                 .chain(layout_nodes.into_iter().flatten())
                 .collect(),
@@ -2085,6 +2117,9 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
     let popover = PopoverUi::new(app, &window.selection().theme(), |intent| {
         defer(move |_| on_popover_row(intent));
     });
+    let sheet = SheetUi::new(app, &window.selection().theme(), |index| {
+        defer(move |_| run_sheet_action(index));
+    });
     let projection = MIRROR.with(|mirror| mirror.borrow().as_ref().map(Projection::of));
     let applied = window.selection();
     WINDOW.with(|slot| {
@@ -2109,6 +2144,7 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
             hint_layer,
             cmdline,
             popover,
+            sheet,
             open_rows,
             viewport: ViewportGate::default(),
             pending: Vec::new(),
@@ -2371,7 +2407,8 @@ fn on_key_event(app: &App, event: MonitorEvent) -> Verdict {
             Decision::Swallow
             | Decision::Overlay { .. }
             | Decision::Close(_)
-            | Decision::Popover(_),
+            | Decision::Popover(_)
+            | Decision::Sheet(_),
         ) => Verdict::Swallow,
         Some(Decision::Pass | Decision::Run(_) | Decision::Replay { .. }) | None => Verdict::Pass,
     }
@@ -2576,6 +2613,13 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
             defer_measured(event, move |_| {
                 forget_status(seen);
                 on_popover_key(intent);
+            });
+            Verdict::Swallow
+        }
+        Some(Decision::Sheet(intent)) => {
+            defer_measured(event, move |_| {
+                forget_status(seen);
+                on_sheet_key(intent);
             });
             Verdict::Swallow
         }
@@ -3895,6 +3939,7 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
             }
             with_window(|owner| {
                 owner.close_popover();
+                owner.close_sheet();
                 owner.window.hide();
                 owner.render_layout(app);
             });
@@ -4265,6 +4310,45 @@ fn run_popover_row(at: usize, source: ReceiptSource) {
     }
 }
 
+/// Клавиша открытого sheet. `Esc` слой уже снял: вид следует за ним и возвращает ввод. `Tab`
+/// ведёт фокус по кругу контролов sheet, `Enter` и `Space` нажимают контрол под фокусом той же
+/// целью, что щелчок, клавиша действия исполняет его.
+fn on_sheet_key(intent: SheetIntent) {
+    match intent {
+        SheetIntent::Run(index) => run_sheet_action(index),
+        SheetIntent::Cancel => {
+            with_window(|owner| owner.bump());
+        }
+        SheetIntent::FocusNext | SheetIntent::FocusPrevious => {
+            with_window(|owner| {
+                if owner.sheet.focus_step(intent == SheetIntent::FocusNext) {
+                    owner.bump();
+                }
+            });
+        }
+        SheetIntent::Press => {
+            with_window(|owner| owner.sheet.press());
+        }
+        SheetIntent::Field | SheetIntent::Swallow => {}
+    }
+}
+
+/// Действие номер `index` открытого sheet: что оно делает, решает его владелец.
+fn run_sheet_action(index: usize) {
+    with_window(|owner| {
+        let Some(kind) = owner.sheet.owner() else {
+            return;
+        };
+        match (kind, index) {
+            // Любое действие пробного sheet закрывает его.
+            (SheetOwner::Gallery, _) => {
+                owner.close_sheet();
+            }
+        }
+        owner.bump();
+    });
+}
+
 /// Служебное закрытие наложения вида `kind`: как `Esc`, источник восстанавливается. Другое
 /// открытое наложение не трогается.
 fn close_overlay(kind: OverlayKind) {
@@ -4518,7 +4602,8 @@ fn palette_row_spec(row: &PaletteRow) -> PaletteRowSpec {
 /// Чтение `ui.overlay`. `None` — окна нет.
 fn overlay_view() -> Option<OverlayView> {
     let cursor = with_router(|router| router.popover().and_then(|layer| layer.cursor)).flatten();
-    let popover = with_window(|owner| owner.popover.view_state(cursor))?;
+    let (popover, sheet) =
+        with_window(|owner| (owner.popover.view_state(cursor), owner.sheet.view_state()))?;
     let modal = with_router(|router| router.modal().cloned()).flatten();
     Some(OVERLAY.with(|state| {
         let state = state.borrow();
@@ -4547,6 +4632,7 @@ fn overlay_view() -> Option<OverlayView> {
             }),
             which_key: kind.is_none().then(which_view).flatten(),
             popover,
+            sheet,
         }
     }))
 }

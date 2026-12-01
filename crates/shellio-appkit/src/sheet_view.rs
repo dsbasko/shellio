@@ -1,13 +1,19 @@
 //! Вид sheet: затемнение всего окна и плашка верхним слоем главного окна по раскладке
 //! [`crate::sheet::layout`]. Затемнение принимает щелчки само: до вида под ним они не доходят и
 //! sheet не закрывают.
+//!
+//! Показ отдаёт плашке ввод окна (`tabindex="-1"` прототипа), скрытие возвращает его прежнему
+//! ответчику, пока ввод ещё внутри sheet. Нажатие кнопки подвала отдаёт владельцу номер действия.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-use objc2::rc::Retained;
+use objc2::rc::{self, Retained};
 use objc2::runtime::NSObject;
-use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSTextField, NSView};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2_app_kit::{
+    NSControl, NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSText, NSTextField, NSView,
+};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
 use shellio_theme::{AppTheme, Shadow};
@@ -18,8 +24,10 @@ use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode};
 use crate::layer::{self, without_actions};
+use crate::own::{Callback, Detach, bind_target};
 use crate::piece::Piece;
-use crate::sheet::{SHEET_WIDTH, SheetSpec, layout};
+use crate::popover_view::input_view;
+use crate::sheet::{SHEET_WIDTH, SheetAction, SheetFocus, SheetSpec, focus_cycle, layout};
 use crate::style::{self, Side};
 use crate::window::MainWindow;
 
@@ -29,12 +37,14 @@ counter!(SHEET_BOX, Class, "ShellioSheetBox");
 /// Линия плашки и подвала.
 const BORDER: f64 = 1.0;
 
-/// Кнопка подвала.
+/// Кнопка подвала. Скрытое действие кнопки не получает: номер действия — номер кнопки.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SheetButton {
     pub title: String,
     pub kind: ButtonKind,
     pub enabled: bool,
+    /// Клавиша действия записью keymap.
+    pub key: Option<String>,
 }
 
 /// Состав sheet. `ck` — ключ сверки плашки и начало ключей её частей.
@@ -51,6 +61,8 @@ pub struct SheetContent {
 
 struct BoxIvars {
     _live: Live,
+    /// Вид принимает ввод окна: плашка держит его, пока sheet открыт.
+    focusable: bool,
 }
 
 define_class!(
@@ -69,6 +81,12 @@ define_class!(
             true
         }
 
+        // SAFETY: селектор и результат — как у `acceptsFirstResponder` NSResponder.
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            self.ivars().focusable
+        }
+
         // SAFETY: селектор и результат — как у `mouseDownCanMoveWindow` NSView: затемнение над
         // полосой заголовка окно не двигает.
         #[unsafe(method(mouseDownCanMoveWindow))]
@@ -85,8 +103,13 @@ define_class!(
 
 impl SheetBox {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        Self::with_focus(mtm, false)
+    }
+
+    fn with_focus(mtm: MainThreadMarker, focusable: bool) -> Retained<Self> {
         let this = SheetBox::alloc(mtm).set_ivars(BoxIvars {
             _live: SHEET_BOX.live(),
+            focusable,
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<SheetBox> =
@@ -99,6 +122,9 @@ impl SheetBox {
 /// Sheet на главном потоке. Один вид на всё время окна: состав меняет [`Sheet::set_content`],
 /// показ — [`Sheet::show`] и [`Sheet::hide`].
 pub struct Sheet {
+    /// Цели кнопок подвала: снимаются с кнопок до их освобождения.
+    targets: RefCell<Detach>,
+    on_action: Rc<Box<dyn Fn(usize)>>,
     _live: Live,
     /// Затемнение на всё содержимое окна.
     root: Retained<SheetBox>,
@@ -121,10 +147,15 @@ pub struct Sheet {
     content: RefCell<SheetContent>,
     theme: Cell<AppTheme>,
     shown: Cell<bool>,
+    /// Вид, который держал ввод окна до показа (у редактора поля — само поле): скрытие
+    /// возвращает ему ввод.
+    previous: RefCell<Option<rc::Weak<NSView>>>,
 }
 
 impl Sheet {
-    pub fn new(app: &App, theme: &AppTheme) -> Self {
+    /// `on_action` получает номер нажатой кнопки подвала на главном потоке изнутри AppKit и не
+    /// должен синхронно трогать sheet. Недоступная кнопка его не вызывает.
+    pub fn new(app: &App, theme: &AppTheme, on_action: impl Fn(usize) + 'static) -> Self {
         let mtm = app.mtm();
         let root = SheetBox::new(mtm);
         let (casters, shadows): (Vec<_>, Vec<_>) = theme
@@ -143,7 +174,7 @@ impl Sheet {
                 (caster, shadow)
             })
             .unzip();
-        let plate = SheetBox::new(mtm);
+        let plate = SheetBox::with_focus(mtm, true);
         root.addSubview(&plate);
         let skin = SheetBox::new(mtm);
         plate.addSubview(&skin);
@@ -159,6 +190,8 @@ impl Sheet {
         footer.addSubview(&footer_line);
         root.setHidden(true);
         let sheet = Sheet {
+            targets: RefCell::new(Detach::default()),
+            on_action: Rc::new(Box::new(on_action)),
             _live: SHEET_OWNER.live(),
             root,
             casters,
@@ -182,6 +215,7 @@ impl Sheet {
             }),
             theme: Cell::new(*theme),
             shown: Cell::new(false),
+            previous: RefCell::new(None),
         };
         sheet.apply_theme();
         sheet
@@ -202,13 +236,25 @@ impl Sheet {
             .setStringValue(&NSString::from_str(&content.title));
         if self.content.borrow().buttons != content.buttons {
             let mut buttons = self.buttons.borrow_mut();
+            let mut targets = self.targets.borrow_mut();
+            targets.run();
             for button in buttons.drain(..) {
                 button.removeFromSuperview();
             }
-            for spec in &content.buttons {
+            for (index, spec) in content.buttons.iter().enumerate() {
                 let button = PushButton::new(mtm, &spec.title);
                 button.setEnabled(spec.enabled);
                 self.skin.addSubview(&button);
+                let callback = Callback::new(&self.on_action, "Sheet.action");
+                let control: &NSControl = &button;
+                bind_target(
+                    &mut targets,
+                    mtm,
+                    control,
+                    Box::new(move || {
+                        callback.call(|on_action| on_action(index));
+                    }),
+                );
                 buttons.push(button);
             }
         }
@@ -248,13 +294,144 @@ impl Sheet {
             root.addSubview(ours);
         }
         self.root.setHidden(false);
-        self.shown.set(true);
+        let first = !self.shown.replace(true);
         self.place(window);
+        if !first {
+            return;
+        }
+        if let Some(window) = self.root.window() {
+            // Поле ищется сейчас: уход ввода снимает редактор поля с его места в иерархии.
+            let previous = window.firstResponder();
+            *self.previous.borrow_mut() = previous
+                .as_deref()
+                .and_then(input_view)
+                .filter(|view| !view.isDescendantOf(&self.root))
+                .as_deref()
+                .map(rc::Weak::new);
+            window.makeFirstResponder(Some(&self.plate));
+        }
     }
 
+    /// Прячет sheet. Ввод, который ещё внутри него, возвращается прежнему ответчику, пока тот
+    /// виден в окне, иначе отдаётся окну.
     pub fn hide(&self) {
+        let previous = self.previous.take().and_then(|weak| weak.load());
+        if let Some(window) = self.root.window()
+            && self.holds_focus()
+        {
+            let back = previous.filter(|view| {
+                view.window()
+                    .is_some_and(|own| std::ptr::eq(&*own, &*window))
+                    && !view.isHiddenOrHasHiddenAncestor()
+                    && !view.isDescendantOf(&self.root)
+            });
+            match back {
+                Some(view) => window.makeFirstResponder(Some(&view)),
+                None => window.makeFirstResponder(None),
+            };
+        }
         self.root.setHidden(true);
         self.shown.set(false);
+    }
+
+    /// Первый ответчик окна, пока он внутри плашки.
+    fn responder(&self) -> Option<Retained<NSResponder>> {
+        if !self.shown.get() {
+            return None;
+        }
+        let responder = self.root.window()?.firstResponder()?;
+        let view = responder.downcast_ref::<NSView>()?;
+        // Редактор поля внутри плашки — тоже её ввод.
+        view.isDescendantOf(&self.plate).then_some(responder)
+    }
+
+    /// Ввод окна у плашки или у вида внутри неё.
+    pub fn holds_focus(&self) -> bool {
+        self.responder().is_some()
+    }
+
+    /// Действия подвала для разбора клавиш в порядке кнопок.
+    pub fn actions(&self) -> Vec<SheetAction> {
+        self.content
+            .borrow()
+            .buttons
+            .iter()
+            .map(|button| SheetAction {
+                key: button.key.clone(),
+                primary: button.kind == ButtonKind::Primary,
+                enabled: button.enabled,
+                hidden: false,
+            })
+            .collect()
+    }
+
+    /// Что держит фокус внутри sheet. Ввод вне sheet — плашка: клавиши всё равно получает sheet.
+    pub fn focus(&self) -> SheetFocus {
+        let Some(responder) = self.responder() else {
+            return SheetFocus::Plate;
+        };
+        if let Some(text) = responder.downcast_ref::<NSText>() {
+            return SheetFocus::Field {
+                multiline: !text.isFieldEditor(),
+            };
+        }
+        let Some(view) = responder.downcast_ref::<NSView>() else {
+            return SheetFocus::Plate;
+        };
+        if let Some(index) = self.buttons.borrow().iter().position(|button| {
+            let button: &NSView = button;
+            std::ptr::eq(button, view)
+        }) {
+            return SheetFocus::Action(index);
+        }
+        if view.downcast_ref::<NSControl>().is_some() {
+            return SheetFocus::Control;
+        }
+        SheetFocus::Plate
+    }
+
+    /// Номер кнопки подвала под фокусом.
+    pub fn focused_action(&self) -> Option<usize> {
+        match self.focus() {
+            SheetFocus::Action(index) => Some(index),
+            SheetFocus::Plate | SheetFocus::Field { .. } | SheetFocus::Control => None,
+        }
+    }
+
+    /// Переводит фокус на следующий (`forward`) или предыдущий контрол sheet по кругу: тело, затем
+    /// кнопки подвала. `false` — контролов нет.
+    pub fn focus_step(&self, forward: bool) -> bool {
+        let Some(window) = self.root.window() else {
+            return false;
+        };
+        let mut items = Vec::new();
+        key_views(&self.plate, &mut items);
+        let current = self.responder().as_deref().and_then(input_view);
+        let at = current.and_then(|current| {
+            items
+                .iter()
+                .position(|item| std::ptr::eq::<NSView>(&**item, &*current))
+        });
+        let Some(next) = focus_cycle(items.len(), at, forward) else {
+            return false;
+        };
+        window.makeFirstResponder(Some(&items[next]))
+    }
+
+    /// Нажимает контрол sheet под фокусом. `false` — фокус не на доступном контроле.
+    pub fn press(&self) -> bool {
+        let Some(responder) = self.responder() else {
+            return false;
+        };
+        let Some(control) = responder.downcast_ref::<NSControl>() else {
+            return false;
+        };
+        if !control.isEnabled() {
+            return false;
+        }
+        // SAFETY: `performClick:` с пустым отправителем на главном потоке; цель кнопки держит sheet.
+        unsafe { control.performClick(None) };
+        true
     }
 
     fn apply_theme(&self) {
@@ -445,8 +622,24 @@ impl Sheet {
     }
 }
 
+/// Контролы, которые берут фокус клавиатуры, в порядке иерархии: внутрь такого контрола обход
+/// не спускается.
+fn key_views(view: &NSView, out: &mut Vec<Retained<NSView>>) {
+    for child in view.subviews() {
+        if child.isHidden() {
+            continue;
+        }
+        if child.canBecomeKeyView() {
+            out.push(child);
+        } else {
+            key_views(&child, out);
+        }
+    }
+}
+
 impl Drop for Sheet {
     fn drop(&mut self) {
+        self.targets.borrow_mut().run();
         self.root.removeFromSuperview();
     }
 }

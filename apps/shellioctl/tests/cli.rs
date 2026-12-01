@@ -2550,6 +2550,7 @@ impl UiHandler for OverlayUi {
                 cmdline: None,
                 which_key: None,
                 popover: None,
+                sheet: None,
             }))),
             UiRequest::CmdlineRun { text } if gate.begin() => {
                 *open = None;

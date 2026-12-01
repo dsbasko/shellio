@@ -235,9 +235,36 @@ pub fn key_intent(actions: &[SheetAction], focus: SheetFocus, key: &SheetKey) ->
         .map_or(SheetIntent::Swallow, SheetIntent::Run)
 }
 
+/// Следующий по кругу из `len` контролов sheet после `at` (`trapKeys` прототипа): вперёд без фокуса
+/// внутри — первый, назад от первого или без фокуса — последний. `None` — контролов нет.
+pub fn focus_cycle(len: usize, at: Option<usize>, forward: bool) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    Some(match (at.filter(|at| *at < len), forward) {
+        (Some(at), true) if at < last => at + 1,
+        (Some(_) | None, true) => 0,
+        (Some(at), false) if at > 0 => at - 1,
+        (Some(_) | None, false) => last,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_cycles_around_the_controls_of_the_sheet() {
+        assert_eq!(focus_cycle(0, None, true), None);
+        assert_eq!(focus_cycle(0, None, false), None);
+        assert_eq!(focus_cycle(3, None, true), Some(0));
+        assert_eq!(focus_cycle(3, None, false), Some(2));
+        assert_eq!(focus_cycle(3, Some(0), true), Some(1));
+        assert_eq!(focus_cycle(3, Some(2), true), Some(0));
+        assert_eq!(focus_cycle(3, Some(0), false), Some(2));
+        assert_eq!(focus_cycle(3, Some(2), false), Some(1));
+        // Контрол, ушедший из цикла, считается отсутствием фокуса.
+        assert_eq!(focus_cycle(2, Some(5), true), Some(0));
+        assert_eq!(focus_cycle(2, Some(5), false), Some(1));
+    }
 
     fn spec() -> SheetSpec {
         SheetSpec {

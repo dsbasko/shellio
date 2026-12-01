@@ -1170,6 +1170,48 @@ pub struct PopoverStateView {
     pub focused: bool,
 }
 
+/// Чей открытый sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SheetOwnerView {
+    /// Пробный sheet галереи `gallery.sheet`.
+    Gallery,
+}
+
+impl SheetOwnerView {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gallery => "gallery",
+        }
+    }
+}
+
+/// Действие подвала открытого sheet в порядке кнопок.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SheetActionView {
+    pub title: String,
+    /// Вид кнопки: `plain`, `primary`, `danger` или `flat`.
+    pub kind: String,
+    pub enabled: bool,
+    /// Клавиша действия записью keymap.
+    pub key: Option<String>,
+}
+
+/// Открытый sheet: модальный слой окна, его ключ сверки, заголовок и действия.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SheetStateView {
+    pub owner: SheetOwnerView,
+    pub ck: String,
+    pub title: String,
+    pub actions: Vec<SheetActionView>,
+    /// Номер действия с нуля, чья кнопка держит фокус.
+    pub focus_action: Option<usize>,
+    /// Ввод окна у sheet.
+    pub focused: bool,
+}
+
 /// Ответ `ui.overlay` (ADR-0007, «Уточнено в P1.6 (планирование): наложения»). Ключ состава есть
 /// только у открытого вида.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1193,6 +1235,9 @@ pub struct OverlayView {
     /// Открытый поповер: он не модален, `kind` при нём остаётся прежним.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub popover: Option<PopoverStateView>,
+    /// Открытый sheet: свой модальный слой окна, `kind` при нём остаётся прежним.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<SheetStateView>,
 }
 
 /// Исход строки `:`.
@@ -3257,6 +3302,7 @@ mod tests {
             cmdline: None,
             which_key: None,
             popover: None,
+            sheet: None,
         };
         assert_eq!(
             serde_json::to_value(UiReply::Overlay(Box::new(closed.clone()))).unwrap(),
@@ -3291,6 +3337,41 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
             UiReply::Overlay(Box::new(popover))
+        );
+        // Sheet — свой модальный слой: `kind` при нём `null`, клавиша действия без привязки — `null`.
+        let sheet = OverlayView {
+            sheet: Some(SheetStateView {
+                owner: SheetOwnerView::Gallery,
+                ck: "gallery.sheet".into(),
+                title: "Перенести проект".into(),
+                actions: vec![SheetActionView {
+                    title: "Отменить".into(),
+                    kind: "plain".into(),
+                    enabled: true,
+                    key: None,
+                }],
+                focus_action: None,
+                focused: true,
+            }),
+            ..closed.clone()
+        };
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(sheet.clone()))).unwrap();
+        assert_eq!(json["overlay"]["kind"], Value::Null);
+        assert_eq!(json["overlay"].get("popover"), None);
+        assert_eq!(
+            json["overlay"]["sheet"],
+            json!({
+                "owner": "gallery",
+                "ck": "gallery.sheet",
+                "title": "Перенести проект",
+                "actions": [{"title": "Отменить", "kind": "plain", "enabled": true, "key": null}],
+                "focus_action": null,
+                "focused": true,
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(sheet))
         );
         let panel: PanelId =
             serde_json::from_value(json!("00000000-0000-0000-0000-000000000003")).unwrap();

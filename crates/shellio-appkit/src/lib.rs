@@ -189,7 +189,7 @@ pub use runloop::{
 };
 pub use sheet::{
     SHEET_WIDTH, SheetAction, SheetFocus, SheetIntent, SheetKey, SheetLayout, SheetSpec,
-    key_intent as sheet_key_intent, layout as sheet_layout,
+    focus_cycle as sheet_focus_cycle, key_intent as sheet_key_intent, layout as sheet_layout,
 };
 pub use sheet_view::{Sheet, SheetButton, SheetContent};
 pub use split_view::{

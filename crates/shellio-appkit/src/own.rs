@@ -150,6 +150,8 @@ impl<V: Message + AsRef<NSView>, T> Drop for View<V, T> {
 /// в `Drop` снимает с контрола до освобождения. Владелец с видом привязывает цели через
 /// [`View::bind_action`]. Пункты `Menu` держат одну общую цель своего меню
 /// (`components::menu`).
+pub(crate) use action::bind as bind_target;
+
 mod action {
     use objc2::rc::{self, Retained};
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
@@ -218,7 +220,7 @@ mod action {
 
     /// Ставит на контрол цель с действием `perform`; отвязка в `detach` снимает её с контрола, если
     /// тот ещё жив, и отпускает цель.
-    fn bind<C: Actionable + 'static>(
+    pub(crate) fn bind<C: Actionable + 'static>(
         detach: &mut Detach,
         mtm: MainThreadMarker,
         control: &C,

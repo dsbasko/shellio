@@ -12,11 +12,18 @@
 //! Поповер — немодальный слой между наложением и таблицей (`S.popover` прототипа): его клавиши
 //! разбирает [`popover_key_intent`], аккорд с `Cmd` проходит к таблице, щелчок мимо и потеря фокуса
 //! закрывают его со стороны окна. Курсор строк поповера тоже меняется в самом решении.
+//!
+//! Sheet — свой модальный слой окна (`S.sheet` прототипа): его клавиши разбирает
+//! [`sheet_key_intent`], под него не проходит ничего, кроме `Cmd-q`, `Cmd-w` и номеров воркспейсов
+//! `Cmd-<n>`: номера принадлежат приложению и получают отказ `sheet_open` у обработчика.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use shellio_appkit::{PopoverFocus, PopoverIntent, PopoverKey, popover_key_intent};
+use shellio_appkit::{
+    PopoverFocus, PopoverIntent, PopoverKey, SheetAction, SheetFocus, SheetIntent, SheetKey,
+    popover_key_intent, sheet_key_intent,
+};
 use shellio_core::OverlayKind;
 use shellio_keymap::{Cancel, Chord, Context, ExitChord, KeyCode, KeyDown, Keymap, Lookup, Mode};
 
@@ -33,6 +40,10 @@ const ESCAPE: KeyCode = KeyCode(0x35);
 
 /// Действия, которые действуют и при открытом наложении.
 const THROUGH_OVERLAY: [&str; 2] = ["app.quit", "window.close"];
+
+/// Действия, которые действуют и при открытом sheet: номера воркспейсов прототип разбирает до
+/// наложений (`keyboard.js`), обработчик отказывает им `sheet_open` (ADR-0010).
+const THROUGH_SHEET: [&str; 3] = ["app.quit", "window.close", "workspace.focus.index"];
 
 /// Клавиши управления наложением, пока ввод держит его поле: выбор, выполнение и категории.
 /// Остальное поле редактирует само.
@@ -110,6 +121,15 @@ pub enum Decision<R, E> {
     Close(Modal<R>),
     /// Клавиша открытого поповера. `Cancel` уже снял слой, `Cursor` уже поставил курсор.
     Popover(PopoverIntent),
+    /// Клавиша открытого sheet. `Cancel` уже снял слой; `Run` его не снимает: закрывает ли
+    /// действие sheet, решает владелец.
+    Sheet(SheetIntent),
+}
+
+/// Открытый sheet: действия подвала в порядке кнопок.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SheetLayer {
+    pub actions: Vec<SheetAction>,
 }
 
 /// Открытый поповер: число строк, которые ведёт курсор (строки с действием), и курсор.
@@ -155,6 +175,7 @@ pub struct KeyRouter<R, E> {
     latched: BTreeSet<KeyCode>,
     modal: Option<Modal<R>>,
     popover: Option<PopoverLayer>,
+    sheet: Option<SheetLayer>,
 }
 
 impl<R, E> Default for KeyRouter<R, E> {
@@ -167,6 +188,7 @@ impl<R, E> Default for KeyRouter<R, E> {
             latched: BTreeSet::new(),
             modal: None,
             popover: None,
+            sheet: None,
         }
     }
 }
@@ -224,6 +246,37 @@ pub fn popover_key(chord: Chord) -> PopoverKey {
         () if bare && named("Down") => PopoverKey::Down,
         () if bare && named("Up") => PopoverKey::Up,
         () => PopoverKey::Other(chord.to_string()),
+    }
+}
+
+/// Клавиша sheet по аккорду: `Esc`, `Tab`, `Shift-Tab`, `Enter`, `Cmd-Enter` и `Space` — свои
+/// варианты, остальное — имя аккорда.
+pub fn sheet_key(chord: Chord) -> SheetKey {
+    let cmd = chord.mods
+        == shellio_keymap::Mods {
+            cmd: true,
+            ..shellio_keymap::Mods::NONE
+        };
+    match popover_key(chord) {
+        PopoverKey::Escape => SheetKey::Escape,
+        PopoverKey::Tab => SheetKey::Tab,
+        PopoverKey::BackTab => SheetKey::BackTab,
+        PopoverKey::Enter => SheetKey::Enter,
+        PopoverKey::Space => SheetKey::Space,
+        PopoverKey::Down | PopoverKey::Up => SheetKey::Other(chord.to_string()),
+        PopoverKey::Other(_) if cmd && chord.key == ENTER => SheetKey::CmdEnter,
+        PopoverKey::Other(name) => SheetKey::Other(name),
+    }
+}
+
+/// Что держит фокус внутри sheet по ответчику окна. Кнопка подвала — нажимаемый контрол: её
+/// нажатие исполняет действие той же целью, что щелчок, а недоступная кнопка фокус не берёт.
+/// Многострочных полей в sheet пока нет.
+fn sheet_focus(responder: Responder) -> SheetFocus {
+    match responder {
+        Responder::Field | Responder::OverlayField => SheetFocus::Field { multiline: false },
+        Responder::Button => SheetFocus::Control,
+        Responder::None | Responder::Body | Responder::TabStrip => SheetFocus::Plate,
     }
 }
 
@@ -289,9 +342,10 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// рабочей области. Режим панели другой области факт окна не опровергает: он хранится до её
     /// возвращения (ADR-0010, «Уточнено в P1.7 (планирование)», «Режим при смене воркспейса»).
     pub fn follow_field_in(&mut self, typing: Option<&R>, shown: impl Fn(&R) -> bool) -> bool {
-        // Поле наложения держит ввод вместо поля источника: режим источника ждёт закрытия. Поповер
-        // режим не держит: ввод уходит к нему и возвращается полю обычной сменой ответчика.
-        if self.modal.is_some() {
+        // Поле наложения или sheet держит ввод вместо поля источника: режим источника ждёт
+        // закрытия, а закрытие sheet само возвращает ввод прежнему ответчику. Поповер режим не
+        // держит: ввод уходит к нему и возвращается полю обычной сменой ответчика.
+        if self.modal.is_some() || self.sheet.is_some() {
             return false;
         }
         let mut visible = self.input.keys().filter(|receiver| shown(receiver));
@@ -403,6 +457,72 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// Закрыть поповер. `None` — его не было.
     pub fn close_popover(&mut self) -> Option<PopoverLayer> {
         self.popover.take()
+    }
+
+    /// Открытый sheet.
+    pub fn sheet(&self) -> Option<&SheetLayer> {
+        self.sheet.as_ref()
+    }
+
+    /// Открыть sheet с действиями `actions`; открытый заменяется. Открытие снимает ожидание
+    /// аккорда выхода, префикс и поповер; модальное наложение закрывает окно до открытия.
+    pub fn open_sheet(&mut self, actions: Vec<SheetAction>) {
+        self.cancel(Cancel::Overlay);
+        self.popover = None;
+        self.sheet = Some(SheetLayer { actions });
+    }
+
+    /// Новые действия открытого sheet: доступность и состав кнопок.
+    pub fn set_sheet_actions(&mut self, actions: Vec<SheetAction>) {
+        if let Some(layer) = self.sheet.as_mut() {
+            layer.actions = actions;
+        }
+    }
+
+    /// Закрыть sheet. `None` — его не было.
+    pub fn close_sheet(&mut self) -> Option<SheetLayer> {
+        self.sheet.take()
+    }
+
+    /// Клавиша открытого sheet: `Cmd-q`, `Cmd-w` и `Cmd-<n>` действуют, другие аккорды таблицы
+    /// поглощаются (из поля их поймал бы эквивалент пункта главного меню), остальное разбирает
+    /// [`sheet_key_intent`]. Автоповтор ведёт только фокус и поле.
+    fn decide_sheet(
+        &mut self,
+        keymap: &Keymap,
+        focus: &Focus<R>,
+        chord: Chord,
+        repeat: bool,
+    ) -> Option<Decision<R, E>> {
+        let layer = self.sheet.as_ref()?;
+        if chord.mods.cmd
+            && let Lookup::Exact(binding) = keymap.lookup(&[Context::Global], &[chord])
+        {
+            if repeat || !THROUGH_SHEET.contains(&binding.action.as_str()) {
+                return Some(Decision::Swallow);
+            }
+            return Some(Decision::Run(Action {
+                name: binding.action.clone(),
+                args: binding.args.clone(),
+            }));
+        }
+        let intent = sheet_key_intent(
+            &layer.actions,
+            sheet_focus(focus.responder),
+            &sheet_key(chord),
+        );
+        Some(match intent {
+            SheetIntent::Field => Decision::Pass,
+            SheetIntent::FocusNext | SheetIntent::FocusPrevious => Decision::Sheet(intent),
+            _ if repeat => Decision::Swallow,
+            SheetIntent::Cancel => {
+                self.sheet = None;
+                Decision::Sheet(intent)
+            }
+            SheetIntent::Run(_) | SheetIntent::Press | SheetIntent::Swallow => {
+                Decision::Sheet(intent)
+            }
+        })
     }
 
     /// Клавиша открытого поповера без модального наложения. `None` — клавиша идёт таблице:
@@ -528,7 +648,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         repeat: bool,
         event: E,
     ) -> Decision<R, E> {
-        let modal_before = self.modal.is_some();
+        let modal_before = self.modal.is_some() || self.sheet.is_some();
         let decision = self.decide(keymap, focus, chord, repeat, event);
         // Клавиша, которая закрыла поповер или исполнила его строку, автоповтором под него не идёт.
         let popover_done = matches!(
@@ -539,7 +659,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         );
         if !repeat
             && !matches!(decision, Decision::Pass)
-            && (modal_before || self.modal.is_some() || popover_done)
+            && (modal_before || self.modal.is_some() || self.sheet.is_some() || popover_done)
         {
             self.latched.insert(chord.key);
         }
@@ -556,7 +676,8 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             | Decision::Replay { .. }
             | Decision::Overlay { .. }
             | Decision::Close(_)
-            | Decision::Popover(_) => {
+            | Decision::Popover(_)
+            | Decision::Sheet(_) => {
                 self.held.insert(chord.key);
             }
         }
@@ -579,6 +700,9 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         }
         // Автоповтор клавиши, которая закрыла наложение или выполнила его строку, под ним
         // ничего не делает.
+        if let Some(decision) = self.decide_sheet(keymap, focus, chord, repeat) {
+            return decision;
+        }
         if repeat && self.latched.contains(&chord.key) {
             return Decision::Swallow;
         }
@@ -2125,6 +2249,204 @@ mod tests {
         assert_eq!(
             popover_key(chord("Ctrl-Enter")),
             PopoverKey::Other("Ctrl-Enter".to_owned())
+        );
+    }
+
+    fn sheet(intent: SheetIntent) -> Decision<u8, &'static str> {
+        Decision::Sheet(intent)
+    }
+
+    /// Действия пробного sheet: недоступное «Убрать», «Отменить» и главное «Перенести» с `Cmd-Enter`
+    /// и «Оставить» с клавишей `o`.
+    fn sheet_actions() -> Vec<SheetAction> {
+        let action = |key: Option<&str>, primary, enabled| SheetAction {
+            key: key.map(str::to_owned),
+            primary,
+            enabled,
+            hidden: false,
+        };
+        vec![
+            action(None, false, false),
+            action(None, false, true),
+            action(Some("Cmd-Enter"), true, true),
+            action(Some("o"), false, true),
+        ]
+    }
+
+    /// Открытый sheet модален: `Tab` ведёт фокус, `Enter` исполняет главное действие, клавиша
+    /// действия — своё, `Enter` и `Space` на кнопке нажимают её, чужая буква и аккорд таблицы
+    /// проглочены, `Esc` снимает слой, а действие слой не снимает: закрывает его владелец.
+    #[test]
+    fn sheet_takes_every_key_and_esc_closes_it() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.open_sheet(sheet_actions());
+        assert_eq!(router.sheet().map(|layer| layer.actions.len()), Some(4));
+        let plate = body(LIST);
+        assert_eq!(
+            press(&mut router, &table, &plate, "Tab"),
+            sheet(SheetIntent::FocusNext)
+        );
+        assert_eq!(
+            press(&mut router, &table, &plate, "Shift-Tab"),
+            sheet(SheetIntent::FocusPrevious)
+        );
+        assert_eq!(
+            press(&mut router, &table, &plate, "Enter"),
+            sheet(SheetIntent::Run(2))
+        );
+        assert_eq!(
+            press(&mut router, &table, &plate, "Cmd-Enter"),
+            sheet(SheetIntent::Run(2))
+        );
+        assert_eq!(
+            press(&mut router, &table, &plate, "o"),
+            sheet(SheetIntent::Run(3))
+        );
+        assert!(router.sheet().is_some(), "действие слой не снимает");
+        let button = focus(Responder::Button, LIST);
+        for key in ["Enter", "Space"] {
+            assert_eq!(
+                press(&mut router, &table, &button, key),
+                sheet(SheetIntent::Press)
+            );
+        }
+        // Буква без действия, лидер и аккорд открытия наложения под sheet не проходят.
+        for key in ["j", "f", ":", "Space", "Cmd-k"] {
+            assert_eq!(
+                press(&mut router, &table, &plate, key),
+                if key == "Cmd-k" {
+                    Decision::Swallow
+                } else {
+                    sheet(SheetIntent::Swallow)
+                },
+                "{key}"
+            );
+        }
+        assert_eq!(router.modal(), None);
+        assert!(router.pending().is_empty());
+        assert_eq!(
+            press(&mut router, &table, &plate, "Esc"),
+            sheet(SheetIntent::Cancel)
+        );
+        assert_eq!(router.sheet(), None);
+    }
+
+    /// `Cmd-q`, `Cmd-w` и номера воркспейсов проходят sheet к обработчику (он отказывает номеру
+    /// `sheet_open`), остальные аккорды таблицы проглочены и из поля sheet.
+    #[test]
+    fn sheet_lets_quit_close_and_workspace_digits_through() {
+        let mut router = Router::default();
+        router.open_sheet(sheet_actions());
+        let field = focus(Responder::Field, FIELD);
+        assert_eq!(down(&mut router, &field, "Cmd-q"), ran("app.quit"));
+        assert_eq!(down(&mut router, &field, "Cmd-w"), ran("window.close"));
+        assert_eq!(
+            down(&mut router, &field, "Cmd-2"),
+            Decision::Run(Action {
+                name: "workspace.focus.index".to_owned(),
+                args: Some(json!({ "index": 2 })),
+            })
+        );
+        assert_eq!(down(&mut router, &field, "Cmd-j"), Decision::Swallow);
+        assert!(router.sheet().is_some());
+    }
+
+    /// Поле sheet набирает текст и его автоповтор, `Enter` из однострочного поля исполняет главное
+    /// действие, недоступное действие клавишу забирает.
+    #[test]
+    fn sheet_field_types_text_and_enter_runs_the_primary_action() {
+        let mut router = Router::default();
+        let mut actions = sheet_actions();
+        router.open_sheet(actions.clone());
+        let field = focus(Responder::Field, FIELD);
+        assert_eq!(down(&mut router, &field, "a"), Decision::Pass);
+        assert_eq!(held(&mut router, &field, "a"), Decision::Pass);
+        assert_eq!(down(&mut router, &field, "o"), Decision::Pass);
+        assert_eq!(
+            down(&mut router, &field, "Enter"),
+            sheet(SheetIntent::Run(2))
+        );
+        actions[2].enabled = false;
+        router.set_sheet_actions(actions);
+        assert_eq!(
+            down(&mut router, &field, "Enter"),
+            sheet(SheetIntent::Swallow)
+        );
+    }
+
+    /// Открытие sheet снимает префикс и поповер. Автоповтор ведёт только фокус: удержанный `Enter`
+    /// действие не повторяет, а клавиша, которая закрыла sheet, автоповтором под него не идёт.
+    #[test]
+    fn sheet_drops_the_prefix_and_the_popover_and_latches_its_keys() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Space"),
+            Decision::Swallow
+        );
+        assert!(!router.pending().is_empty());
+        router.open_popover(2);
+        router.open_sheet(sheet_actions());
+        assert!(router.pending().is_empty());
+        assert_eq!(router.popover(), None);
+        let plate = body(LIST);
+        assert_eq!(
+            repeated(&mut router, &table, &plate, "Tab"),
+            sheet(SheetIntent::FocusNext)
+        );
+        assert_eq!(
+            press(&mut router, &table, &plate, "Enter"),
+            sheet(SheetIntent::Run(2))
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &plate, "Enter"),
+            Decision::Swallow
+        );
+        assert_eq!(
+            press(&mut router, &table, &plate, "Esc"),
+            sheet(SheetIntent::Cancel)
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &plate, "Esc"),
+            Decision::Swallow
+        );
+        router.key_up(chord("Esc").key);
+        router.key_up(chord("Enter").key);
+        assert_eq!(
+            press(&mut router, &table, &plate, "Enter"),
+            ran("list.activate")
+        );
+    }
+
+    /// Пока sheet открыт, режим панели не следует за ответчиком: sheet держит ввод вместо поля, а
+    /// закрытие возвращает ввод полю, и согласование после него расхождения не видит.
+    #[test]
+    fn sheet_keeps_the_mode_of_the_source_panel() {
+        let mut router = Router::default();
+        router.set_mode(FIELD, Mode::Input);
+        router.open_sheet(sheet_actions());
+        assert!(!router.follow_field(None));
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+        assert!(router.close_sheet().is_some());
+        assert!(!router.follow_field(Some(&FIELD)));
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+        assert_eq!(router.close_sheet(), None);
+    }
+
+    #[test]
+    fn sheet_keys_follow_their_chords() {
+        assert_eq!(sheet_key(chord("Esc")), SheetKey::Escape);
+        assert_eq!(sheet_key(chord("Tab")), SheetKey::Tab);
+        assert_eq!(sheet_key(chord("Shift-Tab")), SheetKey::BackTab);
+        assert_eq!(sheet_key(chord("Enter")), SheetKey::Enter);
+        assert_eq!(sheet_key(chord("Cmd-Enter")), SheetKey::CmdEnter);
+        assert_eq!(sheet_key(chord("Space")), SheetKey::Space);
+        assert_eq!(sheet_key(chord("Down")), SheetKey::Other("Down".to_owned()));
+        assert_eq!(sheet_key(chord("o")), SheetKey::Other("o".to_owned()));
+        assert_eq!(
+            sheet_key(chord("Ctrl-Enter")),
+            SheetKey::Other("Ctrl-Enter".to_owned())
         );
     }
 }

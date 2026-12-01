@@ -16,6 +16,7 @@ mod gallery_ui;
 mod layout_ui;
 mod popover_ui;
 mod self_check;
+mod sheet_ui;
 mod window_ui;
 
 use std::io::{self, Write};

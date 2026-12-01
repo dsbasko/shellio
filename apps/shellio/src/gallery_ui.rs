@@ -16,7 +16,7 @@ use shellio_appkit::{
     App, ButtonKind, CalibrationSheet, FocusLayer, Frame, GenerationMarker, InspectNode, KeySink,
     KeySinkEvent, ListIntent, ListKey, ListState, LoopMonitor, MainWindow, MenuButton, MenuEntry,
     MenuIntent, MenuItem, MenuKey, Piece, PopoverAnchor, PopoverContent, PopoverRow, Presentation,
-    Row, Sheet, SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, Tab,
+    Row, SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, Tab,
     TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent, TextFieldState,
     Transition, TreeList, TreeListIntent, TreeListState, TreeNode, ViewWatch, VirtualList,
     ZoneSide, text_field_height,
@@ -28,6 +28,7 @@ use shellio_control::{
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
 use crate::popover_ui::{PopoverOpen, PopoverOwner};
+use crate::sheet_ui::{SheetOpen, SheetOwner};
 
 /// Сколько прежних деревьев держит `ui.stats.gallery_trees`.
 const RETIRED_TREES: usize = 64;
@@ -87,10 +88,6 @@ pub struct GalleryUi {
     tree: Option<Tree>,
     /// Дерево страницы «Калибровка»: построено либо оно, либо `tree`.
     calibration: Option<Calibration>,
-    /// Пробный sheet `gallery.sheet` поверх построенной страницы. Он привязан к корневому виду
-    /// окна, поэтому уходит вместе с деревом и не переживает окно. Пробный поповер
-    /// `gallery.popover` — поповер окна ([`crate::popover_ui`]).
-    sheet: Option<Sheet>,
     retired: VecDeque<Retired>,
     on_intent: Rc<dyn Fn(Intent)>,
     input: InputHooks,
@@ -114,7 +111,6 @@ impl GalleryUi {
             model: Gallery::new(),
             tree: None,
             calibration: None,
-            sheet: None,
             retired: VecDeque::new(),
             on_intent: Rc::new(on_intent),
             input,
@@ -385,22 +381,7 @@ impl GalleryUi {
         self.retire(window, true);
     }
 
-    /// Открывает пробный sheet верхним слоем окна; повтор раскладывает его заново.
-    pub fn open_sheet(&mut self, app: &App, window: &MainWindow) {
-        let theme = window.selection().theme();
-        let sheet = self.sheet.get_or_insert_with(|| Sheet::new(app, &theme));
-        sheet.set_theme(&theme);
-        sheet.set_content(sheet_fixture());
-        sheet.show(window);
-    }
-
-    /// Закрывает и освобождает пробный sheet.
-    pub fn close_sheet(&mut self) {
-        self.sheet = None;
-    }
-
     fn retire(&mut self, window: &MainWindow, with_window: bool) {
-        self.sheet = None;
         // Ввод в поле заканчивается до того, как поле уходит из окна: вид поля, снятый посреди ввода,
         // оставляет клип-вид field editor живым после окна (`window-cycle` (в), P1.3).
         window.clear_focus();
@@ -426,9 +407,6 @@ impl GalleryUi {
 
     /// Компоненты получают ячейку и движение. Возвращает смены полос для журнала анимаций.
     pub fn set_theme(&self, theme: &AppTheme, motion: Motion) -> Vec<(&'static str, Transition)> {
-        if let Some(sheet) = &self.sheet {
-            sheet.set_theme(theme);
-        }
         if let Some(page) = &self.calibration {
             page.sheet.set_theme(theme);
             page.content.set_theme(theme);
@@ -722,13 +700,9 @@ impl GalleryUi {
         transitions
     }
 
-    /// Узлы галереи для `ui.inspect`: страница, над ней пробный sheet.
+    /// Узлы галереи для `ui.inspect`: страница. Пробный sheet — sheet окна ([`crate::sheet_ui`]).
     pub fn inspect(&self) -> Vec<InspectNode> {
-        let mut nodes = self.page_inspect();
-        if let Some(sheet) = &self.sheet {
-            nodes.extend(sheet.inspect());
-        }
-        nodes
+        self.page_inspect()
     }
 
     fn page_inspect(&self) -> Vec<InspectNode> {
@@ -834,23 +808,28 @@ pub fn popover_open() -> PopoverOpen {
     }
 }
 
-/// Состав пробного sheet: заголовок, тело и по кнопке каждого вида подвала.
-fn sheet_fixture() -> SheetContent {
-    let button = |title: &str, kind, enabled| SheetButton {
+/// Пробный sheet: заголовок, тело и по кнопке каждого вида подвала; главное действие — с клавишей.
+pub fn sheet_open() -> SheetOpen {
+    let button = |title: &str, kind, enabled, key: Option<&str>| SheetButton {
         title: title.to_owned(),
         kind,
         enabled,
+        key: key.map(str::to_owned),
     };
-    SheetContent {
+    let content = SheetContent {
         ck: ids::SHEET.to_owned(),
         title: "Перенести проект".to_owned(),
         width: None,
         body: 96.0,
         buttons: vec![
-            button("Убрать", ButtonKind::Danger, false),
-            button("Отменить", ButtonKind::Plain, true),
-            button("Перенести", ButtonKind::Primary, true),
+            button("Убрать", ButtonKind::Danger, false, None),
+            button("Отменить", ButtonKind::Plain, true, None),
+            button("Перенести", ButtonKind::Primary, true, Some("Cmd-Enter")),
         ],
+    };
+    SheetOpen {
+        owner: SheetOwner::Gallery,
+        content,
     }
 }
 

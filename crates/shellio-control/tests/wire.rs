@@ -36,7 +36,7 @@ use shellio_control::{
 use shellio_control::{
     CmdlineOutcome, CmdlineRunView, OverlaySourceView, OverlayView, OverlayViewKind,
     PaletteCategory, PaletteGroupView, PaletteRowView, PaletteStateView, PopoverOwnerView,
-    PopoverRowView, PopoverStateView,
+    PopoverRowView, PopoverStateView, SheetActionView, SheetOwnerView, SheetStateView,
 };
 use shellio_control::{
     ExitChordState, HistoryPoint, HistoryView, InputEventKind, InputEventView, InputJournalView,
@@ -838,6 +838,7 @@ fn response_golden(response: &Response) -> &'static str {
             UiReply::Overlay(overlay) if overlay.popover.is_some() => {
                 "response.ok.ui.overlay.popover"
             }
+            UiReply::Overlay(overlay) if overlay.sheet.is_some() => "response.ok.ui.overlay.sheet",
             UiReply::Overlay(_) => "response.ok.ui.overlay",
             UiReply::Cmdline(_) => "response.ok.ui.cmdline",
             UiReply::Notifications(_) => "response.ok.ui.notifications",
@@ -1011,6 +1012,11 @@ fn responses() -> Result<Vec<Response>, String> {
         ok(
             57,
             OkValue::Ui(UiReply::Overlay(Box::new(overlay_popover_view()))),
+        ),
+        // `navigator-panel`, задача 21: открытый sheet; прежние эталоны `ui.overlay` не меняются.
+        ok(
+            57,
+            OkValue::Ui(UiReply::Overlay(Box::new(overlay_sheet_view()))),
         ),
         ok(
             64,
@@ -1547,6 +1553,39 @@ fn overlay_view() -> OverlayView {
         cmdline: None,
         which_key: None,
         popover: None,
+        sheet: None,
+    }
+}
+
+/// Пробный sheet галереи: фокус у кнопки «Перенести», недоступное действие без клавиши.
+fn overlay_sheet_view() -> OverlayView {
+    let action = |title: &str, kind: &str, enabled, key: Option<&str>| SheetActionView {
+        title: title.into(),
+        kind: kind.into(),
+        enabled,
+        key: key.map(Into::into),
+    };
+    OverlayView {
+        pid: 4242,
+        kind: None,
+        source: None,
+        palette: None,
+        hints: None,
+        cmdline: None,
+        which_key: None,
+        popover: None,
+        sheet: Some(SheetStateView {
+            owner: SheetOwnerView::Gallery,
+            ck: "gallery.sheet".into(),
+            title: "Перенести проект".into(),
+            actions: vec![
+                action("Убрать", "danger", false, None),
+                action("Отменить", "plain", true, None),
+                action("Перенести", "primary", true, Some("Cmd-Enter")),
+            ],
+            focus_action: Some(2),
+            focused: true,
+        }),
     }
 }
 
@@ -1583,6 +1622,7 @@ fn overlay_popover_view() -> OverlayView {
             cursor: Some("r1".into()),
             focused: true,
         }),
+        sheet: None,
     }
 }
 

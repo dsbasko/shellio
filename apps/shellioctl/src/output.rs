@@ -908,6 +908,40 @@ fn overlay_text(view: &OverlayView) -> String {
             ));
         }
     }
+    if let Some(sheet) = &view.sheet {
+        let focus = if sheet.focused {
+            ", ввод у него"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "sheet {} ({}) {}{focus}\n",
+            sheet.ck,
+            sheet.owner.as_str(),
+            sheet.title
+        ));
+        for (index, action) in sheet.actions.iter().enumerate() {
+            let mark = if sheet.focus_action == Some(index) {
+                '*'
+            } else {
+                ' '
+            };
+            let key = action
+                .key
+                .as_deref()
+                .map(|key| format!(" {key}"))
+                .unwrap_or_default();
+            let enabled = if action.enabled {
+                ""
+            } else {
+                ", недоступно"
+            };
+            out.push_str(&format!(
+                "{mark} {}{key} ({}{enabled})\n",
+                action.title, action.kind
+            ));
+        }
+    }
     if let Some(which) = &view.which_key {
         let title = which.title.as_deref().unwrap_or("");
         out.push_str(&format!("префикс {} {title}\n", which.prefix.join(" ")));
@@ -1478,6 +1512,7 @@ mod tests {
                 ],
             }),
             popover: None,
+            sheet: None,
         };
         assert_eq!(
             overlay_text(&view),
@@ -1519,6 +1554,35 @@ mod tests {
             "наложение: нет, PID 7\nпоповер gallery.popover (gallery) Уведомления, ввод у него\n\
              * Проект скрыт [Показать] (r1)\n  \
              Проект забыт — Папки на диске не затронуты. (r2, без действия)\n"
+        );
+        let action = |title: &str, kind: &str, enabled, key: Option<&str>| {
+            shellio_control::SheetActionView {
+                title: title.to_owned(),
+                kind: kind.to_owned(),
+                enabled,
+                key: key.map(str::to_owned),
+            }
+        };
+        let sheet = OverlayView {
+            popover: None,
+            sheet: Some(shellio_control::SheetStateView {
+                owner: shellio_control::SheetOwnerView::Gallery,
+                ck: "gallery.sheet".to_owned(),
+                title: "Перенести проект".to_owned(),
+                actions: vec![
+                    action("Убрать", "danger", false, None),
+                    action("Перенести", "primary", true, Some("Cmd-Enter")),
+                ],
+                focus_action: Some(1),
+                focused: true,
+            }),
+            ..popover
+        };
+        assert_eq!(
+            overlay_text(&sheet),
+            "наложение: нет, PID 7\nsheet gallery.sheet (gallery) Перенести проект, ввод у него\n  \
+             Убрать (danger, недоступно)\n\
+             * Перенести Cmd-Enter (primary)\n"
         );
     }
 

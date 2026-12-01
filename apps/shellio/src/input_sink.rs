@@ -192,7 +192,8 @@ mod tests {
                 | Decision::Run(_)
                 | Decision::Overlay { .. }
                 | Decision::Close(_)
-                | Decision::Popover(_) => {}
+                | Decision::Popover(_)
+                | Decision::Sheet(_) => {}
             }
             decision
         }

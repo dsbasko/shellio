@@ -1,0 +1,38 @@
+{
+  "id": 57,
+  "ok": {
+    "ui": {
+      "overlay": {
+        "pid": 4242,
+        "kind": null,
+        "sheet": {
+          "owner": "gallery",
+          "ck": "gallery.sheet",
+          "title": "Перенести проект",
+          "actions": [
+            {
+              "title": "Убрать",
+              "kind": "danger",
+              "enabled": false,
+              "key": null
+            },
+            {
+              "title": "Отменить",
+              "kind": "plain",
+              "enabled": true,
+              "key": null
+            },
+            {
+              "title": "Перенести",
+              "kind": "primary",
+              "enabled": true,
+              "key": "Cmd-Enter"
+            }
+          ],
+          "focus_action": 2,
+          "focused": true
+        }
+      }
+    }
+  }
+}

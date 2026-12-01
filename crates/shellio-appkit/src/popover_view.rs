@@ -479,7 +479,7 @@ impl Drop for Popover {
 }
 
 /// Вид, который держит ввод окна: ответчик-вид, у редактора поля — его поле.
-fn input_view(responder: &NSResponder) -> Option<Retained<NSView>> {
+pub(crate) fn input_view(responder: &NSResponder) -> Option<Retained<NSView>> {
     let mut view = responder.downcast_ref::<NSView>()?.retain();
     if responder.downcast_ref::<NSText>().is_some() {
         loop {
