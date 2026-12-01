@@ -44,8 +44,6 @@ counter!(FIELD_DELEGATE, Class, "ShellioTextFieldDelegate");
 /// (`.field { padding: 6px 8px }`).
 pub const FIELD_PAD_X: f64 = 8.0;
 pub const FIELD_PAD_Y: f64 = 6.0;
-/// Линия поля в фокусе: граница и кольцо `box-shadow: 0 0 0 1px` прототипа внутри рамки.
-pub const FOCUS_LINE_WIDTH: f64 = 2.0;
 
 /// Отступ текста строки фильтра от её края по вертикали (`.pfilter { padding: 3px 8px }`).
 pub const FILTER_PAD_Y: f64 = 3.0;
@@ -115,7 +113,8 @@ pub struct FieldMetrics {
     pub icon: f64,
     /// Промежуток между значком и текстом.
     pub gap: f64,
-    /// Линия подложки в фокусе меняется на линию навигации.
+    /// В фокусе линия подложки красится линией навигации, снаружи кадра появляется кольцо того же
+    /// цвета (`.field:focus { border-color; box-shadow: 0 0 0 1px }`).
     pub focus_line: bool,
     /// Подложка поднята: тени токена и кольцо снаружи кадра, линии слоя нет.
     pub raised: bool,
@@ -616,10 +615,14 @@ impl TextField {
             TextFieldKind::Field
             | TextFieldKind::Palette
             | TextFieldKind::Command
-            | TextFieldKind::Inline => (
-                Vec::new(),
-                inspect::node(id, "TextField", parent, whole, enabled, Some(state)),
-            ),
+            | TextFieldKind::Inline => {
+                let mut node = inspect::node(id, "TextField", parent, whole, enabled, Some(state));
+                // Кольцо фокуса отдаётся тенью-кольцом, как `box-shadow` поля в фокусе.
+                if let Some(ring) = &whole.ivars().focus_ring {
+                    node = node.with_shadow_layers(&[], ring);
+                }
+                (Vec::new(), node)
+            }
             TextFieldKind::Filter => {
                 let mut bar = inspect::node(id, "FilterBar", parent, whole, None, None);
                 if let Some(raised) = &whole.ivars().raised {
@@ -655,10 +658,13 @@ impl TextField {
         node.facts.first_responder = editor_is_first_responder(field);
         if matches!(
             self.kind(),
-            TextFieldKind::Palette | TextFieldKind::Command | TextFieldKind::Inline
+            TextFieldKind::Field
+                | TextFieldKind::Palette
+                | TextFieldKind::Command
+                | TextFieldKind::Inline
         ) {
-            // Поле палитры, командной строки и имени в строке сверяется с полем паспорта целиком: шрифт, цвет и
-            // обрезка — у узла поля, подпись доступности остаётся его именем.
+            // Поле формы, палитры, командной строки и имени в строке сверяется с полем паспорта
+            // целиком: шрифт, цвет и обрезка — у узла поля, подпись доступности остаётся его именем.
             let label = node.facts.label.take();
             node = node.with_text_of(field);
             node.facts.label = label;
@@ -930,20 +936,16 @@ impl RaisedLayers {
         for layer in &self.shadows {
             layer.setFrame(bounds);
         }
-        self.ring.setFrame(NSRect::new(
-            NSPoint::new(bounds.origin.x - LINE_WIDTH, bounds.origin.y - LINE_WIDTH),
-            NSSize::new(
-                bounds.size.width + 2.0 * LINE_WIDTH,
-                bounds.size.height + 2.0 * LINE_WIDTH,
-            ),
-        ));
+        self.ring.setFrame(ring_frame(bounds));
     }
 }
 
-/// Красит подложку `layer` вида `kind` и слои поднятой подложки. `editing` — в поле идёт ввод.
+/// Красит подложку `layer` вида `kind`, слои поднятой подложки и кольцо фокуса `focus_ring`.
+/// `editing` — в поле идёт ввод.
 fn paint(
     layer: &CALayer,
     raised: Option<&RaisedLayers>,
+    focus_ring: Option<&CALayer>,
     kind: TextFieldKind,
     ground: FilterGround,
     theme: &AppTheme,
@@ -974,15 +976,38 @@ fn paint(
             layer::set_radius(layer, 0.0);
         }
         None => {
-            let line = if kind.metrics().focus_line && editing {
-                (colors.accent_nav_line, FOCUS_LINE_WIDTH)
+            let focused = kind.metrics().focus_line && editing;
+            let color = if focused {
+                colors.accent_nav_line
             } else {
-                (colors.line_2, LINE_WIDTH)
+                colors.line_2
             };
-            layer::set_line(layer, Some(line));
-            layer::set_radius(layer, radius);
+            layer::set_line(layer, Some((color, LINE_WIDTH)));
+            match focus_ring {
+                // Кольцо лежит снаружи кадра: обрезка по кадру его срезала бы.
+                Some(ring) => {
+                    layer::set_corner(layer, radius);
+                    layer::set_line(
+                        ring,
+                        focused.then_some((colors.accent_nav_line, LINE_WIDTH)),
+                    );
+                    layer::set_corner(ring, radius + LINE_WIDTH);
+                }
+                None => layer::set_radius(layer, radius),
+            }
         }
     }
+}
+
+/// Кадр кольца снаружи подложки `bounds`: на толщину линии шире с каждой стороны.
+fn ring_frame(bounds: NSRect) -> NSRect {
+    NSRect::new(
+        NSPoint::new(bounds.origin.x - LINE_WIDTH, bounds.origin.y - LINE_WIDTH),
+        NSSize::new(
+            bounds.size.width + 2.0 * LINE_WIDTH,
+            bounds.size.height + 2.0 * LINE_WIDTH,
+        ),
+    )
 }
 
 struct BoxIvars {
@@ -993,6 +1018,8 @@ struct BoxIvars {
     ground: Cell<FilterGround>,
     /// Слои теней и кольца у поднятой подложки.
     raised: Option<RaisedLayers>,
+    /// Кольцо фокуса снаружи кадра у вида с линией фокуса.
+    focus_ring: Option<Retained<CALayer>>,
     /// Значок перед текстом у вида со значком.
     icon: Option<Retained<NSImageView>>,
     field: Retained<FieldControl>,
@@ -1036,6 +1063,7 @@ define_class!(
                     paint(
                         &layer,
                         ivars.raised.as_ref(),
+                        ivars.focus_ring.as_deref(),
                         ivars.kind,
                         ivars.ground.get(),
                         &theme,
@@ -1096,6 +1124,7 @@ impl FieldBox {
             kind,
             ground: Cell::new(FilterGround::default()),
             raised: kind.metrics().raised.then(RaisedLayers::new),
+            focus_ring: kind.metrics().focus_line.then(CALayer::new),
             icon,
             field,
         });
@@ -1108,6 +1137,9 @@ impl FieldBox {
             for under in raised.layers() {
                 layer.addSublayer(under);
             }
+        }
+        if let (Some(ring), Some(layer)) = (&view.ivars().focus_ring, view.layer()) {
+            layer.addSublayer(ring);
         }
         view.addSubview(&view.ivars().field);
         if let Some(icon) = &view.ivars().icon {
@@ -1132,6 +1164,9 @@ impl FieldBox {
             field.setFrame(frame);
             if let Some(raised) = &ivars.raised {
                 raised.place(bounds);
+            }
+            if let Some(ring) = &ivars.focus_ring {
+                ring.setFrame(ring_frame(bounds));
             }
             if let Some(icon) = &ivars.icon {
                 icon.setFrame(NSRect::new(
@@ -1542,7 +1577,15 @@ mod tests {
         ];
         for (ground, (r, g, b)) in passport {
             let layer = CALayer::new();
-            paint(&layer, None, TextFieldKind::Filter, ground, &light, false);
+            paint(
+                &layer,
+                None,
+                None,
+                TextFieldKind::Filter,
+                ground,
+                &light,
+                false,
+            );
             assert_eq!(
                 style::layer_style(&layer).fill,
                 Some(Rgba { r, g, b, a: 1.0 }),
@@ -1562,6 +1605,7 @@ mod tests {
                 paint(
                     &layer,
                     Some(&raised),
+                    None,
                     TextFieldKind::Filter,
                     ground,
                     &theme,
@@ -1621,6 +1665,7 @@ mod tests {
             paint(
                 &layer,
                 Some(&raised),
+                None,
                 TextFieldKind::Filter,
                 FilterGround::Plate,
                 &theme,
@@ -1678,32 +1723,56 @@ mod tests {
     }
 
     #[test]
-    fn form_field_keeps_surface_fill_layer_line_and_clipping() {
-        let theme = AppTheme::for_cell(shellio_theme::Cell::ALL[0]);
-        let layer = CALayer::new();
-        paint(
-            &layer,
-            None,
-            TextFieldKind::Field,
-            FilterGround::Plate,
-            &theme,
-            false,
-        );
-        let idle = crate::style::layer_style(&layer);
-        assert_eq!(idle.line_width, Some(LINE_WIDTH));
-        assert!(idle.shadow.is_empty());
-        assert!(layer.masksToBounds());
-        paint(
-            &layer,
-            None,
-            TextFieldKind::Field,
-            FilterGround::Plate,
-            &theme,
-            true,
-        );
+    fn form_field_in_focus_keeps_its_line_and_rings_it_outside_the_frame() {
+        use shellio_theme::Cell as ThemeCell;
+
+        use crate::style::{self, Rgba};
+
+        for cell in ThemeCell::ALL {
+            let theme = AppTheme::for_cell(cell);
+            let colors = &theme.colors;
+            let color = |token: Srgb8| Rgba {
+                r: token.r,
+                g: token.g,
+                b: token.b,
+                a: 1.0,
+            };
+            let (layer, ring) = (CALayer::new(), CALayer::new());
+            let paint_field = |editing| {
+                paint(
+                    &layer,
+                    None,
+                    Some(&ring),
+                    TextFieldKind::Field,
+                    FilterGround::Plate,
+                    &theme,
+                    editing,
+                );
+            };
+            paint_field(false);
+            let idle = style::layer_style(&layer);
+            assert_eq!(idle.line_width, Some(LINE_WIDTH), "{cell:?}");
+            assert_eq!(idle.line_color, Some(color(colors.line_2)), "{cell:?}");
+            assert_eq!(style::ring_shadow(&ring), None, "{cell:?}");
+            assert!(!layer.masksToBounds(), "кольцо снаружи кадра не срезается");
+
+            // `.field:focus`: линия той же толщины цвета навигации и кольцо в точку снаружи.
+            paint_field(true);
+            let focused = style::layer_style(&layer);
+            assert_eq!(focused.line_width, Some(LINE_WIDTH), "{cell:?}");
+            assert_eq!(
+                focused.line_color,
+                Some(color(colors.accent_nav_line)),
+                "{cell:?}"
+            );
+            let shadow = style::ring_shadow(&ring).expect("кольцо в фокусе");
+            assert_eq!(shadow.spread, LINE_WIDTH, "{cell:?}");
+            assert_eq!(shadow.color, color(colors.accent_nav_line), "{cell:?}");
+        }
+        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(402.0, 32.0));
         assert_eq!(
-            crate::style::layer_style(&layer).line_width,
-            Some(FOCUS_LINE_WIDTH)
+            ring_frame(bounds),
+            NSRect::new(NSPoint::new(-1.0, -1.0), NSSize::new(404.0, 34.0))
         );
     }
 

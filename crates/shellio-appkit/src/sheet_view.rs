@@ -19,7 +19,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSAlignmentOptions, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
-use shellio_theme::{AppTheme, Shadow};
+use shellio_theme::{AppTheme, Shadow, Tint};
 
 use crate::app::App;
 use crate::button::{
@@ -253,8 +253,10 @@ pub struct Sheet {
     targets: RefCell<Detach>,
     on_action: Rc<Box<dyn Fn(usize)>>,
     _live: Live,
-    /// Затемнение на всё содержимое окна.
+    /// Вид на всё содержимое окна: держит затемнение и плашку, принимает щелчки.
     root: Retained<SheetBox>,
+    /// Затемнение под плашкой (`.ov-dim`): заливка `--scrim` с непрозрачностью слоя `--scrim-a`.
+    dim: Retained<CALayer>,
     casters: Vec<Retained<NSView>>,
     shadows: Vec<Retained<CALayer>>,
     ring: Retained<CALayer>,
@@ -305,6 +307,12 @@ impl Sheet {
     ) -> Self {
         let mtm = app.mtm();
         let root = SheetBox::new(mtm);
+        let dim = CALayer::new();
+        // Ниже слоёв теней и плашки, в каком бы порядке AppKit их ни держал.
+        dim.setZPosition(-1.0);
+        if let Some(layer) = root.layer() {
+            layer.addSublayer(&dim);
+        }
         let (casters, shadows): (Vec<_>, Vec<_>) = theme
             .shadow
             .iter()
@@ -354,6 +362,7 @@ impl Sheet {
             on_action: Rc::new(Box::new(on_action)),
             _live: SHEET_OWNER.live(),
             root,
+            dim,
             casters,
             shadows,
             ring: CALayer::new(),
@@ -700,9 +709,7 @@ impl Sheet {
         let colors = &theme.colors;
         let radius = theme.metrics.radius.float;
         without_actions(|| {
-            if let Some(dim) = self.root.layer() {
-                layer::set_tint(&dim, theme.scrim);
-            }
+            paint_dim(&self.dim, theme.scrim);
             for (shadow, token) in self.shadows.iter().zip(theme.shadow) {
                 layer::set_fill(shadow, colors.surface);
                 layer::set_corner(shadow, radius);
@@ -862,6 +869,8 @@ impl Sheet {
         without_actions(|| {
             self.root
                 .setFrame(Frame::new(0.0, 0.0, width, height).rect());
+            self.dim
+                .setFrame(Frame::new(0.0, 0.0, width, height).rect());
             self.plate.setFrame(plate.rect());
             self.skin.setFrame(skin_frame(plate, lift).rect());
             for caster in &self.casters {
@@ -877,11 +886,14 @@ impl Sheet {
                 self.icon.setFrame(aligned(icon));
             }
             let title = local(frames.title);
+            // Заголовок шириной своего набора (`.sheet-t` — элемент строки без растяжения), не
+            // шире места строки.
+            let typeset = crate::popover_rows::typeset(&self.title);
             self.title.setFrame(
                 Frame::new(
                     title.x - style::LABEL_INSET,
                     title.y,
-                    title.width + 2.0 * style::LABEL_INSET,
+                    typeset.min(title.width) + 2.0 * style::LABEL_INSET,
                     title.height,
                 )
                 .rect(),
@@ -942,14 +954,18 @@ impl Sheet {
         let ck = content.ck.as_str();
         let mut nodes = Vec::new();
         let dim = format!("{ck}.dim");
-        nodes.push(
-            inspect::node(&dim, "SheetDim", None, &self.root, None, None).with_ck(dim.clone()),
-        );
+        let mut dim_node =
+            inspect::node(&dim, "SheetDim", None, &self.root, None, None).with_ck(dim.clone());
+        dim_node.style = Some(style::layer_style(&self.dim));
+        nodes.push(dim_node);
         let mut plate = inspect::node(ck, "Sheet", None, &self.plate, None, None)
             .with_ck(ck)
             .with_shadow_layers(&self.shadows, &self.ring);
         let mut skin = style::view_style(&self.skin);
         skin.line_sides = vec![Side::Right, Side::Bottom, Side::Left];
+        // Верхние углы, как и верхняя линия, за кадром плашки: верхний левый угол прямой
+        // (`border-top-left-radius: 0`), скруглены только нижние.
+        skin.radius = Some(0.0);
         // Слои хранят сдвиг с обратным знаком (`down`): чтение отдаёт его, как в CSS.
         skin.shadow = plate
             .style
@@ -1078,6 +1094,13 @@ impl Drop for Sheet {
     }
 }
 
+/// Затемнение `.ov-dim`: непрозрачная заливка цвета вуали и непрозрачность слоя её долей, как
+/// `background` и `opacity` прототипа.
+fn paint_dim(dim: &CALayer, scrim: Tint) {
+    layer::set_fill(dim, scrim.color);
+    dim.setOpacity(scrim.alpha as f32);
+}
+
 /// Сдвиг тени CSS вниз ставится с обратным знаком, как у палитры.
 fn down(token: Shadow) -> Shadow {
     Shadow {
@@ -1129,5 +1152,27 @@ mod tests {
         assert_eq!(plate.x + skin.x + local.x, part.x);
         assert_eq!(plate.y + skin.y + local.y, part.y);
         assert_eq!((local.width, local.height), (part.width, part.height));
+    }
+
+    /// Затемнение читается непрозрачным цветом вуали, как `.ov-dim` паспорта, а её долю несёт
+    /// непрозрачность слоя: на экране тот же цвет, что у полупрозрачной заливки.
+    #[test]
+    fn dim_paints_the_scrim_opaque_under_the_layer_opacity() {
+        for cell in shellio_theme::Cell::ALL {
+            let theme = AppTheme::for_cell(cell);
+            let dim = CALayer::new();
+            paint_dim(&dim, theme.scrim);
+            let (r, g, b) = (
+                theme.scrim.color.r,
+                theme.scrim.color.g,
+                theme.scrim.color.b,
+            );
+            assert_eq!(
+                style::layer_style(&dim).fill,
+                Some(style::Rgba { r, g, b, a: 1.0 }),
+                "{cell:?}"
+            );
+            assert_eq!(dim.opacity(), theme.scrim.alpha as f32, "{cell:?}");
+        }
     }
 }
