@@ -594,6 +594,15 @@ fn focus_home_catalog() -> bool {
     .unwrap_or(false)
 }
 
+/// Фокус части Home после щелчка в её тело или по вкладке: вне вызова AppKit, который его дал.
+fn focus_home_part(part: shellio::home::HomePart) {
+    with_window(|owner| {
+        if let Some(layout) = owner.layout.as_mut() {
+            layout.focus_home_part(part);
+        }
+    });
+}
+
 /// Читатель страницы, которому окно отдаёт её исход: тело панели или вид Home.
 trait PageAsker: Copy + Send + 'static {
     /// Исход чтения: его получает владелец, если он ещё жив.
@@ -2333,6 +2342,7 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
                 page: Rc::new(send_page),
                 home_request: Rc::new(send_home_request),
                 home_page: Rc::new(send_home_page),
+                home_focus: Rc::new(|part| defer(move |_| focus_home_part(part))),
                 sheet: Rc::new(|body, content| defer(move |_| open_body_sheet(body, content))),
             },
             |panel, intent| defer(move |_| on_filter_row(panel, intent)),

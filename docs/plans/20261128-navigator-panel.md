@@ -1684,7 +1684,26 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] плитка части центра Home (`Plate`: поверхность, строка вкладок, тон фокуса) и заглушка «Развернуть» по `stub` кадров Home, ключи `ck` тел Home; строка фильтра `/` на Home (сейчас она по `PanelId` и `open_filter` идёт через `bench`); кнопка и ссылка пустых состояний навигатора; главная кнопка `EmptyPlate`; sheet тела Home
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.1.1».
+
+⚠️ Деление задачи: в итерацию вошли плитка части центра Home и ключи `ck` тел Home — продукт без правки прототипа и реестра, без пересъёма. Заглушка «Развернуть», строка фильтра `/`, пустые состояния навигатора, главная кнопка `EmptyPlate`, sheet тела Home, `ws-empty`, `navigator-list-empty` и полный `make passports` — задача 30.1.2 ➕. Журнал, «Деление».
+
+⚠️ Решение исполнителя: строка вкладок Home — как у части центра рабочей области (вкладка «Все проекты», «Разделить», «Развернуть», «…»), но действует только выбор вкладки — он отдаёт фокус каталогу. Закрытие, деление, разворот и меню на Home ничего не делают, меню «…» пустое: панелей ядра у Home нет (ADR-0025). Журнал, «Строка вкладок».
+
+- [x] плитка части центра Home (`Plate`: поверхность, строка вкладок, тон фокуса), ключи `ck` тел Home (`HomeHost`: плитка `home.catalog.part` — `zone.center.part.1` под производной зоной `zone.center`, колонка `home.navigator` — `zone.left.part.1` с производным телом; тела — `inspect_keyed` от `<часть>.body`; щелчок в тело и выбор вкладки переводят фокус части отложенно, `focus_home_part`; тесты `home_ui::tests`; дымовой прогон бандла — `task-30.1.1/smoke.sh`: 52 из 59 узлов `home.*` с ключами, first responder нет, `ui list down` после `project add` двигает выбор каталога с первой строки на вторую; уход с Home и возврат через второй воркспейс — `smoke-leave.sh`). Заглушка, строка фильтра, пустые состояния, главная кнопка `EmptyPlate`, sheet тела Home — ⚠️ выше, задача 30.1.2
+- [x] сцена `hints-f-label` — ровно 29 целей: Home в ней не показан (`fresh_bench`, `scripts/e2e/keyboard.sh:4871`, открытая рабочая область), задача целей не добавляет. Состояния `ws-empty`, `navigator-list-empty` и полный `make passports` — задача 30.1.2
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` (код 0 со второго прогона, первый — `cargo fmt`)
+
+### Task 30.1.2: ➕ Home (этап 8): заглушка, строка фильтра, пустые состояния и пересъём
+
+Передача задачи 30.1.1: плитка Home и ключи стоят (`apps/shellio/src/home_ui.rs`, `catalog_strip`, `HomeHost::inspect`); признак `stub` кадров Home (`HomeFrames::plate`, `body`) не читается. Строка фильтра хоста ключуется `PanelId` (`LayoutUi::filters`, `open_filter` через `bench`). В окне не наблюдались (`not_run`, в итерацию не вошли): щелчок в тело Home переводит тон плитки, клавиши keymap контекста плагина на Home (`key_focus` только через `scene.bench`), кнопка «…» с пустым меню на Home.
+
+Передачи задачи 30 из задач 4, 24.6.2 и 28 — в начале задачи 30: кнопка и ссылка пустых состояний навигатора в `TreeList` стиля `Nav`; главная кнопка `EmptyPlate` с `KeyMark`; sheet тела Home — `SheetOwner` для Home, `with_sheet` в `home::sink` (рубеж расширяется `shellio-control shellioctl`).
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/`, `conformance/registry.toml`, `conformance/recipes/`
+
+- [ ] заглушка «Развернуть» по `stub` кадров Home; строка фильтра `/` на Home; кнопка и ссылка пустых состояний навигатора; главная кнопка `EmptyPlate`; sheet тела Home
 - [ ] состояния `ws-empty`, `navigator-list-empty` с рецептами и правкой прототипа, если её требуют ключи, полный `make passports`; сцена `hints-f-label` — ровно 29 целей
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"`
 

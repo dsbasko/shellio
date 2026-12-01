@@ -9,8 +9,11 @@
 //! другого воркспейса — новый вид с новым поколением: проекции чужого воркспейса прежнему не
 //! отдаются, его чтения и запросы в пути исходов не получат.
 //!
-//! Тела стоят в контейнерах панелей над областью зон по кадрам [`HomeFrames`] сцены: колонка
-//! навигатора слева и тело каталога в части центра. Строку вкладок части центра Home ещё не рисует.
+//! Тела стоят над областью зон по кадрам [`HomeFrames`] сцены: колонка навигатора слева в
+//! контейнере панели, тело каталога — в плитке части центра ([`Plate`]) со строкой вкладок из
+//! одной вкладки «Все проекты» и тоном фокуса, как часть центра рабочей области (`groupHtml`
+//! прототипа). Ядро панелей для Home не создаёт, поэтому кнопки строки вкладок, кроме выбора
+//! вкладки, на Home ничего не делают.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,17 +22,31 @@ use serde_json::Value;
 use shellio::home::{self, HomeKey, HomePages, HomePart, HomeRequest, HomeRequests, HomeTicket};
 use shellio::plugins::Factories;
 use shellio::scene::{self, HomeFrames};
-use shellio_appkit::{App, Insets, InspectNode, Pane, PanelView};
+use shellio_appkit::{
+    App, ButtonKeys, InspectNode, Pane, PanelView, Plate, Presentation as StripPresentation, Tab,
+    TabIntent, TabStatus, TabStripState,
+};
 use shellio_core::WorkspaceId;
-use shellio_layout::{Geometry, Rect};
+use shellio_layout::{Geometry, Rect, Zone};
 use shellio_plugin_api::{PageRequest, PluginId, Presentation, Projections, Registry};
 use shellio_plugin_view::{Body, Done, Handled, PageDone, PanelRequest, PluginView, ViewIntent};
-use shellio_theme::AppTheme;
+use shellio_theme::{AppTheme, Motion};
+
+use crate::layout_ui::{derived, frame, icon, keyed, side, strip_label, to_insets, zone_ck};
 
 /// Запрос тела Home окну: номер запроса, воркспейс Home и сам запрос.
 pub type OnHomeRequest = Rc<dyn Fn(HomeRequest, WorkspaceId, PanelRequest)>;
 /// Чтение страницы каталога видом Home.
 pub type OnHomePage = Rc<dyn Fn(HomeTicket, PageRequest)>;
+/// Щелчок в тело или по вкладке части Home: окно отдаёт фокус части позже, вне вызова AppKit.
+pub type OnHomeFocus = Rc<dyn Fn(HomePart)>;
+
+/// Ключ сверки колонки навигатора Home: первая часть левой зоны, как у колонки рабочей области.
+const NAVIGATOR_CK: &str = "zone.left.part.1";
+/// Ключ сверки плитки каталога Home: единственная часть центра.
+const CATALOG_CK: &str = "zone.center.part.1";
+/// Id вкладки каталога в строке вкладок Home: панели ядра у неё нет.
+const CATALOG_TAB: &str = "home.catalog";
 
 /// Тело части Home в своём контейнере.
 struct HomeBody {
@@ -42,11 +59,16 @@ struct HomeBody {
     focused: bool,
 }
 
-/// Построенный вид Home одного воркспейса.
+/// Построенный вид Home одного воркспейса. Порядок полей — порядок освобождения: контейнеры тел
+/// уходят из плитки раньше неё.
 struct HomeView {
     owner: HomeKey,
     /// Тела частей; часть без фабрики не строится.
     parts: Vec<HomeBody>,
+    /// Плитка части центра с телом каталога; `None` — тела каталога нет или плитка не построена.
+    plate: Option<Plate>,
+    /// Плитка стоит в окне по кадру части центра.
+    plate_shown: bool,
     /// Проекции воркспейса Home, которые тела уже получили.
     projections: Rc<Projections>,
     /// Часть с фокусом: щелчок в тело ставит её изнутри AppKit, тело узнаёт об этом при
@@ -63,15 +85,57 @@ pub struct HomeHost {
     generation: u64,
     requests: HomeRequests,
     pages: HomePages,
+    /// Клавиши кнопок строки вкладок центра из действующего keymap.
+    keys: ButtonKeys,
 }
 
 /// Что нужно, чтобы построить тела Home.
 pub struct HomeBuild<'a> {
     pub app: &'a App,
     pub theme: &'a AppTheme,
+    pub motion: Motion,
+    pub registry: &'a Registry,
     pub factories: Option<&'a Factories>,
     pub on_request: &'a OnHomeRequest,
     pub on_page: &'a OnHomePage,
+    pub on_focus: &'a OnHomeFocus,
+}
+
+/// Строка вкладок плитки каталога Home: одна вкладка «Все проекты» со значком плагина, выбрана,
+/// тон и линия под ней — у части с фокусом. Меню «…» без пунктов: панелей ядра у Home нет.
+pub fn catalog_strip(registry: &Registry, focused: bool, keys: ButtonKeys) -> TabStripState {
+    let part = HomePart::Catalog;
+    let presentation = StripPresentation {
+        zone: side(Zone::Center),
+        navigator: false,
+        zoomed: false,
+    };
+    let mut state = TabStripState::new(&strip_label(Zone::Center, 0, 1, false), presentation);
+    state.tabs = vec![Tab::new(
+        CATALOG_TAB,
+        part.title(),
+        part.plugin(),
+        icon(registry, part.plugin()),
+        TabStatus::None,
+    )];
+    state.selected = Some(CATALOG_TAB.to_owned());
+    state.focused = focused;
+    state.keys = keys;
+    state
+}
+
+/// Часть Home, которой намерение строки вкладок отдаёт фокус: выбор вкладки каталога. Закрытие,
+/// деление, разворот и меню на Home ничего не делают — панелей ядра у Home нет (ADR-0025).
+fn strip_focus(intent: &TabIntent) -> Option<HomePart> {
+    match intent {
+        TabIntent::Select { id } if id == CATALOG_TAB => Some(HomePart::Catalog),
+        TabIntent::Select { .. }
+        | TabIntent::Close { .. }
+        | TabIntent::Split(_)
+        | TabIntent::Zoom
+        | TabIntent::Restore
+        | TabIntent::Menu { .. } => None,
+    }
 }
 
 impl HomeHost {
@@ -149,8 +213,10 @@ impl HomeHost {
                 &Value::Null,
             );
             let pressed = Rc::clone(&focus);
+            let on_focus = Rc::clone(build.on_focus);
             let view = PanelView::new(build.app, build.theme, part.title(), move || {
                 pressed.set(part);
+                on_focus(part);
             });
             // Колонка навигатора плоская, без плитки, как у панели навигатора.
             view.set_flat(part == HomePart::Navigator);
@@ -165,13 +231,42 @@ impl HomeHost {
                 focused: false,
             });
         }
+        let plate = parts
+            .iter()
+            .any(|part| part.part == HomePart::Catalog)
+            .then(|| self.build_plate(build, focus.get() == HomePart::Catalog))
+            .flatten();
         self.view = Some(HomeView {
             owner,
             parts,
+            plate,
+            plate_shown: false,
             projections,
             focus,
             unfocused: true,
         });
+    }
+
+    fn build_plate(&self, build: &HomeBuild<'_>, focused: bool) -> Option<Plate> {
+        let state = catalog_strip(build.registry, focused, self.keys.clone());
+        let on_focus = Rc::clone(build.on_focus);
+        let plate = Plate::new(build.app, build.theme, build.motion, state, move |intent| {
+            if let Some(part) = strip_focus(&intent) {
+                on_focus(part);
+            }
+        });
+        match plate {
+            Ok(plate) => {
+                plate.set_hidden(true);
+                Some(plate)
+            }
+            Err(error) => {
+                shellio::owner::say_err(format_args!(
+                    "shellio: плитка каталога Home не построена: {error:?}"
+                ));
+                None
+            }
+        }
     }
 
     /// Ставит тела Home в `container` над областью зон `area` по кадрам `home`: размер, геометрия
@@ -189,12 +284,33 @@ impl HomeHost {
             return;
         };
         let focus = view.focus.get();
+        let plate = view.plate.as_ref().zip(home.plate());
+        view.plate_shown = plate.is_some();
+        match plate {
+            Some((plate, part)) => {
+                container.place(plate, to_insets(scene::insets(part.frame, area)));
+                plate.set_strip_frame(frame(scene::relative(part.tab_strip, part.frame)));
+                plate.set_hidden(false);
+            }
+            None => {
+                if let Some(plate) = &view.plate {
+                    plate.set_hidden(true);
+                }
+            }
+        }
         for part in &mut view.parts {
             let Some((_, rect, geometry)) = home.body(part.part) else {
                 part.view.set_hidden(true);
                 continue;
             };
-            container.place(&part.view, to_insets(scene::insets(rect, area)));
+            match (part.part, plate) {
+                (HomePart::Catalog, Some((plate, frames))) => {
+                    plate.place_body(&part.view, frame(scene::relative(rect, frames.frame)));
+                }
+                (HomePart::Catalog, None) | (HomePart::Navigator, _) => {
+                    container.place(&part.view, to_insets(scene::insets(rect, area)));
+                }
+            }
             part.view.set_hidden(false);
             let model = PluginId::new(part.part.plugin())
                 .ok()
@@ -226,24 +342,60 @@ impl HomeHost {
 
     /// Фокус тела каталога Home: «Управление проектами…» на Home. `false` — вида Home или тела
     /// каталога нет.
-    pub fn focus_catalog(&mut self) -> bool {
+    pub fn focus_catalog(&mut self, registry: &Registry) -> bool {
+        let found = self.focus(registry, HomePart::Catalog);
+        if let Some(part) = self.view.as_ref().and_then(|view| {
+            view.parts
+                .iter()
+                .find(|part| part.part == HomePart::Catalog)
+        }) {
+            part.body.view().focus_preferred();
+        }
+        found
+    }
+
+    /// Фокус части `focus` Home: тела узнают о нём, плитка каталога получает тон или вуаль.
+    /// `false` — вида Home или тела этой части нет.
+    pub fn focus(&mut self, registry: &Registry, focus: HomePart) -> bool {
         let Some(view) = self.view.as_mut() else {
             return false;
         };
-        view.focus.set(HomePart::Catalog);
+        view.focus.set(focus);
         let mut found = false;
         for part in &mut view.parts {
-            let focused = part.part == HomePart::Catalog;
+            let focused = part.part == focus;
+            found |= focused;
             if part.focused != focused {
                 part.focused = focused;
                 part.body.view_mut().set_focused(focused);
             }
-            if focused {
-                found = true;
-                part.body.view().focus_preferred();
-            }
         }
+        self.restrip(registry);
         found
+    }
+
+    /// Новые клавиши кнопок строки вкладок центра.
+    pub fn set_keys(&mut self, registry: &Registry, keys: ButtonKeys) {
+        if self.keys != keys {
+            self.keys = keys;
+            self.restrip(registry);
+        }
+    }
+
+    /// Строка вкладок плитки каталога заново по фокусу и клавишам.
+    fn restrip(&self, registry: &Registry) {
+        let Some(view) = self.view.as_ref() else {
+            return;
+        };
+        let Some(plate) = &view.plate else {
+            return;
+        };
+        let focused = view.focus.get() == HomePart::Catalog;
+        if let Err(error) = plate.set_state(catalog_strip(registry, focused, self.keys.clone())) {
+            shellio::owner::say_err(format_args!(
+                "shellio: строка вкладок каталога Home не обновлена: {error:?}"
+            ));
+        }
     }
 
     /// Намерение телу Home с фокусом, если его плагин объявил признак намерения в манифесте.
@@ -265,7 +417,11 @@ impl HomeHost {
         declared.then(|| part.body.view_mut().intent(intent))
     }
 
-    /// Узлы `ui.inspect` вида Home под `parent`: контейнер части `home.<часть>` и узлы её тела.
+    /// Узлы `ui.inspect` вида Home под `parent` с ключами сверки по прототипу (`groupHtml`):
+    /// колонка навигатора `home.navigator` — `zone.left.part.1` с производным телом
+    /// `home.navigator.column`; каталог — производный контейнер зоны `home.zone.center`, плитка
+    /// `home.catalog.part` (`zone.center.part.1` со строкой вкладок) и контейнер тела
+    /// `home.catalog`. Тела — `home.<часть>.body…` с ключами от ключа тела части.
     pub fn inspect(&self, parent: &str) -> Vec<InspectNode> {
         let Some(view) = self.view.as_ref() else {
             return Vec::new();
@@ -276,8 +432,51 @@ impl HomeHost {
                 continue;
             }
             let id = format!("home.{}", part.part.name());
-            nodes.push(part.view.inspect(&id, Some(parent)));
-            nodes.extend(body_nodes(&id, part.body.view()));
+            match part.part {
+                HomePart::Navigator => {
+                    let node = part.view.inspect(&id, Some(parent));
+                    let ck = format!("{NAVIGATOR_CK}.body");
+                    let mut column = derived(
+                        &node,
+                        format!("{id}.column"),
+                        "ColumnBody",
+                        ck.clone(),
+                        None,
+                    );
+                    column.parent = Some(id.clone());
+                    let column_id = column.id.clone();
+                    nodes.push(node.with_root_ck(NAVIGATOR_CK));
+                    nodes.push(column);
+                    nodes.extend(body_nodes(&id, part.body.view(), &ck, Some(&column_id)));
+                }
+                HomePart::Catalog => {
+                    let holder = match view.plate.as_ref().filter(|_| view.plate_shown) {
+                        Some(plate) => {
+                            let plate_id = format!("{id}.part");
+                            let mut list =
+                                keyed(plate.inspect(&plate_id, None), &plate_id, Some(CATALOG_CK));
+                            if let Some(first) = list.first_mut() {
+                                let mut zone = derived(
+                                    first,
+                                    "home.zone.center".to_owned(),
+                                    "Zone",
+                                    zone_ck(Zone::Center),
+                                    first.behind,
+                                );
+                                zone.parent = Some(parent.to_owned());
+                                first.parent = Some(zone.id.clone());
+                                nodes.push(zone);
+                            }
+                            nodes.extend(list);
+                            plate_id
+                        }
+                        None => parent.to_owned(),
+                    };
+                    let ck = format!("{CATALOG_CK}.body");
+                    nodes.push(part.view.inspect(&id, Some(&holder)).with_ck(ck.clone()));
+                    nodes.extend(body_nodes(&id, part.body.view(), &ck, None));
+                }
+            }
         }
         nodes
     }
@@ -296,6 +495,10 @@ impl HomeHost {
             part.view.set_hidden(true);
             part.body.close();
         }
+        // Контейнеры тел уже освобождены: плитка уходит последней.
+        if let Some(plate) = view.plate {
+            plate.set_hidden(true);
+        }
     }
 
     /// Обратный вызов исхода запроса `ticket`, если тело Home его ещё ждёт.
@@ -308,36 +511,42 @@ impl HomeHost {
         shellio::bodies::settle_page(&self.pages, ticket)
     }
 
-    /// Новая ячейка темы телам Home.
-    pub fn set_theme(&mut self, theme: &AppTheme) {
-        for part in self.view.iter_mut().flat_map(|view| view.parts.iter_mut()) {
+    /// Новая ячейка темы и движение телам и плитке Home.
+    pub fn set_theme(&mut self, theme: &AppTheme, motion: Motion) {
+        let Some(view) = self.view.as_mut() else {
+            return;
+        };
+        if let Some(plate) = &view.plate {
+            plate.set_theme(theme);
+            plate.set_motion(motion);
+        }
+        for part in &mut view.parts {
             part.view.set_theme(theme);
             part.body.view_mut().set_theme(theme);
         }
     }
 }
 
-/// Узлы тела части `holder`: префикс с точкой, как у тел панелей (`layout.panel.<id>.`), поэтому
-/// тело — `<holder>.body`, а узлы без родителя встают под контейнер части.
-fn body_nodes(holder: &str, body: &dyn PluginView) -> Vec<InspectNode> {
-    body.inspect(&format!("{holder}."))
+/// Узлы тела части `holder` с ключами от ключа тела `ck`: префикс с точкой, как у тел панелей
+/// (`layout.panel.<id>.`), поэтому тело — `<holder>.body`. Узлы без родителя и узлы под
+/// контейнером части встают под `column` — производное тело колонки, если оно есть, иначе под
+/// контейнер части.
+fn body_nodes(
+    holder: &str,
+    body: &dyn PluginView,
+    ck: &str,
+    column: Option<&str>,
+) -> Vec<InspectNode> {
+    let under = column.unwrap_or(holder);
+    body.inspect_keyed(&format!("{holder}."), Some(ck))
         .into_iter()
         .map(|mut node| {
-            if node.parent.is_none() {
-                node.parent = Some(holder.to_owned());
+            if node.parent.as_deref().is_none_or(|parent| parent == holder) {
+                node.parent = Some(under.to_owned());
             }
             node
         })
         .collect()
-}
-
-fn to_insets([left, top, right, bottom]: [f64; 4]) -> Insets {
-    Insets {
-        left,
-        top,
-        right,
-        bottom,
-    }
 }
 
 #[cfg(test)]
@@ -397,9 +606,79 @@ mod tests {
         fn close_view(&mut self) {}
     }
 
+    /// Строка вкладок каталога Home — одна выбранная вкладка «Все проекты» со значком плагина
+    /// `projects`; тон и линия под вкладкой идут за фокусом части, меню «…» пустое.
+    #[test]
+    fn catalog_strip_has_one_selected_tab_and_follows_the_focus_of_the_part() {
+        let registry = shellio::plugins::registry().expect("реестр плагинов");
+        let keys = ButtonKeys {
+            split: Some("Ctrl-w v".to_owned()),
+            zoom: Some("Ctrl-w z".to_owned()),
+            menu: None,
+        };
+        let state = catalog_strip(&registry, true, keys.clone());
+        assert_eq!(state.tabs.len(), 1);
+        let tab = &state.tabs[0];
+        assert_eq!(
+            (tab.id.as_str(), tab.title.as_str(), tab.kind.as_str()),
+            (CATALOG_TAB, "Все проекты", "projects")
+        );
+        assert_eq!(tab.icon, icon(&registry, "projects"));
+        assert_eq!(state.selected_index(), Some(0));
+        assert_eq!(state.label, strip_label(Zone::Center, 0, 1, false));
+        assert!(state.focused && state.actions.is_empty());
+        assert_eq!(state.keys, keys);
+        assert!(!state.presentation.zoomed && !state.presentation.navigator);
+        assert!(!catalog_strip(&registry, false, keys).focused);
+    }
+
+    /// Фокус части даёт только выбор вкладки каталога: остальные кнопки строки на Home ничего не
+    /// делают.
+    #[test]
+    fn only_the_catalog_tab_gives_the_focus_of_the_part() {
+        assert_eq!(
+            strip_focus(&TabIntent::Select {
+                id: CATALOG_TAB.to_owned()
+            }),
+            Some(HomePart::Catalog)
+        );
+        for intent in [
+            TabIntent::Select { id: "1".to_owned() },
+            TabIntent::Close {
+                id: CATALOG_TAB.to_owned(),
+            },
+            TabIntent::Zoom,
+            TabIntent::Restore,
+            TabIntent::Menu { id: "x".to_owned() },
+        ] {
+            assert_eq!(strip_focus(&intent), None, "{intent:?}");
+        }
+    }
+
+    #[test]
+    fn column_body_takes_the_top_nodes_of_the_navigator() {
+        let nodes = body_nodes(
+            "home.navigator",
+            &FakeBody,
+            "zone.left.part.1.body",
+            Some("home.navigator.column"),
+        );
+        let ids: Vec<_> = nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node.parent.as_deref()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("home.navigator.body", Some("home.navigator.column")),
+                ("home.navigator.list.row.1", Some("home.navigator.column")),
+            ]
+        );
+    }
+
     #[test]
     fn body_nodes_take_the_part_prefix_with_a_dot() {
-        let nodes = body_nodes("home.catalog", &FakeBody);
+        let nodes = body_nodes("home.catalog", &FakeBody, "zone.center.part.1.body", None);
         let ids: Vec<_> = nodes
             .iter()
             .map(|node| (node.id.as_str(), node.parent.as_deref()))

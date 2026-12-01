@@ -217,6 +217,14 @@ impl HomeFrames {
         HomeFrames { workspace, frames }
     }
 
+    /// Плитка части центра Home: кадр, строка вкладок, тело и признак заглушки.
+    pub fn plate(&self) -> Option<&shellio_layout::PartFrame<HomePart>> {
+        self.frames
+            .parts
+            .iter()
+            .find(|frame| frame.active == HomePart::Catalog)
+    }
+
     /// Тело части Home и его геометрия; `None` — часть не показана.
     pub fn body(&self, part: HomePart) -> Option<(Zone, Rect, Geometry)> {
         match part {

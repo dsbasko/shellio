@@ -24,7 +24,7 @@ use shellio::bodies::{
     SheetBody, Shell, Ticket,
 };
 use shellio::empty_workbench;
-use shellio::home::{HomeRequest, HomeTicket};
+use shellio::home::{HomePart, HomeRequest, HomeTicket};
 use shellio::key_router::PanelFocus;
 use shellio::plugins::{self, Factories};
 use shellio::scene::{
@@ -47,7 +47,7 @@ use shellio_plugin_view::{
 };
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
-use crate::home_ui::{HomeBuild, HomeHost, OnHomePage, OnHomeRequest};
+use crate::home_ui::{HomeBuild, HomeHost, OnHomeFocus, OnHomePage, OnHomeRequest};
 use crate::window_ui;
 
 /// Id узлов `ui.inspect` раскладки.
@@ -110,6 +110,8 @@ pub struct BodyLinks {
     /// Запросы и чтения тел вида Home.
     pub home_request: OnHomeRequest,
     pub home_page: OnHomePage,
+    /// Щелчок в тело или по вкладке части Home.
+    pub home_focus: OnHomeFocus,
 }
 
 /// Намерение строки фильтра панели: ввод, `Enter` или `Esc`.
@@ -469,7 +471,15 @@ impl LayoutUi {
         self.scene
             .as_ref()
             .is_some_and(|scene| scene.home.is_some())
-            && self.home.focus_catalog()
+            && self.home.focus_catalog(&self.registry)
+    }
+
+    /// Фокус части Home после щелчка в её тело или по вкладке. `false` — окно не на Home.
+    pub fn focus_home_part(&mut self, part: HomePart) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.home.is_some())
+            && self.home.focus(&self.registry, part)
     }
 
     /// Панель для действий `mode.*` и клавиш и признак получателя ввода её плагина: панель, чьё
@@ -535,6 +545,8 @@ impl LayoutUi {
         }
         self.keys = keys;
         self.restrip();
+        self.home
+            .set_keys(&self.registry, self.keys.of(Zone::Center));
         for stub in self.stubs.values() {
             stub.set_key(self.keys.zoom.as_deref());
         }
@@ -945,9 +957,12 @@ impl LayoutUi {
             &HomeBuild {
                 app,
                 theme: &self.theme,
+                motion: self.motion,
+                registry: &self.registry,
                 factories: self.factories.as_ref(),
                 on_request: &self.links.home_request,
                 on_page: &self.links.home_page,
+                on_focus: &self.links.home_focus,
             },
             home,
         );
@@ -1020,7 +1035,7 @@ impl LayoutUi {
         for body in self.bodies.views_mut() {
             body.set_theme(theme);
         }
-        self.home.set_theme(theme);
+        self.home.set_theme(theme, motion);
         for stub in self.stubs.values() {
             stub.set_theme(theme);
         }
@@ -1628,11 +1643,11 @@ fn spec(plan: &SplitPlan) -> SplitSpec {
     }
 }
 
-fn frame(rect: Rect) -> Frame {
+pub(crate) fn frame(rect: Rect) -> Frame {
     Frame::new(rect.x, rect.y, rect.width, rect.height)
 }
 
-fn to_insets([left, top, right, bottom]: [f64; 4]) -> Insets {
+pub(crate) fn to_insets([left, top, right, bottom]: [f64; 4]) -> Insets {
     Insets {
         left,
         top,
@@ -1674,7 +1689,7 @@ const NOTE_CK: &str = "workbench.empty";
 const PICKER_CK: &str = "picker";
 
 /// Ключ сверки контейнера зоны.
-fn zone_ck(zone: Zone) -> String {
+pub(crate) fn zone_ck(zone: Zone) -> String {
     format!("zone.{}", zone_name(zone))
 }
 
@@ -1740,7 +1755,7 @@ fn empty_nodes(list: Vec<shellio_appkit::InspectNode>) -> Vec<shellio_appkit::In
 
 /// Производный узел сверки без собственного вида: кадр и видимость — вида `source`, из свойств
 /// только заливка `fill`.
-fn derived(
+pub(crate) fn derived(
     source: &shellio_appkit::InspectNode,
     id: String,
     class: &'static str,
@@ -1779,7 +1794,7 @@ fn zoom_zone(plate: &shellio_appkit::InspectNode) -> Option<shellio_appkit::Insp
     ))
 }
 
-fn zone_id(zone: Zone) -> String {
+pub(crate) fn zone_id(zone: Zone) -> String {
     format!("layout.zone.{}", zone_name(zone))
 }
 
@@ -1954,7 +1969,7 @@ fn stub_ck(base: &str, suffix: &str) -> Option<String> {
 }
 
 /// Узлы плитки с ключами сверки по месту `base`; без него узлы остаются без ключей.
-fn keyed(
+pub(crate) fn keyed(
     list: Vec<shellio_appkit::InspectNode>,
     id: &str,
     base: Option<&str>,
@@ -1981,7 +1996,7 @@ fn panel_id(panel: PanelId) -> String {
     format!("layout.panel.{panel}")
 }
 
-fn side(zone: Zone) -> ZoneSide {
+pub(crate) fn side(zone: Zone) -> ZoneSide {
     match zone {
         Zone::Left | Zone::Right => ZoneSide::Side,
         Zone::Center => ZoneSide::Center,
@@ -1990,7 +2005,7 @@ fn side(zone: Zone) -> ZoneSide {
 }
 
 /// AX-имя строки вкладок части.
-fn strip_label(zone: Zone, index: usize, count: usize, zoomed: bool) -> String {
+pub(crate) fn strip_label(zone: Zone, index: usize, count: usize, zoomed: bool) -> String {
     if zoomed {
         return "Вкладки развёрнутой панели".to_owned();
     }
@@ -2009,7 +2024,7 @@ fn strip_label(zone: Zone, index: usize, count: usize, zoomed: bool) -> String {
 
 /// Системный значок типа панели: из манифеста плагина, у незарегистрированного — пунктирный
 /// квадрат.
-fn icon(registry: &Registry, plugin: &str) -> &'static str {
+pub(crate) fn icon(registry: &Registry, plugin: &str) -> &'static str {
     PluginId::new(plugin)
         .ok()
         .and_then(|id| registry.get(&id).map(|plugin| plugin.manifest().icon))
