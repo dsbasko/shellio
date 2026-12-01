@@ -266,6 +266,25 @@ pub fn reveal(offset: f64, tab: Frame, clip_width: f64, max_offset: f64) -> f64 
     clamp_offset(offset, max_offset)
 }
 
+/// Смещение ряда при раскладке полосы `strip`: прежнее `offset` в её пределах. К выбранной
+/// вкладке `selected` ряд прокручивается, только если `pending` — выбор ждал размещения полосы.
+/// Новая ширина ряд не прокручивает: прототип показывает вкладку при её смене, а сужение части
+/// оставляет прокрутку прежней.
+pub fn placed_offset(
+    offset: f64,
+    strip: &StripLayout,
+    selected: Option<usize>,
+    pending: bool,
+) -> f64 {
+    let offset = clamp_offset(offset, strip.max_offset);
+    match selected.and_then(|index| strip.tabs.get(index)) {
+        Some(tab) if pending && strip.width > 0.0 => {
+            reveal(offset, *tab, strip.clip.width, strip.max_offset)
+        }
+        _ => offset,
+    }
+}
+
 /// Линия под активной вкладкой `tab` толщиной `thickness`, в точках ряда.
 pub fn underline(tab: Frame, thickness: f64) -> Frame {
     Frame::new(
@@ -423,6 +442,58 @@ mod tests {
         let last = fits.tabs[2];
         let offset = reveal(0.0, last, fits.clip.width, fits.max_offset);
         assert_eq!(offset, last.right() + TABS_INSET - fits.clip.width);
+    }
+
+    #[test]
+    fn narrowing_keeps_the_offset_and_only_a_pending_choice_reveals() {
+        // Паспорт `layout-stub`: вкладка «Терминал» набором 60,601562 в полосах 135 второй части
+        // центра (с 517) и третьей (с 660). Вторая часть родилась разделением шириной 275 и
+        // сужена переносом: вкладка с 521, крестик с 618,601562. Третья родилась узкой: ряд
+        // прокручен к началу вкладки, вкладка с 663, крестик с 760,601562.
+        let parts = tab_parts(60.601_562, 15.0, true, false, true);
+        let near = |actual: f64, expected: f64| (actual - expected).abs() < 1e-6;
+        let wide = layout(275.0, 34.0, &[parts.width], None, THREE);
+        let narrow = layout(135.0, 34.0, &[parts.width], None, THREE);
+        assert_eq!(wide.regime, Regime::Visible);
+        assert_eq!(narrow.regime, Regime::Scroll);
+        let window = |strip_x: f64, strip: &StripLayout, offset: f64| {
+            let tab = strip_x + strip.clip.x + strip.tabs[0].x - offset;
+            (
+                tab,
+                tab + parts.icon.map_or(0.0, |icon| icon.x),
+                tab + parts.close.x,
+            )
+        };
+
+        let born = placed_offset(0.0, &wide, Some(0), true);
+        assert_eq!(born, 0.0, "вкладка помещается — ряд не прокручен");
+        let second = placed_offset(born, &narrow, Some(0), false);
+        assert_eq!(second, 0.0, "сужение прокрутку не меняет");
+        let (tab, icon, close) = window(517.0, &narrow, second);
+        assert_eq!((tab, icon), (521.0, 531.0));
+        assert!(near(close, 618.601_562), "крестик второй части {close}");
+
+        let third = placed_offset(0.0, &narrow, Some(0), true);
+        assert_eq!(
+            third, narrow.tabs[0].x,
+            "новая узкая полоса — к началу вкладки"
+        );
+        let (tab, icon, close) = window(660.0, &narrow, third);
+        assert_eq!((tab, icon), (663.0, 673.0));
+        assert!(near(close, 760.601_562), "крестик третьей части {close}");
+
+        assert_eq!(
+            placed_offset(third, &wide, Some(0), false),
+            0.0,
+            "расширение возвращает смещение в пределы"
+        );
+        let unplaced = layout(0.0, 34.0, &[parts.width], None, THREE);
+        assert_eq!(
+            placed_offset(0.0, &unplaced, Some(0), true),
+            0.0,
+            "неразмещённая полоса не прокручивается"
+        );
+        assert_eq!(placed_offset(5.0, &narrow, None, true), 5.0);
     }
 
     #[test]

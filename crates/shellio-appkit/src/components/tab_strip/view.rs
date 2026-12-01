@@ -119,6 +119,8 @@ struct StripModel {
     layout: RefCell<Option<StripLayout>>,
     /// Смещение прокрутки ряда вкладок.
     offset: Cell<f64>,
+    /// Выбор ждёт размещения полосы: его вкладку покажет первая раскладка с шириной.
+    reveal_pending: Cell<bool>,
     /// Вкладка под указателем.
     hover: RefCell<Option<String>>,
     /// Указатель над кнопкой закрытия вкладки `hover`.
@@ -182,6 +184,7 @@ impl TabStrip {
             state: RefCell::new(TabStripState::new("", state.presentation)),
             layout: RefCell::new(None),
             offset: Cell::new(0.0),
+            reveal_pending: Cell::new(false),
             hover: RefCell::new(None),
             hover_close: Cell::new(false),
             key_focus: Cell::new(false),
@@ -640,16 +643,16 @@ impl TabStrip {
         let Some(index) = model.state.borrow().selected_index() else {
             return TransitionPath::Instant;
         };
-        let Some(strip) = model.layout.borrow().clone() else {
+        let strip = model.layout.borrow().clone();
+        let Some(strip) = strip.filter(|strip| strip.width > 0.0) else {
+            // Полоса ещё не размещена: выбранную вкладку покажет раскладка после размещения.
+            model.reveal_pending.set(true);
             return TransitionPath::Instant;
         };
+        model.reveal_pending.set(false);
         let Some(tab) = strip.tabs.get(index).copied() else {
             return TransitionPath::Instant;
         };
-        if strip.width <= 0.0 {
-            // Полоса ещё не размещена: выбранную вкладку покажет раскладка после размещения.
-            return TransitionPath::Instant;
-        }
         let current = model.offset.get();
         let target = layout::reveal(current, tab, strip.clip.width, strip.max_offset);
         if (target - current).abs() < f64::EPSILON {
@@ -1053,11 +1056,12 @@ impl StripView {
     /// Раскладка по чистой части: ширины вкладок и нагрузки меряет AppKit.
     fn place(&self) {
         let parts = self.ivars();
-        let Some((state, theme, offset)) = parts.owner.call(|model| {
+        let Some((state, theme, offset, pending)) = parts.owner.call(|model| {
             (
                 model.state.borrow().clone(),
                 model.theme.get(),
                 model.offset.get(),
+                model.reveal_pending.get(),
             )
         }) else {
             return;
@@ -1097,22 +1101,7 @@ impl StripView {
             payload,
             buttons.len(),
         );
-        let resized = parts.owner.call(|model| {
-            model
-                .layout
-                .borrow()
-                .as_ref()
-                .is_none_or(|previous| (previous.width - strip.width).abs() >= f64::EPSILON)
-        });
-        let mut offset = layout::clamp_offset(offset, strip.max_offset);
-        if resized == Some(true)
-            && strip.width > 0.0
-            && let Some(tab) = state
-                .selected_index()
-                .and_then(|index| strip.tabs.get(index))
-        {
-            offset = layout::reveal(offset, *tab, strip.clip.width, strip.max_offset);
-        }
+        let offset = layout::placed_offset(offset, &strip, state.selected_index(), pending);
         without_actions(|| {
             parts.clip.setFrame(ns_rect(strip.clip));
             parts.row.setFrame(ns_rect(Frame::new(
@@ -1155,6 +1144,9 @@ impl StripView {
         drop(tabs);
         parts.owner.call(|model| {
             model.offset.set(offset);
+            if strip.width > 0.0 {
+                model.reveal_pending.set(false);
+            }
             let previous = model.layout.replace(Some(strip.clone()));
             if previous.map(|previous| previous.regime) != Some(strip.regime) {
                 sync_menu(model);
