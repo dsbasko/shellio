@@ -51,6 +51,7 @@ mod hint_overlay;
 mod icon;
 mod icon_button;
 mod inspect;
+mod item_list;
 mod key_badge;
 mod key_monitor;
 mod key_sink;
@@ -167,6 +168,10 @@ pub use hint_overlay::{HintItem, HintOverlay, HintOverlayState};
 pub use inspect::{
     InspectNode, Inspection, MaterialFact, NodeState, OwnedWindowFacts, ScreenFacts, Transition,
     TransitionPath, ViewFacts, WindowFacts, ck, into_parent,
+};
+pub use item_list::{
+    ItemIntent, ItemList, ItemListState, ItemRow, ItemSlots, item_list_state, item_row_height,
+    item_row_revision, item_row_slots,
 };
 pub use key_monitor::{
     KeyFocus, KeyMods, KeyMonitor, KeyResponder, KeyStroke, MonitorEvent, Verdict,

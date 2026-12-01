@@ -11,10 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use shellio_appkit::{
     BarButton, ButtonKind, CheckState, ContextBar, ContextBarIntent, ContextBarState, ContextItem,
-    DataTable, EmptyAction, EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ListIntent,
-    ListState, Piece, Row, Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
-    TABLE_HEAD_HEIGHT, TableAction, TableCell, TableColumn, TableHead, TableIntent, TableRow,
-    TableState, VirtualList,
+    DataTable, EmptyAction, EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ItemIntent,
+    ItemList, ItemListState, ItemRow, ListIntent, ListState, Piece, Row, Segment, Surface,
+    SurfaceFill, SurfaceRadius, SurfaceSpec, TABLE_HEAD_HEIGHT, TABLE_ROW_HEIGHT, TableAction,
+    TableCell, TableColumn, TableHead, TableIntent, TableRow, TableState, VirtualList,
 };
 use shellio_layout::Geometry;
 use shellio_plugin_api::{
@@ -37,9 +37,6 @@ use crate::screen::{Acted, Screen};
 
 /// Высота строки верха над списком и пустым состоянием.
 pub const HEAD: f64 = 34.0;
-/// Высота строки списка: шаг `list.page_down` и `list.page_up`.
-pub const ROW: f64 = 28.0;
-
 /// Линия между колонками нижней зоны (`.div-v { width: 1px }`).
 pub const DIVIDER: f64 = 1.0;
 
@@ -90,20 +87,15 @@ impl ViewFactory for Factory {
     }
 }
 
-/// Число строк, видимых в теле высотой `height`: под строкой верха, у таблицы — ещё и под
-/// закреплённой строкой заголовков.
-fn page(height: f64, table: bool) -> usize {
-    let top = if table {
-        HEAD + TABLE_HEAD_HEIGHT
-    } else {
-        HEAD
-    };
-    if height <= top {
+/// Число строк высотой `row`, видимых в теле высотой `height` под верхом высотой `top`: шаг
+/// `list.page_down` и `list.page_up`.
+fn page(height: f64, top: f64, row: f64) -> usize {
+    if height <= top || row <= 0.0 {
         return 1;
     }
     // Высота тела — тысячи точек, не больше.
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let rows = ((height - top) / ROW).floor() as usize;
+    let rows = ((height - top) / row).floor() as usize;
     rows.max(1)
 }
 
@@ -297,33 +289,6 @@ pub fn bar_state(face: &Face) -> (ContextBarState, BarKey) {
     }
 }
 
-fn row_check(checked: bool) -> &'static str {
-    if checked { "☑" } else { "☐" }
-}
-
-/// Название строки с отметкой «Убран» или «В списке».
-fn titled(line: &Line) -> String {
-    match line.mark {
-        Some(mark) => format!("{} · {mark}", line.title),
-        None => line.title.clone(),
-    }
-}
-
-/// Текст строки списка: флажок, название и папка.
-#[must_use]
-pub fn list_text(line: &Line) -> String {
-    if line.folder.is_empty() {
-        format!("{} {}", row_check(line.checked), titled(line))
-    } else {
-        format!(
-            "{} {}  —  {}",
-            row_check(line.checked),
-            titled(line),
-            line.folder
-        )
-    }
-}
-
 /// Имя колонки в узлах и ключах сверки таблицы (`ck` колонок `K.table` каталога).
 #[must_use]
 pub fn column_key(column: Column) -> &'static str {
@@ -437,15 +402,31 @@ pub fn table_row(line: &Line, columns: &[Column]) -> TableRow {
     }
 }
 
+/// Строка списка сбоку и внизу по `K.row` каталога: флажок, значок папки, название без отметки
+/// (отметку показывает только таблица), папка подписью, справа кнопки строки; числа сессий до P2.1
+/// нет.
+#[must_use]
+pub fn list_item(line: &Line) -> ItemRow {
+    ItemRow {
+        id: line.id.clone(),
+        check: Some(line.checked),
+        icon: Some("folder".to_owned()),
+        title: line.title.clone(),
+        sub: Some(line.folder.clone()),
+        count: None,
+        actions: row_actions(line),
+        dim: line.dim,
+    }
+}
+
 /// Строки проектов списка сбоку и внизу; верх — строка действий. Таблицу центра показывает свой
 /// вид.
 #[must_use]
-pub fn list_rows(face: &Face) -> Vec<Row> {
+pub fn list_items(face: &Face) -> Vec<ItemRow> {
     match &face.body {
-        Body::List(lines) | Body::Split { rows: lines, .. } => lines
-            .iter()
-            .map(|line| Row::new(&line.id, &list_text(line)))
-            .collect(),
+        Body::List(lines) | Body::Split { rows: lines, .. } => {
+            lines.iter().map(list_item).collect()
+        }
         Body::Table { .. } | Body::Loading | Body::Empty(_) | Body::Detail(_) => Vec::new(),
     }
 }
@@ -587,7 +568,7 @@ struct Shared {
     /// Ключи сверки показанной строки действий от ключа тела.
     bar_key: Cell<BarKey>,
     table: DataTable,
-    list: VirtualList,
+    list: ItemList,
     detail: VirtualList,
     /// Пустое состояние на каждый вид: число действий карточки задаёт создание `EmptyState`.
     empties: Vec<(Empty, EmptyState)>,
@@ -602,8 +583,11 @@ struct Shared {
 
 impl Shared {
     fn rows(&self) -> usize {
-        let table = self.screen.borrow().pane() == Pane::Table;
-        page(self.size.get().1, table)
+        let height = self.size.get().1;
+        match self.screen.borrow().pane() {
+            Pane::Table => page(height, HEAD + TABLE_HEAD_HEIGHT, TABLE_ROW_HEIGHT),
+            Pane::Side | Pane::Bar => page(height, HEAD, self.list.row_height()),
+        }
     }
 
     /// Части получают состояние экрана; просмотр запоминается по воркспейсу.
@@ -616,9 +600,9 @@ impl Shared {
             .catalog()
             .cursor_row()
             .map(|line| line.id.clone());
-        let _ = self.list.set_state(ListState {
+        self.list.set_state(&ItemListState {
             label: MANIFEST.title.to_owned(),
-            rows: Rc::from(list_rows(&face)),
+            rows: list_items(&face),
             selected: cursor,
         });
         let _ = self.detail.set_state(ListState {
@@ -766,11 +750,30 @@ impl Shared {
                 .borrow_mut()
                 .act("projects.select_all")
                 .unwrap_or(Acted::NotApplicable),
-            TableIntent::Action { row, action } => match action.as_str() {
-                "show" => self.screen.borrow_mut().list_row(&row, ListButton::Show),
-                "hide" => self.screen.borrow_mut().list_row(&row, ListButton::Hide),
-                _ => Acted::NotApplicable,
-            },
+            TableIntent::Action { row, action } => self.row_action(&row, &action),
+        };
+        self.run(acted);
+    }
+
+    /// Кнопка строки таблицы или списка: «+» и «−» — показ и скрытие в списке; «Действия»
+    /// обработчика пока не имеют.
+    fn row_action(&self, row: &str, action: &str) -> Acted {
+        match action {
+            "show" => self.screen.borrow_mut().list_row(row, ListButton::Show),
+            "hide" => self.screen.borrow_mut().list_row(row, ListButton::Hide),
+            _ => Acted::NotApplicable,
+        }
+    }
+
+    /// Намерение списка сбоку и внизу: строка — как строка таблицы, флажок строки — её отметка,
+    /// кнопки строки — как в таблице.
+    fn item_intent(&self, intent: ItemIntent) {
+        let acted = match intent {
+            ItemIntent::Select { id } => return self.list_intent(&ListIntent::Select { id }),
+            ItemIntent::Activate { id } => return self.list_intent(&ListIntent::Activate { id }),
+            ItemIntent::Cancel => return self.list_intent(&ListIntent::Cancel),
+            ItemIntent::Check { id } => self.screen.borrow_mut().check_row(&id),
+            ItemIntent::Action { row, action } => self.row_action(&row, &action),
         };
         self.run(acted);
     }
@@ -881,15 +884,20 @@ impl CatalogView {
                     });
                 }
             };
-            let list = VirtualList::new(ctx.app, ctx.theme, ListState::default(), on_list());
-            let detail = VirtualList::new(ctx.app, ctx.theme, ListState::default(), on_list());
-            let (list, detail) = match (list, detail) {
-                (Ok(list), Ok(detail)) => (list, detail),
-                // Пустое состояние списка годно всегда.
-                (Err(error), _) | (_, Err(error)) => {
+            let detail = VirtualList::new(ctx.app, ctx.theme, ListState::default(), on_list())
+                .unwrap_or_else(|error| {
+                    // Пустое состояние списка годно всегда.
                     unreachable!("список «{}» не построен: {error}", MANIFEST.id)
-                }
-            };
+                });
+            let pressed = weak.clone();
+            let list = ItemList::new(ctx.app, ctx.theme, move |intent| {
+                let pressed = pressed.clone();
+                app.perform_in_loop(move |_| {
+                    if let Some(shared) = pressed.upgrade() {
+                        shared.item_intent(intent);
+                    }
+                });
+            });
             let pressed = weak.clone();
             let table = DataTable::new(ctx.app, ctx.theme, move |intent| {
                 let pressed = pressed.clone();
@@ -996,7 +1004,7 @@ impl PluginView for CatalogView {
         self.shared.root.set_theme(theme);
         self.shared.bar.set_theme(theme);
         self.shared.table.set_theme(theme);
-        let _ = self.shared.list.set_theme(theme);
+        self.shared.list.set_theme(theme);
         let _ = self.shared.detail.set_theme(theme);
         for (_, empty) in &self.shared.empties {
             empty.set_theme(theme);
@@ -1020,8 +1028,9 @@ impl PluginView for CatalogView {
     }
 
     /// Строка действий `<панель>.bar` получает ключи от ключа тела: `<тело>.toolbar`,
-    /// `<тело>.bulk` или `<тело>.detail.toolbar` с частями от `<тело>.detail`; таблица центра `<панель>.list` — `<тело>.table`, её строки называются по
-    /// `ProjectId`, как строки списка.
+    /// `<тело>.bulk` или `<тело>.detail.toolbar` с частями от `<тело>.detail`; таблица центра
+    /// `<панель>.list` — `<тело>.table`, её строки называются по `ProjectId`, как строки списка
+    /// сбоку и внизу; строки списка — `<тело>.list.row.<n>` с частями `K.row`.
     fn inspect_keyed(&self, prefix: &str, ck: Option<&str>) -> Vec<InspectNode> {
         let parent = prefix.strip_suffix('.').unwrap_or(prefix);
         let body = format!("{prefix}body");
@@ -1049,11 +1058,12 @@ impl PluginView for CatalogView {
             ));
         }
         if placed.list.is_some() {
-            nodes.extend(
-                self.shared
-                    .list
-                    .inspect(&format!("{prefix}list"), Some(&body)),
-            );
+            let key = ck.map(|ck| format!("{ck}.list"));
+            nodes.extend(self.shared.list.inspect_keyed(
+                &format!("{prefix}list"),
+                Some(&body),
+                key.as_deref(),
+            ));
         }
         if placed.detail.is_some() {
             nodes.extend(
@@ -1165,14 +1175,42 @@ mod tests {
 
     #[test]
     fn page_counts_whole_rows_under_the_head() {
-        assert_eq!(page(HEAD + 10.0 * ROW, false), 10);
-        assert_eq!(page(HEAD + 10.5 * ROW, false), 10);
-        assert_eq!(page(HEAD, false), 1);
-        assert_eq!(page(0.0, false), 1);
+        // Список сбоку и внизу: строка `.row` с подписью — 36.
+        assert_eq!(page(HEAD + 10.0 * 36.0, HEAD, 36.0), 10);
+        assert_eq!(page(HEAD + 10.5 * 36.0, HEAD, 36.0), 10);
+        assert_eq!(page(HEAD, HEAD, 36.0), 1);
+        assert_eq!(page(0.0, HEAD, 36.0), 1);
+        assert_eq!(page(HEAD + 100.0, HEAD, 0.0), 1);
         // Таблица центра: под строкой действий ещё закреплённая строка заголовков.
-        assert_eq!(page(HEAD + TABLE_HEAD_HEIGHT + 10.0 * ROW, true), 10);
-        assert_eq!(page(HEAD + 10.0 * ROW, true), 9);
-        assert_eq!(page(HEAD + TABLE_HEAD_HEIGHT, true), 1);
+        let table = HEAD + TABLE_HEAD_HEIGHT;
+        let row = TABLE_ROW_HEIGHT;
+        assert_eq!(page(table + 10.0 * row, table, row), 10);
+        assert_eq!(page(HEAD + 10.0 * row, table, row), 9);
+        assert_eq!(page(table, table, row), 1);
+    }
+
+    /// Строка списка сбоку и внизу по `K.row`: флажок, значок папки, название без отметки, папка
+    /// подписью, кнопки строки как в таблице; у убранного — только «Действия» и бледность.
+    #[test]
+    fn list_item_follows_the_row_of_the_prototype() {
+        let item = list_item(&line("a", true));
+        assert_eq!(item.id, "a");
+        assert_eq!(item.check, Some(true));
+        assert_eq!(item.icon.as_deref(), Some("folder"));
+        assert_eq!(item.title, "A", "отметки у строки списка нет");
+        assert_eq!(item.sub.as_deref(), Some("/src/a"));
+        assert_eq!(item.count, None, "сессий до P2.1 нет");
+        let icons: Vec<&str> = item.actions.iter().map(|a| a.icon.as_str()).collect();
+        assert_eq!(icons, ["minus", "more"]);
+        assert!(!item.dim);
+        let removed = list_item(&Line {
+            list: None,
+            dim: true,
+            ..line("b", false)
+        });
+        assert_eq!(removed.check, Some(false));
+        assert_eq!(removed.actions.len(), 1);
+        assert!(removed.dim);
     }
 
     #[test]
@@ -1214,7 +1252,7 @@ mod tests {
             },
         };
         // Верх центра — строка действий, таблица — свой вид: строк списка нет.
-        assert!(list_rows(&face).is_empty());
+        assert!(list_items(&face).is_empty());
         let Some(table) = table_state(&face) else {
             panic!("у центра есть таблица");
         };
@@ -1262,7 +1300,7 @@ mod tests {
             head: Head::Back { title: "A".into() },
             body: Body::Detail(detail()),
         };
-        assert!(list_rows(&side).is_empty());
+        assert!(list_items(&side).is_empty());
         let texts: Vec<String> = detail_rows(&side).into_iter().map(|row| row.text).collect();
         assert_eq!(texts, ["Статус: В списке слева"]);
         let side_frames = frames(&side.body, side.pane, 300.0, 400.0);
@@ -1285,7 +1323,7 @@ mod tests {
                 detail: Some(detail()),
             },
         };
-        assert_eq!(list_rows(&bar).len(), 1);
+        assert_eq!(list_items(&bar).len(), 1);
         assert_eq!(detail_rows(&bar)[0].text, "Статус: В списке слева");
         // `K.cols`: левая колонка `flex: 0 0 50%` со строкой действий и списком, линия 1, детали.
         let bar_frames = frames(&bar.body, bar.pane, 900.0, 200.0);

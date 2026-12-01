@@ -145,9 +145,10 @@ fn place(
 }
 
 /// Элемент тела с действием, как `[data-do]` прототипа: строка списка или таблицы, сегмент и
-/// кнопка строки действий (`K.seg`, `K.btn` в `K.ctx`), флажок и кнопка ячейки таблицы. Кнопки
-/// внутри строки дерева и списка (`.row[data-do]`) прототип целями не считает, а `tr` таблицы —
-/// не `.row`: строка таблицы и её флажок и кнопки — отдельные цели. Порядок узлов тела во входе —
+/// кнопка строки действий (`K.seg`, `K.btn` в `K.ctx`), флажок заголовка и ячейки таблицы, кнопка
+/// ячейки таблицы. Флажок и кнопки внутри строки дерева и списка (`.row[data-do]`) прототип
+/// целями не считает, а `tr` таблицы — не `.row`: строка таблицы и её флажок и кнопки — отдельные
+/// цели. Порядок узлов тела во входе —
 /// порядок документа: строка действий, заголовок таблицы, строки сверху вниз, в строке — сама
 /// строка, затем её части слева направо.
 fn body_control(node: &ComponentView, by_id: &HashMap<&str, &ComponentView>) -> bool {
@@ -158,7 +159,8 @@ fn body_control(node: &ComponentView, by_id: &HashMap<&str, &ComponentView>) -> 
             .map(|parent| parent.class.as_str())
     };
     match node.class.as_str() {
-        "ListRow" | "Segment" | "CheckBox" => true,
+        "ListRow" | "Segment" => true,
+        "CheckBox" => matches!(parent(), Some("TableCell" | "TableHeadCell")),
         "BarButton" => parent() == Some("ContextBar"),
         "IconButton" => parent() == Some("TableCell"),
         _ => false,
@@ -570,6 +572,34 @@ mod tests {
             "right.list.row.a",
             [1140.0, 615.0, 22.0, 22.0],
         ));
+        assert_eq!(keys(&nodes), keys(&window()));
+    }
+
+    /// Строка списка каталога сбоку (`K.row` с `lead`): цель — сама строка; её флажок и кнопки в
+    /// части справа (`.row[data-do]` прототипа) — не цели.
+    #[test]
+    fn catalog_list_row_parts_stay_out_of_the_targets() {
+        let mut nodes = window();
+        nodes.push(classed(
+            "right.list.row.a.check",
+            "CheckBox",
+            "right.list.row.a",
+            [811.0, 619.0, 14.0, 14.0],
+        ));
+        nodes.push(classed(
+            "right.list.row.a.trail",
+            "RowTrail",
+            "right.list.row.a",
+            [1112.0, 615.0, 50.0, 22.0],
+        ));
+        for (action, x) in [("minus", 1112.0), ("more", 1140.0)] {
+            nodes.push(classed(
+                &format!("right.list.row.a.action.{action}"),
+                "IconButton",
+                "right.list.row.a.trail",
+                [x, 615.0, 22.0, 22.0],
+            ));
+        }
         assert_eq!(keys(&nodes), keys(&window()));
     }
 

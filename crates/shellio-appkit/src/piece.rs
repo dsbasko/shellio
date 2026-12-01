@@ -17,6 +17,7 @@ use crate::components::virtual_list::VirtualList;
 use crate::context_bar::ContextBar;
 use crate::crumb_bar::CrumbBar;
 use crate::empty_state::EmptyState;
+use crate::item_list::ItemList;
 use crate::key_sink::KeySink;
 use crate::marker::GenerationMarker;
 use crate::overview::ProjectOverview;
@@ -48,6 +49,7 @@ pub enum Piece<'a> {
     Note(&'a EmptyNote),
     Empty(&'a EmptyState),
     Table(&'a DataTable),
+    Items(&'a ItemList),
     Crumbs(&'a CrumbBar),
     Context(&'a ContextBar),
     Overview(&'a ProjectOverview),
@@ -77,6 +79,7 @@ impl Piece<'_> {
             Piece::Note(note) => note.ns_view(),
             Piece::Empty(empty) => empty.ns_view(),
             Piece::Table(table) => table.ns_view(),
+            Piece::Items(list) => list.ns_view(),
             Piece::Crumbs(bar) => bar.ns_view(),
             Piece::Context(bar) => bar.ns_view(),
             Piece::Overview(overview) => overview.ns_view(),
@@ -210,6 +213,12 @@ impl<'a> From<&'a ProjectOverview> for Piece<'a> {
 impl<'a> From<&'a PopoverRows> for Piece<'a> {
     fn from(rows: &'a PopoverRows) -> Self {
         Piece::PopoverRows(rows)
+    }
+}
+
+impl<'a> From<&'a ItemList> for Piece<'a> {
+    fn from(list: &'a ItemList) -> Self {
+        Piece::Items(list)
     }
 }
 
