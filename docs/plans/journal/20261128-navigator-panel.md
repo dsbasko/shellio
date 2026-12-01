@@ -2709,3 +2709,37 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio-e2e"` (`check-fast.log`) — код 2: `clippy` всего workspace прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (бэклог `status-line-v2-breaks-recorded-window-coverage`). `cargo test --locked -p shellio-e2e --no-fail-fast` (`e2e-tests.log`) — других отказов нет.
+
+## Task 30.1.6: Home (этап 8): расхождения сверки Home
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-30.1.6/`.
+
+### Оракул
+
+- Колонка навигатора. Правило пустой части (`composition`, `conform.rs`) принимало колонку с пустым списком за пустую часть: ключ `.body.empty` дала строка пустого списка задачи 30.1.4. Узнавать колонку по состоянию панели нельзя: у колонки Home его нет, у Home нет панелей ядра и `PanelId` (ADR-0025). Признак — класс тела части: у колонки в рабочей области и на Home `{часть}.body` — `ColumnBody`, у пустой части — `EmptyState` (запись `layout-empty-workbench` прогона `20261201-175244-29264`). Пустая часть — строки вкладок нет, тело не колонка и показан `.body.empty`.
+- Фокус. Состояние части или панели колонки решает первым, как прежде; у части без них (части Home) фокус несёт `tab_strip.focused` её строки вкладок. Колонка Home без строки фокус по-прежнему не показывает: в двух состояниях фокус в центре, колонка с фокусом на Home — вне задачи.
+- `recipe_plan home` в `conformance.sh` уже считает часть без строки колонкой и берёт фокус из строки: с оракулом согласован, не менялся.
+- Тесты `navigator_column_with_an_empty_list_is_the_column_and_a_bare_plate_is_vacant`, `home_part_focus_is_read_from_its_tab_strip_and_part_state_wins`; прежний `navigator_column_focus_is_read_from_its_panel_state` проходит.
+
+### Пустое состояние
+
+- Расхождение `….body.empty.hint` `truncated` — настоящий дефект вида, не мера. Снимок задачи 30.1.5 (`hint-crop.png`): заголовок пустого каталога без «проектов», пояснение без «папке.». Поле стоит по месту набора (`label_field_rect`, края по пикселям экрана) и бывает уже набора на доли точки (заголовок 249,5 при наборе 249,55), а абзац `centered_text` переносит по словам: последнее слово уходит во вторую строку за высотой поля. Оракул заголовок не поймал: у однострочного поля `truncated` — ширина набора против ширины поля с запасом 0,5.
+- Правка в `crates/shellio-appkit/src/empty_state.rs` (вне списка файлов задачи): заголовок набирается без переноса (`ByClipping`), пояснение — без переноса, когда помещается в предел 320 (`hint_lines`), иначе с переносом по словам. Раскладка `place` пересобирает набор пояснения, когда число строк меняется, до замера высоты. `panel_stub.rs`: `lined_text` стал частным случаем `broken_text` с переносом по словам, его поведение не изменилось. Тест `hint_within_its_limit_is_one_line_and_wider_wraps`; проверка вида — снимком, у `shellio-appkit` нет тестов вида на главном потоке.
+
+### Передачи
+
+- `chrome.zones.left` и `chrome.zones.bottom` на Home. Прототип строит Home раскладкой `blank()` и рисует кнопки зон по её флагам: «Навигация» и «Нижняя зона» нажаты. Продукт по `docs/ux.md:266` («без открытой рабочей области кнопки и пункты недоступны») их гасит, `Scene::zone_buttons` — `None`. Правила для Home в плане нет. Нажать кнопки ради паспорта — изменить записанное поведение (кнопки, меню «Вид», действие нажатия), поэтому `fail` с передачей: бэклог `home-zone-buttons-prototype-vs-ux`, рубеж задачи 32.
+- `….row.1.folder.label` `navigator-list-empty`: паспорт мерит строчный `span` за обрезкой ячейки (324 при ячейке 282, `truncated: false`), продукт обрезает по ячейке (262, `truncated: true`). Это известный разрыв `projects-center` и `projects-bulk`, правка прототипа за владельцем: бэклог `prototype-folder-span-measured-past-cell-clip` дополнен этим состоянием.
+
+### Прогон
+
+- Бандл — `make bundle` с рабочего дерева (`bundle.log`, код 0). Копия `conformance-home.sh`: пути корня, `NoSuchWindowManager`, как в задаче 30.1.5, и `STATES=(ws-empty navigator-list-empty layout-empty-workbench)`: `layout-empty-workbench` — проверка, что правило пустой части и правка пустого состояния его не задели. AeroSpace запущен, экран встроенный.
+- `with-latin-input.sh bash conformance-home.sh` (`conformance-1.log`, `run-1/` — копия `target/e2e/conformance/20261202-010406-48288/`) — код 3. Оракул во всех ячейках, `unjudged` пуст.
+  - `ws-empty` — 20 расхождений в каждой ячейке, вне `status.*` — только `chrome.zones.left|bottom` (заливка и цвет значка).
+  - `navigator-list-empty` — 22, вне `status.*` — те же четыре и `….row.1.folder.label` (`frame`, `truncated`).
+  - `layout-empty-workbench` — 16, все `status.*`.
+  - Состав и фокус расхождений не дали ни в одной ячейке. Снимки (`ws-empty-crop.png`, `layout-empty-workbench-crop.png`): заголовок и пояснение пустого каталога целиком, пояснение пустой рабочей области в две строки, как до правки.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-e2e plugin-projects shellio-appkit"` (`check-fast.log`) — код 2: `clippy` всего workspace прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (бэклог `status-line-v2-breaks-recorded-window-coverage`), вывод совпал с задачей 30.1.5 до номера потока. `cargo test --locked -p shellio-e2e --no-fail-fast` (`e2e-tests.log`) и доктесты `shellio`, `plugin-projects`, `shellio-appkit` (`doc-tests.log`), которые общий прогон пропустил после отказа, — других отказов нет.

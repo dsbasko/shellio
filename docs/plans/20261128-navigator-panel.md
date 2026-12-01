@@ -1810,9 +1810,17 @@
 **Files:**
 - Modify: `crates/shellio-e2e/src/conform.rs`, `apps/shellio/src/`, `plugins/projects/src/`
 
-- [ ] состав Home по оракулу: колонка навигатора с пустым списком — часть `navigator` с телом `Ready`, фокус части центра Home наблюдается оракулом; тесты оракула на оба правила
-- [ ] `chrome.zones.left` и `chrome.zones.bottom` на Home, `zone.center.part.1.body.empty.hint` (`ws-empty`) и `zone.center.part.1.body.table.row.1.folder.label` (`navigator-list-empty`) по паспорту или `fail` с передачей; прогон двух пунктов копией сценария: вне `status.*` расхождений нет
-- [ ] рубеж `make check-fast PKGS="shellio shellio-e2e plugin-projects"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.1.6».
+
+⚠️ Решение исполнителя: колонку навигатора оракул узнаёт по классу тела части `ColumnBody`, а не по состоянию панели: у частей Home нет панелей ядра. Фокус части без состояния части и панели — `tab_strip.focused` её строки. Журнал, «Оракул».
+
+⚠️ Правка вне списка файлов: `crates/shellio-appkit/src/empty_state.rs` и `panel_stub.rs` — заголовок и однострочное пояснение пустого состояния набираются без переноса: поле по пикселям уже набора на доли точки, и перенос по словам прятал последнее слово. Рубеж расширен `shellio-appkit`. Журнал, «Пустое состояние».
+
+⚠️ Решение исполнителя: кнопки зон на Home — `fail` с передачей, а не по паспорту: `docs/ux.md` делает их недоступными без рабочей области, прототип рисует нажатыми; правила в плане нет, выбор за владельцем. Журнал, «Передачи».
+
+- [x] состав Home по оракулу: колонка навигатора с пустым списком — часть `navigator` с телом `Ready`, фокус части центра Home наблюдается оракулом; тесты оракула на оба правила (`composition`: колонка — тело `ColumnBody`, пустая часть — без строки, не колонка, с `.body.empty`; фокус — состояние части или панели, иначе `tab_strip.focused`; тесты `navigator_column_with_an_empty_list_is_the_column_and_a_bare_plate_is_vacant`, `home_part_focus_is_read_from_its_tab_strip_and_part_state_wins`; `recipe_plan home` согласован без правки)
+- [x] `chrome.zones.left` и `chrome.zones.bottom` на Home, `zone.center.part.1.body.empty.hint` (`ws-empty`) и `zone.center.part.1.body.table.row.1.folder.label` (`navigator-list-empty`) по паспорту или `fail` с передачей; прогон двух пунктов копией сценария: вне `status.*` расхождений нет (`.empty.hint` — по паспорту: дефект вида, заголовок и пояснение теряли последнее слово, тест `hint_within_its_limit_is_one_line_and_wider_wraps`; `chrome.zones.left|bottom` — `fail` с передачей задаче 32 и бэклогу `home-zone-buttons-prototype-vs-ux`; `folder.label` — `fail` с передачей, бэклог `prototype-folder-span-measured-past-cell-clip`; копия `conformance-home.sh` на бандле рабочего дерева, встроенный экран, `run-1/`: код 3, состав и фокус расхождений не дали, вне `status.*` у `ws-empty` только кнопки зон, у `navigator-list-empty` — кнопки зон и `folder.label`, `layout-empty-workbench` для проверки — только `status.*`; снимки пустого каталога и пустой рабочей области целые)
+- [x] рубеж `make check-fast PKGS="shellio shellio-e2e plugin-projects"` (➕ `shellio-appkit`; код 2: `clippy` прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, тот же вывод, что в задаче 30.1.5; `cargo test -p shellio-e2e --no-fail-fast` и доктесты остальных пакетов — других отказов нет)
 
 ### Task 30.2: ➕ Поповер воркспейса (этап 8): видимый срез поповера и форм
 
@@ -1842,6 +1850,8 @@
 Передача задачи 28: вид Home строится скрытым при каждом старте на Home свежего профиля; поздний `PluginHost.done` чтения страницы при закрытии вида может попасть в счёт «late» `window-cycle` `appkit.sh` (журнал, раздел «Task 28»).
 
 Передача задачи 26.2: first responder без запроса хоста устранён в `MainWindow::show` (выбор AppKit при показе окна), сверка `20261201-175244-29264` его не нашла. Цвет судится на встроенном экране: в задаче 26.2 его не было, условие «вне `status.*` только `projects-*`» — на этом рубеже.
+
+Передача задачи 30.1.6: `conform-ws-empty` и `conform-navigator-list-empty` — `fail` вне `status.*` только на `chrome.zones.left|bottom` (кнопки зон на Home, бэклог `home-zone-buttons-prototype-vs-ux`) и у `navigator-list-empty` на `….row.1.folder.label` (бэклог `prototype-folder-span-measured-past-cell-clip`): оба — решение владельца, исключений нет.
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–8 `pass`

@@ -9,8 +9,8 @@ use std::cell::{Cell, RefCell};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityGroupRole, NSAutoresizingMaskOptions, NSControl, NSFont,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImageView, NSLineBreakMode, NSResponder,
+    NSAccessibility, NSAccessibilityGroupRole, NSAutoresizingMaskOptions, NSColor, NSControl,
+    NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImageView, NSLineBreakMode, NSResponder,
     NSTextAlignment, NSTextField, NSView,
 };
 use objc2_foundation::{NSAlignmentOptions, NSObject, NSPoint, NSRect, NSSize, NSString};
@@ -29,7 +29,7 @@ use crate::inspect::{self, InspectNode};
 use crate::key_badge::KeyMark;
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
-use crate::panel_stub::{centered_text, label, layered};
+use crate::panel_stub::{broken_text, label, layered};
 use crate::piece::ns_rect;
 use crate::plate::plate_spec;
 use crate::runloop;
@@ -502,26 +502,31 @@ impl EmptyState {
         // SAFETY: веса шрифта — неизменяемые константы AppKit.
         let (regular, semibold) = unsafe { (NSFontWeightRegular, NSFontWeightSemibold) };
         // Шрифт и цвет поля читает `ui.inspect`, набор несёт их в атрибутах.
-        let set = |field: &NSTextField, text: &str, font: &NSFont, color, line: f64| {
+        let set = |field: &NSTextField, text: &str, font: &NSFont, color, line: f64, lines| {
             let color = layer::ns_color(color);
             field.setFont(Some(font));
             field.setTextColor(Some(&color));
-            field.setAttributedStringValue(&centered_text(text, font, &color, line));
+            set_lines(field, text, font, &color, line, lines);
         };
+        // Заголовок `.empty b` — всегда одна строка.
         set(
             &parts.title,
             &card.title,
             &NSFont::systemFontOfSize_weight(theme.metrics.font.body, semibold),
             theme.colors.text,
             theme.metrics.line_height.body,
+            Lines::One,
         );
+        // Число строк пояснения решает раскладка по ширине места.
         set(
             &parts.hint,
             &card.hint,
             &NSFont::systemFontOfSize_weight(theme.metrics.font.small, regular),
             theme.colors.text_2,
             theme.metrics.line_height.small,
+            Lines::Many,
         );
+        parts.hint_lines.set(Lines::Many);
         parts.hint.setHidden(card.hint.is_empty());
         let keys = parts.keys.borrow();
         for (index, (button, action)) in parts.buttons.iter().zip(&card.actions).enumerate() {
@@ -549,6 +554,48 @@ impl EmptyState {
         view.place();
         view.setNeedsDisplay(true);
     }
+}
+
+/// Сколько строк у набора поля блока.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lines {
+    One,
+    Many,
+}
+
+/// Строки пояснения естественной ширины `natural` при наибольшей ширине `limit`. Пояснение в одну
+/// строку набирается без переноса: поле по пикселям экрана бывает уже набора на доли точки, и
+/// перенос по словам увёл бы последнее слово во вторую строку за высотой поля.
+fn hint_lines(natural: f64, limit: f64) -> Lines {
+    if natural <= limit {
+        Lines::One
+    } else {
+        Lines::Many
+    }
+}
+
+/// Набор `text` по центру строками высотой `line`: одна строка обрезается по краю поля, а не
+/// переносится, несколько — переносятся по словам.
+fn set_lines(
+    field: &NSTextField,
+    text: &str,
+    font: &NSFont,
+    color: &NSColor,
+    line: f64,
+    lines: Lines,
+) {
+    let breaking = match lines {
+        Lines::One => NSLineBreakMode::ByClipping,
+        Lines::Many => NSLineBreakMode::ByWordWrapping,
+    };
+    field.setAttributedStringValue(&broken_text(
+        text,
+        font,
+        color,
+        line,
+        NSTextAlignment::Center,
+        breaking,
+    ));
 }
 
 /// Плитка пустой части зоны на главном потоке: подложка плитки без фокуса и пустое состояние на
@@ -646,6 +693,8 @@ struct EmptyIvars {
     icon: Retained<NSImageView>,
     title: Retained<NSTextField>,
     hint: Retained<NSTextField>,
+    /// Набор пояснения: в одну строку или с переносом.
+    hint_lines: Cell<Lines>,
     buttons: Vec<Retained<PushButton>>,
     /// Плашки клавиш кнопок по порядку действий.
     keys: RefCell<Vec<Vec<KeyMark>>>,
@@ -728,6 +777,7 @@ impl EmptyView {
             icon: NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO),
             title: single(),
             hint: wrapped(),
+            hint_lines: Cell::new(Lines::Many),
             buttons: titles
                 .iter()
                 .map(|title| PushButton::new(mtm, title))
@@ -770,7 +820,14 @@ impl EmptyView {
         let limit = empty_hint_limit(size.width);
         let hint = (!parts.hint.isHidden()).then(|| {
             let natural = width_of(&parts.hint);
-            if natural <= limit {
+            let lines = hint_lines(natural, limit);
+            if parts.hint_lines.replace(lines) != lines
+                && let (Some(font), Some(color)) = (parts.hint.font(), parts.hint.textColor())
+            {
+                let text = parts.hint.stringValue().to_string();
+                set_lines(&parts.hint, &text, &font, &color, line.1, lines);
+            }
+            if lines == Lines::One {
                 (natural, line.1)
             } else {
                 // Поле шире набора на поля ячейки: набор переносится в ширине `limit`.
@@ -979,6 +1036,16 @@ mod tests {
         assert_eq!(empty_hint_limit(936.0), 320.0);
         assert_eq!(empty_hint_limit(200.0), 168.0);
         assert_eq!(empty_hint_limit(10.0), 0.0);
+    }
+
+    /// Пояснение пустого каталога Home (300,8 точки) при пределе 320 набирается одной строкой без
+    /// переноса, шире предела — с переносом; ровно предел — ещё одна строка.
+    #[test]
+    fn hint_within_its_limit_is_one_line_and_wider_wraps() {
+        let limit = empty_hint_limit(936.0);
+        assert_eq!(hint_lines(300.796_875, limit), Lines::One);
+        assert_eq!(hint_lines(limit, limit), Lines::One);
+        assert_eq!(hint_lines(limit + 0.01, limit), Lines::Many);
     }
 
     /// Кнопки, которым нет места в ряду, переходят в следующий ряд через тот же промежуток, ряды

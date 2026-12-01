@@ -719,13 +719,32 @@ pub(crate) fn lined_text(
     line: f64,
     alignment: NSTextAlignment,
 ) -> Retained<NSAttributedString> {
+    broken_text(
+        text,
+        font,
+        color,
+        line,
+        alignment,
+        NSLineBreakMode::ByWordWrapping,
+    )
+}
+
+/// Текст строками высотой `line`, как [`lined_text`], с переносом `breaking`.
+pub(crate) fn broken_text(
+    text: &str,
+    font: &NSFont,
+    color: &NSColor,
+    line: f64,
+    alignment: NSTextAlignment,
+    breaking: NSLineBreakMode,
+) -> Retained<NSAttributedString> {
     let text = NSMutableAttributedString::from_nsstring(&NSString::from_str(text));
     let range = NSRange::new(0, text.length());
     let paragraph = NSMutableParagraphStyle::new();
     paragraph.setMinimumLineHeight(line);
     paragraph.setMaximumLineHeight(line);
     paragraph.setAlignment(alignment);
-    paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+    paragraph.setLineBreakMode(breaking);
     let natural = NSLayoutManager::new().defaultLineHeightForFont(font);
     let lift = NSNumber::new_f64(line_lift(line, natural));
     // SAFETY: имена атрибутов — неизменяемые константы AppKit, значения — те, что они требуют:

@@ -39,6 +39,9 @@ pub const BUTTON_TITLE: &str = "ButtonTitle";
 /// для доступности.
 pub const FILTER_INPUT: &str = "FilterInput";
 
+/// Класс тела колонки навигатора в рабочей области и на Home.
+const COLUMN_BODY: &str = "ColumnBody";
+
 /// Допуски калибровки.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Tolerances {
@@ -108,6 +111,9 @@ struct ButtonView {
 struct TabStripView {
     #[serde(default)]
     selected: Option<String>,
+    /// Фокус части строки: у частей Home нет состояния части, фокус несёт их строка вкладок.
+    #[serde(default)]
+    focused: bool,
     tabs: Vec<TabView>,
     #[serde(default)]
     buttons: Vec<ButtonView>,
@@ -275,15 +281,26 @@ pub fn composition(product: &Product, titlebar: &[String], statusline: &[String]
                 break;
             };
             let state = part.state.clone().unwrap_or_default();
-            if state.part.or(state.panel).is_some_and(|p| p.focused) {
-                focus = Some(PartRef { zone, part: index });
-            }
             let strip = product
                 .keyed(&format!("{key}.tabs"))
                 .and_then(|n| n.state.as_ref()?.tab_strip.clone());
+            // Фокус несёт состояние части или панели колонки, а у частей Home, где их нет, —
+            // строка вкладок части.
+            let focused = match state.part.or(state.panel) {
+                Some(part) => part.focused,
+                None => strip.as_ref().is_some_and(|s| s.focused),
+            };
+            if focused {
+                focus = Some(PartRef { zone, part: index });
+            }
+            // Колонка навигатора: тело части — тело колонки, и пустой список навигатора с ключом
+            // `.body.empty` не делает её пустой частью.
+            let column = product
+                .keyed(&format!("{key}.body"))
+                .is_some_and(|n| n.class == COLUMN_BODY);
             // Пустая часть: плитка без строки вкладок с пустым состоянием на месте тела — как у
             // съёмщика прототипа, часть без вкладок.
-            let vacant = strip.is_none() && shown(&format!("{key}.body.empty"));
+            let vacant = strip.is_none() && !column && shown(&format!("{key}.body.empty"));
             let body = if shown(&format!("{key}.body.stub")) {
                 BodyMode::Stub
             } else if vacant {
@@ -1853,6 +1870,120 @@ mod tests {
                 part: 1
             })
         );
+    }
+
+    /// Узел дерева `ui.inspect` с кадром 10×10 у начала.
+    fn bare(id: &str, parent: Option<&str>, class: &str, ck: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "parent": parent, "class": class, "ck": ck,
+            "frame": {"x": 0.0, "y": 0.0, "width": 10.0, "height": 10.0}, "visible": true
+        })
+    }
+
+    #[test]
+    fn navigator_column_with_an_empty_list_is_the_column_and_a_bare_plate_is_vacant() {
+        let mut components = vec![
+            // Колонка навигатора Home: пустой список даёт строку `.body.empty`.
+            bare("home.navigator", None, "PanelView", "zone.left.part.1"),
+            bare(
+                "home.navigator.column",
+                Some("home.navigator"),
+                "ColumnBody",
+                "zone.left.part.1.body",
+            ),
+            bare(
+                "home.navigator.tree.row.n:empty",
+                Some("home.navigator.column"),
+                "TreeRow",
+                "zone.left.part.1.body.empty",
+            ),
+            // Пустая часть рабочей области: плитка без вкладок с пустым состоянием на месте тела.
+            bare("layout.empty", None, "Plate", "zone.center.part.1"),
+            bare(
+                "layout.empty.body",
+                Some("layout.empty"),
+                "EmptyState",
+                "zone.center.part.1.body",
+            ),
+            bare(
+                "layout.empty.body.block",
+                Some("layout.empty.body"),
+                "EmptyBlock",
+                "zone.center.part.1.body.empty",
+            ),
+        ];
+        let tree = |components: &[serde_json::Value]| {
+            let tree = serde_json::json!({
+                "content": {"width": 400.0, "height": 200.0},
+                "components": components,
+            });
+            Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let parts = composition(&tree(&components), &[], &[]).zones;
+        assert_eq!(
+            parts[&Zone::Left],
+            vec![PartComposition {
+                tabs: vec![shellio_conformance::scene::COLUMN_PLUGIN.to_owned()],
+                active: Some(1),
+                body: BodyMode::Ready,
+                tools: Vec::new(),
+            }]
+        );
+        assert_eq!(
+            parts[&Zone::Center],
+            vec![PartComposition {
+                tabs: Vec::new(),
+                active: None,
+                body: BodyMode::Empty,
+                tools: Vec::new(),
+            }]
+        );
+        // Тело без класса колонки с пустым состоянием — пустая часть и в левой зоне.
+        components[1]["class"] = "PartBody".into();
+        let parts = composition(&tree(&components), &[], &[]).zones;
+        assert_eq!(parts[&Zone::Left][0].body, BodyMode::Empty);
+        assert!(parts[&Zone::Left][0].tabs.is_empty());
+    }
+
+    #[test]
+    fn home_part_focus_is_read_from_its_tab_strip_and_part_state_wins() {
+        let tree = |strip_focused: bool, part: Option<bool>| {
+            let mut plate = bare("home.catalog.part", None, "Plate", "zone.center.part.1");
+            if let Some(focused) = part {
+                plate["state"] = serde_json::json!({"part": {"focused": focused}});
+            }
+            let mut strip = bare(
+                "home.catalog.part.tabs",
+                Some("home.catalog.part"),
+                "TabStrip",
+                "zone.center.part.1.tabs",
+            );
+            strip["state"] = serde_json::json!({"tab_strip": {
+                "selected": "home.catalog", "focused": strip_focused,
+                "tabs": [{"id": "home.catalog", "kind": "projects"}]
+            }});
+            let tree = serde_json::json!({
+                "content": {"width": 400.0, "height": 200.0},
+                "components": [
+                    bare("home.navigator", None, "PanelView", "zone.left.part.1"),
+                    bare("home.navigator.column", Some("home.navigator"), "ColumnBody",
+                         "zone.left.part.1.body"),
+                    plate,
+                    strip,
+                ],
+            });
+            Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let focus =
+            |strip: bool, part: Option<bool>| composition(&tree(strip, part), &[], &[]).focus;
+        let center = Some(PartRef {
+            zone: Zone::Center,
+            part: 1,
+        });
+        assert_eq!(focus(true, None), center);
+        assert_eq!(focus(false, None), None);
+        assert_eq!(focus(false, Some(true)), center);
+        assert_eq!(focus(true, Some(false)), None);
     }
 
     /// Снимок при масштабе 2: фон полосы и диагональ значка, на границе порога и за ней.
