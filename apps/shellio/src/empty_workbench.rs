@@ -82,6 +82,7 @@ pub fn card(keymap: Option<&Keymap>) -> EmptyCard {
                     .map(|sequence| sequence.to_string().split(' ').map(str::to_owned).collect())
                     .unwrap_or_default(),
                 unavailable: None,
+                primary: false,
             },
             Handled::Unavailable(reason) => EmptyAction {
                 title: choice.title().to_owned(),
@@ -92,6 +93,7 @@ pub fn card(keymap: Option<&Keymap>) -> EmptyCard {
                 .map(str::to_owned)
                 .to_vec(),
                 unavailable: Some(reason.to_owned()),
+                primary: false,
             },
         })
         .collect();

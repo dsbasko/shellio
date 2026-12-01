@@ -519,6 +519,7 @@ fn empty_card(blank: &Blank) -> EmptyCard {
                 title: action.title.to_owned(),
                 keys: action.key.iter().map(|key| (*key).to_owned()).collect(),
                 unavailable: action.unavailable.map(str::to_owned),
+                primary: action.primary,
             })
             .collect(),
     }

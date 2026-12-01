@@ -1703,9 +1703,37 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] заглушка «Развернуть» по `stub` кадров Home; строка фильтра `/` на Home; кнопка и ссылка пустых состояний навигатора; главная кнопка `EmptyPlate`; sheet тела Home
-- [ ] состояния `ws-empty`, `navigator-list-empty` с рецептами и правкой прототипа, если её требуют ключи, полный `make passports`; сцена `hints-f-label` — ровно 29 целей
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.1.2».
+
+⚠️ Деление задачи: в итерацию вошли кнопка и ссылка пустых состояний навигатора и главная кнопка пустого каталога — продукт без правки прототипа и реестра, без пересъёма: ни одно снятое состояние их не показывает. Заглушка «Развернуть», строка фильтра `/` и sheet тела Home — задача 30.1.3 ➕. Состояния `ws-empty`, `navigator-list-empty` и полный `make passports` — задача 30.1.4 ➕. Журнал, «Деление».
+
+⚠️ Решение исполнителя: ссылка «Убранные в каталоге · N» встаёт у правого края текста пустого состояния, кнопка — у левого. Основание — CSS прототипа: `.lnk { margin-left: auto }` и `.nav-none .lnk { display: block }`, кнопка-блок шириной по содержимому. Паспортом не сверено: ни одно состояние ссылку не показывает. Журнал, «Ссылка».
+
+⚠️ Рубеж расширен пакетами `plugin-navigator` и `plugin-projects`: задача правит оба плагина.
+
+- [x] кнопка и ссылка пустых состояний навигатора, главная кнопка `EmptyPlate` (`TreeRowAction::key` и `link`, `row_layout::note_titled`, `NoteButton` в ячейке `TreeList`: малая кнопка с плашкой `a` и ссылка `.lnk`, нажатие — `rowAction:` ячейки, узлы `<строка>.action.<n>` классов `NoteButton` и `NoteLink` с `.label` и `.key.<k>` без `ck`; `EmptyAction::primary`, клавиша — `KeyMark`, «Добавить папку» — главная; тесты `note_titled_gives_the_button_and_the_link_their_heights_and_gaps`, `note_stacks_its_buttons_under_the_wrapped_text`, `action_width_counts_the_key_badges`, тесты `outline.rs` и `face.rs` плагинов; дымовой прогон бандла — `task-30.1.2/smoke.sh`: «Добавить проект» с плашкой `a` на свежем профиле, «Выбрать проекты» после `project hide`, ссылка у правого края после `project remove`, «Добавить папку» в заливке `accent_nav` с клавишей набором без плашки; first responder нет). Заглушка, строка фильтра `/`, sheet тела Home — ⚠️ выше, задача 30.1.3
+- [x] сцена `hints-f-label` — ровно 29 целей: классы `NoteButton`, `NoteLink` и `EmptyAction` целями меток не становятся (`hint_targets.rs`), в сцене `fresh_bench` пустых состояний навигатора нет. Состояния `ws-empty`, `navigator-list-empty` и полный `make passports` — задача 30.1.4
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl plugin-navigator plugin-projects"` (код 0 со второго прогона, первый — `cargo fmt`)
+
+### Task 30.1.3: ➕ Home (этап 8): заглушка, строка фильтра и sheet тела Home
+
+Передача задачи 30.1.2: признак `stub` кадров Home (`HomeFrames::plate`, `body`) не читается, заглушки «Развернуть» на Home нет. Строка фильтра хоста ключуется `PanelId` (`LayoutUi::filters`, `open_filter` через `bench`), у Home её нет. Sheet тела Home — новый владелец `SheetOwner` и вариант `SheetOwnerView`, затем `with_sheet` в `home::sink`. В окне не наблюдались (`not_run`, передача задачи 30.1.1): щелчок в тело Home переводит тон плитки, клавиши keymap контекста плагина на Home (`key_focus` только через `scene.bench`), кнопка «…» с пустым меню на Home, нажатие кнопок пустых состояний навигатора.
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`
+
+- [ ] заглушка «Развернуть» по `stub` кадров Home; строка фильтра `/` на Home; sheet тела Home (`SheetOwner` для Home, `with_sheet` в `home::sink`); тесты хоста; прототип, реестр и паспорта не меняются
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"`
+
+### Task 30.1.4: ➕ Home (этап 8): состояния `ws-empty`, `navigator-list-empty` и пересъём
+
+Передача задачи 30.1.2: шага рецепта, который переводит окно на Home или в другой воркспейс, нет (`Step` в `crates/shellio-conformance/src/recipe.rs`). Состав `post.composition` на Home не опирается на панели ядра: у Home их нет (ADR-0025). В реестре у `ws-empty` есть только назначение (`[[assignment]]`), записей `[[state]]` нет ни у одного из двух состояний. У кнопок пустых состояний навигатора ключей `ck` нет: у `.nav-none` прототипа нет `data-ck` (`navigator.js:110`–`:114`), а строка `Note` ключа не получает (`parts.rs`); ключи даёт правка прототипа этой задачи. Текст пустого состояния продукт меряет строкой 15 точек (строки 57 и 72 в дымовом прогоне), `.nav-none` задаёт `line-height: 16px` (58 и 74): при расхождении `y` кнопки сверить это первым (журнал, «Task 4», высота текста без выбора).
+
+**Files:**
+- Modify: `prototype/js/`, `conformance/registry.toml`, `conformance/recipes/`, `crates/shellio-conformance/src/`, `apps/shellio/src/`, `crates/shellio-appkit/src/components/tree_list/`, `plugins/navigator/`
+
+- [ ] состояния `ws-empty`, `navigator-list-empty` с рецептами и правкой прототипа, если её требуют ключи, полный `make passports`; сцена `hints-f-label` — ровно 29 целей
+- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl plugin-navigator"`
 
 ### Task 30.2: ➕ Поповер воркспейса (этап 8): видимый срез поповера и форм
 

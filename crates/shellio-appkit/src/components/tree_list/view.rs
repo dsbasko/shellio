@@ -44,12 +44,15 @@ use super::parts::{self, TreeKeys, TreePart};
 use super::row_layout::{self, Size, TreeRowInput, TreeRowPlan, TreeSlot, TreeStyle};
 use crate::Frame;
 use crate::app::App;
+use crate::button::{ButtonKind, ButtonPaint, ButtonPress, ButtonSize, PushButton, button_paint};
 use crate::components::text_field::{FilterGround, TextField, TextFieldIntent, TextFieldState};
 use crate::components::virtual_list::model::{reveal, visible_rows};
 use crate::counters::{Live, counter};
+use crate::crumb_bar::{place_small, small_width};
 use crate::icon;
 use crate::icon_button::IconButton;
 use crate::inspect::{self, InspectNode, NodeState, Transition, TransitionPath};
+use crate::key_badge::KeyMark;
 use crate::layer;
 use crate::own::{Callback, ComponentId, View};
 use crate::runloop;
@@ -283,7 +286,8 @@ impl TreeModel {
             text,
             ..TreeRowInput::default()
         };
-        row_layout::row_height(&look, &input, &[])
+        let titled = row_layout::note_titled(&look, self.theme.get().metrics.line_height.small);
+        row_layout::row_height(&look, &input, &titled)
     }
 
     /// Объекты узлов приводятся к `roots`: узел с прежним id остаётся тем же объектом, новый
@@ -1828,6 +1832,8 @@ struct CellIvars {
     /// Кнопки строки стиля `Nav` по порядку `TreeLook::actions`: создаются по нужде и остаются у
     /// ячейки. Кнопка действия без значка скрыта.
     buttons: RefCell<Vec<Retained<IconButton>>>,
+    /// Кнопки с подписью строки `Note` по порядку `TreeLook::actions`: у других строк их нет.
+    titled: RefCell<Vec<NoteButton>>,
     shown: RefCell<CellShown>,
     /// Раскладка, по которой подвиды поставлены в последний раз: по ней чтение называет части.
     plan: RefCell<TreeRowPlan>,
@@ -1856,9 +1862,18 @@ define_class!(
         #[unsafe(method(rowAction:))]
         fn row_action(&self, sender: &AnyObject) {
             let ivars = self.ivars();
-            let index = ivars.buttons.borrow().iter().position(|button| {
-                std::ptr::eq(Retained::as_ptr(button).cast::<AnyObject>(), sender)
-            });
+            let index = ivars
+                .buttons
+                .borrow()
+                .iter()
+                .position(|button| {
+                    std::ptr::eq(Retained::as_ptr(button).cast::<AnyObject>(), sender)
+                })
+                .or_else(|| {
+                    ivars.titled.borrow().iter().position(|titled| {
+                        std::ptr::eq(Retained::as_ptr(&titled.button).cast::<AnyObject>(), sender)
+                    })
+                });
             let action = index.and_then(|index| {
                 let shown = ivars.shown.borrow();
                 shown.look.actions.get(index).map(|action| action.id.clone())
@@ -1950,6 +1965,7 @@ impl TreeCell {
             icon: NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO),
             disclosure,
             buttons: RefCell::new(Vec::new()),
+            titled: RefCell::new(Vec::new()),
             shown: RefCell::new(CellShown::default()),
             plan: RefCell::new(TreeRowPlan::default()),
         });
@@ -2020,6 +2036,45 @@ impl TreeCell {
                     &action.tip,
                 );
             }
+        }
+        drop(buttons);
+        self.fit_titled(&shown.look);
+    }
+
+    /// Кнопки с подписью строки `Note` приводятся к её действиям: при другом наборе прежние
+    /// уходят, новые строятся с подписью, клавишей и подсказкой.
+    fn fit_titled(&self, look: &TreeLook) {
+        let wanted: Vec<NoteSpec> = if look.kind == TreeRowKind::Note {
+            look.actions
+                .iter()
+                .map(|action| NoteSpec {
+                    title: action.title.clone().unwrap_or_default(),
+                    key: action.key.clone(),
+                    link: action.link,
+                    tip: action.tip.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut titled = self.ivars().titled.borrow_mut();
+        if titled.iter().map(|titled| &titled.spec).eq(wanted.iter()) {
+            return;
+        }
+        for old in titled.drain(..) {
+            old.button.removeFromSuperview();
+        }
+        for spec in wanted {
+            let button = NoteButton::new(self.mtm(), spec);
+            // SAFETY: цель — ячейка, кнопка — её подвид и живёт не дольше ячейки; селектор
+            // объявлен у класса ячейки с сигнатурой действия контрола.
+            unsafe {
+                button.button.setTarget(Some(self));
+                button.button.setAction(Some(sel!(rowAction:)));
+            }
+            button.button.setHidden(true);
+            self.addSubview(&button.button);
+            titled.push(button);
         }
     }
 
@@ -2104,7 +2159,18 @@ impl TreeCell {
                 None => part(&shown.look.trail, &ivars.trail),
             },
         };
-        let plan = row_layout::row_plan(&shown.look, &input, &[]);
+        let titled = ivars.titled.borrow();
+        let line = ivars
+            .disclosure
+            .ivars()
+            .owner
+            .call(|model| model.theme.get().metrics.line_height.small)
+            .unwrap_or_default();
+        let mut sizes = row_layout::note_titled(&shown.look, line);
+        for (size, button) in sizes.iter_mut().zip(titled.iter()) {
+            size.size.width = button.width();
+        }
+        let plan = row_layout::row_plan(&shown.look, &input, &sizes);
         let put = |view: &NSView, slot: Option<TreeSlot>| {
             view.setHidden(slot.is_none());
             if let Some(slot) = slot {
@@ -2164,6 +2230,18 @@ impl TreeCell {
                 .map(|(_, slot)| *slot);
             put(button, slot);
         }
+        for (index, button) in titled.iter().enumerate() {
+            let slot = plan
+                .actions
+                .iter()
+                .find(|(action, _)| *action == index)
+                .map(|(_, slot)| *slot);
+            put(&button.button, slot);
+            if slot.is_some() {
+                button.place();
+            }
+        }
+        drop(titled);
         ivars.plan.replace(plan);
     }
 
@@ -2190,7 +2268,18 @@ impl TreeCell {
         let mut nodes = Vec::new();
         // Узел, который держит части: строка или полоса заголовка раздела.
         let holder = match shown.look.kind {
-            TreeRowKind::Note => return vec![row],
+            TreeRowKind::Note => {
+                let id = row.id.clone();
+                let mut nodes = vec![row];
+                for (place, button) in ivars.titled.borrow().iter().enumerate() {
+                    nodes.extend(button.nodes(
+                        &format!("{id}.action.{}", place + 1),
+                        &id,
+                        row_shown,
+                    ));
+                }
+                return nodes;
+            }
             TreeRowKind::Item => {
                 // Заливку и скругление полосы рисует вид строки: свойствами вида они не читаются.
                 if let Some((theme, ground)) = disclosure
@@ -2537,9 +2626,151 @@ impl TreeCell {
                 button.setContentTintColor(Some(&tint));
             }
         }
+        let titled = ivars.titled.borrow();
+        if !titled.is_empty() {
+            // Малая кнопка берёт `--surface` своего основания: в плитке это цвет панели.
+            let ground = ivars
+                .disclosure
+                .ivars()
+                .owner
+                .call(|model| model.ground.get())
+                .unwrap_or_default();
+            for button in titled.iter() {
+                button.paint(theme, ground.fill(&colors));
+            }
+        }
         ivars.disclosure.setNeedsDisplay(true);
     }
 }
+
+/// Что показывает кнопка с подписью строки `Note`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NoteSpec {
+    title: String,
+    key: Option<String>,
+    link: bool,
+    tip: String,
+}
+
+/// Кнопка с подписью строки `Note` стиля `Nav`: малая кнопка `.btn.small` с плашкой клавиши за
+/// подписью или ссылка `.lnk` (`--text-2`, вес 500, без заливки в покое).
+struct NoteButton {
+    button: Retained<PushButton>,
+    keys: Vec<KeyMark>,
+    spec: NoteSpec,
+}
+
+impl NoteButton {
+    fn new(mtm: MainThreadMarker, spec: NoteSpec) -> NoteButton {
+        let button = PushButton::with_focus(mtm, &spec.title, false);
+        let help = spec.key.clone().unwrap_or_else(|| spec.tip.clone());
+        button.set_hint(&spec.tip, &help);
+        let keys: Vec<KeyMark> = spec
+            .key
+            .iter()
+            .map(|key| KeyMark::new(mtm, key, ButtonKind::Plain))
+            .collect();
+        for key in &keys {
+            button.addSubview(key.view());
+        }
+        NoteButton { button, keys, spec }
+    }
+
+    /// Ширина по набору подписи: у ссылки — с полями, у кнопки — с полями, линиями и клавишей.
+    fn width(&self) -> f64 {
+        let title = self.button.title_size().width;
+        if self.spec.link {
+            title + 2.0 * row_layout::NOTE_LINK_PAD.0
+        } else {
+            small_width(ButtonKind::Plain, title, &self.keys)
+        }
+    }
+
+    /// Подпись и клавиша внутри поставленной кнопки.
+    fn place(&self) {
+        let title = self.button.title_size();
+        if self.spec.link {
+            let size = self.button.bounds().size;
+            let pad = row_layout::NOTE_LINK_PAD.0;
+            let typeset = Frame::new(
+                pad,
+                (size.height - title.height) / 2.0,
+                title.width.min((size.width - 2.0 * pad).max(0.0)),
+                title.height,
+            );
+            self.button
+                .label()
+                .setFrame(style::label_field_rect(&self.button, typeset));
+        } else {
+            place_small(&self.button, ButtonKind::Plain, title, &self.keys);
+        }
+    }
+
+    /// Краска по теме: кнопка — `.btn` на поверхности `surface`, ссылка — `.lnk` с радиусом 4.
+    fn paint(&self, theme: &AppTheme, surface: Srgb8) {
+        let colors = &theme.colors;
+        let paint = if self.spec.link {
+            ButtonPaint {
+                fill: None,
+                line: None,
+                text: colors.text_2,
+                medium: true,
+                alpha: 1.0,
+            }
+        } else {
+            button_paint(ButtonKind::Plain, ButtonPress::Rest, true, surface, colors)
+        };
+        self.button.apply_sized(&paint, theme, ButtonSize::Small);
+        if self.spec.link
+            && let Some(fill) = self.button.layer()
+        {
+            layer::without_actions(|| layer::set_radius(&fill, NOTE_LINK_RADIUS));
+        }
+        for key in &self.keys {
+            key.apply_theme(
+                colors,
+                paint.text,
+                theme.metrics.font.small,
+                theme.metrics.line_height.body,
+            );
+        }
+    }
+
+    /// Узлы кнопки `id` под строкой `parent`: кнопка, место набора подписи и клавиши. `shown` —
+    /// видна ли строка.
+    fn nodes(&self, id: &str, parent: &str, shown: bool) -> Vec<InspectNode> {
+        if self.button.isHidden() {
+            return Vec::new();
+        }
+        let class = if self.spec.link {
+            "NoteLink"
+        } else {
+            "NoteButton"
+        };
+        let mut button = inspect::node(
+            id,
+            class,
+            Some(parent),
+            &self.button,
+            Some(self.button.isEnabled()),
+            None,
+        );
+        button.facts.visible &= shown;
+        let mut label =
+            inspect::typeset_node(&format!("{id}.label"), "Label", id, self.button.label());
+        label.facts.visible &= shown;
+        let mut nodes = vec![button, label];
+        for (place, key) in self.keys.iter().enumerate() {
+            let mut node = key.node(&format!("{id}.key.{}", place + 1), id);
+            node.facts.visible &= shown;
+            nodes.push(node);
+        }
+        nodes
+    }
+}
+
+/// Радиус ссылки (`.lnk { border-radius: 4px }`).
+const NOTE_LINK_RADIUS: f64 = 4.0;
 
 struct DisclosureIvars {
     _live: Live,

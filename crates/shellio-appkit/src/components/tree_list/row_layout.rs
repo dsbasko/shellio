@@ -5,6 +5,7 @@
 //! `.sect`, `.nav-none` в `prototype/css/app.css`).
 
 use super::model::{TreeFlag, TreeLook, TreeRowKind};
+use crate::button::SMALL_BUTTON_HEIGHT;
 
 /// Строка `.tree`: высота, поля, промежуток частей, сдвиг уровня.
 const NAV_ROW: f64 = 26.0;
@@ -31,6 +32,12 @@ const SECTION_ACTION: f64 = 22.0;
 /// `.nav-none`: поля текста.
 const NOTE_PAD_X: f64 = 8.0;
 const NOTE_PAD_Y: f64 = 6.0;
+/// Отступ малой кнопки текста без выбора (`.nav-none .btn { margin-top: 8px }`) и ссылки
+/// (`.nav-none .lnk { margin-top: 4px }`).
+const NOTE_BUTTON_GAP: f64 = 8.0;
+const NOTE_LINK_GAP: f64 = 4.0;
+/// Поля ссылки (`.lnk { padding: 2px 6px }`).
+pub(crate) const NOTE_LINK_PAD: (f64, f64) = (6.0, 2.0);
 /// Прежняя строка дерева: поле треугольника, отступ текста от него и правый отступ.
 /// Плашка оставленного запроса `.nav-filter` (`prototype/css/app.css:559`): высота 24, поле снизу
 /// 2, промежуток 6, значок 12, знак сброса 11.
@@ -82,6 +89,9 @@ impl Size {
 pub struct TreeTitled {
     pub size: Size,
     pub gap: f64,
+    /// Кнопка встаёт у правого края текста: ссылка `.lnk` — блок с `margin-left: auto`
+    /// (`.nav-none .lnk { display: block }`).
+    pub end: bool,
 }
 
 /// То, что вид знает о строке помимо оформления узла.
@@ -174,6 +184,33 @@ pub fn row_plan(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) ->
 /// Высота строки без измерения её однострочных частей: её спрашивает источник дерева.
 pub fn row_height(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) -> f64 {
     row_plan(look, input, titled).height
+}
+
+/// Кнопки с подписью строки `Note` по её действиям без ширины: высоту строки они задают и без
+/// неё, ширину ставит вид по своим контролам. Кнопка — малая `.btn.small`, ссылка — строка текста
+/// высотой `line` с полями. У других строк кнопок с подписью нет.
+pub fn note_titled(look: &TreeLook, line: f64) -> Vec<TreeTitled> {
+    if look.kind != TreeRowKind::Note {
+        return Vec::new();
+    }
+    look.actions
+        .iter()
+        .map(|action| {
+            if action.link {
+                TreeTitled {
+                    size: Size::new(0.0, line + 2.0 * NOTE_LINK_PAD.1),
+                    gap: NOTE_LINK_GAP,
+                    end: true,
+                }
+            } else {
+                TreeTitled {
+                    size: Size::new(0.0, SMALL_BUTTON_HEIGHT),
+                    gap: NOTE_BUTTON_GAP,
+                    end: false,
+                }
+            }
+        })
+        .collect()
 }
 
 /// Ширина текста строки `Note` в строке шириной `width`: по ней вид меряет высоту с переносом.
@@ -526,10 +563,15 @@ fn note(look: &TreeLook, input: &TreeRowInput, titled: &[TreeTitled]) -> TreeRow
         .zip(titled)
         .map(|(index, part)| {
             y += part.gap;
+            let width = part.size.width.min(text.width);
             let slot = TreeSlot {
-                x: NOTE_PAD_X,
+                x: if part.end {
+                    NOTE_PAD_X + text.width - width
+                } else {
+                    NOTE_PAD_X
+                },
                 y,
-                width: part.size.width.min(text.width),
+                width,
                 height: part.size.height,
             };
             y += part.size.height;
@@ -567,6 +609,7 @@ mod tests {
             title: None,
             tip: id.to_owned(),
             pinned,
+            ..TreeRowAction::default()
         }
     }
 
@@ -823,10 +866,12 @@ mod tests {
             TreeTitled {
                 size: Size::new(120.0, 24.0),
                 gap: 8.0,
+                end: false,
             },
             TreeTitled {
                 size: Size::new(400.0, 18.0),
                 gap: 4.0,
+                end: true,
             },
         ];
         let plan = row_plan(&look, &input, &titled);
@@ -839,12 +884,66 @@ mod tests {
         assert_eq!((second.y, second.width), (first.y + 24.0 + 4.0, 224.0));
         assert_eq!(plan.height, second.y + 18.0 + 6.0);
         assert_eq!(row_height(&look, &input, &titled), plan.height);
+        assert_eq!((first.x, second.x), (8.0, 8.0));
+
+        // Ссылка уже текста встаёт у его правого края, кнопка — у левого.
+        let short = [
+            titled[0],
+            TreeTitled {
+                size: Size::new(100.0, 18.0),
+                ..titled[1]
+            },
+        ];
+        let plan = row_plan(&look, &input, &short);
+        assert_eq!(plan.actions[0].1.x, 8.0);
+        assert_eq!(plan.actions[1].1.x, 8.0 + 224.0 - 100.0);
 
         let bare = TreeLook {
             kind: TreeRowKind::Note,
             ..TreeLook::default()
         };
         assert_eq!(row_plan(&bare, &input, &[]).height, 6.0 + 36.0 + 6.0);
+    }
+
+    #[test]
+    fn note_titled_gives_the_button_and_the_link_their_heights_and_gaps() {
+        let mut link = action("catalog", true);
+        link.link = true;
+        let look = TreeLook {
+            kind: TreeRowKind::Note,
+            actions: vec![action("add", true), link],
+            ..TreeLook::default()
+        };
+        let titled = note_titled(&look, 16.0);
+        assert_eq!(
+            titled,
+            [
+                TreeTitled {
+                    size: Size::new(0.0, 22.0),
+                    gap: 8.0,
+                    end: false,
+                },
+                TreeTitled {
+                    size: Size::new(0.0, 20.0),
+                    gap: 4.0,
+                    end: true,
+                },
+            ]
+        );
+        // Строка с кнопками выше строки без них на сами кнопки и их отступы.
+        let input = TreeRowInput {
+            text: Size::new(224.0, 32.0),
+            ..nav(0, false)
+        };
+        assert_eq!(
+            row_height(&look, &input, &titled),
+            6.0 + 32.0 + 8.0 + 22.0 + 4.0 + 20.0 + 6.0
+        );
+        let item = TreeLook {
+            actions: look.actions.clone(),
+            ..TreeLook::default()
+        };
+        assert!(note_titled(&item, 16.0).is_empty());
     }
 
     #[test]

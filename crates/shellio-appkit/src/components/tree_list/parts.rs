@@ -220,6 +220,7 @@ mod tests {
             title: None,
             tip: id.to_owned(),
             pinned,
+            ..TreeRowAction::default()
         }
     }
 

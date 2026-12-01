@@ -24,6 +24,8 @@ pub const ACTION_ADD: &str = "add";
 pub const ACTION_AGENT: &str = "agent";
 pub const ACTION_TERMINAL: &str = "terminal";
 pub const ACTION_CATALOG: &str = "catalog";
+/// Клавиша кнопки выбора проектов пустого состояния (`K.btn(…, { key: 'a' })`).
+const ADD_KEY: &str = "a";
 /// Сброс оставленного фильтра: действие плашки запроса.
 pub const ACTION_CLEAR: &str = "clear";
 
@@ -75,6 +77,7 @@ fn icon_action(id: &str, icon: &str, tip: &str, pinned: bool) -> TreeRowAction {
         title: None,
         tip: tip.to_owned(),
         pinned,
+        ..TreeRowAction::default()
     }
 }
 
@@ -165,9 +168,11 @@ pub fn row_node(row: &Row, flags: Flags, renaming: bool) -> TreeNode {
             actions: actions
                 .into_iter()
                 .map(|action| {
-                    let (id, title) = match action {
-                        NoteAction::Add { title } => (ACTION_ADD, title.to_owned()),
-                        NoteAction::Catalog { title } => (ACTION_CATALOG, title),
+                    let (id, title, key, link) = match action {
+                        NoteAction::Add { title } => {
+                            (ACTION_ADD, title.to_owned(), Some(ADD_KEY), false)
+                        }
+                        NoteAction::Catalog { title } => (ACTION_CATALOG, title, None, true),
                     };
                     TreeRowAction {
                         id: id.to_owned(),
@@ -175,6 +180,8 @@ pub fn row_node(row: &Row, flags: Flags, renaming: bool) -> TreeNode {
                         title: Some(title.clone()),
                         tip: title,
                         pinned: true,
+                        key: key.map(str::to_owned),
+                        link,
                     }
                 })
                 .collect(),
@@ -401,6 +408,19 @@ mod tests {
                 .map(|action| (action.id.clone(), action.title.clone()))
                 .collect()
         };
+        // Кнопка выбора — малая кнопка с клавишей `a`, ссылка на каталог — `.lnk` без клавиши.
+        let dress = |state: &TreeListState| -> Vec<(Option<String>, bool)> {
+            let note = state
+                .roots
+                .iter()
+                .find(|node| node.id == "n:empty")
+                .unwrap();
+            note.look
+                .actions
+                .iter()
+                .map(|action| (action.key.clone(), action.link))
+                .collect()
+        };
         assert_eq!(
             titles(&bare),
             [(ACTION_ADD.to_owned(), Some("Добавить проект".to_owned()))]
@@ -417,6 +437,10 @@ mod tests {
                     Some("Убранные в каталоге · 2".to_owned())
                 ),
             ]
+        );
+        assert_eq!(
+            dress(&linked),
+            [(Some("a".to_owned()), false), (None, true)]
         );
         // Число входит в узел: с новым числом корни другие, и дерево строку перерисует.
         assert!(!Rc::ptr_eq(&bare.roots, &linked.roots));

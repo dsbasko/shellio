@@ -34,7 +34,7 @@ pub enum TreeFlag {
 }
 
 /// Кнопка строки.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TreeRowAction {
     /// Id действия: уникален в пределах строки.
     pub id: String,
@@ -46,6 +46,10 @@ pub struct TreeRowAction {
     pub tip: String,
     /// Видна всегда, а не только под указателем и на выбранной строке.
     pub pinned: bool,
+    /// Клавиша кнопки с подписью строки `Note` плашкой за подписью; `None` — клавиши нет.
+    pub key: Option<String>,
+    /// Кнопка с подписью строки `Note` — ссылка `.lnk`, а не малая кнопка `.btn.small`.
+    pub link: bool,
 }
 
 /// Оформление строки сверх текста. Значение по умолчанию — обычная строка без добавлений.
@@ -888,6 +892,7 @@ mod tests {
             title: None,
             tip: "Скрыть".to_owned(),
             pinned: false,
+            ..TreeRowAction::default()
         };
         let state = TreeListState::new(
             "t",

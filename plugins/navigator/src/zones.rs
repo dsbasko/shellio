@@ -183,6 +183,7 @@ fn titled(id: &str, title: &str, tip: &str) -> TreeRowAction {
         title: Some(title.to_owned()),
         tip: tip.to_owned(),
         pinned: true,
+        ..TreeRowAction::default()
     }
 }
 

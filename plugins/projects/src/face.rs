@@ -533,6 +533,8 @@ pub struct BlankAction {
     pub key: Option<&'static str>,
     /// `None` — кнопка нажимается.
     pub unavailable: Option<&'static str>,
+    /// Главная кнопка `.btn.primary`.
+    pub primary: bool,
 }
 
 const fn act(title: &'static str, key: Option<&'static str>) -> BlankAction {
@@ -540,6 +542,7 @@ const fn act(title: &'static str, key: Option<&'static str>) -> BlankAction {
         title,
         key,
         unavailable: None,
+        primary: false,
     }
 }
 
@@ -562,7 +565,10 @@ pub fn blank_card(empty: Empty) -> Blank {
             title: "В этом воркспейсе пока нет проектов",
             hint: "Добавьте папку или найдите репозитории в папке.",
             actions: vec![
-                act("Добавить папку", Some("a")),
+                BlankAction {
+                    primary: true,
+                    ..act("Добавить папку", Some("a"))
+                },
                 BlankAction {
                     unavailable: Some(CLONE_LATER),
                     ..act("Клонировать", None)
@@ -899,6 +905,12 @@ mod tests {
                 ("Клонировать", Some(CLONE_LATER)),
                 ("Найти в папке", None)
             ]
+        );
+        let primary: Vec<bool> = card.actions.iter().map(|action| action.primary).collect();
+        assert_eq!(
+            primary,
+            [true, false, false],
+            "главная — только «Добавить папку»"
         );
         assert_eq!(
             blank_card(Empty::NoRows { filtered: true }).actions.len(),

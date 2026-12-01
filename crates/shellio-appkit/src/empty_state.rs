@@ -26,7 +26,7 @@ use crate::components::tab_strip::model::NO_KEY;
 use crate::counters::{Live, counter};
 use crate::icon;
 use crate::inspect::{self, InspectNode};
-use crate::key_badge::{KEY_SIZE, KeyBadge};
+use crate::key_badge::KeyMark;
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::panel_stub::{centered_text, label, layered};
@@ -64,9 +64,20 @@ pub struct EmptyAction {
     pub keys: Vec<String>,
     /// Объяснение, почему действие недоступно; `None` — кнопка нажимается.
     pub unavailable: Option<String>,
+    /// Главная кнопка `.btn.primary`: заливка `--nav-chip`, клавиша набором без плашки.
+    pub primary: bool,
 }
 
 impl EmptyAction {
+    /// Вариант кнопки действия.
+    pub fn kind(&self) -> ButtonKind {
+        if self.primary {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Plain
+        }
+    }
+
     /// Подсказка кнопки: объяснение недоступного действия, иначе подпись и клавиша.
     pub fn tooltip(&self) -> String {
         match &self.unavailable {
@@ -113,11 +124,11 @@ pub fn empty_hint_limit(width: f64) -> f64 {
     (width - 2.0 * PAD).clamp(0.0, HINT_WIDTH)
 }
 
-/// Ширина кнопки действия с набором подписи `title` и плашками клавиш шириной `keys`.
-pub fn empty_action_width(title: f64, keys: &[f64]) -> f64 {
+/// Ширина кнопки действия варианта `kind` с набором подписи `title` и клавишами шириной `keys`.
+pub fn empty_action_width(kind: ButtonKind, title: f64, keys: &[f64]) -> f64 {
     let gaps = KEYS_GAP * keys.len().saturating_sub(1) as f64;
     let keys = (!keys.is_empty()).then(|| keys.iter().sum::<f64>() + gaps);
-    button_width(ButtonKind::Plain, title, keys)
+    button_width(kind, title, keys)
 }
 
 /// Раскладка пустого состояния в месте `width`×`height`: блок по ширине самой широкой части с
@@ -420,9 +431,9 @@ impl EmptyState {
             button.setAccessibilityLabel(Some(&title));
             button.setEnabled(action.unavailable.is_none());
             button.set_hint(&action.tooltip(), &action.help());
-            let badges: Vec<KeyBadge> = key_badges(&action.keys)
+            let badges: Vec<KeyMark> = key_badges(&action.keys)
                 .iter()
-                .map(|text| KeyBadge::new(mtm, text))
+                .map(|text| KeyMark::new(mtm, text, action.kind()))
                 .collect();
             for badge in &badges {
                 button.addSubview(badge.view());
@@ -476,18 +487,21 @@ impl EmptyState {
         for (index, (button, action)) in parts.buttons.iter().zip(&card.actions).enumerate() {
             // Кнопка берёт фон своей поверхности (`.btn` прототипа): пустое состояние стоит в
             // плитке, её фон — фон панели.
-            button.apply(
-                &button_paint(
-                    ButtonKind::Plain,
-                    ButtonPress::Rest,
-                    action.unavailable.is_none(),
-                    theme.colors.panel,
-                    &theme.colors,
-                ),
-                &theme,
+            let paint = button_paint(
+                action.kind(),
+                ButtonPress::Rest,
+                action.unavailable.is_none(),
+                theme.colors.panel,
+                &theme.colors,
             );
+            button.apply(&paint, &theme);
             for badge in keys.get(index).into_iter().flatten() {
-                badge.apply_theme(&theme.colors);
+                badge.apply_theme(
+                    &theme.colors,
+                    paint.text,
+                    theme.metrics.font.tab,
+                    theme.metrics.line_height.body,
+                );
             }
         }
         drop(keys);
@@ -594,7 +608,7 @@ struct EmptyIvars {
     hint: Retained<NSTextField>,
     buttons: Vec<Retained<PushButton>>,
     /// Плашки клавиш кнопок по порядку действий.
-    keys: RefCell<Vec<Vec<KeyBadge>>>,
+    keys: RefCell<Vec<Vec<KeyMark>>>,
     /// Кадр блока последней раскладки в точках места.
     block: Cell<Frame>,
 }
@@ -725,6 +739,19 @@ impl EmptyView {
             }
         });
         let keys = parts.keys.borrow();
+        let kinds: Vec<ButtonKind> = parts
+            .owner
+            .call(|model| {
+                model
+                    .card
+                    .borrow()
+                    .actions
+                    .iter()
+                    .map(EmptyAction::kind)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let kind = |index: usize| kinds.get(index).copied().unwrap_or(ButtonKind::Plain);
         let titles: Vec<NSSize> = parts
             .buttons
             .iter()
@@ -738,9 +765,9 @@ impl EmptyView {
                     .get(index)
                     .into_iter()
                     .flatten()
-                    .map(KeyBadge::width)
+                    .map(KeyMark::width)
                     .collect();
-                empty_action_width(title.width, &keys)
+                empty_action_width(kind(index), title.width, &keys)
             })
             .collect();
         let frames = empty_layout(
@@ -780,15 +807,15 @@ impl EmptyView {
             button
                 .label()
                 .setFrame(style::label_field_rect(button, typeset));
-            let badges: &[KeyBadge] = keys.get(index).map_or(&[], Vec::as_slice);
+            let badges: &[KeyMark] = keys.get(index).map_or(&[], Vec::as_slice);
             let gap = frame.width
                 - 2.0 * start
                 - title.width
-                - badges.iter().map(KeyBadge::width).sum::<f64>()
+                - badges.iter().map(KeyMark::width).sum::<f64>()
                 - KEYS_GAP * badges.len().saturating_sub(1) as f64;
             let mut x = start + title.width + gap;
             for badge in badges {
-                badge.place(x, (BUTTON_HEIGHT - KEY_SIZE) / 2.0);
+                badge.place(button, x, BUTTON_HEIGHT);
                 x += badge.width() + KEYS_GAP;
             }
         }
@@ -804,6 +831,7 @@ mod tests {
             title: title.to_owned(),
             keys: keys.iter().map(|key| (*key).to_owned()).collect(),
             unavailable: unavailable.map(str::to_owned),
+            primary: false,
         }
     }
 
@@ -909,10 +937,15 @@ mod tests {
     /// Ширина кнопки: подпись, поля и линии, промежуток 6 и плашки через 3.
     #[test]
     fn action_width_counts_the_key_badges() {
-        assert_eq!(empty_action_width(60.0, &[]), 84.0);
+        assert_eq!(empty_action_width(ButtonKind::Plain, 60.0, &[]), 84.0);
         assert_eq!(
-            empty_action_width(60.0, &[41.5, 17.0]),
+            empty_action_width(ButtonKind::Plain, 60.0, &[41.5, 17.0]),
             60.0 + 24.0 + 6.0 + 61.5
+        );
+        // У главной кнопки клавиша набором без плашки отступает ещё на 4 (`.btn.primary .btn-k`).
+        assert_eq!(
+            empty_action_width(ButtonKind::Primary, 60.0, &[7.0]),
+            60.0 + 24.0 + 6.0 + 4.0 + 7.0
         );
     }
 
