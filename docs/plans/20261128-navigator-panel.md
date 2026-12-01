@@ -1487,11 +1487,17 @@
 
 Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 25.1».
 
+⚠️ Решение исполнителя: `clone-unavailable` — `not_run` с причиной, часть «пустой каталог» передана задаче 36: до Home пустой каталог недостижим — каталог открывается панелью области, область принадлежит проекту своего воркспейса, а `Empty::NoProjects` требует ноль зарегистрированных и убранных; «Забыть» последнего проекта стирает его области и уводит маршрут на Home; пункт этапа 9 и до него необязателен; журнал, раздел «Task 25.1», «Пустой каталог».
+
+⚠️ Решение исполнителя: наблюдения передачи задач 23.1–23.2 — частью пункта `projects-per-workspace`: `Cmd-<n>` второго воркспейса под sheet тела — квитанция `workspace.focus.index` от `key` с кодом `invalid_argument`, текст «Открыт диалог: воркспейс не переключается» в `status.message`, маршрут и sheet прежние; `workbench.open` второй области закрывает sheet парковкой тела без `project.remove`. Отказ запроса с клавиши в строке статуса наблюдается на этом же `Cmd-<n>`; отказ ядра запросу, который вид каталога отправил сам (`KeyAnswer::Sent`), без гонки не вызывается — передан задаче 40; там же, «Наблюдения».
+
+⚠️ Решение исполнителя: «собственные фильтры» пункт судит разделом каталога — выбранный сегмент `bar.sections.section.<раздел>` (`selected`): `t` в первом воркспейсе даёт «В списке», раздел переживает переезд и возврат, каталог второго воркспейса — в «Все»; там же, «Пункт `projects-per-workspace`».
+
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
 
-- [ ] пункты `projects-per-workspace` (`panel open projects` вместо `projects.manage` этапа 8), `projects-zones`, `clone-unavailable` (пустой каталог); `DONE_STAGE=7`; наблюдения передачи задач 23.1–23.2 (`sheet_open` у `Cmd-<n>` под sheet тела, закрытие sheet при `workbench.open` в своём воркспейсе, отказ запроса с клавиши в строке статуса); прогон `navigator.sh`: пункты этапа 7 `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+- [x] пункты `projects-per-workspace` (`panel open projects` вместо `projects.manage` этапа 8), `projects-zones`, `clone-unavailable` (пустой каталог); `DONE_STAGE=7`; наблюдения передачи задач 23.1–23.2 (`sheet_open` у `Cmd-<n>` под sheet тела, закрытие sheet при `workbench.open` в своём воркспейсе, отказ запроса с клавиши в строке статуса); прогон `navigator.sh`: пункты этапа 7 `pass` (прогон копии под `with-latin-input.sh` — код 0 с первого прогона: `bulk-remove`, `projects-per-workspace`, `projects-zones` и пункты этапов 4–6 `pass` и обязательны; `clone-unavailable` — `not_run` с причиной, передача задаче 36; `nav-collapse` — `not_run`)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2: `fmt`, `clippy` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, бэклог `status-line-v2-breaks-recorded-window-coverage`; `cargo test -p shellio-e2e --no-fail-fast` — тот же единственный отказ, `navigator_scenario_writes_result_json_without_a_bundle` прошёл)
 
 ### Task 26: Рубеж этапа 7
 
@@ -1603,6 +1609,8 @@
 
 ### Task 36: Выбор и формы (этап 9): пункты
 
+Передача задачи 25.1 пункту `clone-unavailable`: часть «пустой каталог» до Home недостижима и записана `not_run` (`record clone-unavailable` в конце `navigator.sh`) — судится на Home: кнопка «Клонировать» пустого каталога (`Empty::NoProjects`) недоступна с AX-help «Клонирование по URL пока не поддерживается», нажатие квитанции не даёт; запись `not_run` заменяется пунктом.
+
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
 
@@ -1636,6 +1644,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance"`
 
 ### Task 40: Перенос (этап 10): пункты
+
+Передача задачи 25.1: отказ ядра запросу, который вид каталога отправил сам в ответ на клавишу (`KeyAnswer::Sent`, текст отказа в строке статуса), в живом окне не наблюдался — запросы каталога строятся по текущей выдаче, а выбор чистится по ней; проверить, даёт ли такой отказ без гонки замок переноса (клавиша каталога над проектом под замком).
 
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`

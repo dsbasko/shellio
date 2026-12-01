@@ -66,6 +66,11 @@ K_ESC=53
 K_SLASH=44
 K_DOWN=125
 K_V=9
+K_T=17
+K_L=37
+K_H=4
+# Цифры 1–5 верхнего ряда: Cmd-<n> — воркспейс n.
+K_DIGITS=(18 19 20 21 23)
 
 # Тексты интерфейса, которые судят пункты.
 MARK_UNLISTED="Вне списка"
@@ -78,6 +83,8 @@ NAV_STUB="Навигатор: здесь тесно"
 RESTORE_ACTION="Вернуть проект"
 SHOW_ACTION="Показать"
 LIST_TITLE="Уведомления"
+SHEET_BLOCKS="Открыт диалог: воркспейс не переключается"
+DETAIL_BAR="Детали проекта"
 # Ширина min_size навигатора (MinSize::DEFAULT манифеста): уже неё — заглушка «Развернуть».
 NAV_MIN_W=200
 
@@ -95,7 +102,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=6
+DONE_STAGE=7
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -2186,6 +2193,240 @@ bulk_steps() {
   wait_overlay "$dir/closed" "sheet закрыт" sheet_closed || failures+=("$WHY")
 }
 
+# Раздел каталога panel, выбранный сегментом центра: all, listed, removed; «нет» — сегментов нет.
+section_of() {
+  local s
+  for s in all listed removed; do
+    if [[ "$(comp "$1" "layout.panel.$2.bar.sections.section.$s" selected 2>/dev/null || echo нет)" == true ]]; then
+      echo "$s"
+      return 0
+    fi
+  done
+  echo нет
+}
+# Проверки каталога для wait_ui: последний аргумент — файл чтения.
+section_is() {
+  [[ "$(section_of "$3" "$1")" == "$2" ]]
+}
+sections_shown() {
+  [[ "$(section_of "$2" "$1")" != нет ]]
+}
+status_is() {
+  [[ "$(ck_label "$2" status.message)" == "$1" ]]
+}
+# Каталог PJ в зоне zone вариантом variant с видимым списком.
+pj_list() {
+  [[ "$(comp "$3" "layout.panel.$PJ" state.panel.zone 2>/dev/null || echo нет)" == "$1" &&
+    "$(comp "$3" "layout.panel.$PJ" state.panel.variant 2>/dev/null || echo нет)" == "$2" &&
+    "$(comp "$3" "layout.panel.$PJ.list" visible 2>/dev/null || echo нет)" == true ]]
+}
+pj_shown() {
+  [[ "$(comp "$2" "layout.panel.$PJ.$1" visible 2>/dev/null || echo нет)" == true ]]
+}
+# Центр — таблица; сбоку — список без деталей или детали без списка под крошкой «Детали проекта»; внизу — список
+# и детали рядом через линию колонок.
+pj_center() {
+  pj_list center table "$1" && [[ "$(comp "$1" "layout.panel.$PJ.list" class 2>/dev/null || echo нет)" == DataTable ]]
+}
+pj_side_list() {
+  pj_list "$1" side "$2" && ! pj_shown detail "$2"
+}
+pj_side_detail() {
+  [[ "$(comp "$2" "layout.panel.$PJ" state.panel.zone 2>/dev/null || echo нет)" == "$1" &&
+    "$(comp "$2" "layout.panel.$PJ" state.panel.variant 2>/dev/null || echo нет)" == side &&
+    "$(comp "$2" "layout.panel.$PJ.bar" label 2>/dev/null || echo нет)" == "$DETAIL_BAR" ]] &&
+    pj_shown detail "$2" && ! pj_shown list "$2"
+}
+pj_bottom() {
+  pj_list bottom bar "$1" && pj_shown detail "$1" && pj_shown divider "$1"
+}
+
+# «Управление проектами…» (до этапа 8 — panel open projects) из двух областей воркспейса пунктов и из области
+# второго воркспейса. В a-main каталог переходит в раздел «В списке», v и D открывают sheet «Убрать» над выбором;
+# Cmd-<n> второго воркспейса под sheet — отказ в строке статуса, маршрут прежний; workbench.open a-feat паркует тело
+# каталога и закрывает sheet без действия; panel open из a-feat — тот же PanelId с исходом moved, раздел прежний; во
+# втором воркспейсе — свой каталог (created) в разделе «Все»; после возврата раздел первого прежний.
+item_projects_per_workspace() {
+  local item=projects-per-workspace dir="$run/projects-per-workspace" idx section next
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/tree" tree --all || fatal "условие пункта: $WHY"
+  idx="$(/usr/bin/perl -MJSON::PP -e 'my ($id) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    my $i = 0; for my $w (@{ $v->{ok}{value}{workspaces} }) { $i++; if ($w->{id} eq $id) { print "$i\n"; exit 0 } }
+    exit 1' "$ws2" <"$dir/tree.stdout")" || fatal "условие пункта: второго воркспейса нет в query.tree"
+  ((idx >= 1 && idx <= ${#K_DIGITS[@]})) || fatal "условие пункта: второй воркспейс $idx-й, Cmd-<n> есть только до ${#K_DIGITS[@]}"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  catalog_focus "$dir" "$A1"
+  wait_ui "$dir/all" "раздел «Все» каталога" section_is "$PJ" all || fatal "условие пункта: $WHY"
+  catalog "$dir/removed-0" removed >"$dir/removed-0.txt"
+  per_ws_steps "$dir" "$PJ" "$idx"
+  # Окно возвращается в воркспейс пунктов, каталог — в раздел «Все».
+  core_cmd "$profile" "$dir/home" workbench open --target "$A2" --workspace "$ws" || fatal "$item: $WHY"
+  wait_overlay "$dir/home-sheet" "sheet закрыт" sheet_closed || fatal "$item: $WHY"
+  catalog_focus "$dir" "$A2"
+  ui_read "$profile" "$dir/restore" inspect || fatal "$item: ui.inspect не прочитан"
+  section="$(section_of "$dir/restore.stdout" "$PJ")"
+  # t ведёт по кругу «Все» → «В списке» → «Убранные»; выбор, который оставило расхождение, снимается v.
+  if [[ "$section" == нет ]] && picked_is "Выбрано: 1" "$dir/restore.stdout"; then
+    press "$dir" restore-unpick projects.select "$K_V" || fatal "$item: выбор каталога не снят: $WHY"
+    wait_ui "$dir/restore" "сегменты разделов каталога" sections_shown "$PJ" || fatal "$item: $WHY"
+    section="$(section_of "$dir/restore.stdout" "$PJ")"
+  fi
+  while [[ "$section" != all ]]; do
+    case "$section" in
+      listed) next=removed ;;
+      removed) next=all ;;
+      *) fatal "$item: раздел каталога не прочитан: $(oneline "$dir/restore.stdout" | cut -c 1-200)" ;;
+    esac
+    press "$dir" "restore-$next" projects.next_section "$K_T" || fatal "$item: раздел каталога не возвращён: $WHY"
+    wait_ui "$dir/restore-$next" "раздел $next каталога" section_is "$PJ" "$next" || fatal "$item: $WHY"
+    section="$next"
+  done
+  conclude "$item" "в a-main t — «В списке», v и D — sheet; Cmd-$idx под sheet — workspace.focus.index от key с отказом invalid_argument, «${SHEET_BLOCKS}» в строке статуса, маршрут и sheet прежние; workbench.open a-feat закрыл sheet без project.remove; panel open из a-feat — тот же PanelId, moved, в a-main его нет, раздел «В списке»; во втором воркспейсе свой каталог (created) в разделе «Все»; после возврата у первого «В списке»"
+}
+
+# Шаги projects-per-workspace по порядку; первое расхождение, после которого следующий шаг не судится, обрывает их.
+per_ws_steps() {
+  local dir="$1" pj="$2" idx="$3" title="Убрать из каталога: 1 проект" got other o_id o_bench
+  press "$dir" section projects.next_section "$K_T" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_ui "$dir/listed" "раздел «В списке» каталога" section_is "$pj" listed || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" pick projects.select "$K_V" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_ui "$dir/picked" "«Выбрано: 1» в строке выбора каталога" picked_is "Выбрано: 1" || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" remove projects.remove "$K_D" shift || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_overlay "$dir/sheet" "sheet «${title}»" sheet_is title "$title" || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" switch workspace.focus.index "${K_DIGITS[idx - 1]}" command || {
+    failures+=("Cmd-$idx под sheet: $WHY")
+    return 0
+  }
+  [[ "$OUTCOME" == invalid_argument ]] ||
+    failures+=("Cmd-$idx под sheet: отказ «${OUTCOME}», ожидался invalid_argument (sheet_open)")
+  wait_ui "$dir/status" "«${SHEET_BLOCKS}» в строке статуса" status_is "$SHEET_BLOCKS" || failures+=("Cmd-$idx: $WHY")
+  got="$(route_of "$dir/route-switch")"
+  [[ "$got" == "$A1" ]] || failures+=("Cmd-$idx под sheet сменил маршрут: $got, ожидалась a-main $A1")
+  wait_overlay "$dir/sheet-kept" "sheet «${title}» после Cmd-$idx" sheet_is title "$title" || {
+    failures+=("$WHY")
+    return 0
+  }
+  receipts_last "$dir/park.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  core_cmd "$profile" "$dir/park" workbench open --target "$A2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_overlay "$dir/park-sheet" "sheet закрыт парковкой тела" sheet_closed || {
+    failures+=("workbench.open a-feat: $WHY")
+    return 0
+  }
+  receipts_get "$dir/park.receipts" "$BEFORE" || fatal "$item: ui.receipts не прочитан"
+  ! jv "$dir/park.receipts.stdout" 'ok.ui.receipts.receipts[action=project.remove]' >/dev/null 2>&1 ||
+    failures+=("закрытие sheet парковкой исполнило project.remove: $(oneline "$dir/park.receipts.stdout")")
+  catalog "$dir/removed-1" removed >"$dir/removed-1.txt"
+  cmp -s "$dir/removed-0.txt" "$dir/removed-1.txt" ||
+    failures+=("«Убранные» изменились: $(cat "$dir/removed-0.txt") → $(cat "$dir/removed-1.txt")")
+  core_cmd "$profile" "$dir/moved" panel open projects --workbench "$A2" --all || fatal "условие пункта: $WHY"
+  got="$(jv "$dir/moved.stdout" ok.value.panel || echo нет) $(jv "$dir/moved.stdout" ok.value.outcome || echo нет)"
+  [[ "$got" == "$pj moved" ]] || failures+=("panel open из a-feat: «${got}», ожидалось «$pj moved»")
+  ctl "$profile" "$dir/a-main" --json --timeout "$CTL_TIMEOUT_MS" layout get --workbench "$A1" --all ||
+    fatal "$item: query.layout a-main не прочитан"
+  ! jv "$dir/a-main.stdout" "ok.value.panels[id=$pj]" >/dev/null 2>&1 ||
+    failures+=("каталог $pj остался в a-main после переезда")
+  core_cmd "$profile" "$dir/moved-focus" panel focus "$pj" --workspace "$ws" || fatal "$item: $WHY"
+  front_ok "$owner_pid" "$dir" || fatal "$item: $WHY"
+  wait_mode "$dir/moved-mode" navigation || fatal "$item: $WHY"
+  wait_ui "$dir/moved-picked" "выбор каталога пережил переезд" picked_is "Выбрано: 1" || {
+    failures+=("после переезда: $WHY")
+    return 0
+  }
+  press "$dir" unpick projects.select "$K_V" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_ui "$dir/moved-listed" "раздел «В списке» каталога после переезда" section_is "$pj" listed || {
+    failures+=("после переезда: $WHY")
+    return 0
+  }
+  mkdir -p "$roots/zz-other"
+  core_cmd "$profile" "$dir/other-add" project add "$roots/zz-other" --title zz-other --workspace "$ws2" ||
+    fatal "условие пункта: $WHY"
+  o_id="$(jv "$dir/other-add.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта zz-other"
+  core_cmd "$profile" "$dir/other-bench" workbench new --target "$o_id" o-main --workspace "$ws2" ||
+    fatal "условие пункта: $WHY"
+  o_bench="$(jv "$dir/other-bench.stdout" ok.value.workbench)" || fatal "условие пункта: нет id области o-main"
+  core_cmd "$profile" "$dir/other-open" workbench open --target "$o_bench" --workspace "$ws2" ||
+    fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/other" panel open projects --workbench "$o_bench" --all || fatal "условие пункта: $WHY"
+  other="$(jv "$dir/other.stdout" ok.value.panel || echo нет)"
+  got="$(jv "$dir/other.stdout" ok.value.outcome || echo нет)"
+  [[ "$other" != "$pj" && "$got" == created ]] ||
+    failures+=("каталог второго воркспейса: «$other $got», ожидался новый PanelId (не $pj) с исходом created")
+  wait_ui "$dir/other-all" "раздел «Все» каталога второго воркспейса" section_is "$other" all ||
+    failures+=("второй воркспейс: $WHY")
+  core_cmd "$profile" "$dir/back" workbench open --target "$A2" --workspace "$ws" || fatal "$item: $WHY"
+  wait_ui "$dir/back-listed" "раздел «В списке» каталога после возврата" section_is "$pj" listed ||
+    failures+=("после возврата: $WHY")
+}
+
+# Каталог в четырёх зонах: в центре таблица; справа и слева список, l — детали вместо списка, h — снова список;
+# внизу список и детали рядом. В конце каталог возвращается в центр.
+item_projects_zones() {
+  local item=projects-zones dir="$run/projects-zones" zone
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  catalog_focus "$dir" "$A2"
+  wait_ui "$dir/center" "таблица каталога в центре" pj_center || failures+=("центр: $WHY")
+  for zone in right left bottom; do
+    core_cmd "$profile" "$dir/move-$zone" panel move "$PJ" --zone "$zone" --workspace "$ws" ||
+      fatal "условие пункта: $WHY"
+    core_cmd "$profile" "$dir/focus-$zone" panel focus "$PJ" --workspace "$ws" || fatal "$item: $WHY"
+    wait_mode "$dir/mode-$zone" navigation || fatal "$item: $WHY"
+    case "$zone" in
+      right | left) side_steps "$dir" "$zone" ;;
+      bottom) wait_ui "$dir/bottom" "список и детали каталога рядом внизу" pj_bottom || failures+=("bottom: $WHY") ;;
+    esac
+  done
+  core_cmd "$profile" "$dir/back" panel move "$PJ" --zone center --workspace "$ws" || fatal "$item: возврат в центр: $WHY"
+  wait_ui "$dir/back" "таблица каталога снова в центре" pj_center || fatal "$item: каталог не вернулся в центр: $WHY"
+  conclude "$item" "в центре таблица; справа и слева список, l (list.expand от key) — детали под «${DETAIL_BAR}» без списка, h (list.collapse от key) — снова список; внизу список и детали рядом через линию колонок; каталог вернулся в центр"
+}
+
+# Список сбоку, l — детали вместо списка, h — снова список; расхождения — в failures.
+side_steps() {
+  local dir="$1" zone="$2"
+  wait_ui "$dir/$zone" "список каталога без деталей в зоне $zone" pj_side_list "$zone" || {
+    failures+=("$zone: $WHY")
+    return 0
+  }
+  press "$dir" "$zone-l" list.expand "$K_L" || {
+    failures+=("$zone: $WHY")
+    return 0
+  }
+  wait_ui "$dir/$zone-detail" "детали проекта вместо списка в зоне $zone" pj_side_detail "$zone" || {
+    failures+=("$zone: $WHY")
+    return 0
+  }
+  press "$dir" "$zone-h" list.collapse "$K_H" || {
+    failures+=("$zone: $WHY")
+    return 0
+  }
+  wait_ui "$dir/$zone-list" "список каталога снова в зоне $zone" pj_side_list "$zone" || failures+=("$zone: $WHY")
+}
+
 prepare
 preconditions
 setup_main
@@ -2201,6 +2442,9 @@ record nav-collapse not_run "необязательный: у навигатор
 item_empty_workbench
 item_notify_list
 item_bulk_remove
+item_projects_per_workspace
+item_projects_zones
+record clone-unavailable not_run "пункт этапа 9; часть «пустой каталог» до Home недостижима: каталог открывается панелью рабочей области, область принадлежит проекту своего воркспейса, а пустое состояние каталога — ни одного зарегистрированного и убранного проекта; «Забыть» последнего проекта стирает его области и уводит маршрут на Home (этап 8). Пустой каталог на Home, выбор и форма — задача 36"
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"
