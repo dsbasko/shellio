@@ -75,6 +75,7 @@ mod split_view;
 mod status_line;
 mod style;
 mod surface;
+mod table_model;
 mod theme_cell;
 mod which_key;
 mod window;
@@ -145,8 +146,8 @@ pub use components::virtual_list::model::{
 };
 pub use components::virtual_list::{ListRowFacts, VirtualList, VirtualListFacts};
 pub use context_bar::{
-    CONTEXT_HEIGHT, ContextBar, ContextBarIntent, ContextBarState, ContextFrames, ContextItem,
-    Segment, context_bar_layout, segments_layout,
+    BUTTON_ICON, BUTTON_ICON_GAP, CONTEXT_HEIGHT, ContextBar, ContextBarIntent, ContextBarState,
+    ContextFrames, ContextItem, Segment, context_bar_layout, segments_layout,
 };
 pub use counters::{
     CountKind, InstanceCount, LateCallbacks, instance_counts, late_callback, late_callbacks,
@@ -216,6 +217,11 @@ pub use style::{
 pub use surface::{
     DROP_LINE_WIDTH, DropPaint, FocusLayer, LINE_WIDTH, Surface, SurfaceFill, SurfacePaint,
     SurfaceRadius, SurfaceSpec,
+};
+pub use table_model::{
+    CellPart, ColumnSpan, TABLE_CELL_PAD, TABLE_HEAD_HEIGHT, TABLE_LINE, TABLE_ROW_HEIGHT,
+    TableAction, TableCell, TableColumn, TableHead, TableKeys, TableRow, cell_parts, head_parts,
+    table_columns_layout,
 };
 pub use theme_cell::{CellObserver, SystemInputs, ThemeSelection};
 pub use which_key::{WhichKey, WhichKeyItem, WhichKeyState};

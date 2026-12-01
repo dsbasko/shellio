@@ -12,18 +12,19 @@ use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityGroupRole, NSControl, NSFont, NSFontWeightMedium,
-    NSFontWeightRegular, NSResponder, NSTextField, NSView,
+    NSFontWeightRegular, NSImageView, NSResponder, NSTextField, NSView,
 };
 use objc2_foundation::{NSAlignmentOptions, NSObject, NSPoint, NSRect, NSSize, NSString};
 use shellio_theme::AppTheme;
 
 use crate::app::App;
-use crate::button::{ButtonSize, PushButton};
+use crate::button::{BUTTON_BORDER, ButtonPress, ButtonSize, PushButton, button_paint};
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::crumb_bar::{
     BarButton, centered, dress_small, paint_small, place_small, single, small_width,
 };
+use crate::icon;
 use crate::inspect::{self, InspectNode};
 use crate::key_badge::KeyBadge;
 use crate::layer::{self, without_actions};
@@ -51,6 +52,20 @@ const SEGMENT_HEIGHT: f64 = 22.0;
 const SEGMENT_PAD: f64 = 9.0;
 const SEGMENT_GAP: f64 = 4.0;
 const SEGMENT_BORDER: f64 = 1.0;
+/// Значок кнопки с подписью (`K.btn` с `icon`: значок 13) и промежуток до подписи (`.btn { gap:
+/// 6px }`).
+pub const BUTTON_ICON: f64 = 13.0;
+pub const BUTTON_ICON_GAP: f64 = 6.0;
+
+/// Прибавка к ширине малой кнопки со значком перед подписью.
+#[must_use]
+pub(crate) fn button_icon_room(icon: bool) -> f64 {
+    if icon {
+        BUTTON_ICON + BUTTON_ICON_GAP
+    } else {
+        0.0
+    }
+}
 
 /// Сегмент `.seg-i`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +195,8 @@ enum Part {
     Text(Retained<NSTextField>),
     Button {
         button: Retained<PushButton>,
+        /// Значок перед подписью; у кнопки без значка его нет.
+        icon: Option<Retained<NSImageView>>,
         keys: Vec<KeyBadge>,
     },
 }
@@ -358,7 +375,7 @@ impl ContextBar {
                         Some(key.clone()),
                     ));
                 }
-                (ContextItem::Button(spec), Part::Button { button, keys }) => {
+                (ContextItem::Button(spec), Part::Button { button, icon, keys }) => {
                     button_count += 1;
                     let node_id = format!("{id}.button.{}", spec.id);
                     let node = inspect::node(
@@ -379,6 +396,23 @@ impl ContextBar {
                         ),
                         Some(format!("button.{button_count}.label")),
                     ));
+                    if let (Some(image), Some(name)) = (icon, spec.icon.as_deref()) {
+                        let tint = image
+                            .contentTintColor()
+                            .and_then(|color| style::rgba(&color));
+                        nodes.push(keyed(
+                            inspect::node(
+                                &format!("{node_id}.icon"),
+                                "Icon",
+                                Some(&node_id),
+                                image,
+                                None,
+                                None,
+                            )
+                            .with_icon(name, BUTTON_ICON, tint),
+                            Some(format!("button.{button_count}.icon")),
+                        ));
+                    }
                     for (place, badge) in keys.iter().enumerate() {
                         let node = badge.node(&format!("{node_id}.key.{}", place + 1), &node_id);
                         nodes.push(if keys.len() == 1 {
@@ -468,7 +502,19 @@ impl ContextBar {
                         button.setTag(tag);
                         tag += 1;
                         let keys = dress_small(&button, spec);
-                        Part::Button { button, keys }
+                        let icon = spec.icon.as_deref().map(|name| {
+                            let image = NSImageView::initWithFrame(
+                                NSImageView::alloc(mtm),
+                                Frame::new(0.0, 0.0, BUTTON_ICON, BUTTON_ICON).rect(),
+                            );
+                            image.setImage(
+                                icon::image(name, BUTTON_ICON, &NSString::from_str(&spec.title))
+                                    .as_deref(),
+                            );
+                            button.addSubview(&image);
+                            image
+                        });
+                        Part::Button { button, icon, keys }
                     }
                 };
                 host.addSubview(part.view());
@@ -548,8 +594,19 @@ impl ContextBar {
                 (ContextItem::Text { .. }, Part::Text(field)) => {
                     set(field, &strong, theme.colors.text);
                 }
-                (ContextItem::Button(spec), Part::Button { button, keys }) => {
+                (ContextItem::Button(spec), Part::Button { button, icon, keys }) => {
                     paint_small(button, spec.kind, keys, &theme);
+                    if let Some(icon) = icon {
+                        // Значок — цвет подписи (`currentColor`).
+                        let paint = button_paint(
+                            spec.kind,
+                            ButtonPress::Rest,
+                            true,
+                            theme.colors.panel,
+                            &theme.colors,
+                        );
+                        icon.setContentTintColor(Some(&layer::ns_color(paint.text)));
+                    }
                 }
                 _ => {}
             }
@@ -560,6 +617,13 @@ impl ContextBar {
         drop((parts, state));
         view.place();
     }
+}
+
+/// Сдвигает вид вправо на `dx`: подпись и плашки кнопки со значком встают за значком.
+fn shift(view: &NSView, dx: f64) {
+    let mut frame = view.frame();
+    frame.origin.x += dx;
+    view.setFrame(frame);
 }
 
 /// Ширина набора поля со всеми его атрибутами.
@@ -703,8 +767,9 @@ impl ContextView {
                     (size.width, size.height)
                 }
                 (_, Part::Text(field)) => (typeset(field), field.intrinsicContentSize().height),
-                (ContextItem::Button(spec), Part::Button { button, keys }) => (
-                    small_width(spec.kind, button.title_size().width, keys),
+                (ContextItem::Button(spec), Part::Button { button, icon, keys }) => (
+                    small_width(spec.kind, button.title_size().width, keys)
+                        + button_icon_room(icon.is_some()),
                     ButtonSize::Small.height(),
                 ),
                 (_, Part::Button { .. }) => (0.0, ButtonSize::Small.height()),
@@ -772,9 +837,24 @@ impl ContextView {
                 (ContextItem::Text { .. }, Part::Text(field)) => {
                     field.setFrame(style::label_field_rect(host, *frame));
                 }
-                (ContextItem::Button(spec), Part::Button { button, keys }) => {
+                (ContextItem::Button(spec), Part::Button { button, icon, keys }) => {
                     button.setFrame(aligned(host, *frame));
+                    let room = button_icon_room(icon.is_some());
                     place_small(button, spec.kind, button.title_size(), keys);
+                    if let Some(icon) = icon {
+                        let start = ButtonSize::Small.pad() + BUTTON_BORDER;
+                        let height = ButtonSize::Small.height();
+                        icon.setFrame(ns_rect(Frame::new(
+                            start,
+                            (height - BUTTON_ICON) / 2.0,
+                            BUTTON_ICON,
+                            BUTTON_ICON,
+                        )));
+                        shift(button.label(), room);
+                        for badge in keys {
+                            shift(badge.view(), room);
+                        }
+                    }
                 }
                 _ => {}
             }

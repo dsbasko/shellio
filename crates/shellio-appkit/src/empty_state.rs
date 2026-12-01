@@ -300,10 +300,27 @@ impl EmptyState {
         self.view.view()
     }
 
+    /// Узлы `ui.inspect`, как [`EmptyState::inspect_keyed`] без ключей сверки.
+    pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
+        self.inspect_keyed(id, parent, None)
+    }
+
     /// Узлы `ui.inspect`: место `<id>`, блок `<id>.block` по центру места и его части — `.icon`,
     /// `.title`, `.hint` и кнопки `.action.<n>` с подписью `.label` и плашками `.key.<k>`, номера с
-    /// единицы.
-    pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
+    /// единицы. С ключом `ck` блок и его части получают ключи сверки (ADR-0037), как `K.empty` и
+    /// `K.btn` прототипа: блок `<ck>`, `<ck>.icon`, `<ck>.title`, `<ck>.hint`, `<ck>.action.<n>` с
+    /// `.label` и `.key` (одна плашка). Место ключа не получает.
+    pub fn inspect_keyed(
+        &self,
+        id: &str,
+        parent: Option<&str>,
+        ck: Option<&str>,
+    ) -> Vec<InspectNode> {
+        let keyed = |node: InspectNode, key: &str| match ck {
+            Some(base) if key.is_empty() => node.with_ck(base),
+            Some(base) => node.with_ck(format!("{base}.{key}")),
+            None => node,
+        };
         let view = self.view.view();
         let parts = view.ivars();
         let card = self.view.rust().card.borrow();
@@ -324,50 +341,62 @@ impl EmptyState {
         frame.facts.visible &= root.facts.visible;
         let mut nodes = vec![
             root,
-            frame,
-            inspect::node(
-                &format!("{block}.icon"),
-                "Icon",
-                Some(&block),
-                &parts.icon,
-                None,
-                None,
-            )
-            .with_icon(card.icon, ICON, tint),
-            inspect::typeset_node(
-                &format!("{block}.title"),
-                "EmptyTitle",
-                &block,
-                &parts.title,
+            keyed(frame, ""),
+            keyed(
+                inspect::node(
+                    &format!("{block}.icon"),
+                    "Icon",
+                    Some(&block),
+                    &parts.icon,
+                    None,
+                    None,
+                )
+                .with_icon(card.icon, ICON, tint),
+                "icon",
+            ),
+            keyed(
+                inspect::typeset_node(
+                    &format!("{block}.title"),
+                    "EmptyTitle",
+                    &block,
+                    &parts.title,
+                ),
+                "title",
             ),
         ];
         if !parts.hint.isHidden() {
-            nodes.push(inspect::typeset_node(
-                &format!("{block}.hint"),
-                "EmptyHint",
-                &block,
-                &parts.hint,
+            nodes.push(keyed(
+                inspect::typeset_node(&format!("{block}.hint"), "EmptyHint", &block, &parts.hint),
+                "hint",
             ));
         }
         let keys = parts.keys.borrow();
         for (index, button) in parts.buttons.iter().enumerate() {
-            let action = format!("{block}.action.{}", index + 1);
-            nodes.push(inspect::node(
-                &action,
-                "EmptyAction",
-                Some(&block),
-                button,
-                Some(button.isEnabled()),
-                None,
+            let n = index + 1;
+            let action = format!("{block}.action.{n}");
+            nodes.push(keyed(
+                inspect::node(
+                    &action,
+                    "EmptyAction",
+                    Some(&block),
+                    button,
+                    Some(button.isEnabled()),
+                    None,
+                ),
+                &format!("action.{n}"),
             ));
-            nodes.push(inspect::typeset_node(
-                &format!("{action}.label"),
-                "Label",
-                &action,
-                button.label(),
+            nodes.push(keyed(
+                inspect::typeset_node(&format!("{action}.label"), "Label", &action, button.label()),
+                &format!("action.{n}.label"),
             ));
-            for (place, key) in keys.get(index).into_iter().flatten().enumerate() {
-                nodes.push(key.node(&format!("{action}.key.{}", place + 1), &action));
+            let badges = keys.get(index).map_or(&[][..], Vec::as_slice);
+            for (place, key) in badges.iter().enumerate() {
+                let node = key.node(&format!("{action}.key.{}", place + 1), &action);
+                nodes.push(if badges.len() == 1 {
+                    keyed(node, &format!("action.{n}.key"))
+                } else {
+                    node
+                });
             }
         }
         nodes

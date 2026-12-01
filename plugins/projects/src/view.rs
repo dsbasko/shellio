@@ -12,9 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use shellio_appkit::{
-    BarButton, ButtonKind, ContextBar, ContextBarIntent, ContextBarState, ContextItem, EmptyAction,
-    EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ListIntent, ListState, Piece, Row,
-    Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, VirtualList,
+    BarButton, ButtonKind, CheckState, ContextBar, ContextBarIntent, ContextBarState, ContextItem,
+    EmptyAction, EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ListIntent, ListState,
+    Piece, Row, Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, TableAction, TableCell,
+    TableColumn, TableHead, TableRow, VirtualList,
 };
 use shellio_layout::Geometry;
 use shellio_plugin_api::{
@@ -29,8 +30,8 @@ use shellio_theme::AppTheme;
 use crate::browse::{Area, Browse, Check, Empty};
 use crate::bulk::Ask;
 use crate::face::{
-    Blank, Body, BulkButton, BulkKind, Column, Detail, Face, Head, Line, Pane, blank_card,
-    section_title,
+    Blank, Body, BulkButton, BulkKind, Column, Detail, Face, Head, Line, ListButton, Pane,
+    blank_card, section_title,
 };
 use crate::model::MANIFEST;
 use crate::screen::{Acted, Screen};
@@ -157,21 +158,15 @@ fn section_id(section: PageSection) -> &'static str {
     }
 }
 
-fn bar_button(
-    id: &str,
-    title: &str,
-    kind: ButtonKind,
-    key: Option<&str>,
-    tip: &str,
-) -> ContextItem {
-    ContextItem::Button(BarButton {
+fn bar_button(id: &str, title: &str, kind: ButtonKind, key: Option<&str>, tip: &str) -> BarButton {
+    BarButton {
         id: id.to_owned(),
         title: title.to_owned(),
         icon: None,
         kind,
         keys: key.iter().map(|key| (*key).to_owned()).collect(),
         tip: tip.to_owned(),
-    })
+    }
 }
 
 /// Строка действий центра (`.ctx` прототипа) и имя её ключа сверки от ключа тела: сегменты
@@ -204,15 +199,24 @@ pub fn bar_state(face: &Face) -> Option<(ContextBarState, &'static str)> {
                     items,
                 }],
                 right: vec![
-                    bar_button(
+                    ContextItem::Button(bar_button(
                         "sort",
                         sort,
                         ButtonKind::Plain,
                         Some("s"),
                         "Изменить сортировку",
-                    ),
-                    bar_button("scan", "Найти в папке", ButtonKind::Plain, None, ""),
-                    bar_button("add", "Добавить", ButtonKind::Primary, Some("a"), ""),
+                    )),
+                    ContextItem::Button(bar_button(
+                        "scan",
+                        "Найти в папке",
+                        ButtonKind::Plain,
+                        None,
+                        "",
+                    )),
+                    ContextItem::Button(BarButton {
+                        icon: Some("plus".to_owned()),
+                        ..bar_button("add", "Добавить", ButtonKind::Primary, Some("a"), "")
+                    }),
                 ],
             };
             Some((state, "toolbar"))
@@ -231,7 +235,13 @@ pub fn bar_state(face: &Face) -> Option<(ContextBarState, &'static str)> {
                             BulkKind::Remove | BulkKind::Restore | BulkKind::Move,
                         ) => ButtonKind::Plain,
                     };
-                    bar_button(&format!("bulk.{}", index + 1), title, kind, key, "")
+                    ContextItem::Button(bar_button(
+                        &format!("bulk.{}", index + 1),
+                        title,
+                        kind,
+                        key,
+                        "",
+                    ))
                 })
                 .collect();
             let state = ContextBarState {
@@ -241,7 +251,13 @@ pub fn bar_state(face: &Face) -> Option<(ContextBarState, &'static str)> {
                         key: "count".to_owned(),
                         text: format!("Выбрано: {selected}"),
                     },
-                    bar_button("clear", "Снять выбор", ButtonKind::Flat, None, ""),
+                    ContextItem::Button(bar_button(
+                        "clear",
+                        "Снять выбор",
+                        ButtonKind::Flat,
+                        None,
+                        "",
+                    )),
                 ],
                 right,
             };
@@ -300,6 +316,119 @@ pub fn list_text(line: &Line) -> String {
             titled(line),
             line.folder
         )
+    }
+}
+
+/// Имя колонки в узлах и ключах сверки таблицы (`ck` колонок `K.table` каталога).
+#[must_use]
+pub fn column_key(column: Column) -> &'static str {
+    match column {
+        Column::Check => "check",
+        Column::Project => "title",
+        Column::Folder => "folder",
+        Column::Workbenches => "workbenches",
+        Column::Sessions => "sessions",
+        Column::Opened => "opened",
+        Column::Actions => "actions",
+    }
+}
+
+fn check_state(check: Check) -> CheckState {
+    match check {
+        Check::Off => CheckState::Off,
+        Check::Mixed => CheckState::Mixed,
+        Check::On => CheckState::On,
+    }
+}
+
+/// Колонки таблицы центра по прототипу: флажок 34 с общим флажком, «Проект» и «Папка» делят
+/// остаток, «Области» 78 и «Сессии» 68 вправо, «Открыт» 116, кнопки строки 76 без подписи.
+#[must_use]
+pub fn table_columns(columns: &[Column], check: Check) -> Vec<TableColumn> {
+    columns
+        .iter()
+        .map(|column| {
+            let (head, width, numeric) = match column {
+                Column::Check => (TableHead::Check(check_state(check)), Some(34.0), false),
+                Column::Project | Column::Folder => {
+                    (TableHead::Label(column.title().to_owned()), None, false)
+                }
+                Column::Workbenches => (
+                    TableHead::Label(column.title().to_owned()),
+                    Some(78.0),
+                    true,
+                ),
+                Column::Sessions => (
+                    TableHead::Label(column.title().to_owned()),
+                    Some(68.0),
+                    true,
+                ),
+                Column::Opened => (
+                    TableHead::Label(column.title().to_owned()),
+                    Some(116.0),
+                    false,
+                ),
+                Column::Actions => (TableHead::Blank, Some(76.0), false),
+            };
+            TableColumn {
+                key: column_key(*column).to_owned(),
+                head,
+                width,
+                numeric,
+            }
+        })
+        .collect()
+}
+
+/// Кнопки строки (`rowActions` прототипа): показать или скрыть в списке (у убранного её нет),
+/// затем «Действия».
+#[must_use]
+pub fn row_actions(line: &Line) -> Vec<TableAction> {
+    let list = line.list.map(|button| match button {
+        ListButton::Show => TableAction {
+            id: "show".to_owned(),
+            icon: "plus".to_owned(),
+            tip: "Показать в списке (x)".to_owned(),
+        },
+        ListButton::Hide => TableAction {
+            id: "hide".to_owned(),
+            icon: "minus".to_owned(),
+            tip: "Скрыть из списка (x)".to_owned(),
+        },
+    });
+    list.into_iter()
+        .chain([TableAction {
+            id: "more".to_owned(),
+            icon: "more".to_owned(),
+            tip: "Действия".to_owned(),
+        }])
+        .collect()
+}
+
+/// Строка таблицы центра по колонкам: флажок, название с отметкой, папка моноширинным, число
+/// областей, пустые «Сессии» (источников до P2.1 нет), «Открыт» и кнопки строки.
+#[must_use]
+pub fn table_row(line: &Line, columns: &[Column]) -> TableRow {
+    let text = |text: String, mono: bool| TableCell::Text { text, mono };
+    TableRow {
+        id: line.id.clone(),
+        cells: columns
+            .iter()
+            .map(|column| match column {
+                Column::Check => TableCell::Check(line.checked),
+                Column::Project => TableCell::Title {
+                    label: line.title.clone(),
+                    mark: line.mark.map(str::to_owned),
+                },
+                Column::Folder => text(line.folder.clone(), true),
+                Column::Workbenches => text(line.workbenches.to_string(), false),
+                Column::Sessions => TableCell::Blank,
+                Column::Opened => text(line.opened.clone(), false),
+                Column::Actions => TableCell::Actions(row_actions(line)),
+            })
+            .collect(),
+        on: line.cursor,
+        dim: line.dim,
     }
 }
 
@@ -375,10 +504,10 @@ fn empty_card(blank: &Blank) -> EmptyCard {
         actions: blank
             .actions
             .iter()
-            .map(|(title, key)| EmptyAction {
-                title: (*title).to_owned(),
-                keys: key.iter().map(|key| (*key).to_owned()).collect(),
-                unavailable: None,
+            .map(|action| EmptyAction {
+                title: action.title.to_owned(),
+                keys: action.key.iter().map(|key| (*key).to_owned()).collect(),
+                unavailable: action.unavailable.map(str::to_owned),
             })
             .collect(),
     }
@@ -471,7 +600,8 @@ struct Shared {
     bar_key: Cell<&'static str>,
     list: VirtualList,
     detail: VirtualList,
-    empty: EmptyState,
+    /// Пустое состояние на каждый вид: число действий карточки задаёт создание `EmptyState`.
+    empties: Vec<(Empty, EmptyState)>,
     size: Cell<(f64, f64)>,
     placed: Cell<Option<Frames>>,
     /// Пустое состояние на экране: его действие относится к нему.
@@ -516,9 +646,6 @@ impl Shared {
             _ => None,
         };
         self.blank.set(blank);
-        if let Some(empty) = blank {
-            self.empty.set_card(empty_card(&blank_card(empty)));
-        }
         self.layout(frames(&face.body, bar.is_some(), width, height));
         let browse = self.screen.borrow().catalog().browse().clone();
         self.store
@@ -527,6 +654,10 @@ impl Shared {
     }
 
     fn layout(&self, placed: Frames) {
+        let blank = self.blank.get();
+        for (kind, empty) in &self.empties {
+            empty.set_hidden(placed.empty.is_none() || blank != Some(*kind));
+        }
         if self.placed.replace(Some(placed)) == Some(placed) {
             return;
         }
@@ -535,10 +666,11 @@ impl Shared {
         self.root.place(&self.bar, placed.bar.unwrap_or(none));
         self.list.set_hidden(placed.list.is_none());
         self.detail.set_hidden(placed.detail.is_none());
-        self.empty.set_hidden(placed.empty.is_none());
         self.root.place(&self.list, placed.list.unwrap_or(none));
         self.root.place(&self.detail, placed.detail.unwrap_or(none));
-        self.root.place(&self.empty, placed.empty.unwrap_or(none));
+        for (_, empty) in &self.empties {
+            self.root.place(empty, placed.empty.unwrap_or(none));
+        }
     }
 
     fn read(&self, request: PageRequest) {
@@ -670,10 +802,10 @@ impl Shared {
 
     /// Действие пустого состояния: «Сбросить фильтр» снимает фильтр; добавление и поиск в папке —
     /// формы каталога этапа 9.
-    fn empty_action(&self, index: usize) {
-        let Some(Empty::NoRows { filtered: true }) = self.blank.get() else {
+    fn empty_action(&self, kind: Empty, index: usize) {
+        if self.blank.get() != Some(kind) || kind != (Empty::NoRows { filtered: true }) {
             return;
-        };
+        }
         if index == 0 {
             let clear = ViewIntent::Filter {
                 text: String::new(),
@@ -753,20 +885,31 @@ impl CatalogView {
                     });
                 },
             );
-            let pressed = weak.clone();
-            let empty = EmptyState::new(
-                ctx.app,
-                ctx.theme,
-                empty_card(&blank_card(Empty::NoProjects)),
-                move |index| {
-                    let pressed = pressed.clone();
-                    app.perform_in_loop(move |_| {
-                        if let Some(shared) = pressed.upgrade() {
-                            shared.empty_action(index);
-                        }
-                    });
-                },
-            );
+            let empties = [
+                Empty::NoProjects,
+                Empty::NoRows { filtered: true },
+                Empty::NoRows { filtered: false },
+            ]
+            .into_iter()
+            .map(|kind| {
+                let pressed = weak.clone();
+                let empty = EmptyState::new(
+                    ctx.app,
+                    ctx.theme,
+                    empty_card(&blank_card(kind)),
+                    move |index| {
+                        let pressed = pressed.clone();
+                        app.perform_in_loop(move |_| {
+                            if let Some(shared) = pressed.upgrade() {
+                                shared.empty_action(kind, index);
+                            }
+                        });
+                    },
+                );
+                empty.set_hidden(true);
+                (kind, empty)
+            })
+            .collect();
             Shared {
                 store,
                 workspace: RefCell::new(workspace),
@@ -776,7 +919,7 @@ impl CatalogView {
                 bar_key: Cell::new("toolbar"),
                 list,
                 detail,
-                empty,
+                empties,
                 size: Cell::new((0.0, 0.0)),
                 placed: Cell::new(None),
                 blank: Cell::new(None),
@@ -824,7 +967,9 @@ impl PluginView for CatalogView {
         self.shared.bar.set_theme(theme);
         let _ = self.shared.list.set_theme(theme);
         let _ = self.shared.detail.set_theme(theme);
-        self.shared.empty.set_theme(theme);
+        for (_, empty) in &self.shared.empties {
+            empty.set_theme(theme);
+        }
     }
 
     fn set_active(&mut self, active: bool) {
@@ -874,12 +1019,20 @@ impl PluginView for CatalogView {
                     .inspect(&format!("{prefix}detail"), Some(&body)),
             );
         }
-        if placed.empty.is_some() {
-            nodes.extend(
-                self.shared
-                    .empty
-                    .inspect(&format!("{prefix}empty"), Some(&body)),
-            );
+        let blank = self.shared.blank.get();
+        if placed.empty.is_some()
+            && let Some((_, empty)) = self
+                .shared
+                .empties
+                .iter()
+                .find(|(kind, _)| Some(*kind) == blank)
+        {
+            let key = ck.map(|ck| format!("{ck}.empty"));
+            nodes.extend(empty.inspect_keyed(
+                &format!("{prefix}empty"),
+                Some(&body),
+                key.as_deref(),
+            ));
         }
         nodes
     }
@@ -1112,10 +1265,15 @@ mod tests {
         assert_eq!(loading.list, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
         let card = empty_card(&blank_card(Empty::NoProjects));
         assert_eq!(card.actions[0].keys, ["a"]);
-        assert!(
-            card.actions
-                .iter()
-                .all(|action| action.unavailable.is_none())
+        let unavailable: Vec<Option<&str>> = card
+            .actions
+            .iter()
+            .map(|action| action.unavailable.as_deref())
+            .collect();
+        assert_eq!(
+            unavailable,
+            [None, Some(crate::face::CLONE_LATER), None],
+            "«Клонировать» видна недоступной с объяснением"
         );
     }
 
@@ -1279,6 +1437,69 @@ mod tests {
             frames.empty,
             Some(Frame::new(0.0, HEAD, 500.0, 300.0 - HEAD))
         );
+    }
+
+    /// Колонки и строка таблицы центра по `K.table` каталога: ширины и выравнивание колонок,
+    /// ячейки по колонкам, у убранного — только «Действия», «Сессии» пусты.
+    #[test]
+    fn table_columns_and_rows_follow_the_prototype_table() {
+        let wide = crate::face::columns(1166.0);
+        let columns = table_columns(&wide, Check::Mixed);
+        let shape: Vec<(&str, Option<f64>, bool)> = columns
+            .iter()
+            .map(|column| (column.key.as_str(), column.width, column.numeric))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("check", Some(34.0), false),
+                ("title", None, false),
+                ("folder", None, false),
+                ("workbenches", Some(78.0), true),
+                ("sessions", Some(68.0), true),
+                ("opened", Some(116.0), false),
+                ("actions", Some(76.0), false),
+            ]
+        );
+        assert_eq!(columns[0].head, TableHead::Check(CheckState::Mixed));
+        assert_eq!(columns[6].head, TableHead::Blank);
+        let row = table_row(&line("a", true), &wide);
+        assert_eq!(row.cells[0], TableCell::Check(true));
+        assert_eq!(
+            row.cells[1],
+            TableCell::Title {
+                label: "A".into(),
+                mark: Some("В списке".into())
+            }
+        );
+        assert_eq!(
+            row.cells[2],
+            TableCell::Text {
+                text: "/src/a".into(),
+                mono: true
+            }
+        );
+        assert_eq!(row.cells[4], TableCell::Blank);
+        let TableCell::Actions(actions) = &row.cells[6] else {
+            panic!("последняя колонка — кнопки строки");
+        };
+        let icons: Vec<&str> = actions.iter().map(|action| action.icon.as_str()).collect();
+        assert_eq!(icons, ["minus", "more"]);
+        let removed = Line {
+            list: None,
+            dim: true,
+            ..line("b", false)
+        };
+        let TableCell::Actions(actions) = &table_row(&removed, &wide).cells[6] else {
+            panic!("последняя колонка — кнопки строки");
+        };
+        assert_eq!(actions.len(), 1);
+        let narrow = crate::face::columns(558.0);
+        let keys: Vec<String> = table_columns(&narrow, Check::Off)
+            .into_iter()
+            .map(|column| column.key)
+            .collect();
+        assert_eq!(keys, ["check", "title", "sessions", "actions"]);
     }
 
     #[test]

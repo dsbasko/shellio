@@ -447,15 +447,36 @@ pub fn face(catalog: &Catalog, pane: Pane, width: f64, now: i64) -> Face {
     Face { pane, head, body }
 }
 
+/// Объяснение недоступного «Клонировать»: клонирования по URL в P1.7 нет (P3.1), сцена называет
+/// его `capabilities_absent: ["clone"]` (`S.capLater('clone')` прототипа).
+pub const CLONE_LATER: &str = "Клонирование по URL пока не поддерживается";
+
+/// Действие пустого состояния: подпись, клавиша и объяснение недоступности.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlankAction {
+    pub title: &'static str,
+    pub key: Option<&'static str>,
+    /// `None` — кнопка нажимается.
+    pub unavailable: Option<&'static str>,
+}
+
+const fn act(title: &'static str, key: Option<&'static str>) -> BlankAction {
+    BlankAction {
+        title,
+        key,
+        unavailable: None,
+    }
+}
+
 /// Пустое состояние: значок, заголовок, пояснение и действия (прототип `emptyView`, `noRows`).
-/// Пустой каталог не приглашает клонировать (решение владельца): клонирование — P3.1.
+/// Пустой каталог не приглашает клонировать (решение владельца): «Клонировать» видна недоступной
+/// с объяснением, текст к нему не зовёт; клонирование — P3.1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Blank {
     pub icon: &'static str,
     pub title: &'static str,
     pub hint: &'static str,
-    /// Подпись и клавиша действия.
-    pub actions: Vec<(&'static str, Option<&'static str>)>,
+    pub actions: Vec<BlankAction>,
 }
 
 #[must_use]
@@ -465,13 +486,20 @@ pub fn blank_card(empty: Empty) -> Blank {
             icon: "folder",
             title: "В этом воркспейсе пока нет проектов",
             hint: "Добавьте папку или найдите репозитории в папке.",
-            actions: vec![("Добавить папку", Some("a")), ("Найти в папке", None)],
+            actions: vec![
+                act("Добавить папку", Some("a")),
+                BlankAction {
+                    unavailable: Some(CLONE_LATER),
+                    ..act("Клонировать", None)
+                },
+                act("Найти в папке", None),
+            ],
         },
         Empty::NoRows { filtered: true } => Blank {
             icon: "filter",
             title: "Проекты не найдены",
             hint: "Измените фильтр.",
-            actions: vec![("Сбросить фильтр", None)],
+            actions: vec![act("Сбросить фильтр", None)],
         },
         Empty::NoRows { filtered: false } => Blank {
             icon: "filter",
@@ -747,10 +775,21 @@ mod tests {
         }
         let card = blank_card(Empty::NoProjects);
         assert!(
-            card.actions
-                .iter()
-                .all(|(title, _)| !title.contains("Клон")),
+            !card.hint.contains("клон"),
             "пустой каталог не приглашает клонировать"
+        );
+        let titles: Vec<(&str, Option<&str>)> = card
+            .actions
+            .iter()
+            .map(|action| (action.title, action.unavailable))
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                ("Добавить папку", None),
+                ("Клонировать", Some(CLONE_LATER)),
+                ("Найти в папке", None)
+            ]
         );
         assert_eq!(
             blank_card(Empty::NoRows { filtered: true }).actions.len(),
