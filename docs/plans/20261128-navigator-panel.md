@@ -1757,11 +1757,19 @@
 **Files:**
 - Modify: `apps/shellio/src/`
 
-- [ ] строка фильтра `/` на Home: над телом части с фокусом (каталог — в плитке, навигатор — в колонке), `Enter` и `Esc`, скрыта под заглушкой и уходит с видом Home, узлы `home.<часть>.filter` с ключами `<ключ места>.filter…`; тесты хоста; прототип, реестр и паспорта не меняются
-- [ ] действия плагинов части Home с фокусом (`key_request` телу Home, запрос через путь `home::request`); дымовой прогон: выбор строк каталога на Home и «Убрать» открывают sheet владельца `home`, «Убрать» исполняет его, уход с Home закрывает sheet
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.1.3.2».
+
+⚠️ Решение исполнителя: строка фильтра части Home живёт в теле части вида Home (`HomeBody::filter`), а не в `LayoutUi::filters` по `PanelId`: она создаётся при первом `/` и уходит с видом Home, ключ намерений — поколение вида и часть. Журнал, «Строка фильтра».
+
+⚠️ Правка вне списка файлов: `docs/ux.md`, «Фильтр панели» — строка фильтра и клавиши действий на главной.
+
+- [x] строка фильтра `/` на Home: над телом части с фокусом (каталог — в плитке, навигатор — в колонке), `Enter` и `Esc`, скрыта под заглушкой и уходит с видом Home, узлы `home.<часть>.filter` с ключами `<ключ места>.filter…`; тесты хоста; прототип, реестр и паспорта не меняются (`HomeHost::open_filter`, `filter_intent`, `filter_at`, `filter_nodes`; режим части следует за строкой: `typing_receiver`, `in_filter`, `set_home_input`, `resume_home_input`, тон строки вкладок каталога в `Input`; тесты `home_filter_row_stands_where_the_row_of_a_panel_would`, `filter_nodes_take_the_key_of_the_place_while_open`, `catalog_strip_takes_the_mode_of_the_catalog_only`; дымовой прогон `task-30.1.3.2/smoke.sh`: `/`, ввод, `Enter`, `Esc` и `ui filter` в каталоге и в колонке навигатора, ключи `zone.center.part.1.filter…` и `zone.left.part.1.filter…`, `ui.mode` — `input` при вводе в строке; цикл `/`, ввод, `Esc` — 0 промахов из 45 вместе с панелью навигатора для сравнения, ввод возвращается в строку после палитры, уход с Home при вводе снимает строку и режим; `not_run` — второй аккорд выхода со строки)
+- [x] действия плагинов части Home с фокусом (`key_request` телу Home, запрос через путь `home::request`); дымовой прогон: выбор строк каталога на Home и «Убрать» открывают sheet владельца `home`, «Убрать» исполняет его, уход с Home закрывает sheet (`KeyTarget`, `home::key_route`, `bodies::view_key`, тест `key_request_of_a_home_part_goes_the_home_way`; `v`, `j`, `v`, `D` — sheet `home` «Убрать из каталога: 2 проекта», `Enter` убирает оба; уход с Home при открытом sheet — `project open` третьего проекта: окно в рабочей области, sheet закрыт; `workspace focus` под sheet — отказ «открыт диалог»)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` (код 0 с первого прогона, `task-30.1.3.2/check-fast.log`)
 
 ### Task 30.1.4: ➕ Home (этап 8): состояния `ws-empty`, `navigator-list-empty` и пересъём
+
+Передача задачи 30.1.3.2: строка фильтра и клавиши действий на Home стоят (`HomeHost::open_filter`, `LayoutUi::key_request` → `KeyTarget::Home`); узлы `home.<часть>.filter` появляются только после первого `/`, снятые состояния их не видят. `not_run`: второй аккорд выхода со строки Home в окне. Заглушку Home в окне по-прежнему не наблюдать: окно не уже 1180×720.
 
 Передача задачи 30.1.2: шага рецепта, который переводит окно на Home или в другой воркспейс, нет (`Step` в `crates/shellio-conformance/src/recipe.rs`). Состав `post.composition` на Home не опирается на панели ядра: у Home их нет (ADR-0025). В реестре у `ws-empty` есть только назначение (`[[assignment]]`), записей `[[state]]` нет ни у одного из двух состояний. У кнопок пустых состояний навигатора ключей `ck` нет: у `.nav-none` прототипа нет `data-ck` (`navigator.js:110`–`:114`), а строка `Note` ключа не получает (`parts.rs`); ключи даёт правка прототипа этой задачи. Текст пустого состояния продукт меряет строкой 15 точек (строки 57 и 72 в дымовом прогоне), `.nav-none` задаёт `line-height: 16px` (58 и 74): при расхождении `y` кнопки сверить это первым (журнал, «Task 4», высота текста без выбора).
 

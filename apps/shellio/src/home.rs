@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 use shellio_appkit::SheetContent;
-use shellio_core::{Command, Query, State, TreeScope, WorkspaceId};
+use shellio_core::{Command, PanelId, Query, State, TreeScope, WorkspaceId};
 use shellio_plugin_api::{Intent, PageRequest, Refusal};
 use shellio_plugin_view::{Done, PageDone, PageReader, PanelRequest, PanelSink};
 
@@ -130,6 +130,26 @@ pub fn request(
             "no_workbench",
             format!("Панель «{plugin}» не открыта: рабочая область не открыта"),
         )),
+    }
+}
+
+/// Чьё тело ответило на действие плагина, вызванное клавишей: панель или часть Home воркспейса.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyTarget {
+    Panel(PanelId),
+    Home(WorkspaceId),
+}
+
+/// Путь запроса, которым вид ответил на клавишу, по зеркалу `state`: запрос тела панели — путём
+/// панели ([`bodies::request_command`]), тела Home — путём Home ([`request`]).
+pub fn key_route(
+    state: Option<&State>,
+    target: KeyTarget,
+    asked: PanelRequest,
+) -> Result<Routed, Refusal> {
+    match target {
+        KeyTarget::Panel(panel) => bodies::request_command(state, panel, asked),
+        KeyTarget::Home(workspace) => request(state, workspace, asked),
     }
 }
 
@@ -426,6 +446,38 @@ mod tests {
         assert_eq!(
             reason(state, workspace, open),
             Err("no_workbench".to_owned())
+        );
+    }
+
+    /// Запрос, которым вид ответил на клавишу, идёт путём своего тела: у части Home — путём Home
+    /// с её воркспейсом, а не путём панели.
+    #[test]
+    fn key_request_of_a_home_part_goes_the_home_way() {
+        let world = world();
+        let state = Some(&world.state);
+        let workspace: WorkspaceId = id(OTHER);
+        let args = json!({"workspace": workspace.to_string(), "roots": ["/tmp/repo"]});
+        let intent = PanelRequest::Intent {
+            intent: Intent::ProjectAdd,
+            args,
+        };
+        assert_eq!(
+            key_route(state, KeyTarget::Home(workspace), intent.clone()),
+            request(state, workspace, intent)
+        );
+        let command = PanelRequest::Command {
+            name: "projects.sort".to_owned(),
+            args: json!({}),
+        };
+        assert_eq!(
+            key_route(state, KeyTarget::Home(workspace), command.clone())
+                .map_err(|refusal| refusal.reason),
+            Err("no_panel".to_owned())
+        );
+        let panel = id(0x21);
+        assert_eq!(
+            key_route(state, KeyTarget::Panel(panel), command.clone()),
+            bodies::request_command(state, panel, command)
         );
     }
 

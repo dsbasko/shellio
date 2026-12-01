@@ -390,6 +390,33 @@ pub fn request_command(
     }
 }
 
+/// Исход действия `name` плагина, вызванного клавишей, у вида `view` активного тела: панели или
+/// части Home. `args` привязки идут как есть. Без них действие сначала получает вид
+/// ([`PluginView::key`]): цель — строку под курсором — знает только он, и ответ вида заменяет
+/// `panel.command`. Вид, который действие сам не исполняет, даёт аргументы
+/// ([`PluginView::resolve_args`]). Пример `args` манифеста не подставляется: вид аргументов не
+/// дал — действие не выполняется.
+pub fn view_key(
+    view: &dyn PluginView,
+    name: &str,
+    args: Option<Value>,
+) -> Result<KeyOutcome, KeyRefusal> {
+    let args = match args {
+        Some(args) => args,
+        None => match view.key(name) {
+            Some(KeyAnswer::Request(request)) => return Ok(KeyOutcome::Request(request)),
+            Some(KeyAnswer::Local) => return Ok(KeyOutcome::Local),
+            Some(KeyAnswer::Sent) => return Ok(KeyOutcome::Sent),
+            Some(KeyAnswer::NotApplicable) => return Err(KeyRefusal::NotApplicable),
+            None => view.resolve_args(name).ok_or(KeyRefusal::NoArgs)?,
+        },
+    };
+    Ok(KeyOutcome::Request(PanelRequest::Command {
+        name: name.to_owned(),
+        args,
+    }))
+}
+
 /// Отказ действия плагина, вызванного клавишей (ADR-0008, «Уточнено в P1.6 (планирование)»).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyRefusal {
@@ -871,11 +898,7 @@ impl Bodies {
         }
     }
 
-    /// Исход действия `name` плагина панели `panel`, вызванного клавишей. `args` привязки идут
-    /// как есть. Без них действие сначала получает вид ([`PluginView::key`]): цель — строку под
-    /// курсором — знает только он, и ответ вида заменяет `panel.command`. Вид, который действие
-    /// сам не исполняет, даёт аргументы ([`PluginView::resolve_args`]). Пример `args` манифеста не
-    /// подставляется: вид аргументов не дал — действие не выполняется.
+    /// Исход действия `name` плагина панели `panel`, вызванного клавишей ([`view_key`]).
     pub fn key_request(
         &self,
         panel: PanelId,
@@ -886,21 +909,7 @@ impl Bodies {
             .live(panel)
             .filter(|live| live.active)
             .ok_or(KeyRefusal::NoBody)?;
-        let view = live.body.view();
-        let args = match args {
-            Some(args) => args,
-            None => match view.key(name) {
-                Some(KeyAnswer::Request(request)) => return Ok(KeyOutcome::Request(request)),
-                Some(KeyAnswer::Local) => return Ok(KeyOutcome::Local),
-                Some(KeyAnswer::Sent) => return Ok(KeyOutcome::Sent),
-                Some(KeyAnswer::NotApplicable) => return Err(KeyRefusal::NotApplicable),
-                None => view.resolve_args(name).ok_or(KeyRefusal::NoArgs)?,
-            },
-        };
-        Ok(KeyOutcome::Request(PanelRequest::Command {
-            name: name.to_owned(),
-            args,
-        }))
+        view_key(live.body.view(), name, args)
     }
 
     /// Где тело `body` — владелец sheet окна.

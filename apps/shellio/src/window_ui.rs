@@ -31,7 +31,7 @@ use shellio::empty_workbench;
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
 use shellio::history::{History, Jump};
-use shellio::home::{self, HomeRequest, HomeSheet, HomeTicket, Manage};
+use shellio::home::{self, HomeRequest, HomeSheet, HomeTicket, KeyTarget, Manage};
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::intents::{self, HostIntent, Routed};
 use shellio::key_actions::{self, KeyAction};
@@ -1380,7 +1380,7 @@ impl OwnerWindow {
                 restore_input(layout);
             }
             let focus = visible.then(|| layout.key_focus()).flatten();
-            let typing = layout.typing().map(ModeReceiver::Panel);
+            let typing = layout.typing_receiver();
             sync_keys(
                 focus,
                 typing,
@@ -1388,8 +1388,9 @@ impl OwnerWindow {
                 |home| layout.home_alive(home),
                 shown_in(state),
             );
-            if let Some(panels) = input_panels() {
+            if let Some((panels, homes)) = input_receivers() {
                 layout.set_input_panels(panels);
+                layout.set_home_inputs(&homes);
             }
             state.is_some_and(|state| open_workbench(state).is_some())
         });
@@ -2362,6 +2363,9 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
                     defer(move |_| open_home_sheet(body, content));
                 }),
                 sheet: Rc::new(|body, content| defer(move |_| open_body_sheet(body, content))),
+                home_filter: Rc::new(|view, part, intent| {
+                    defer(move |_| on_home_filter_row(view, part, intent));
+                }),
             },
             |panel, intent| defer(move |_| on_filter_row(panel, intent)),
         )),
@@ -2564,9 +2568,8 @@ fn restore_input(layout: &LayoutUi) {
 /// Режим вслед за полем (ADR-0010): панель, чьё поле держит ввод, в `Input`, остальные в
 /// `Navigation`. Занятое окно и галерея режимов не трогают.
 fn follow_field() {
-    let typing = with_window(|owner| owner.layout.as_ref().map(LayoutUi::typing));
-    if let Some(Some(typing)) = typing {
-        let receiver = typing.map(ModeReceiver::Panel);
+    let typing = with_window(|owner| owner.layout.as_ref().map(LayoutUi::typing_receiver));
+    if let Some(Some(receiver)) = typing {
         MIRROR.with(|mirror| {
             let mirror = mirror.borrow();
             let shown = shown_in(mirror.as_ref().map(Mirror::state));
@@ -2579,6 +2582,11 @@ fn follow_field() {
 /// Ввод встал в поле панели без фокуса — обходом `Tab`, доступностью или щелчком в строку фильтра:
 /// фокус раскладки переходит к этой панели той же командой, что щелчок в её тело.
 fn focus_typing(app: &App) {
+    let moved = with_window(|owner| owner.layout.as_ref()?.home_typing_moved()).flatten();
+    if let Some(part) = moved {
+        focus_home_part(app, part);
+        return;
+    }
     let command = with_window(|owner| {
         let layout = owner.layout.as_ref()?;
         scene::focus_command(layout.scene()?, layout.typing()?)
@@ -2599,25 +2607,27 @@ fn field_owner() -> Option<(PanelFocus<ModeReceiver>, bool)> {
         }
         let layout = owner.layout.as_ref()?;
         let focus = layout.key_focus()?;
-        let in_filter = match focus.receiver {
-            ModeReceiver::Panel(panel) => layout.filter_typing() == Some(panel),
-            ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => false,
-        };
+        let in_filter = layout.in_filter(&focus.receiver);
         Some((focus, in_filter))
     })
     .flatten()
 }
 
-/// Панели в режиме `Input` по маршрутизатору. `None` — маршрутизатор занят.
-fn input_panels() -> Option<BTreeSet<PanelId>> {
+/// Панели и части Home в режиме `Input` по маршрутизатору. `None` — маршрутизатор занят.
+fn input_receivers() -> Option<(BTreeSet<PanelId>, Vec<HomeReceiver>)> {
     with_router(|router| {
-        router
-            .inputs()
-            .filter_map(|receiver| match receiver {
-                ModeReceiver::Panel(panel) => Some(*panel),
-                ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => None,
-            })
-            .collect()
+        let mut panels = BTreeSet::new();
+        let mut homes = Vec::new();
+        for receiver in router.inputs() {
+            match receiver {
+                ModeReceiver::Panel(panel) => {
+                    panels.insert(*panel);
+                }
+                ModeReceiver::Home(home) => homes.push(*home),
+                ModeReceiver::GalleryInput(_) => {}
+            }
+        }
+        (panels, homes)
     })
 }
 
@@ -2625,14 +2635,14 @@ fn input_panels() -> Option<BTreeSet<PanelId>> {
 /// после каждой смены режима: клавишей режим меняет само решение маршрутизатора, и согласование
 /// с полем после него расхождения уже не видит.
 fn show_modes() {
-    let Some(panels) = input_panels() else {
+    let Some((panels, homes)) = input_receivers() else {
         return;
     };
     with_window(|owner| {
-        let changed = owner
-            .layout
-            .as_mut()
-            .is_some_and(|layout| layout.set_input_panels(panels));
+        let changed = owner.layout.as_mut().is_some_and(|layout| {
+            let panels = layout.set_input_panels(panels);
+            layout.set_home_inputs(&homes) || panels
+        });
         let hints = owner.show_hints();
         if changed || hints {
             owner.bump();
@@ -2966,8 +2976,12 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
                         event.stroke.replay(app);
                     }
                 }
-                // Тела Home поля не держат: пара идёт полю, только если ввод держит оно.
-                ModeReceiver::Home(_) => {
+                ModeReceiver::Home(home) => {
+                    with_window(|owner| {
+                        if let Some(layout) = owner.layout.as_ref() {
+                            layout.resume_home_input(home, event.in_filter);
+                        }
+                    });
                     if app.key_focus().responder == KeyResponder::Field {
                         event.stroke.replay(app);
                     }
@@ -3166,7 +3180,7 @@ fn run_action_with(
                 Some(match panel {
                     Some(panel) => layout
                         .key_request_for(panel, &plugin_action, args)
-                        .map(|request| (panel, request)),
+                        .map(|request| (KeyTarget::Panel(panel), request)),
                     None => layout.key_request(&plugin_action, args),
                 })
             })
@@ -3185,11 +3199,11 @@ fn run_action_with(
                         note_receipt(tag, Ending::NotApplicable);
                     }
                 }
-                Some(Ok((panel, KeyOutcome::Request(request)))) => {
+                Some(Ok((target, KeyOutcome::Request(request)))) => {
                     let routed = MIRROR.with(|mirror| {
                         let mirror = mirror.borrow();
                         let state = mirror.as_ref().map(Mirror::state);
-                        bodies::request_command(state, panel, request)
+                        home::key_route(state, target, request)
                     });
                     match routed {
                         Ok(Routed::Core { command, scope }) => send_ui_in(
@@ -3808,8 +3822,15 @@ fn set_receiver_mode(receiver: ModeReceiver, mode: Mode) {
             });
             follow_field();
         }
-        // Тела Home поля ввода не держат: первый ответчик не меняется.
-        ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => show_modes(),
+        ModeReceiver::Home(home) => {
+            with_window(|owner| {
+                if let Some(layout) = owner.layout.as_ref() {
+                    layout.set_home_input(home, mode == Mode::Input);
+                }
+            });
+            follow_field();
+        }
+        ModeReceiver::GalleryInput(_) => show_modes(),
     }
 }
 
@@ -4082,6 +4103,20 @@ fn on_filter_row(panel: PanelId, intent: TextFieldIntent) {
             .layout
             .as_mut()
             .is_some_and(|layout| layout.filter_intent(panel, intent))
+    });
+    if closed == Some(true) {
+        follow_field();
+    }
+}
+
+/// Намерение строки фильтра части `part` вида Home поколения `view`: как у строки панели
+/// ([`on_filter_row`]), закрытая строка согласует режим части.
+fn on_home_filter_row(view: u64, part: shellio::home::HomePart, intent: TextFieldIntent) {
+    let closed = with_window(|owner| {
+        owner
+            .layout
+            .as_mut()
+            .is_some_and(|layout| layout.home_filter_intent(view, part, intent))
     });
     if closed == Some(true) {
         follow_field();
@@ -5129,17 +5164,29 @@ fn close_overlay(kind: OverlayKind) {
 fn restore_source(modal: Modal<ModeReceiver>) {
     OVERLAY.with(|state| *state.borrow_mut() = OverlayState::default());
     show_palette();
-    if let Some(ModeReceiver::Panel(panel)) = modal.source.receiver {
-        with_window(|owner| {
+    let input = modal.source.mode == Mode::Input;
+    let in_filter = modal.source.in_filter;
+    match modal.source.receiver {
+        Some(ModeReceiver::Panel(panel)) => with_window(|owner| {
             if let Some(layout) = owner.layout.as_ref() {
-                if modal.source.mode == Mode::Input {
-                    layout.resume_input(panel, modal.source.in_filter);
+                if input {
+                    layout.resume_input(panel, in_filter);
                 } else {
                     layout.set_input(panel, false);
                 }
             }
-        });
-    }
+        }),
+        Some(ModeReceiver::Home(home)) => with_window(|owner| {
+            if let Some(layout) = owner.layout.as_ref() {
+                if input {
+                    layout.resume_home_input(home, in_filter);
+                } else {
+                    layout.set_home_input(home, false);
+                }
+            }
+        }),
+        Some(ModeReceiver::GalleryInput(_)) | None => None,
+    };
     follow_field();
     with_window(|owner| owner.bump());
 }

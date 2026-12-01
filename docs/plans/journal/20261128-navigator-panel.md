@@ -2594,3 +2594,37 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` — код 0 с первого прогона (`check-fast.log`), новый тест сцены и тесты провода и CLI прошли.
+
+## Task 30.1.3.2: Home (этап 8): строка фильтра и действия плагинов на Home
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-30.1.3.2/`.
+
+### Действия плагинов
+
+- `LayoutUi::key_request` на Home берёт ту же часть, что `key_focus`: часть с фокусом через `scene::home_target`, часть под заглушкой — отказ `NoBody`. Разбор ответа вида вынесен из `Bodies::key_request` в `bodies::view_key`, его зовут и тело панели, и `HomeHost::key_request`.
+- Цель клавиши — `home::KeyTarget` (`Panel` или `Home(WorkspaceId)`), путь запроса — `home::key_route`: тело панели — `bodies::request_command`, часть Home — `home::request` с воркспейсом вида Home. Ответ `Sent` (массовое действие каталога через `PanelSink`) уже шёл путём `send_home_request`, квитанцию клавиши он забирает из `KEY_RECEIPT`.
+- Навигатор отвечает на клавиши строки `KeyAnswer::Request` с намерением или `Local` (поле переименования), `panel.command` у него не остаётся. У каталога `resolve_args` нет: действие без ответа вида — отказ `NoArgs`, как у панели. `PanelRequest::Command` на Home отказывает `no_panel` по задаче 28.
+
+### Строка фильтра
+
+- Строки панелей ключуются `PanelId` в `LayoutUi::filters` и живут, пока жив контейнер панели. У Home панелей нет, поэтому строка — поле тела части (`HomeBody::filter`), создаётся при первом `/` и уходит вместе с видом Home. Намерения поля приходят с поколением вида и частью (`OnHomeFilter` в `BodyLinks`), намерение ушедшего вида отбрасывается. Помощники строки панели (`FilterRow`, `filter_step`, `opening_text`, `filter_state`, `column_filter_frame`, `declines_row`, `resumes_in_row`) стали `pub(crate)` и переиспользуются.
+- Кадр — `filter_at`: каталог — `filter_rect` части центра над `plate_inner` в точках плитки, как у панели в части центра; навигатор — `column_filter_frame` в точках контейнера колонки. Под заглушкой и без плитки каталога кадра нет, строка скрыта; неактивное тело (скрытое окно) её тоже скрывает. Перестановка контейнеров сбрасывает first responder: часть, чья строка держала ввод, запоминается в начале `HomeHost::place` и получает ввод обратно, пока у неё фокус.
+- Узлы: `home.<часть>.filter…` под плиткой каталога (`home.catalog.part`) или под колонкой (`home.navigator`), ключ `<ключ места>.filter…` у видимого узла открытой строки (`filter_nodes`, `place_ck`). Узлы появляются только после первого `/`: снятые состояния их не видят, прототип, реестр и паспорта не меняются.
+- Режим: `LayoutUi::typing_receiver` даёт получателя поля с вводом — панель или часть Home (строка фильтра или поле тела, например поле переименования навигатора). Его берут согласование после отрисовки и `follow_field`, поэтому ввод в строке ставит части Home `Input`, закрытие — `Navigation`. `key_focus` на Home сначала берёт часть с полем, как `mode_target` у панелей. Заглушки ветки `Home(_)` сняты: `field_owner` — `in_filter`; `input_receivers` — части Home в `Input`, строка вкладок каталога берёт режим каталога (`catalog_mode`); `Replay` и `restore_source` — `resume_home_input`; `set_receiver_mode` — `set_home_input`, `Navigation` снимает ввод с поля части. `focus_typing` переводит фокус Home к части, чьё поле взяло ввод.
+
+### Дымовой прогон
+
+- `make bundle` (`bundle.log`, код 0), `smoke.sh` с временным профилем и тремя проектами. Первый прогон — `smoke.log`, повторы — `smoke-2.log`, `smoke-3.log`, пробы — `probe.log`, `probe2.log`.
+- Каталог: `/` открывает `home.catalog.filter` (`FilterBar`, родитель `home.catalog.part`, ключ `zone.center.part.1.filter`, кадр 205×26 у правого верхнего угла плитки), ввод в поле, `ui mode get` — `input`. `be` оставляет одну строку из трёх, `Enter` закрывает строку и оставляет фильтр (`navigation`), повторный `/` открывает её с прежним текстом, `Esc` снимает фильтр — снова три строки. Квитанции `panel.filter` с источником `key`.
+- Навигатор: щелчок в колонку, `/` — `home.navigator.filter` (родитель `home.navigator`, ключ `zone.left.part.1.filter`, во всю ширину колонки 218 точек), `ga` оставляет `gamma`, `Esc` возвращает список. Открытая строка навигатора остаётся после щелчка в тело каталога, `ui filter alp` открывает строку каталога с текстом.
+- В первом прогоне (`smoke.log`) `Esc` после повторного `/` строку каталога не закрыл: снимок `cat-esc` — строка видима с ключом, одна строка каталога, ввод в поле, режим `input`; поэтому и `/` после щелчка в колонку пришёлся на ещё открытую строку каталога. В `probe2`, `smoke-2` и `smoke-3` та же последовательность прошла. Цикл `loop.sh` (`loop.log`): `/`, ввод, `Esc` по 15 раз на каталоге Home, на навигаторе Home и для сравнения на панели навигатора рабочей области — 0 промахов из 45, после каждого `Esc` строки нет и режим `navigation`. Причина первого промаха не найдена, в бэклог не записано: наблюдение не повторилось ни на Home, ни на панели.
+- Действия каталога: `v`, `j`, `v` — квитанции `projects.select`, `list.down`, `projects.select` с источником `key`; `D` открывает sheet владельца `home` «Убрать из каталога: 2 проекта», `Enter` — квитанции `projects.remove` (клавиша) и `project.remove` (кнопка sheet), оба проекта убраны, sheet закрыт.
+- Уход с Home при открытом sheet: `workspace focus` под sheet — отказ «открыт диалог, воркспейс не переключается»; `project open` оставшегося проекта создаёт и открывает рабочую область, окно уходит с Home, `ui overlay` — sheet нет.
+- Наложение поверх строки (`loop.log`): `/`, `b`, `ui palette open` и `ui palette close` — ввод возвращается в строку каталога (first responder `home.catalog.filter.input`, режим `input`), следующая буква дописывается — `be`.
+- Уход с Home при вводе в строке (`workspace focus` второго воркспейса): узлов `home.*.filter` нет, first responder нет, режим `navigation`, процесс жив. После возврата узлов строки нет до `/`; новая строка открывается с текстом `be` — текстом фильтра каталога, который общий у Home и панелей по `WorkspaceId` (`opening_text`).
+- `not_run`: второй аккорд выхода со строки Home (`Replay` → `resume_home_input`) — проверен сборкой и рубежом, в окне не прогонялся.
+- Заглушку Home в окне не наблюдать: окно не уже 1180×720 (задача 30.1.3.1); строку под заглушкой судит `filter_at`.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` — код 0 с первого прогона (`check-fast.log`).

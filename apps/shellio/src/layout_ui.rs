@@ -24,7 +24,7 @@ use shellio::bodies::{
     SheetBody, Shell, Ticket,
 };
 use shellio::empty_workbench;
-use shellio::home::{HomePart, HomeRequest, HomeSheet, HomeTicket};
+use shellio::home::{HomePart, HomeRequest, HomeSheet, HomeTicket, KeyTarget};
 use shellio::key_router::PanelFocus;
 use shellio::plugins::{self, Factories};
 use shellio::scene::{
@@ -50,7 +50,10 @@ use shellio_plugin_view::{
 };
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
-use crate::home_ui::{HomeBuild, HomeHost, OnHomeFocus, OnHomePage, OnHomeRequest, OnHomeSheet};
+use crate::home_ui::{
+    FilterOpen, HomeBuild, HomeHost, OnHomeFilter, OnHomeFocus, OnHomePage, OnHomeRequest,
+    OnHomeSheet,
+};
 use crate::window_ui;
 
 /// Id узлов `ui.inspect` раскладки.
@@ -117,6 +120,8 @@ pub struct BodyLinks {
     pub home_focus: OnHomeFocus,
     /// Sheet окна, который открывает тело Home.
     pub home_sheet: OnHomeSheet,
+    /// Намерения строки фильтра части Home.
+    pub home_filter: OnHomeFilter,
 }
 
 /// Намерение строки фильтра панели: ввод, `Enter` или `Esc`.
@@ -124,15 +129,15 @@ type OnFilter = Rc<dyn Fn(PanelId, TextFieldIntent)>;
 
 /// Строка фильтра хоста над телом панели (ADR-0008, «Уточнено в P1.6 (планирование)»). Поле
 /// создаётся при первом открытии и живёт, пока жив контейнер панели: закрытая строка помнит текст.
-struct FilterRow {
-    field: TextField,
+pub(crate) struct FilterRow {
+    pub(crate) field: TextField,
     /// Строка открыта; показана она, пока показано тело её панели.
-    open: bool,
+    pub(crate) open: bool,
 }
 
 /// Шаг открытой строки фильтра по намерению её поля.
 #[derive(Debug, PartialEq, Eq)]
-enum FilterStep {
+pub(crate) enum FilterStep {
     /// Ввод: текст фильтра уходит виду, строка остаётся.
     Text(String),
     /// Строка закрывается; `clear` — фильтр снят.
@@ -141,7 +146,7 @@ enum FilterStep {
 
 /// Второй аккорд выхода возвращает ввод в строку фильтра, только если перед первым он шёл в ней и
 /// строка всё ещё открыта: ввод из поля тела в открытую строку не уходит.
-fn resumes_in_row(in_filter: bool, row_open: bool) -> bool {
+pub(crate) fn resumes_in_row(in_filter: bool, row_open: bool) -> bool {
     in_filter && row_open
 }
 
@@ -156,8 +161,16 @@ pub fn home_receiver(view: u64, part: HomePart) -> ModeReceiver {
     })
 }
 
+/// Часть Home по части получателя клавиш.
+fn home_part(part: HomePartView) -> HomePart {
+    match part {
+        HomePartView::Navigator => HomePart::Navigator,
+        HomePartView::Catalog => HomePart::Catalog,
+    }
+}
+
 /// `Enter` закрывает строку и оставляет фильтр, `Esc` закрывает её и снимает фильтр.
-fn filter_step(intent: TextFieldIntent) -> FilterStep {
+pub(crate) fn filter_step(intent: TextFieldIntent) -> FilterStep {
     match intent {
         TextFieldIntent::Changed(text) => FilterStep::Text(text),
         TextFieldIntent::Submitted(_) => FilterStep::Close { clear: false },
@@ -169,7 +182,11 @@ fn filter_step(intent: TextFieldIntent) -> FilterStep {
 /// строку всегда. Без него строку поправляет текст фильтра вида `view`, если он разошёлся с её
 /// текстом `current`: фильтр снимает плашка тела, а фильтр, общий для нескольких панелей, меняет
 /// другая панель. `None` — строка открывается с прежним текстом.
-fn opening_text(explicit: Option<&str>, view: Option<String>, current: &str) -> Option<String> {
+pub(crate) fn opening_text(
+    explicit: Option<&str>,
+    view: Option<String>,
+    current: &str,
+) -> Option<String> {
     match explicit {
         Some(text) => Some(text.to_owned()),
         None => view.filter(|text| text != current),
@@ -178,13 +195,13 @@ fn opening_text(explicit: Option<&str>, view: Option<String>, current: &str) -> 
 
 /// Кадр строки фильтра колонки навигатора в точках контейнера её панели: контейнер занимает тело
 /// `body`, плитки у колонки нет.
-fn column_filter_frame(body: Rect, size: (f64, f64)) -> Rect {
+pub(crate) fn column_filter_frame(body: Rect, size: (f64, f64)) -> Rect {
     scene::relative(scene::filter_rect(Host::Navigator, body, size), body)
 }
 
 /// Открытую строку фильтра закрывает её вид, которому фильтровать нечего (`filterable` вида;
 /// `None` — тела нет, строку уберёт сцена).
-fn declines_row(open: bool, filterable: Option<bool>) -> bool {
+pub(crate) fn declines_row(open: bool, filterable: Option<bool>) -> bool {
     open && filterable == Some(false)
 }
 
@@ -204,7 +221,7 @@ impl FilterPlace<'_> {
     }
 }
 
-fn filter_state(text: &str) -> TextFieldState {
+pub(crate) fn filter_state(text: &str) -> TextFieldState {
     TextFieldState {
         value: text.to_owned(),
         placeholder: FILTER_PLACEHOLDER.to_owned(),
@@ -524,7 +541,9 @@ impl LayoutUi {
     pub fn key_focus(&self) -> Option<PanelFocus<ModeReceiver>> {
         let scene = self.scene.as_ref()?;
         if let Some(home) = &scene.home {
+            // Поле части без фокуса держит ввод, пока фокус части ещё не догнал его.
             let (view, focus) = self.home.key_part()?;
+            let focus = self.home.typing().map_or(focus, |(_, part)| part);
             let (part, input) = scene::home_target(home, &self.registry, focus)?;
             return Some(PanelFocus {
                 receiver: home_receiver(view, part),
@@ -685,15 +704,27 @@ impl LayoutUi {
 
     /// Запрос действия `name` плагина для панели с фокусом, вызванного клавишей: `args` привязки
     /// или аргументы её вида.
+    /// На Home действие получает часть Home с фокусом ([`Self::key_focus`]), часть под заглушкой —
+    /// отказ [`KeyRefusal::NoBody`].
     pub fn key_request(
         &self,
         name: &str,
         args: Option<Value>,
-    ) -> Result<(PanelId, KeyOutcome), KeyRefusal> {
+    ) -> Result<(KeyTarget, KeyOutcome), KeyRefusal> {
+        let scene = self.scene.as_ref().ok_or(KeyRefusal::NoBody)?;
+        if let Some(home) = &scene.home {
+            let (_, focus) = self.home.key_part().ok_or(KeyRefusal::NoBody)?;
+            let (part, _) =
+                scene::home_target(home, &self.registry, focus).ok_or(KeyRefusal::NoBody)?;
+            return self
+                .home
+                .key_request(part, name, args)
+                .map(|(workspace, outcome)| (KeyTarget::Home(workspace), outcome));
+        }
         let (panel, _) = self.mode_target().ok_or(KeyRefusal::NoBody)?;
         self.bodies
             .key_request(panel, name, args)
-            .map(|request| (panel, request))
+            .map(|request| (KeyTarget::Panel(panel), request))
     }
 
     /// Запрос действия `name` плагина панели `panel`, запомненной наложением: палитра обращается к
@@ -734,6 +765,18 @@ impl LayoutUi {
     /// стоит над телом её панели, вид узнаёт о ней и оставляет под неё место.
     pub fn open_filter(&mut self, app: &App, text: Option<&str>) -> Option<Handled> {
         let scene = self.scene.as_ref()?;
+        // На Home строка встаёт над телом части с фокусом.
+        if let Some(home) = &scene.home {
+            let (_, focus) = self.home.key_part()?;
+            let (part, _) = scene::home_target(home, &self.registry, focus)?;
+            let open = FilterOpen {
+                app,
+                theme: &self.theme,
+                registry: &self.registry,
+                on_filter: &self.links.home_filter,
+            };
+            return self.home.open_filter(open, part, text);
+        }
         let probe = ViewIntent::Filter {
             text: String::new(),
         };
@@ -804,6 +847,73 @@ impl LayoutUi {
             view.focus_preferred();
         }
         true
+    }
+
+    /// Намерение строки фильтра части `part` вида Home поколения `view`
+    /// ([`HomeHost::filter_intent`]). `true` — строка закрыта.
+    pub fn home_filter_intent(
+        &mut self,
+        view: u64,
+        part: HomePart,
+        intent: TextFieldIntent,
+    ) -> bool {
+        self.home.filter_intent(view, part, intent)
+    }
+
+    /// Получатель, чьё поле держит ввод: панель ([`Self::typing`]) или часть Home.
+    pub fn typing_receiver(&self) -> Option<ModeReceiver> {
+        self.typing().map(ModeReceiver::Panel).or_else(|| {
+            self.home
+                .typing()
+                .map(|(view, part)| home_receiver(view, part))
+        })
+    }
+
+    /// Ввод получателя `receiver` идёт в его открытой строке фильтра.
+    pub fn in_filter(&self, receiver: &ModeReceiver) -> bool {
+        match receiver {
+            ModeReceiver::Panel(panel) => self.filter_typing() == Some(*panel),
+            ModeReceiver::Home(home) => self
+                .home
+                .filter_typing()
+                .is_some_and(|(view, part)| home_receiver(view, part) == ModeReceiver::Home(*home)),
+            ModeReceiver::GalleryInput(_) => false,
+        }
+    }
+
+    /// Часть Home, чьё поле взяло ввод, если фокус у другой части: щелчок в строку фильтра или
+    /// обход `Tab` переводят фокус к ней.
+    pub fn home_typing_moved(&self) -> Option<HomePart> {
+        let (_, typing) = self.home.typing()?;
+        let (_, focus) = self.home.key_part()?;
+        (typing != focus).then_some(typing)
+    }
+
+    /// Режим части Home `home` на первом ответчике ([`HomeHost::set_input`]); ушедший вид не
+    /// трогается.
+    pub fn set_home_input(&self, home: HomeReceiver, input: bool) {
+        if self.home_alive(home) {
+            self.home.set_input(home_part(home.part), input);
+        }
+    }
+
+    /// Ввод части Home `home` после второго аккорда выхода или закрытия наложения
+    /// ([`HomeHost::resume_input`]).
+    pub fn resume_home_input(&self, home: HomeReceiver, in_filter: bool) {
+        if self.home_alive(home) {
+            self.home.resume_input(home_part(home.part), in_filter);
+        }
+    }
+
+    /// Части Home в режиме `Input` по маршрутизатору: строка вкладок каталога берёт режим. Части
+    /// ушедшего вида не считаются. `true` — набор изменился.
+    pub fn set_home_inputs(&mut self, inputs: &[HomeReceiver]) -> bool {
+        let parts = inputs
+            .iter()
+            .filter(|home| self.home_alive(**home))
+            .map(|home| home_part(home.part))
+            .collect();
+        self.home.set_input_parts(&self.registry, parts)
     }
 
     /// Панель, в чьей открытой строке фильтра идёт ввод.
@@ -1012,8 +1122,14 @@ impl LayoutUi {
             home,
         );
         if let Some(home) = &next.home {
-            self.home
-                .place(&self.container, next.area, home, &self.registry, visible);
+            self.home.place(
+                &self.container,
+                next.area,
+                home,
+                &self.registry,
+                visible,
+                filter_size(&self.theme),
+            );
         }
         for op in ops {
             if let Op::RemovePlate(key) = op {

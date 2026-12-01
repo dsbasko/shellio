@@ -16,19 +16,20 @@
 //! вкладки, на Home ничего не делают.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use serde_json::Value;
-use shellio::bodies::Holder;
+use shellio::bodies::{self, Holder, KeyOutcome, KeyRefusal};
 use shellio::home::{
     self, HomeKey, HomePages, HomePart, HomeRequest, HomeRequests, HomeSheet, HomeTicket,
 };
 use shellio::plugins::Factories;
-use shellio::scene::{self, HomeFrames};
+use shellio::scene::{self, HomeFrames, Host, PartKey};
 use shellio_appkit::{
-    App, ButtonKeys, ExpandStub, InspectNode, Pane, PanelView, Plate,
+    App, ButtonKeys, ExpandStub, FilterGround, InspectNode, Pane, PanelView, Plate,
     Presentation as StripPresentation, SheetContent, StubCard, Tab, TabIntent, TabStatus,
-    TabStripState,
+    TabStripState, TextField, TextFieldIntent,
 };
 use shellio_core::WorkspaceId;
 use shellio_layout::{Geometry, Rect, Zone};
@@ -36,10 +37,12 @@ use shellio_plugin_api::{PageRequest, PluginId, Presentation, Projections, Regis
 use shellio_plugin_view::{
     Body, Done, Handled, PageDone, PanelRequest, PluginView, SheetEvent, ViewIntent,
 };
-use shellio_theme::{AppTheme, Motion};
+use shellio_theme::{AppTheme, KeyMode, Motion};
 
 use crate::layout_ui::{
-    COLUMN_PART, derived, frame, icon, keyed, side, strip_label, stub_ck, to_insets, zone_ck,
+    COLUMN_PART, FilterRow, FilterStep, column_filter_frame, declines_row, derived, filter_state,
+    filter_step, frame, icon, keyed, opening_text, resumes_in_row, side, strip_label, stub_ck,
+    to_insets, zone_ck,
 };
 
 /// Запрос тела Home окну: номер запроса, воркспейс Home и сам запрос.
@@ -50,6 +53,8 @@ pub type OnHomePage = Rc<dyn Fn(HomeTicket, PageRequest)>;
 pub type OnHomeFocus = Rc<dyn Fn(HomePart)>;
 /// Sheet окна, который открывает тело Home: тело-владелец и состав.
 pub type OnHomeSheet = Rc<dyn Fn(HomeSheet, SheetContent)>;
+/// Намерение строки фильтра части Home: поколение вида Home, часть и намерение поля.
+pub type OnHomeFilter = Rc<dyn Fn(u64, HomePart, TextFieldIntent)>;
 
 /// Ключ сверки колонки навигатора Home: первая часть левой зоны, как у колонки рабочей области.
 const NAVIGATOR_CK: &str = "zone.left.part.1";
@@ -71,6 +76,79 @@ struct HomeBody {
     adapted: Option<(Geometry, Presentation)>,
     active: bool,
     focused: bool,
+    /// Строка фильтра хоста над телом: создаётся при первом открытии `/` и уходит с видом Home.
+    filter: Option<FilterRow>,
+    /// Открыта ли строка, по сведениям вида: вид узнаёт о смене один раз.
+    filter_told: bool,
+    /// Кадр строки фильтра в её месте — плитке каталога или контейнере колонки навигатора — по
+    /// последнему размещению. `None` — тело не показано или стоит под заглушкой.
+    row_at: Option<shellio_appkit::Frame>,
+}
+
+impl HomeBody {
+    /// Вид узнаёт, открыта ли над ним строка фильтра.
+    fn tell_filter(&mut self, open: bool) {
+        if self.filter_told != open {
+            self.filter_told = open;
+            self.body.view_mut().set_filter_open(open);
+        }
+    }
+
+    /// Строка открыта и в ней идёт ввод.
+    fn filter_typing(&self) -> bool {
+        self.filter
+            .as_ref()
+            .is_some_and(|row| row.open && row.field.is_editing())
+    }
+
+    /// Закрывает открытую строку: `clear` — фильтр снят (`Esc`), иначе остаётся (`Enter`). Ввод
+    /// возвращается телу.
+    fn close_filter(&mut self, clear: bool) {
+        if let Some(row) = self.filter.as_mut() {
+            row.open = false;
+            if clear {
+                row.field.set_state(filter_state(""));
+            }
+            row.field.set_hidden(true);
+        }
+        self.tell_filter(false);
+        if clear && self.active {
+            let intent = ViewIntent::Filter {
+                text: String::new(),
+            };
+            self.body.view_mut().intent(&intent);
+        }
+        self.body.view().focus_preferred();
+    }
+
+    /// Ставит строку фильтра на её место: каталог — в плитку `plate` у правого верхнего угла, как
+    /// у части центра, навигатор — в контейнер колонки во всю ширину. Закрытая строка, тело под
+    /// заглушкой и неактивное тело строку скрывают. `refocus` — строка держала ввод до
+    /// перестановки и получает его обратно.
+    fn place_filter(&self, plate: Option<&Plate>, refocus: bool) {
+        let Some(row) = &self.filter else {
+            return;
+        };
+        let at = self.row_at.filter(|_| row.open && self.active);
+        match (self.part, at, plate) {
+            (HomePart::Catalog, Some(at), Some(plate)) => {
+                row.field.set_ground(FilterGround::Plate);
+                plate.place_over(&row.field, at);
+            }
+            (HomePart::Navigator, Some(at), _) => {
+                row.field.set_ground(FilterGround::Column);
+                self.view.place_over(&row.field, at);
+            }
+            (HomePart::Catalog, Some(_), None) | (_, None, _) => {
+                row.field.set_hidden(true);
+                return;
+            }
+        }
+        row.field.set_hidden(false);
+        if refocus && !row.field.is_editing() {
+            row.field.focus();
+        }
+    }
 }
 
 /// Построенный вид Home одного воркспейса. Порядок полей — порядок освобождения: контейнеры тел
@@ -101,6 +179,9 @@ pub struct HomeHost {
     pages: HomePages,
     /// Клавиши кнопок строки вкладок центра из действующего keymap.
     keys: ButtonKeys,
+    /// Части Home в режиме `Input` по маршрутизатору: тон плитки каталога и линия под её вкладкой
+    /// берут цвет режима.
+    input: BTreeSet<HomePart>,
 }
 
 /// Что нужно, чтобы построить тела Home.
@@ -116,9 +197,23 @@ pub struct HomeBuild<'a> {
     pub on_sheet: &'a OnHomeSheet,
 }
 
+/// Что нужно, чтобы построить строку фильтра части Home при первом открытии.
+pub struct FilterOpen<'a> {
+    pub app: &'a App,
+    pub theme: &'a AppTheme,
+    pub registry: &'a Registry,
+    pub on_filter: &'a OnHomeFilter,
+}
+
 /// Строка вкладок плитки каталога Home: одна вкладка «Все проекты» со значком плагина, выбрана,
-/// тон и линия под ней — у части с фокусом. Меню «…» без пунктов: панелей ядра у Home нет.
-pub fn catalog_strip(registry: &Registry, focused: bool, keys: ButtonKeys) -> TabStripState {
+/// тон и линия под ней — у части с фокусом, в цвете режима `mode` каталога. Меню «…» без пунктов:
+/// панелей ядра у Home нет.
+pub fn catalog_strip(
+    registry: &Registry,
+    focused: bool,
+    keys: ButtonKeys,
+    mode: KeyMode,
+) -> TabStripState {
     let part = HomePart::Catalog;
     let presentation = StripPresentation {
         zone: side(Zone::Center),
@@ -136,7 +231,85 @@ pub fn catalog_strip(registry: &Registry, focused: bool, keys: ButtonKeys) -> Ta
     state.selected = Some(CATALOG_TAB.to_owned());
     state.focused = focused;
     state.keys = keys;
+    state.mode = mode;
     state
+}
+
+/// Место строки фильтра каталога Home для [`scene::filter_rect`]: единственная часть центра.
+const CATALOG_HOST: Host = Host::Part(PartKey {
+    zone: Zone::Center,
+    index: 0,
+});
+
+/// Кадры плитки каталога Home в точках окна: плитка, строка вкладок и тело.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PlateRects {
+    frame: Rect,
+    tab_strip: Rect,
+    body: Rect,
+}
+
+/// Кадр строки фильтра части `part` размера `size` в её месте: у каталога — в точках плитки у
+/// правого верхнего угла над строкой вкладок, как у части центра; у навигатора — в точках
+/// контейнера колонки (тело `body`) во всю ширину. `None` — тело под заглушкой или плитки
+/// каталога нет.
+fn filter_at(
+    part: HomePart,
+    stubbed: bool,
+    plate: Option<PlateRects>,
+    body: Rect,
+    size: (f64, f64),
+) -> Option<Rect> {
+    if stubbed {
+        return None;
+    }
+    match part {
+        HomePart::Catalog => {
+            let plate = plate?;
+            let inner = scene::plate_inner(plate.tab_strip, plate.body);
+            let rect = scene::filter_rect(CATALOG_HOST, inner, size);
+            Some(scene::relative(rect, plate.frame))
+        }
+        HomePart::Navigator => Some(column_filter_frame(body, size)),
+    }
+}
+
+/// Ключ сверки места строки фильтра части: место части, как у строки фильтра панели.
+fn place_ck(part: HomePart) -> &'static str {
+    match part {
+        HomePart::Navigator => NAVIGATOR_CK,
+        HomePart::Catalog => CATALOG_CK,
+    }
+}
+
+/// Узлы строки фильтра части под местом `parent`: ключ — `<ключ места>.filter…` у видимого узла
+/// открытой строки (`open`), как у строки фильтра панели.
+fn filter_nodes(
+    list: Vec<InspectNode>,
+    id: &str,
+    parent: &str,
+    place: &str,
+    open: bool,
+) -> Vec<InspectNode> {
+    list.into_iter()
+        .map(|mut node| {
+            if node.id == id {
+                node.parent = Some(parent.to_owned());
+            }
+            node.ck = (open && node.facts.visible)
+                .then(|| format!("{place}.filter{}", &node.id[id.len()..]));
+            node
+        })
+        .collect()
+}
+
+/// Режим строки вкладок каталога по частям Home в `Input`.
+fn catalog_mode(input: &BTreeSet<HomePart>) -> KeyMode {
+    if input.contains(&HomePart::Catalog) {
+        KeyMode::Input
+    } else {
+        KeyMode::Navigation
+    }
 }
 
 /// Карточка заглушки части Home: подпись «<название>: здесь тесно» и кнопка «Развернуть», как у
@@ -283,6 +456,9 @@ impl HomeHost {
                 adapted: None,
                 active: false,
                 focused: false,
+                filter: None,
+                filter_told: false,
+                row_at: None,
             });
         }
         let plate = parts
@@ -322,7 +498,12 @@ impl HomeHost {
     }
 
     fn build_plate(&self, build: &HomeBuild<'_>, focused: bool) -> Option<Plate> {
-        let state = catalog_strip(build.registry, focused, self.keys.clone());
+        let state = catalog_strip(
+            build.registry,
+            focused,
+            self.keys.clone(),
+            catalog_mode(&self.input),
+        );
         let on_focus = Rc::clone(build.on_focus);
         let plate = Plate::new(build.app, build.theme, build.motion, state, move |intent| {
             if let Some(part) = strip_focus(&intent) {
@@ -346,6 +527,8 @@ impl HomeHost {
     /// Ставит тела Home в `container` над областью зон `area` по кадрам `home`: размер, геометрия
     /// и представление модели, активность и фокус. Первое размещение в видимом окне передаёт ввод
     /// телу с фокусом, как фокус панели в открытой рабочей области.
+    /// Открытая строка фильтра встаёт над своим телом (`filter` — её размер), строка, которая
+    /// держала ввод, получает его обратно, пока у её части фокус.
     pub fn place(
         &mut self,
         container: &Pane,
@@ -353,11 +536,19 @@ impl HomeHost {
         home: &HomeFrames,
         registry: &Registry,
         visible: bool,
+        filter: (f64, f64),
     ) {
         let Some(view) = self.view.as_mut() else {
             return;
         };
         let focus = view.focus.get();
+        // Перестановка контейнера сбрасывает first responder окна: кто держал ввод, запоминается
+        // до неё.
+        let typing = view
+            .parts
+            .iter()
+            .find(|part| part.filter_typing())
+            .map(|part| part.part);
         let plate = view.plate.as_ref().zip(home.plate());
         view.plate_shown = plate.is_some();
         match plate {
@@ -377,10 +568,17 @@ impl HomeHost {
                 part.view.set_hidden(true);
                 part.stub.set_hidden(true);
                 part.stubbed = false;
+                part.row_at = None;
                 continue;
             };
             // Тело меньше `min_size` скрыто под заглушкой и неактивно, как тело панели под ней.
             let stubbed = home.stub(part.part);
+            let plate_rects = plate.map(|(_, frames)| PlateRects {
+                frame: frames.frame,
+                tab_strip: frames.tab_strip,
+                body: frames.body,
+            });
+            part.row_at = filter_at(part.part, stubbed, plate_rects, rect, filter).map(frame);
             let shown: &dyn PlaceIn = if stubbed { &part.stub } else { &part.view };
             match (part.part, plate) {
                 (HomePart::Catalog, Some((plate, frames))) => {
@@ -414,6 +612,16 @@ impl HomeHost {
                 part.body.view_mut().set_focused(focused);
             }
         }
+        // Вид, которому фильтровать нечего, строку теряет: она закрывается, как по `Enter`.
+        for part in &mut view.parts {
+            let open = part.filter.as_ref().is_some_and(|row| row.open);
+            if declines_row(open, Some(part.body.view().filterable())) {
+                part.close_filter(false);
+            }
+            part.tell_filter(part.filter.as_ref().is_some_and(|row| row.open));
+            let refocus = typing == Some(part.part) && part.part == view.focus.get();
+            part.place_filter(view.plate.as_ref().filter(|_| view.plate_shown), refocus);
+        }
         if visible && view.unfocused {
             view.unfocused = false;
             if let Some(part) = view
@@ -424,6 +632,173 @@ impl HomeHost {
                 part.body.view().focus_preferred();
             }
         }
+    }
+
+    /// Действие `panel.filter` для части `part`: открывает строку фильтра хоста над её телом и
+    /// ставит в неё ввод, как у панели ([`crate::layout_ui::LayoutUi::open_filter`]). `None` —
+    /// тела нет, оно неактивно или плагин части фильтр не объявил; `Handled::No` — виду
+    /// фильтровать нечего или он текст не принял. `on_filter` получает намерения новой строки.
+    pub fn open_filter(
+        &mut self,
+        open: FilterOpen<'_>,
+        part: HomePart,
+        text: Option<&str>,
+    ) -> Option<Handled> {
+        let declared = PluginId::new(part.plugin())
+            .ok()
+            .and_then(|plugin| open.registry.get(&plugin))?
+            .manifest()
+            .filter;
+        if !declared {
+            return None;
+        }
+        let view = self.view.as_mut()?;
+        let generation = view.owner.1;
+        let plate = view.plate.as_ref().filter(|_| view.plate_shown);
+        let body = view
+            .parts
+            .iter_mut()
+            .find(|body| body.part == part && body.active)?;
+        if !body.body.view().filterable() {
+            return Some(Handled::No);
+        }
+        if let Some(text) = text {
+            let intent = ViewIntent::Filter {
+                text: text.to_owned(),
+            };
+            if body.body.view_mut().intent(&intent) == Handled::No {
+                return Some(Handled::No);
+            }
+        }
+        let row = body.filter.get_or_insert_with(|| {
+            let on_filter = Rc::clone(open.on_filter);
+            FilterRow {
+                field: TextField::filter(open.app, open.theme, "", move |intent| {
+                    on_filter(generation, part, intent);
+                }),
+                open: false,
+            }
+        });
+        let held = body.body.view().filter_text();
+        if let Some(text) = opening_text(text, held, &row.field.state().value) {
+            row.field.set_state(filter_state(&text));
+        }
+        row.open = true;
+        body.tell_filter(true);
+        body.place_filter(plate, true);
+        Some(Handled::Yes)
+    }
+
+    /// Намерение строки фильтра части `part` вида Home поколения `generation`: ввод уходит виду
+    /// текстом фильтра, `Enter` закрывает строку и оставляет фильтр, `Esc` закрывает её и снимает
+    /// фильтр. `true` — строка закрыта: режим части согласует вызывающий. Намерение ушедшего вида
+    /// отброшено.
+    pub fn filter_intent(
+        &mut self,
+        generation: u64,
+        part: HomePart,
+        intent: TextFieldIntent,
+    ) -> bool {
+        let Some(body) = self
+            .view
+            .as_mut()
+            .filter(|view| view.owner.1 == generation)
+            .and_then(|view| view.parts.iter_mut().find(|body| body.part == part))
+        else {
+            return false;
+        };
+        if !body.filter.as_ref().is_some_and(|row| row.open) {
+            return false;
+        }
+        match filter_step(intent) {
+            FilterStep::Text(text) => {
+                if body.active {
+                    body.body.view_mut().intent(&ViewIntent::Filter { text });
+                }
+                false
+            }
+            FilterStep::Close { clear } => {
+                body.close_filter(clear);
+                true
+            }
+        }
+    }
+
+    /// Часть Home, в чьей открытой строке фильтра идёт ввод, и поколение вида.
+    pub fn filter_typing(&self) -> Option<(u64, HomePart)> {
+        let view = self.view.as_ref()?;
+        view.parts
+            .iter()
+            .find(|part| part.filter_typing())
+            .map(|part| (view.owner.1, part.part))
+    }
+
+    /// Часть Home, чьё поле держит ввод: открытая строка фильтра или поле тела.
+    pub fn typing(&self) -> Option<(u64, HomePart)> {
+        let view = self.view.as_ref()?;
+        view.parts
+            .iter()
+            .find(|part| part.filter_typing() || part.view.holds_field())
+            .map(|part| (view.owner.1, part.part))
+    }
+
+    /// Режим части `part` на первом ответчике: `input` ставит ввод в предпочтительный вид её
+    /// активного тела, иначе поле части — строка фильтра или поле тела — отдаёт ввод окну.
+    pub fn set_input(&self, part: HomePart, input: bool) {
+        let Some(body) = self.body(part) else {
+            return;
+        };
+        if input {
+            if body.active {
+                body.body.view().focus_preferred();
+            }
+            return;
+        }
+        if body
+            .filter
+            .as_ref()
+            .is_some_and(|row| row.field.resign_focus())
+        {
+            return;
+        }
+        if body.view.holds_field() {
+            body.view.resign_focus();
+        }
+    }
+
+    /// Ввод части после второго аккорда выхода или закрытия наложения: `in_filter` — ввод шёл в
+    /// строке фильтра, он возвращается в неё, пока строка открыта над активным телом.
+    pub fn resume_input(&self, part: HomePart, in_filter: bool) {
+        let row = self.body(part).and_then(|body| {
+            let open = body.filter.as_ref().is_some_and(|row| row.open) && body.active;
+            body.filter
+                .as_ref()
+                .filter(|_| resumes_in_row(in_filter, open))
+        });
+        if row.is_some_and(|row| row.field.focus()) {
+            return;
+        }
+        self.set_input(part, true);
+    }
+
+    /// Части Home в режиме `Input`: строка вкладок каталога берёт режим каталога. `true` — набор
+    /// изменился.
+    pub fn set_input_parts(&mut self, registry: &Registry, input: BTreeSet<HomePart>) -> bool {
+        if self.input == input {
+            return false;
+        }
+        self.input = input;
+        self.restrip(registry);
+        true
+    }
+
+    /// Тело части `part` нынешнего вида Home.
+    fn body(&self, part: HomePart) -> Option<&HomeBody> {
+        self.view
+            .as_ref()?
+            .parts
+            .iter()
+            .find(|body| body.part == part)
     }
 
     /// Фокус тела каталога Home: «Управление проектами…» на Home. `false` — вида Home или тела
@@ -495,7 +870,13 @@ impl HomeHost {
             return;
         };
         let focused = view.focus.get() == HomePart::Catalog;
-        if let Err(error) = plate.set_state(catalog_strip(registry, focused, self.keys.clone())) {
+        let state = catalog_strip(
+            registry,
+            focused,
+            self.keys.clone(),
+            catalog_mode(&self.input),
+        );
+        if let Err(error) = plate.set_state(state) {
             shellio::owner::say_err(format_args!(
                 "shellio: строка вкладок каталога Home не обновлена: {error:?}"
             ));
@@ -519,6 +900,24 @@ impl HomeHost {
             ViewIntent::Filter { .. } => manifest.filter,
         };
         declared.then(|| part.body.view_mut().intent(intent))
+    }
+
+    /// Исход действия `name` плагина части `part` Home, вызванного клавишей, и воркспейс Home:
+    /// тот же разбор, что у тела панели ([`bodies::view_key`]). Тела нет или оно неактивно (окно
+    /// скрыто, часть под заглушкой) — [`KeyRefusal::NoBody`].
+    pub fn key_request(
+        &self,
+        part: HomePart,
+        name: &str,
+        args: Option<Value>,
+    ) -> Result<(WorkspaceId, KeyOutcome), KeyRefusal> {
+        let view = self.view.as_ref().ok_or(KeyRefusal::NoBody)?;
+        let body = view
+            .parts
+            .iter()
+            .find(|body| body.part == part && body.active)
+            .ok_or(KeyRefusal::NoBody)?;
+        bodies::view_key(body.body.view(), name, args).map(|outcome| (view.owner.0, outcome))
     }
 
     /// Узлы `ui.inspect` вида Home под `parent` с ключами сверки по прототипу (`groupHtml`):
@@ -611,6 +1010,26 @@ impl HomeHost {
                 }
             }
         }
+        // Строка фильтра стоит в плитке каталога или в контейнере колонки навигатора.
+        for part in &view.parts {
+            let Some(row) = &part.filter else {
+                continue;
+            };
+            let name = part.part.name();
+            let parent = match part.part {
+                HomePart::Catalog if view.plate_shown => format!("home.{name}.part"),
+                HomePart::Catalog | HomePart::Navigator => format!("home.{name}"),
+            };
+            let id = format!("home.{name}.filter");
+            let list = row.field.inspect(&id, Some(&parent));
+            nodes.extend(filter_nodes(
+                list,
+                &id,
+                &parent,
+                place_ck(part.part),
+                row.open,
+            ));
+        }
         nodes
     }
 
@@ -653,7 +1072,7 @@ impl HomeHost {
             .filter(|view| view.owner == sheet.owner)
             .and_then(|view| view.parts.iter_mut().find(|part| part.part == sheet.part));
         let Some(part) = part else {
-            shellio_appkit::late_callback(shellio::bodies::LATE_DONE);
+            shellio_appkit::late_callback(bodies::LATE_DONE);
             return false;
         };
         part.body.view_mut().sheet(event);
@@ -662,12 +1081,12 @@ impl HomeHost {
 
     /// Обратный вызов исхода запроса `ticket`, если тело Home его ещё ждёт.
     pub fn take_done(&self, ticket: HomeRequest) -> Option<Done> {
-        shellio::bodies::settle_request(&self.requests, ticket)
+        bodies::settle_request(&self.requests, ticket)
     }
 
     /// Обратный вызов исхода чтения страницы `ticket`, если вид Home его ещё ждёт.
     pub fn take_page(&self, ticket: HomeTicket) -> Option<PageDone> {
-        shellio::bodies::settle_page(&self.pages, ticket)
+        bodies::settle_page(&self.pages, ticket)
     }
 
     /// Новая ячейка темы и движение телам и плитке Home.
@@ -683,6 +1102,9 @@ impl HomeHost {
             part.view.set_theme(theme);
             part.stub.set_theme(theme);
             part.body.view_mut().set_theme(theme);
+            if let Some(row) = &part.filter {
+                row.field.set_theme(theme);
+            }
         }
     }
 }
@@ -798,7 +1220,7 @@ mod tests {
             zoom: Some("Ctrl-w z".to_owned()),
             menu: None,
         };
-        let state = catalog_strip(&registry, true, keys.clone());
+        let state = catalog_strip(&registry, true, keys.clone(), KeyMode::Navigation);
         assert_eq!(state.tabs.len(), 1);
         let tab = &state.tabs[0];
         assert_eq!(
@@ -811,7 +1233,10 @@ mod tests {
         assert!(state.focused && state.actions.is_empty());
         assert_eq!(state.keys, keys);
         assert!(!state.presentation.zoomed && !state.presentation.navigator);
-        assert!(!catalog_strip(&registry, false, keys).focused);
+        assert_eq!(state.mode, KeyMode::Navigation);
+        assert!(!catalog_strip(&registry, false, keys.clone(), KeyMode::Navigation).focused);
+        let input = catalog_strip(&registry, true, keys, KeyMode::Input);
+        assert_eq!(input.mode, KeyMode::Input);
     }
 
     /// Фокус части даёт только выбор вкладки каталога: остальные кнопки строки на Home ничего не
@@ -903,6 +1328,132 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// Строка фильтра каталога Home стоит в плитке у правого верхнего угла, как у части центра
+    /// рабочей области, навигатора — во всю ширину колонки; под заглушкой и без плитки её нет.
+    #[test]
+    fn home_filter_row_stands_where_the_row_of_a_panel_would() {
+        let size = (205.0, 26.0);
+        let plate = PlateRects {
+            frame: Rect {
+                x: 240.0,
+                y: 40.0,
+                width: 940.0,
+                height: 654.0,
+            },
+            tab_strip: Rect {
+                x: 240.0,
+                y: 40.0,
+                width: 940.0,
+                height: 30.0,
+            },
+            body: Rect {
+                x: 240.0,
+                y: 70.0,
+                width: 940.0,
+                height: 624.0,
+            },
+        };
+        let catalog = filter_at(HomePart::Catalog, false, Some(plate), plate.body, size);
+        let inner = scene::plate_inner(plate.tab_strip, plate.body);
+        let panel = scene::filter_rect(
+            Host::Part(PartKey {
+                zone: Zone::Center,
+                index: 0,
+            }),
+            inner,
+            size,
+        );
+        assert_eq!(catalog, Some(scene::relative(panel, plate.frame)));
+        assert_eq!(
+            filter_at(HomePart::Catalog, false, None, plate.body, size),
+            None
+        );
+        assert_eq!(
+            filter_at(HomePart::Catalog, true, Some(plate), plate.body, size),
+            None
+        );
+        let column = Rect {
+            x: 0.0,
+            y: 40.0,
+            width: 240.0,
+            height: 654.0,
+        };
+        assert_eq!(
+            filter_at(HomePart::Navigator, false, None, column, size),
+            Some(column_filter_frame(column, size))
+        );
+        assert_eq!(
+            filter_at(HomePart::Navigator, true, None, column, size),
+            None
+        );
+    }
+
+    /// Узлы строки фильтра части Home встают под место части и получают ключи
+    /// `<ключ места>.filter…`, пока строка открыта; скрытый узел и закрытая строка ключа не несут.
+    #[test]
+    fn filter_nodes_take_the_key_of_the_place_while_open() {
+        let mut hidden = node("home.catalog.filter.clear", Some("home.catalog.filter"));
+        hidden.facts.visible = false;
+        let list = || {
+            vec![
+                node("home.catalog.filter", None),
+                node("home.catalog.filter.field", Some("home.catalog.filter")),
+                hidden.clone(),
+            ]
+        };
+        let nodes = filter_nodes(
+            list(),
+            "home.catalog.filter",
+            "home.catalog.part",
+            place_ck(HomePart::Catalog),
+            true,
+        );
+        let got: Vec<_> = nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node.parent.as_deref(), node.ck.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "home.catalog.filter",
+                    Some("home.catalog.part"),
+                    Some("zone.center.part.1.filter")
+                ),
+                (
+                    "home.catalog.filter.field",
+                    Some("home.catalog.filter"),
+                    Some("zone.center.part.1.filter.field")
+                ),
+                (
+                    "home.catalog.filter.clear",
+                    Some("home.catalog.filter"),
+                    None
+                ),
+            ]
+        );
+        let closed = filter_nodes(
+            list(),
+            "home.catalog.filter",
+            "home.catalog.part",
+            place_ck(HomePart::Catalog),
+            false,
+        );
+        assert!(closed.iter().all(|node| node.ck.is_none()));
+        assert_eq!(place_ck(HomePart::Navigator), "zone.left.part.1");
+    }
+
+    /// Строка вкладок каталога берёт режим `Input`, только пока в нём каталог.
+    #[test]
+    fn catalog_strip_takes_the_mode_of_the_catalog_only() {
+        let mut input = BTreeSet::new();
+        assert_eq!(catalog_mode(&input), KeyMode::Navigation);
+        input.insert(HomePart::Navigator);
+        assert_eq!(catalog_mode(&input), KeyMode::Navigation);
+        input.insert(HomePart::Catalog);
+        assert_eq!(catalog_mode(&input), KeyMode::Input);
     }
 
     /// Заглушка части Home — подпись с названием части и кнопка «Развернуть» без причины статуса.
