@@ -1794,8 +1794,25 @@
 **Files:**
 - Modify: `scripts/e2e/conformance.sh`
 
-- [ ] `conformance.sh`: после шагов рецепта, который уводит окно на Home, постусловие сверяется по виду Home (части, вкладки, фокус), ожидание поколения — по `ui.window`; пункты `conform-ws-empty` и `conform-navigator-list-empty` доходят до оракула; прогон двух пунктов копией сценария
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.1.5».
+
+⚠️ Решение исполнителя: окно на Home узнаётся по маршруту ядра (`tree`, `route == workspace_home`), а не по виду: шаг `key` ревизию не ставит, вид в переходе дал бы ложный `fail`. Журнал, «Сценарий».
+
+⚠️ Решение исполнителя: фокус части на Home — `tab_strip.focused` её строки вкладок; у колонки навигатора без строки и без `state.part|panel` фокус «не наблюдается» — расхождение постусловия, а не пропуск. Журнал, «Сценарий».
+
+- [x] `conformance.sh`: после шагов рецепта, который уводит окно на Home, постусловие сверяется по виду Home (части, вкладки, фокус), ожидание поколения — по `ui.window`; пункты `conform-ws-empty` и `conform-navigator-list-empty` доходят до оракула; прогон двух пунктов копией сценария (`settle_home`, `recipe_plan home`; копия `conformance-home.sh` на бандле `HEAD`, встроенный экран: оба пункта — постусловия Home выполнены, оракул во всех четырёх ячейках, код 3: 25 и 26 расхождений, вне унаследованных `status.*` — состав колонки навигатора и фокуса, `chrome.zones.*` на Home, `.empty.hint` и подпись папки центра — задача ➕ 30.1.6)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2: `clippy` прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, `--no-fail-fast` других не нашёл)
+
+### Task 30.1.6: ➕ Home (этап 8): расхождения сверки Home
+
+Передача задачи 30.1.5: `conformance.sh` сверяет постусловия Home по `ui.inspect`, пункты `conform-ws-empty` и `conform-navigator-list-empty` доходят до оракула (копия `target/runs/20261128-navigator-panel/task-30.1.5/conformance-home.sh`, отчёты — `run-1/`). Правило пустой части оракула (`conform.rs:286`) принимает колонку навигатора с ключом `zone.left.part.1.body.empty` за пустую часть; узлы частей Home не несут `state.part|panel.focused`. Прочие расхождения — журнал, «Task 30.1.5», «Прогон».
+
+**Files:**
+- Modify: `crates/shellio-e2e/src/conform.rs`, `apps/shellio/src/`, `plugins/projects/src/`
+
+- [ ] состав Home по оракулу: колонка навигатора с пустым списком — часть `navigator` с телом `Ready`, фокус части центра Home наблюдается оракулом; тесты оракула на оба правила
+- [ ] `chrome.zones.left` и `chrome.zones.bottom` на Home, `zone.center.part.1.body.empty.hint` (`ws-empty`) и `zone.center.part.1.body.table.row.1.folder.label` (`navigator-list-empty`) по паспорту или `fail` с передачей; прогон двух пунктов копией сценария: вне `status.*` расхождений нет
+- [ ] рубеж `make check-fast PKGS="shellio shellio-e2e plugin-projects"`
 
 ### Task 30.2: ➕ Поповер воркспейса (этап 8): видимый срез поповера и форм
 

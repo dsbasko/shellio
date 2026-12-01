@@ -15,7 +15,8 @@
 # рецепта задаёт служебная команда ui window size и проверяет ui.window, шаги выполняет штатный CLI
 # (hide_zone и show_zone — layout hide|show, split — layout split --open, zoom — layout zoom, focus — panel focus,
 # move — panel move, с new_part — panel move-part к последней части зоны с краем after, close_tab — panel close),
-# постусловия рецепта сверяются с query.layout. Левая зона сцены — колонка навигатора (часть 1) и части левой
+# постусловия рецепта сверяются с query.layout, а если шаги увели окно на Home (route tree — workspace_home), —
+# с видом Home по ui.inspect на поколении ui.window. Левая зона сцены — колонка навигатора (часть 1) и части левой
 # плитки (части 2 и дальше). Состояние с шагами или своим размером окна оставляет сцену изменённой: следующее
 # состояние получает новый профиль и нового владельца.
 #
@@ -840,6 +841,46 @@ settle_layout() {
   done
 }
 
+# Опрос окна на Home: ui.window показывает ревизию зеркала не меньше rev, ui.inspect прочитан на поколении не
+# меньше поколения ui.window перед ним, постусловия рецепта по виду Home выполнены. Ответы — <prefix>.window,
+# <prefix>.inspect и <prefix>.verify. К сроку MIRROR_MS невыполненные постусловия — STEP_KIND=fail, иначе
+# ошибка исполнения; причина в WHY.
+settle_home() {
+  local prefix="$1" recipe="$2" rev="$3" deadline seen="" gen igen
+  WHY=""
+  rm -f "$prefix.verify"
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ui_read "$profile" "$prefix.window" window; then
+      seen="$(jv "$prefix.window.stdout" ok.ui.window.mirror_revision || echo 0)"
+      gen="$(jv "$prefix.window.stdout" ok.ui.window.generation || echo 0)"
+      if [[ "$seen" =~ ^[0-9]+$ && "$gen" =~ ^[0-9]+$ ]] && ((seen >= rev)) &&
+        ui_read "$profile" "$prefix.inspect" inspect; then
+        igen="$(jv "$prefix.inspect.stdout" ok.ui.inspect.generation || echo 0)"
+        if [[ "$igen" =~ ^[0-9]+$ ]] && ((igen >= gen)); then
+          recipe_plan home "$recipe" "$prefix.inspect.stdout" >"$prefix.verify" || {
+            STEP_KIND=broken
+            WHY="постусловия рецепта на Home не сверены"
+            return 1
+          }
+          [[ -s "$prefix.verify" ]] || return 0
+        fi
+      fi
+    fi
+    if (($(now_ms) >= deadline)); then
+      if [[ -s "$prefix.verify" ]]; then
+        STEP_KIND=fail
+        WHY="постусловие рецепта не выполнено: $(oneline "$prefix.verify")"
+      else
+        STEP_KIND=broken
+        WHY="за $MIRROR_MS мс ui.window не показал ревизию $rev или ui.inspect не догнал поколение ui.window: ревизия зеркала ${seen:-?}"
+      fi
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
 # ID объекта tree с названием title; чтение — <dir>/tree-<name>.stdout.
 tree_id() {
   ctl "$profile" "$1/tree-$2" --json tree --all || return 1
@@ -1504,7 +1545,8 @@ fresh_scene() {
 # либо строка «error: …»; press <рецепт> <query.layout> — нажатие последнего шага строкой «шаг зона часть
 # номер-плитки число-плиток» (номер плитки с нуля, как в описании строки вкладок), пусто — нажатия нет;
 # verify <рецепт> <query.layout> — невыполненные постусловия по одному на строку. Левая зона сцены — колонка
-# навигатора (часть 1) и части левой плитки (части 2 и дальше).
+# навигатора (часть 1) и части левой плитки (части 2 и дальше). home <рецепт> <ui.inspect> — то же для
+# окна на Home.
 recipe_plan() {
   /usr/bin/perl -Mutf8 -MJSON::PP -e '
     my ($mode, $recipe_file, @rest) = @ARGV;
@@ -1550,6 +1592,61 @@ recipe_plan() {
     if ($mode eq "window") {
       my $w = $recipe->{window} // {};
       print(($w->{width} // $rest[0]) . " " . ($w->{height} // $rest[1]) . "\n");
+      exit 0;
+    }
+    # Постусловия на Home по ui.inspect: у Home нет панелей ядра и query.layout (ADR-0025). Части — видимые
+    # узлы с ключом zone.<зона>.part.N подряд, как состав оракула (conform.rs, composition): вкладки — kind
+    # строки вкладок части, без строки — колонка навигатора; фокус — строка вкладок части с фокусом.
+    if ($mode eq "home") {
+      my @nodes = @{ load($rest[0])->{ok}{ui}{inspect}{components} // [] };
+      my %keyed;
+      for my $n (@nodes) {
+        next unless defined $n->{ck} && $n->{visible};
+        $keyed{ $n->{ck} } //= $n;
+      }
+      my $post = $recipe->{post} // {};
+      my $comp = $post->{composition};
+      my (@out, %have);
+      for my $zone (qw(left center right bottom)) {
+        for (my $i = 1; my $part = $keyed{"zone.$zone.part.$i"}; $i++) {
+          my $strip = ($keyed{"zone.$zone.part.$i.tabs"} // {})->{state}{tab_strip};
+          my $state = $part->{state} // {};
+          my $own = $state->{part} // $state->{panel};
+          if ($strip) {
+            my @tabs = @{ $strip->{tabs} // [] };
+            my ($at) = grep { defined $strip->{selected} && $tabs[$_]{id} eq $strip->{selected} } 0 .. $#tabs;
+            push @{ $have{$zone} }, { tabs => [ map { $_->{kind} } @tabs ], active => defined $at ? $at + 1 : undef,
+              focused => $strip->{focused} };
+          } else {
+            push @{ $have{$zone} }, { tabs => ["navigator"], active => 1, focused => $own ? $own->{focused} : undef };
+          }
+        }
+        my @have = @{ $have{$zone} // [] };
+        my @want = $comp ? @{ $comp->{zones}{$zone} // [] } : ();
+        my $count = $post->{parts}{$zone} // 0;
+        push @out, "Home: частей зоны $zone — " . scalar(@have) . ", постусловие — $count" if @have != $count;
+        for my $p (0 .. $#want) {
+          last if $p > $#have;
+          my $is = join(", ", @{ $have[$p]{tabs} });
+          my $exp = join(", ", @{ $want[$p]{tabs} });
+          push @out, "Home: вкладки части " . ($p + 1) . " зоны $zone — $is, постусловие — $exp" if $is ne $exp;
+          push @out, "Home: активная вкладка части " . ($p + 1) . " зоны $zone — " . ($have[$p]{active} // "нет") .
+            ", постусловие — $want[$p]{active}"
+            if defined $want[$p]{active} && ($have[$p]{active} // 0) != $want[$p]{active};
+        }
+      }
+      if ($comp && $comp->{focus}) {
+        my $f = $comp->{focus};
+        my $part = ($have{ $f->{zone} } // [])->[ $f->{part} - 1 ];
+        if (!$part) {
+          push @out, "Home: нет части $f->{part} зоны $f->{zone} для фокуса";
+        } elsif (!defined $part->{focused}) {
+          push @out, "Home: фокус части $f->{part} зоны $f->{zone} не наблюдается: у части нет строки вкладок и состояния фокуса";
+        } elsif (!$part->{focused}) {
+          push @out, "Home: фокус не в части $f->{part} зоны $f->{zone}";
+        }
+      }
+      print "$_\n" for @out;
       exit 0;
     }
     my $value = load($rest[0])->{ok}{value};
@@ -2935,9 +3032,10 @@ world_step() {
   STEP_KIND=""
 }
 
-# Состояние рецепта на чистой сцене: размер окна рецепта, шаги штатным CLI, постусловия по query.layout. Размер
-# окна — в STATE_W и STATE_H, нажатие последнего шага — в PRESS_OP, PRESS_STRIP и PRESS_MENU_CK. Отказ — причина
-# в WHY и род в STEP_KIND: fail — продукт отказал в шаге или постусловие не выполнено, broken — ошибка исполнения.
+# Состояние рецепта на чистой сцене: размер окна рецепта, шаги штатным CLI, постусловия по query.layout или, на
+# Home, по ui.inspect. Размер окна — в STATE_W и STATE_H, нажатие последнего шага — в PRESS_OP, PRESS_STRIP и
+# PRESS_MENU_CK. Отказ — причина в WHY и род в STEP_KIND: fail — продукт отказал в шаге или постусловие не
+# выполнено, broken — ошибка исполнения.
 prepare_state() {
   local state="$1" dir="$2" recipe count size n m line rev=0 op zone part index
   local plates
@@ -3057,6 +3155,25 @@ prepare_state() {
       rev="$REV"
     done 3<"$dir/step-$n.plan"
   done
+  # Шаги, которые увели окно на Home, сверяются по виду Home: раскладки рабочей области на экране нет.
+  ctl "$profile" "$dir/route" --json --timeout "$CTL_TIMEOUT_MS" tree --all || {
+    WHY="tree после шагов рецепта не прочитан: $(oneline "$dir/route.stdout") $(oneline "$dir/route.stderr")"
+    return 1
+  }
+  if [[ "$(jv "$dir/route.stdout" ok.value.route || true)" == workspace_home ]]; then
+    op="$(recipe_plan field "$recipe" "$count" op 2>/dev/null || true)"
+    if [[ " split_refused open_menu open_picker " == *" $op "* ]]; then
+      WHY="нажатие $op на Home сценарий не выполняет"
+      return 1
+    fi
+    rev="$(jv "$dir/route.stdout" ok.revision)" || {
+      WHY="в ответе tree нет ревизии: $(oneline "$dir/route.stdout")"
+      return 1
+    }
+    settle_home "$dir/settled" "$recipe" "$rev" || return 1
+    log "$state: окно ${STATE_W}×${STATE_H}, шагов рецепта $count, окно на Home, постусловия выполнены по ui.inspect"
+    return 0
+  fi
   settle_layout "$profile" "$dir/settled" "$wb" "$rev" || return 1
   recipe_plan verify "$recipe" "$dir/settled.layout.stdout" >"$dir/verify" || {
     WHY="постусловия рецепта не сверены"

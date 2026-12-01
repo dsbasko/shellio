@@ -2680,3 +2680,32 @@
 
 - `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl plugin-navigator plugin-projects"` — код 0 с первого прогона (`check-fast.log`). `plugin-projects` добавлен: задача правит его вид.
 - ➕ `cargo test -p shellio-e2e --no-fail-fast` (тесты читают реестр и паспорта) — единственный отказ унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, бэклог `status-line-v2-breaks-recorded-window-coverage` (`e2e-tests.log`).
+
+## Task 30.1.5: Home (этап 8): `conformance.sh` на Home
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-30.1.5/`.
+
+### Сценарий
+
+- Признак Home — маршрут ядра, а не вид: после шагов рецепта `prepare_state` читает `tree --all`, и `ok.value.route == "workspace_home"` уводит сверку постусловий на вид Home. Маршрут рабочей области — объект `{"workbench": …}`, ветка рабочей области не изменилась. Решение по одному чтению `ui.inspect` отвергнуто: шаг `key` ревизию не ставит (`rev` остаётся от прежних шагов), и окно в переходе дало бы ложный «четыре зоны».
+- `settle_home`: ревизия ответа `tree` в `ui.window.mirror_revision`, затем `ui.inspect` на поколении не меньше `ui.window.generation`, прочитанного перед ним (оба — одно поколение окна `window_ui.rs`), и опрос постусловий Home до срока `MIRROR_MS`. Невыполненные к сроку — `fail` с причиной, не догнавшее зеркало или поколение — ошибка исполнения. `query.layout` на Home не читается.
+- `recipe_plan home <рецепт> <ui.inspect>` повторяет правило состава оракула (`conform.rs`, `composition`): части — видимые узлы `zone.<зона>.part.N` подряд, вкладки — `kind` строки вкладок части, активная — по `selected`, часть без строки — колонка навигатора. Фокус — `tab_strip.focused` строки части, у части без строки — `state.part|panel.focused`; если ни того, ни другого нет, постусловие фокуса не выполнено с причиной «не наблюдается», а не пропущено. Части сверх постусловия (остатки рабочей области, правая и нижняя зоны) дают расхождение числа частей.
+- Нажатие последнего шага (`split_refused`, `open_menu`, `open_picker`) на Home — ошибка исполнения: строки вкладок рабочей области там нет, `recipe_plan press` читает `query.layout`.
+- Проверка режима на чтениях задачи 30.1.4 (`unit/home-mode.log`): `inspect-r-empty`, `inspect-r-list`, `inspect-start`, `inspect-hidden` — расхождений нет; запись окна P15 (`p15-light-normal.inspect.json`) — вкладки центра, правая и нижняя зоны; та же Home с `focused: false` — «фокус не в части 1 зоны center».
+- `shellcheck` на машине нет, `bash -n` — код 0.
+
+### Прогон
+
+- AeroSpace запущен (pid 71386), экран встроенный (Built-in Liquid Retina XDR). Копия `conformance-home.sh`: путь корня, `NoSuchWindowManager`, как в задачах 19 и 26, и ход только по двум состояниям (`STATES=(ws-empty navigator-list-empty)` вместо `item_cell_override`, без `item_fonts_bundled` и `item_ck_coverage`). Бандл — `make bundle` с `HEAD` (`bundle.log`, код 0).
+- `with-latin-input.sh bash conformance-home.sh` (`conformance-1.log`, `run-1/` — копия `target/e2e/conformance/20261202-004706-21640/`) — код 3. Оба пункта прошли постусловия по виду Home («окно на Home, постусловия выполнены по ui.inspect») и дошли до оракула во всех четырёх ячейках: код оракула 3 за 2 снимка, `ws-empty` — 25 расхождений, `navigator-list-empty` — 26, `unjudged` пуст (`judge-1.log`).
+- `status.*` (`status.mode` «НАВИГАЦИЯ» против «НАВИ», узлы `status.hint.*`) — унаследованное расхождение коммита владельца `412016b7`. Вне `status.*`, одинаково во всех ячейках:
+  - состав, колонка навигатора: оракул видит часть 1 левой зоны пустой (вкладки `[]`, тело `Empty`). Правило «пустой части» оракула (`conform.rs:286`, строка вкладок отсутствует и показан `{часть}.body.empty`) срабатывает на ключ пустого списка навигатора `zone.left.part.1.body.empty`, который дала задача 30.1.4. Правка — в оракуле, вне файлов задачи.
+  - состав, фокус: ожидается центр 1, наблюдается нет. Узлы частей Home (`home.navigator`, `home.catalog.part`) не несут `state.part|panel.focused`, хотя строка вкладок центра — `focused: true`. Правка — в `home_ui.rs` (или правило оракула по строке вкладок).
+  - `chrome.zones.left` и `chrome.zones.bottom`: заливка «свойство не читается», цвет значка приглушён (`(102, 97, 90)` против `(43, 41, 37)` в светлой). На Home `chrome` — `zones: false`, а паспорт снят с кнопками зон в обычном виде.
+  - `ws-empty`: `zone.center.part.1.body.empty.hint` — `truncated` true против false.
+  - `navigator-list-empty`: `zone.center.part.1.body.table.row.1.folder.label` — ширина 262 против 324, `truncated` true.
+- Расхождения переданы задаче ➕ 30.1.6.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-e2e"` (`check-fast.log`) — код 2: `clippy` всего workspace прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (бэклог `status-line-v2-breaks-recorded-window-coverage`). `cargo test --locked -p shellio-e2e --no-fail-fast` (`e2e-tests.log`) — других отказов нет.
