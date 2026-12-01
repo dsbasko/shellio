@@ -105,6 +105,7 @@ pub const USAGE: &str = "\
   ui notifications run <id>
   ui notifications hold <on|off>
   ui projects manage
+  ui workspace popover
   window close
   app quit
   gallery cell <light|dark|auto> <normal|increased|auto>
@@ -1764,6 +1765,15 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                     Ok(Action::Ui(UiRequest::Command(UiCommand::ProjectsManage)))
                 }
                 _ => Err(usage(format!("{call}: ожидается manage"))),
+            }
+        }
+        "ui workspace" => {
+            given.only(call, &[])?;
+            match rest {
+                [verb] if verb == "popover" => {
+                    Ok(Action::Ui(UiRequest::Command(UiCommand::WorkspacePopover)))
+                }
+                _ => Err(usage(format!("{call}: ожидается popover"))),
             }
         }
         "ui filter" => {
@@ -3912,6 +3922,10 @@ mod tests {
             Action::Ui(UiRequest::Command(UiCommand::ProjectsManage))
         );
         assert_eq!(
+            action_of(&["ui", "workspace", "popover"]),
+            Action::Ui(UiRequest::Command(UiCommand::WorkspacePopover))
+        );
+        assert_eq!(
             action_of(&["ui", "latency", "reset"]),
             Action::Ui(UiRequest::Latency { ticks: false })
         );
@@ -3970,6 +3984,10 @@ mod tests {
             (&["ui", "projects", "open"], "ожидается manage"),
             (&["ui", "projects", "manage", "now"], "ожидается manage"),
             (&["ui", "projects", "manage", "--all"], "не применим"),
+            (&["ui", "workspace"], "ожидается popover"),
+            (&["ui", "workspace", "open"], "ожидается popover"),
+            (&["ui", "workspace", "popover", "now"], "ожидается popover"),
+            (&["ui", "workspace", "popover", "--all"], "не применим"),
         ] {
             let message = refused(args);
             assert!(message.contains(part), "{args:?}: {message}");

@@ -1600,12 +1600,34 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/` (кнопка воркспейса), `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`
 
-- [ ] действие `workspace.popover` (`Space ⇧W`): команда, обработчик, CLI `ui workspace popover`, чтение `ui.overlay`, имя в keymap; строки и действия по правилу «Поповер воркспейса»
-- [ ] формы «Новый воркспейс», «Изменить…», удаление — фабрикой sheet; фокусируемая кнопка воркспейса (`Space` и `Enter` при кольце фокуса)
-- [ ] тесты; вид окна не меняется
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 29».
+
+⚠️ Деление задачи: формы «Новый воркспейс», «Изменить…» и удаление — задача 29.1 ➕. Им нужен новый владелец sheet окна в проводе и тело формы с полем, которого у фабрики sheet нет. До неё строки `new` и `edit` поповера видны без действия, «Проект и рабочая область…» — до переключателя (задача 42). Подробности — в журнале, раздел «Task 29».
+
+⚠️ Правка вне списка файлов: `crates/shellio-core/src/ui_command.rs` (`UiCommand::WorkspacePopover`) и `crates/shellio-keymap/src/defaults.rs` (`<leader>W`); рубеж расширен пакетами `shellio-core` и `shellio-keymap`. Протокол остаётся 8 по прецеденту задач 15 и 16. Там же, «Команда».
+
+⚠️ Решение исполнителя: `<leader>W` в which-key без названия, пока поповер не виден, — паспорт `whichkey-leader` не меняется. Ключ сверки `chrome.workspace.popover`, отметка активного воркспейса (`Line::current`) и буквенные клавиши поповера (`1`–`9`, `s`, `n`, `e`, `c`) передаются задаче 30. Там же, «Поповер».
+
+- [x] действие `workspace.popover` (`Space ⇧W`): команда, обработчик, CLI `ui workspace popover`, чтение `ui.overlay`, имя в keymap; строки и действия по правилу «Поповер воркспейса» (модель `apps/shellio/src/workspace_popover.rs`: строки по `(position, id)` с числом проектов и `⌘<n>`, выбор проверяется по зеркалу в момент нажатия; переход — `window.focus_workspace` путём `Cmd-<n>`, «Управление проектами…» — `projects.manage`; поповер закрывается при смене активного воркспейса, строка устаревшего поповера — отказ `Stale` без команды; повтор действия закрывает поповер; владелец `ui.overlay.popover.owner` — `workspace`)
+- [x] фокусируемая кнопка воркспейса (`Space` и `Enter` при кольце фокуса): `ChromeButton::keyDown:` нажимает кнопку той же целью, что щелчок; фокус — при активном воркспейсе (`set_workspace`). Формы — ⚠️ выше, задача 29.1
+- [x] тесты; вид окна не меняется (модель — три теста `workspace_popover::tests`, клавиши кнопки — `chrome_bar`, провод и эталон `request.ui.workspace_popover`, CLI `ui_workspace_popover_reaches_the_owner`; дымовой прогон бандла и первый ответчик при показе окна — `not_run`, в итерацию не вошёл, передача задаче 29.1, сценарий — `target/runs/20261128-navigator-panel/task29/smoke.sh`)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellioctl shellio-control shellio-core shellio-keymap"` (код 0)
+
+### Task 29.1: ➕ Поповер воркспейса (этап 8): формы воркспейса
+
+Передача задачи 29: дымовой прогон бандла с поповером и проверкой первого ответчика при показе окна — `target/runs/20261128-navigator-panel/task29/smoke.sh` после `make bundle`. Строки `new` и `edit` поповера (`apps/shellio/src/workspace_popover.rs`, `lines` и `pick`) пока без действия — включить их и вести к формам. Sheet окна получает новый вариант `SheetOwner` и `SheetOwnerView` (провод `shellio-control`, `apps/shellioctl/src/output.rs`). Тело формы — поле имени; у «Изменить…» к нему добавляются номер `⌘<n>`, «Выше», «Ниже» и примечание о препятствиях удаления (`S.wsNew` и `S.wsEdit` прототипа, `prototype/js/core/projects.js`).
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/` (тело формы sheet), `crates/shellio-control/src/ui.rs`, `apps/shellioctl/src/`
+
+- [ ] формы фабрикой sheet: «Новый воркспейс» (`workspace.create`, затем переход в новый), «Изменить…» (`workspace.rename`, `workspace.order`), удаление (`workspace.delete`). Последний воркспейс не удаляется; живые проекты и незавершённая работа убранных проектов — препятствия с текстом прототипа. Доступность кнопок — по правилам прототипа: пустое и занятое имя кнопку отключают
+- [ ] тесты обработчиков форм; вид окна не меняется
+- [ ] дымовой прогон бандла задачи 29 (`make bundle`, `target/runs/20261128-navigator-panel/task29/smoke.sh`): при показе окна кнопка воркспейса не становится первым ответчиком ни в обычном окне, ни в галерее; поповер закрывается при смене воркспейса
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellioctl shellio-control"`
 
 ### Task 30: Home и воркспейс (этап 8): видимый срез
+
+Передача задачи 29. Ключ сверки поповера `chrome.workspace.popover` (`workspace_popover::CK`) сверить с `data-ck` правки прототипа. Отметку активного воркспейса (`Line::current`) нарисовать в строке поповера и вывести полем `ui.overlay`. Слой поповера `KeyRouter` получает буквенные клавиши прототипа: `1`–`9`, `s`, `n`, `e`, `c`. `<leader>W` получает название which-key «Переключить воркспейс» (`which_titles::HOST`). Повторный щелчок по кнопке воркспейса сейчас открывает поповер заново: щелчок мимо плашки закрывает его на `mouseDown`. Его надо закрывать, как в прототипе.
 
 Передача задачи 28: вид Home — `HomeHost` (`apps/shellio/src/home_ui.rs`) в `LayoutUi`, тела вне иерархии окна без `adapt`, активности и фокуса; поставить их на место заметки `NO_WORKBENCH` с геометрией колонки (`Zone::Left`) и центра (`Zone::Center`). Sheet тела Home — новый владелец `SheetOwner` и вариант `SheetOwnerView` (рубеж задачи расширяется пакетами `shellio-control` и `shellioctl`), затем `with_sheet` в `home::sink`; `Manage::FocusCatalog` в `on_projects_manage` и `run_host` — фокус тела каталога Home.
 
@@ -1727,6 +1749,8 @@
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–10 `pass`
 
 ### Task 42: Переключатель и новая область (этап 11): модели и действия
+
+Передача задачи 29: строка `sw` поповера воркспейса («Проект и рабочая область…», `apps/shellio/src/workspace_popover.rs`, `lines` и `pick`) видна без действия — включить её и вести к `workbench.switcher`.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `apps/shellio/src/key_actions.rs`, `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`

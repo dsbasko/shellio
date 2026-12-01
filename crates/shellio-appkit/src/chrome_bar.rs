@@ -13,9 +13,10 @@ use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityToggleSubrole,
-    NSAutoresizingMaskOptions, NSButton, NSCellImagePosition, NSControl, NSEvent, NSFont,
-    NSFontWeightMedium, NSFontWeightRegular, NSImageView, NSLineBreakMode, NSResponder,
-    NSTextField, NSView, NSViewLayerContentsRedrawPolicy, NSWindow, NSWindowButton,
+    NSAutoresizingMaskOptions, NSButton, NSCellImagePosition, NSControl, NSEvent,
+    NSEventModifierFlags, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSImageView,
+    NSLineBreakMode, NSResponder, NSTextField, NSView, NSViewLayerContentsRedrawPolicy, NSWindow,
+    NSWindowButton,
 };
 use objc2_foundation::{
     NSAlignmentOptions, NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSUserDefaults,
@@ -30,6 +31,7 @@ use crate::inspect::{self, InspectNode, NodeState};
 use crate::key_badge::{KEY_SIZE, KeyBadge};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
+use crate::popover::Anchor;
 use crate::runloop;
 use crate::status_line::key_badges;
 use crate::style;
@@ -289,7 +291,7 @@ pub struct ChromeState {
     /// Имя активного воркспейса; `None` — его нет.
     pub workspace: Option<String>,
     pub choice: AppearanceChoice,
-    /// Меню воркспейса появится с источником в P1.7: до него кнопка не получает фокус.
+    /// Кнопка открывает поповер воркспейса и получает фокус клавиатуры: есть активный воркспейс.
     pub workspace_menu: bool,
     /// Кнопки зон доступны: в обычном окне с открытой рабочей областью.
     pub zones: bool,
@@ -321,7 +323,7 @@ impl ChromeState {
 /// Намерение заголовка.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeIntent {
-    /// Щелчок по кнопке воркспейса: меню воркспейса появится в P1.7.
+    /// Щелчок по кнопке воркспейса, `Space` или `Enter` при её фокусе: поповер воркспейса.
     WorkspaceMenu,
     /// Кнопка оформления: следующий выбор по кругу.
     AppearanceCycle,
@@ -427,8 +429,29 @@ impl ChromeBar {
     }
 
     /// Имя активного воркспейса; `None` — его нет.
+    /// Имя активного воркспейса; с ним кнопка воркспейса открывает поповер и получает фокус.
     pub fn set_workspace(&self, name: Option<&str>) {
-        self.update(|state| state.workspace = name.map(str::to_owned));
+        self.update(|state| {
+            state.workspace = name.map(str::to_owned);
+            state.workspace_menu = name.is_some();
+        });
+    }
+
+    /// Кадр кнопки воркспейса в координатах содержимого окна: источник поповера воркспейса.
+    /// `None` — кнопка скрыта или вне окна.
+    pub fn workspace_anchor(&self) -> Option<Anchor> {
+        let button = &self.view.view().ivars().workspace;
+        if button.isHiddenOrHasHiddenAncestor() {
+            return None;
+        }
+        let content = button.window()?.contentView()?;
+        let rect = button.convertRect_toView(button.bounds(), Some(&content));
+        Some(Anchor {
+            left: rect.origin.x,
+            right: rect.origin.x + rect.size.width,
+            top: rect.origin.y,
+            bottom: rect.origin.y + rect.size.height,
+        })
     }
 
     pub fn set_choice(&self, choice: AppearanceChoice) {
@@ -1272,6 +1295,21 @@ define_class!(
             false
         }
 
+        // SAFETY: селектор и аргумент — как у `keyDown:` NSResponder. `Space` и `Enter` без
+        // модификаторов нажимают кнопку с фокусом той же целью, что щелчок: `Enter` NSButton сам
+        // не нажимает.
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if presses(event.keyCode(), event.modifierFlags()) {
+                // SAFETY: `performClick:` с пустым отправителем на главном потоке; цель кнопки
+                // держит заголовок.
+                unsafe { self.performClick(None) };
+                return;
+            }
+            // SAFETY: `keyDown:` у NSResponder с тем же событием.
+            let _: () = unsafe { msg_send![super(self), keyDown: event] };
+        }
+
         // SAFETY: селектор, аргумент и результат — как у `hitTest:` NSView. Название и шеврон
         // внутри кнопки нажатий не получают: адресат — вся кнопка.
         #[unsafe(method(hitTest:))]
@@ -1304,6 +1342,19 @@ impl ChromeButton {
         button.setTitle(&NSString::from_str(""));
         button
     }
+}
+
+/// Клавиша нажимает кнопку заголовка с фокусом: `Space`, `Return` или `Enter` цифрового блока без
+/// модификаторов.
+fn presses(key: u16, flags: NSEventModifierFlags) -> bool {
+    const SPACE: u16 = 0x31;
+    const RETURN: u16 = 0x24;
+    const KEYPAD_ENTER: u16 = 0x4C;
+    let mods = NSEventModifierFlags::Command
+        | NSEventModifierFlags::Control
+        | NSEventModifierFlags::Option
+        | NSEventModifierFlags::Shift;
+    matches!(key, SPACE | RETURN | KEYPAD_ENTER) && !flags.intersects(mods)
 }
 
 /// Вид со своим слоем, который перерисовывается только по `setNeedsDisplay`.
@@ -1487,7 +1538,7 @@ mod tests {
             !state.zones,
             "кнопки зон недоступны без открытой рабочей области"
         );
-        assert!(!state.workspace_menu, "меню воркспейса — P1.7");
+        assert!(!state.workspace_menu, "без воркспейса поповера нет");
         assert_eq!(state.choice, AppearanceChoice::System);
         let named = ChromeState {
             workspace: Some("Работа".to_owned()),
@@ -1495,6 +1546,24 @@ mod tests {
         };
         assert_eq!(named.workspace_text(), "Работа");
         assert_eq!(workspace_label("Очень длинное"), "Воркспейс: Очень длинное");
+    }
+
+    #[test]
+    fn space_and_enter_without_modifiers_press_the_focused_button() {
+        let none = NSEventModifierFlags::empty();
+        for key in [0x31, 0x24, 0x4C] {
+            assert!(presses(key, none), "{key:#x}");
+            assert!(presses(key, NSEventModifierFlags::CapsLock), "{key:#x}");
+            for mods in [
+                NSEventModifierFlags::Command,
+                NSEventModifierFlags::Control,
+                NSEventModifierFlags::Option,
+                NSEventModifierFlags::Shift,
+            ] {
+                assert!(!presses(key, mods), "{key:#x} {mods:?}");
+            }
+        }
+        assert!(!presses(0x0D, none), "w");
     }
 
     #[test]

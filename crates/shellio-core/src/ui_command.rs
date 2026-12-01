@@ -281,12 +281,15 @@ pub enum UiCommand {
     /// «Управление проектами…»: на Home — фокус тела каталога, в открытой рабочей области — штатное
     /// открытие панели каталога `projects`.
     ProjectsManage,
+    /// Поповер воркспейса у кнопки заголовка: воркспейсы и действия воркспейса. Повтор при
+    /// открытом поповере закрывает его.
+    WorkspacePopover,
 }
 
 impl UiCommand {
     /// Все действия: по одному на каждое значение выбора оформления, каждую цель скрытия, каждое
     /// движение списка, каждое действие режима, каждый шаг истории и каждое наложение.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::WindowClose,
         Self::AppQuit,
         Self::AppearanceSet(AppearanceChoice::Light),
@@ -318,6 +321,7 @@ impl UiCommand {
         Self::OverlayOpen(OverlayKind::Cmdline),
         Self::NotificationsOpen,
         Self::ProjectsManage,
+        Self::WorkspacePopover,
     ];
 
     /// Имя команды в управляющем API.
@@ -334,7 +338,8 @@ impl UiCommand {
             | Self::History(_)
             | Self::OverlayOpen(_)
             | Self::NotificationsOpen
-            | Self::ProjectsManage => self.keymap_name(),
+            | Self::ProjectsManage
+            | Self::WorkspacePopover => self.keymap_name(),
         }
     }
 
@@ -359,6 +364,7 @@ impl UiCommand {
             Self::OverlayOpen(kind) => kind.keymap_name(),
             Self::NotificationsOpen => "notifications.open",
             Self::ProjectsManage => "projects.manage",
+            Self::WorkspacePopover => "workspace.popover",
         }
     }
 
@@ -410,6 +416,7 @@ mod tests {
             ("cmdline.open", "cmdline.open"),
             ("notifications.open", "notifications.open"),
             ("projects.manage", "projects.manage"),
+            ("workspace.popover", "workspace.popover"),
         ];
         assert_eq!(UiCommand::ALL.len(), expected.len());
         for (command, (name, keymap)) in UiCommand::ALL.into_iter().zip(expected) {

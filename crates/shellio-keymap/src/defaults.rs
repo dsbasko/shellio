@@ -32,7 +32,7 @@ enum Ctx {
     Input,
 }
 
-const HOST: [(Ctx, &str, &str, Option<&str>); 62] = [
+const HOST: [(Ctx, &str, &str, Option<&str>); 63] = [
     (Ctx::Global, "Cmd-w", "window.close", None),
     (Ctx::Global, "Cmd-q", "app.quit", None),
     (Ctx::Global, "Cmd-0", "layout.toggle.navigator", None),
@@ -100,6 +100,8 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 62] = [
     // прототипа: палитра, терминал, зоны.
     (Ctx::Navigation, "<leader><leader>", "palette.open", None),
     (Ctx::Navigation, "<leader>t", "panel.open.terminal", None),
+    // Поповер воркспейса (`ws.switch` прототипа, `Space W`).
+    (Ctx::Navigation, "<leader>W", "workspace.popover", None),
     (
         Ctx::Navigation,
         "<leader>z h",

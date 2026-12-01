@@ -891,7 +891,7 @@ fn stale(message: &str) -> Refusal {
 }
 
 /// «1 проект», «2 проекта», «5 проектов».
-fn projects_word(count: usize) -> String {
+pub(crate) fn projects_word(count: usize) -> String {
     let (tens, ones) = (count % 100, count % 10);
     let word = if (11..=14).contains(&tens) {
         "проектов"

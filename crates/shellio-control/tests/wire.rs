@@ -297,6 +297,9 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Ui(UiRequest::Command(UiCommand::ProjectsManage)) => {
             "request.ui.projects_manage"
         }
+        RequestBody::Ui(UiRequest::Command(UiCommand::WorkspacePopover)) => {
+            "request.ui.workspace_popover"
+        }
         RequestBody::Ui(UiRequest::NotificationsHold { .. }) => "request.ui.notifications_hold",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
@@ -499,6 +502,11 @@ fn requests() -> Vec<Request> {
         request(
             72,
             RequestBody::Ui(UiRequest::Command(UiCommand::ProjectsManage)),
+        ),
+        // `navigator-panel`, задача 29: поповер воркспейса.
+        request(
+            73,
+            RequestBody::Ui(UiRequest::Command(UiCommand::WorkspacePopover)),
         ),
         // `navigator-panel`, задача 17.2: часы потока на время съёмки сверки.
         request(
@@ -2808,6 +2816,7 @@ fn ui_replies_answer_only_their_request() {
         (UiRequest::NotificationRun { id: 3 }, "notification"),
         (UiRequest::Command(UiCommand::NotificationsOpen), "accepted"),
         (UiRequest::Command(UiCommand::ProjectsManage), "accepted"),
+        (UiRequest::Command(UiCommand::WorkspacePopover), "accepted"),
         (
             UiRequest::CmdlineRun {
                 text: "zoom".into(),

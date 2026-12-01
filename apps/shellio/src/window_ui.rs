@@ -47,6 +47,7 @@ use shellio::projections;
 use shellio::receipts::{Ending, Ring, Sent};
 use shellio::scene::{self, SplitId, ViewportGate};
 use shellio::which_titles;
+use shellio::workspace_popover::{self, Pick};
 use shellio_appkit::{
     App, ChromeIntent, ChromeState, CommandLine, CommandPalette, CommandPaletteState, CountKind,
     DisplayTicks, FieldFocus, Frame, HintItem, HintOverlay, HintOverlayState, InspectNode,
@@ -824,6 +825,7 @@ impl OwnerWindow {
         self.sync_popover_view();
         self.sync_sheet_view();
         self.sync_notifications();
+        self.sync_workspace_popover();
         self.sync_which_view();
         self.sync_hint_view();
         self.sync_cmdline_view();
@@ -960,6 +962,35 @@ impl OwnerWindow {
             arm_clock();
         }
         changed
+    }
+
+    /// Поповер воркспейса следует за зеркалом: смена активного воркспейса или его удаление
+    /// закрывает поповер (его строки относятся к прежнему воркспейсу), иначе строки обновляются на
+    /// месте — имена, числа проектов и номера.
+    fn sync_workspace_popover(&mut self) {
+        let Some(PopoverOwner::Workspace(opened)) = self.popover.owner() else {
+            return;
+        };
+        let lines = MIRROR.with(|mirror| {
+            let mirror = mirror.try_borrow().ok()?;
+            let state = mirror.as_ref()?.state();
+            Some(if state.window.active_workspace == Some(opened) {
+                workspace_popover::lines(state, opened)
+            } else {
+                Vec::new()
+            })
+        });
+        match lines {
+            None => {}
+            Some(lines) if lines.is_empty() => {
+                self.close_popover();
+            }
+            Some(lines) => {
+                if let Some(actions) = self.popover.set_rows(&self.window, workspace_rows(lines)) {
+                    with_router(|router| router.set_popover_rows(actions));
+                }
+            }
+        }
     }
 
     /// Вид which-key следует за ячейкой `WHICH`: состав, показ и место над строкой статуса. Под
@@ -4183,6 +4214,93 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
         UiCommand::OverlayOpen(kind) => on_overlay_open(app, kind, source),
         UiCommand::NotificationsOpen => on_notifications_open(source),
         UiCommand::ProjectsManage => on_projects_manage(app, source),
+        UiCommand::WorkspacePopover => on_workspace_popover(source),
+    }
+}
+
+/// Действие `workspace.popover` (`S.wsPopover` прототипа): поповер у кнопки воркспейса со строками
+/// активного воркспейса. Повтор при открытом поповере воркспейса закрывает его. Скрытое окно,
+/// галерея, открытое модальное наложение и окно без воркспейса — показывать нечего.
+fn on_workspace_popover(source: Option<ReceiptSource>) {
+    let tag = source.map(|source| Sent::action(UiCommand::WorkspacePopover.keymap_name(), source));
+    let open =
+        with_window(|owner| matches!(owner.popover.owner(), Some(PopoverOwner::Workspace(_))));
+    if open == Some(true) {
+        with_window(|owner| {
+            owner.close_popover();
+            owner.bump();
+        });
+        return note_receipt(tag, Ending::Done);
+    }
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    let lines = MIRROR.with(|mirror| {
+        let mirror = mirror.borrow();
+        let state = mirror.as_ref()?.state();
+        let workspace = state.window.active_workspace?;
+        Some((workspace, workspace_popover::lines(state, workspace)))
+    });
+    let Some((workspace, lines)) = lines.filter(|(_, lines)| !lines.is_empty()) else {
+        return note_receipt(tag, Ending::NotApplicable);
+    };
+    if modal || shown != Some(true) {
+        return note_receipt(tag, Ending::NotApplicable);
+    }
+    with_window(|owner| {
+        let open = PopoverOpen {
+            owner: PopoverOwner::Workspace(workspace),
+            content: PopoverContent {
+                ck: workspace_popover::CK.to_owned(),
+                title: Some(workspace_popover::TITLE.to_owned()),
+                width: Some(workspace_popover::WIDTH),
+                body: 0.0,
+            },
+            rows: workspace_rows(lines),
+            anchor: owner.window.chrome().workspace_anchor(),
+        };
+        owner.open_popover(open);
+        owner.bump();
+    });
+    note_receipt(tag, Ending::Done);
+}
+
+/// Строки поповера воркспейса в строках поповера.
+fn workspace_rows(lines: Vec<workspace_popover::Line>) -> Vec<PopoverRow> {
+    lines
+        .into_iter()
+        .map(|line| PopoverRow {
+            id: line.id,
+            title: line.title,
+            sub: line.sub,
+            action: line.action,
+            trail: line.trail,
+        })
+        .collect()
+}
+
+/// Строка `row` поповера воркспейса, открытого в `opened`: выбор проверяется по зеркалу в момент
+/// нажатия, смена воркспейса идёт тем же путём, что `Cmd-<n>`, «Управление проектами…» — тем же
+/// обработчиком, что меню и CLI. Отказ — сообщение строки статуса без команды.
+fn run_workspace_row(app: &App, opened: WorkspaceId, row: &str, source: ReceiptSource) {
+    let picked = MIRROR.with(|mirror| {
+        let mirror = mirror.borrow();
+        let state = mirror.as_ref().map(|mirror| mirror.state());
+        state.map(|state| workspace_popover::pick(state, opened, row))
+    });
+    let name = UiCommand::WorkspacePopover.keymap_name();
+    match picked {
+        Some(Ok(Pick::Focus(workspace))) => {
+            let command = Command::WindowFocusWorkspace { workspace };
+            let sent = Sent::command(name, &command, source);
+            send_ui(app, command, Some(sent));
+        }
+        Some(Ok(Pick::Current)) => note_receipt(Some(Sent::action(name, source)), Ending::Done),
+        Some(Ok(Pick::Manage)) => handle(app, UiCommand::ProjectsManage, Some(source)),
+        Some(Err(refused)) => {
+            with_window(|owner| owner.show_status(Some(refused.message())));
+            note_receipt(Some(Sent::action(name, source)), Ending::NotApplicable);
+        }
+        None => note_receipt(Some(Sent::action(name, source)), Ending::NotApplicable),
     }
 }
 
@@ -4510,21 +4628,26 @@ fn on_popover_row(intent: PopoverRowsIntent) {
 
 /// Строка с действием номер `at` открытого поповера: что она делает, решает его владелец.
 fn run_popover_row(at: usize, source: ReceiptSource) {
-    let notification = with_window(|owner| {
+    let picked = with_window(|owner| {
         let kind = owner.popover.owner()?;
         // Строка закрывает поповер до своего действия, как строка уведомления прототипа.
         let row = owner.popover.action_row(at);
         owner.close_popover();
         owner.bump();
-        match kind {
-            PopoverOwner::Gallery => None,
-            // Строка ведёт к уведомлению по своему id: поток мог измениться с открытия.
-            PopoverOwner::Notifications => row.as_deref().and_then(NotificationId::of_row),
-        }
+        Some((kind, row?))
     })
     .flatten();
-    if let Some(id) = notification {
-        notification_run(id, Some(source));
+    match picked {
+        None | Some((PopoverOwner::Gallery, _)) => {}
+        // Строка ведёт к уведомлению по своему id: поток мог измениться с открытия.
+        Some((PopoverOwner::Notifications, row)) => {
+            if let Some(id) = NotificationId::of_row(&row) {
+                notification_run(id, Some(source));
+            }
+        }
+        Some((PopoverOwner::Workspace(opened), row)) => {
+            defer(move |app| run_workspace_row(app, opened, &row, source));
+        }
     }
 }
 
@@ -5291,8 +5414,11 @@ fn on_intent(app: &App, intent: ChromeIntent) {
         ChromeIntent::AppearanceCycle => {
             handle(app, UiCommand::AppearanceCycle, Some(ReceiptSource::Button));
         }
-        // Меню воркспейса появится вместе с источником в P1.7.
-        ChromeIntent::WorkspaceMenu => {}
+        ChromeIntent::WorkspaceMenu => handle(
+            app,
+            UiCommand::WorkspacePopover,
+            Some(ReceiptSource::Button),
+        ),
         ChromeIntent::Search => handle(
             app,
             UiCommand::OverlayOpen(OverlayKind::Palette),

@@ -659,6 +659,8 @@ enum WireUiRequest {
     NotificationRun(NotificationRunArgs),
     #[serde(rename = "projects.manage")]
     ProjectsManage(NoArgs),
+    #[serde(rename = "workspace.popover")]
+    WorkspacePopover(NoArgs),
     #[serde(rename = "ui.notifications.hold")]
     NotificationsHold(NotificationsHoldArgs),
     #[serde(rename = "ui.overlay")]
@@ -799,6 +801,9 @@ impl From<WireUiRequest> for UiRequest {
                 Self::Command(UiCommand::NotificationsOpen)
             }
             WireUiRequest::ProjectsManage(NoArgs {}) => Self::Command(UiCommand::ProjectsManage),
+            WireUiRequest::WorkspacePopover(NoArgs {}) => {
+                Self::Command(UiCommand::WorkspacePopover)
+            }
             WireUiRequest::NotificationRun(NotificationRunArgs { id }) => {
                 Self::NotificationRun { id }
             }
@@ -931,6 +936,7 @@ impl From<UiRequest> for WireUiRequest {
             UiRequest::Command(UiCommand::NotificationsOpen) => Self::NotificationsOpen(NoArgs {}),
             UiRequest::NotificationRun { id } => Self::NotificationRun(NotificationRunArgs { id }),
             UiRequest::Command(UiCommand::ProjectsManage) => Self::ProjectsManage(NoArgs {}),
+            UiRequest::Command(UiCommand::WorkspacePopover) => Self::WorkspacePopover(NoArgs {}),
             UiRequest::NotificationsHold { on } => {
                 Self::NotificationsHold(NotificationsHoldArgs { on })
             }
@@ -1135,6 +1141,8 @@ pub enum PopoverOwnerView {
     Gallery,
     /// Список уведомлений `notifications.open`.
     Notifications,
+    /// Поповер воркспейса `workspace.popover`.
+    Workspace,
 }
 
 impl PopoverOwnerView {
@@ -1142,6 +1150,7 @@ impl PopoverOwnerView {
         match self {
             Self::Gallery => "gallery",
             Self::Notifications => "notifications",
+            Self::Workspace => "workspace",
         }
     }
 }
@@ -2687,6 +2696,11 @@ mod tests {
                 true,
             ),
             (
+                UiRequest::Command(UiCommand::WorkspacePopover),
+                "workspace.popover",
+                true,
+            ),
+            (
                 UiRequest::Gallery(GalleryCommand::InputReset),
                 "gallery.input.reset",
                 true,
@@ -3466,6 +3480,23 @@ mod tests {
             serde_json::to_value(UiReply::Cmdline(Box::new(run))).unwrap()["cmdline"]["outcome"],
             "unknown"
         );
+    }
+
+    #[test]
+    fn workspace_popover_keeps_its_wire_shape() {
+        let request = UiRequest::Command(UiCommand::WorkspacePopover);
+        let frame = json!({"workspace.popover": {}});
+        assert_eq!(serde_json::to_value(&request).unwrap(), frame);
+        assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), request);
+        assert!(
+            serde_json::from_value::<UiRequest>(json!({"workspace.popover": {"index": 1}}))
+                .is_err()
+        );
+        assert!(request.answered_by(&UiReply::Accepted(Accepted {
+            command: "workspace.popover".into(),
+            pid: 42,
+            generation: 1,
+        })));
     }
 
     #[test]

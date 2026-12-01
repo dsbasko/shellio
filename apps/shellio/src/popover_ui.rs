@@ -8,6 +8,7 @@ use shellio_appkit::{
     PopoverRows, PopoverRowsIntent, PopoverRowsState,
 };
 use shellio_control::{PopoverOwnerView, PopoverRowView, PopoverStateView};
+use shellio_core::WorkspaceId;
 use shellio_theme::AppTheme;
 
 /// Чей открытый поповер.
@@ -17,6 +18,9 @@ pub enum PopoverOwner {
     Gallery,
     /// Список уведомлений `notifications.open`: строка с действием исполняет `notification.run`.
     Notifications,
+    /// Поповер воркспейса `workspace.popover`, открытый в этом воркспейсе: строка поповера,
+    /// открытого в другом воркспейсе, ничего не меняет.
+    Workspace(WorkspaceId),
 }
 
 impl PopoverOwner {
@@ -24,6 +28,7 @@ impl PopoverOwner {
         match self {
             Self::Gallery => PopoverOwnerView::Gallery,
             Self::Notifications => PopoverOwnerView::Notifications,
+            Self::Workspace(_) => PopoverOwnerView::Workspace,
         }
     }
 }

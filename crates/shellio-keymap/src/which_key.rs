@@ -165,6 +165,8 @@ mod tests {
             },
             // Скрытые, как `size.*` прототипа.
             "layout.grow" | "layout.shrink" | "layout.wider" | "layout.narrower" => return None,
+            // Без названия у хоста, пока поповер воркспейса не виден в окне.
+            "workspace.popover" => return None,
             action => action,
         };
         Some(title.to_owned())
