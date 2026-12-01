@@ -34,4 +34,5 @@ pub mod projections;
 pub mod receipts;
 pub mod scene;
 pub mod which_titles;
+pub mod workspace_form;
 pub mod workspace_popover;

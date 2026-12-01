@@ -1191,6 +1191,8 @@ pub enum SheetOwnerView {
     Gallery,
     /// Sheet тела панели: её id — ключ `panel`.
     Panel,
+    /// Форма воркспейса окна: «Новый воркспейс» или «Воркспейс».
+    Workspace,
 }
 
 impl SheetOwnerView {
@@ -1198,6 +1200,7 @@ impl SheetOwnerView {
         match self {
             Self::Gallery => "gallery",
             Self::Panel => "panel",
+            Self::Workspace => "workspace",
         }
     }
 }
@@ -3406,7 +3409,7 @@ mod tests {
         // Sheet тела панели называет её; у пробного sheet ключа `panel` нет.
         let owner: PanelId =
             serde_json::from_value(json!("00000000-0000-0000-0000-000000000005")).unwrap();
-        let mut panel_sheet = sheet;
+        let mut panel_sheet = sheet.clone();
         if let Some(open) = panel_sheet.sheet.as_mut() {
             open.owner = SheetOwnerView::Panel;
             open.panel = Some(owner);
@@ -3420,6 +3423,19 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
             UiReply::Overlay(Box::new(panel_sheet))
+        );
+        // Форма воркспейса окна: владелец `workspace` без ключа `panel`.
+        let mut form = sheet.clone();
+        if let Some(open) = form.sheet.as_mut() {
+            open.owner = SheetOwnerView::Workspace;
+        }
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(form.clone()))).unwrap();
+        assert_eq!(json["overlay"]["sheet"]["owner"], "workspace");
+        assert!(json["overlay"]["sheet"].get("panel").is_none());
+        assert_eq!(SheetOwnerView::Workspace.as_str(), "workspace");
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(form))
         );
         let panel: PanelId =
             serde_json::from_value(json!("00000000-0000-0000-0000-000000000003")).unwrap();

@@ -6,7 +6,10 @@
 //! получает методом вида ([`Notice`]), а не исходом запроса.
 
 use shellio::bodies::SheetBody;
-use shellio_appkit::{App, ButtonKind, InspectNode, MainWindow, Sheet, SheetAction, SheetContent};
+use shellio::workspace_form::Form;
+use shellio_appkit::{
+    App, ButtonKind, InspectNode, MainWindow, Sheet, SheetAction, SheetContent, SheetFormIntent,
+};
 use shellio_control::{SheetActionView, SheetOwnerView, SheetStateView};
 use shellio_plugin_view::SheetEvent;
 use shellio_theme::AppTheme;
@@ -18,6 +21,8 @@ pub enum SheetOwner {
     Gallery,
     /// Sheet тела панели своего поколения: любое действие закрывает его и уходит телу.
     Panel(SheetBody),
+    /// Форма воркспейса окна: что делает действие, решает окно.
+    Workspace(Form),
 }
 
 impl SheetOwner {
@@ -25,12 +30,13 @@ impl SheetOwner {
         match self {
             Self::Gallery => SheetOwnerView::Gallery,
             Self::Panel(_) => SheetOwnerView::Panel,
+            Self::Workspace(_) => SheetOwnerView::Workspace,
         }
     }
 
     fn panel(self) -> Option<SheetBody> {
         match self {
-            Self::Gallery => None,
+            Self::Gallery | Self::Workspace(_) => None,
             Self::Panel(body) => Some(body),
         }
     }
@@ -100,31 +106,69 @@ pub struct SheetUi {
     view: Sheet,
     owners: Owners,
     content: Option<SheetContent>,
+    /// Имя в поле формы воркспейса: поле его держит, окно читает при действии.
+    form_name: String,
 }
 
 impl SheetUi {
-    /// `on_action` получает номер нажатой кнопки на главном потоке изнутри AppKit и не должен
-    /// синхронно трогать sheet.
-    pub fn new(app: &App, theme: &AppTheme, on_action: impl Fn(usize) + 'static) -> SheetUi {
+    /// `on_action` получает номер нажатой кнопки, `on_form` — намерение формы тела на главном
+    /// потоке изнутри AppKit; оба не должны синхронно трогать sheet.
+    pub fn new(
+        app: &App,
+        theme: &AppTheme,
+        on_action: impl Fn(usize) + 'static,
+        on_form: impl Fn(SheetFormIntent) + 'static,
+    ) -> SheetUi {
         SheetUi {
-            view: Sheet::new(app, theme, on_action),
+            view: Sheet::new(app, theme, on_action, on_form),
             owners: Owners::default(),
             content: None,
+            form_name: String::new(),
         }
     }
 
     /// Показывает sheet `open` в окне `window` вместо открытого. Возвращает действия подвала для
-    /// слоя маршрутизатора и исход для тела, чей sheet заменён.
+    /// слоя маршрутизатора и исход для тела, чей sheet заменён. Новая форма отдаёт ввод своему полю.
     pub fn open(
         &mut self,
         window: &MainWindow,
         open: SheetOpen,
     ) -> (Vec<SheetAction>, Option<Notice>) {
+        let fresh = self.owners.owner() != Some(open.owner);
         self.view.set_content(open.content.clone());
         self.view.show(window);
+        if fresh {
+            self.view.focus_form();
+        }
         let notice = self.owners.open(open.owner);
         self.content = Some(open.content);
         (self.view.actions(), notice)
+    }
+
+    /// Новый состав открытого sheet того же владельца: доступность кнопок, примечание, строка
+    /// порядка. Возвращает действия подвала для слоя маршрутизатора; `None` — состав тот же или
+    /// sheet закрыт.
+    pub fn update(
+        &mut self,
+        window: &MainWindow,
+        content: SheetContent,
+    ) -> Option<Vec<SheetAction>> {
+        if !self.is_open() || self.content.as_ref() == Some(&content) {
+            return None;
+        }
+        self.view.set_content(content.clone());
+        self.view.show(window);
+        self.content = Some(content);
+        Some(self.view.actions())
+    }
+
+    /// Имя в поле формы воркспейса.
+    pub fn form_name(&self) -> &str {
+        &self.form_name
+    }
+
+    pub fn set_form_name(&mut self, name: String) {
+        self.form_name = name;
     }
 
     /// Прячет sheet по причине `closing`; ввод, который ещё у него, возвращается прежнему
@@ -278,6 +322,12 @@ mod tests {
         let mut owners = Owners::default();
         owners.open(SheetOwner::Gallery);
         assert_eq!(owners.close(Closing::Action(0)), None);
+        // Форма воркспейса тоже никому не сообщает: её действие исполняет окно.
+        let form = SheetOwner::Workspace(Form::New);
+        assert_eq!(owners.open(form), None);
+        assert_eq!(owners.close(Closing::Action(1)), None);
+        assert_eq!(form.view(), SheetOwnerView::Workspace);
+        assert_eq!(form.panel(), None);
         assert_eq!(SheetOwner::Gallery.view(), SheetOwnerView::Gallery);
         assert_eq!(SheetOwner::Gallery.panel(), None);
         let owner = body(3, 1);

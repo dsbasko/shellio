@@ -26,6 +26,7 @@ use crate::overview::{
 use crate::panel_stub::layered;
 use crate::piece::ns_rect;
 use crate::popover_rows::{ROW_MARGIN, ROW_PAD_Y, put_in, typeset};
+use crate::sheet_form::SheetForm;
 use crate::style;
 
 /// Строка `.row.quiet` тела sheet.
@@ -53,21 +54,24 @@ pub enum SheetPart {
     Row(SheetRow),
 }
 
-/// Тело sheet: место под компонент владельца ([`crate::Sheet::set_body`]) высотой содержимого или
-/// строки самого sheet, высоту которых даёт их раскладка.
+/// Тело sheet: место под компонент владельца ([`crate::Sheet::set_body`]) высотой содержимого,
+/// строки самого sheet, высоту которых даёт их раскладка, или форма самого sheet.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SheetBodyContent {
     Blank(f64),
     Parts(Vec<SheetPart>),
+    Form(SheetForm),
 }
 
 impl SheetBodyContent {
-    /// Высота содержимого тела без полей при межстрочных интервалах `lines`.
+    /// Высота содержимого тела без полей при межстрочных интервалах `lines`. У формы набор
+    /// примечания и ширины кнопок меряет вид sheet: здесь её высоты нет.
     #[must_use]
-    pub fn height(&self, lines: OverviewLines) -> f64 {
+    pub fn height(&self, lines: OverviewLines) -> Option<f64> {
         match self {
-            Self::Blank(height) => *height,
-            Self::Parts(parts) => sheet_rows_layout(0.0, parts, lines).1,
+            Self::Blank(height) => Some(*height),
+            Self::Parts(parts) => Some(sheet_rows_layout(0.0, parts, lines).1),
+            Self::Form(_) => None,
         }
     }
 }
@@ -562,9 +566,9 @@ mod tests {
     #[test]
     fn body_height_comes_from_the_parts_or_the_owner() {
         let parts = vec![section("Состав", Some("1")), row("a", None)];
-        assert_eq!(SheetBodyContent::Parts(parts).height(LINES), 60.0);
-        assert_eq!(SheetBodyContent::Parts(Vec::new()).height(LINES), 0.0);
-        assert_eq!(SheetBodyContent::Blank(900.0).height(LINES), 900.0);
+        assert_eq!(SheetBodyContent::Parts(parts).height(LINES), Some(60.0));
+        assert_eq!(SheetBodyContent::Parts(Vec::new()).height(LINES), Some(0.0));
+        assert_eq!(SheetBodyContent::Blank(900.0).height(LINES), Some(900.0));
     }
 
     /// Строка выше `--row`, если текст с полями выше её.

@@ -40,6 +40,7 @@ use crate::sheet::{
     SHEET_WIDTH, SheetAction, SheetFocus, SheetSpec, focus_cycle, layout, note_width, reveal,
     scroll_by, sub_width,
 };
+use crate::sheet_form::{SheetFormIntent, SheetFormView};
 use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, lines};
 use crate::status_line::key_badges;
 use crate::style::{self, Side};
@@ -268,6 +269,12 @@ pub struct Sheet {
     /// Строки тела из состава ([`SheetBodyContent::Parts`]) в своём виде внутри содержимого.
     rows_host: Retained<SheetBox>,
     rows: SheetRows,
+    /// Форма тела из состава ([`SheetBodyContent::Form`]) в своём виде внутри содержимого;
+    /// строится при первой форме.
+    form_host: Retained<SheetBox>,
+    form: RefCell<Option<SheetFormView>>,
+    on_form: Rc<Box<dyn Fn(SheetFormIntent)>>,
+    app: App,
     footer: Retained<SheetBox>,
     footer_line: Retained<SheetBox>,
     note: Retained<NSTextField>,
@@ -284,8 +291,14 @@ pub struct Sheet {
 
 impl Sheet {
     /// `on_action` получает номер нажатой кнопки подвала на главном потоке изнутри AppKit и не
-    /// должен синхронно трогать sheet. Недоступная кнопка его не вызывает.
-    pub fn new(app: &App, theme: &AppTheme, on_action: impl Fn(usize) + 'static) -> Self {
+    /// должен синхронно трогать sheet. Недоступная кнопка его не вызывает. `on_form` так же получает
+    /// намерения формы тела.
+    pub fn new(
+        app: &App,
+        theme: &AppTheme,
+        on_action: impl Fn(usize) + 'static,
+        on_form: impl Fn(SheetFormIntent) + 'static,
+    ) -> Self {
         let mtm = app.mtm();
         let root = SheetBox::new(mtm);
         let (casters, shadows): (Vec<_>, Vec<_>) = theme
@@ -322,6 +335,9 @@ impl Sheet {
         rows_host.setHidden(true);
         document.addSubview(&rows_host);
         let rows = SheetRows::new(Retained::into_super(rows_host.clone()), theme);
+        let form_host = SheetBox::document(mtm);
+        form_host.setHidden(true);
+        document.addSubview(&form_host);
         let footer = SheetBox::new(mtm);
         skin.addSubview(&footer);
         let footer_line = SheetBox::new(mtm);
@@ -347,6 +363,10 @@ impl Sheet {
             body: RefCell::new(None),
             rows_host,
             rows,
+            form_host,
+            form: RefCell::new(None),
+            on_form: Rc::new(Box::new(on_form)),
+            app: *app,
             footer,
             footer_line,
             note,
@@ -388,11 +408,25 @@ impl Sheet {
         self.note.setHidden(content.note.is_none());
         let parts: &[SheetPart] = match &content.body {
             SheetBodyContent::Parts(parts) => parts,
-            SheetBodyContent::Blank(_) => &[],
+            SheetBodyContent::Blank(_) | SheetBodyContent::Form(_) => &[],
         };
         self.rows_host
-            .setHidden(matches!(content.body, SheetBodyContent::Blank(_)));
+            .setHidden(!matches!(content.body, SheetBodyContent::Parts(_)));
         self.rows.set_parts(parts);
+        self.form_host
+            .setHidden(!matches!(content.body, SheetBodyContent::Form(_)));
+        if let SheetBodyContent::Form(form) = &content.body {
+            let mut view = self.form.borrow_mut();
+            let view = view.get_or_insert_with(|| {
+                SheetFormView::new(
+                    &self.app,
+                    Retained::into_super(self.form_host.clone()),
+                    &self.theme.get(),
+                    &self.on_form,
+                )
+            });
+            view.set_form(form);
+        }
         // Другой sheet открывается с начала тела; тот же, пересобранный по состоянию (галочка,
         // доступность кнопки, примечание), сдвиг держит, как `scrollTop` браузера.
         if self.content.borrow().ck != content.ck {
@@ -453,7 +487,22 @@ impl Sheet {
     pub fn set_theme(&self, theme: &AppTheme) {
         self.theme.set(*theme);
         self.rows.set_theme(theme);
+        if let Some(form) = self.form.borrow().as_ref() {
+            form.set_theme(theme);
+        }
         self.apply_theme();
+    }
+
+    /// Отдаёт ввод полю формы тела (`data-autofocus` прототипа). `false` — формы нет или sheet
+    /// скрыт.
+    pub fn focus_form(&self) -> bool {
+        if !self.shown.get() || !matches!(self.content.borrow().body, SheetBodyContent::Form(_)) {
+            return false;
+        }
+        self.form
+            .borrow()
+            .as_ref()
+            .is_some_and(SheetFormView::focus)
     }
 
     /// Ставит sheet верхним слоем окна `window` по размеру его содержимого.
@@ -780,7 +829,12 @@ impl Sheet {
             icon: content.icon.is_some(),
             title_line: self.title.intrinsicContentSize().height,
             sub,
-            body: content.body.height(lines(&theme)),
+            body: content.body.height(lines(&theme)).unwrap_or_else(|| {
+                self.form
+                    .borrow()
+                    .as_ref()
+                    .map_or(0.0, |form| form.height(sub_width(sheet_width)))
+            }),
             note,
             buttons: widths,
         };
@@ -844,6 +898,10 @@ impl Sheet {
             }
             self.rows_host.setFrame(whole);
             self.rows.place();
+            self.form_host.setFrame(whole);
+            if let Some(form) = self.form.borrow().as_ref() {
+                form.place();
+            }
             let footer = local(frames.footer);
             self.footer.setFrame(footer.rect());
             self.footer_line
@@ -934,8 +992,14 @@ impl Sheet {
             )
             .with_ck(document.clone()),
         );
-        if matches!(content.body, SheetBodyContent::Parts(_)) {
-            nodes.extend(self.rows.inspect(&document));
+        match content.body {
+            SheetBodyContent::Parts(_) => nodes.extend(self.rows.inspect(&document)),
+            SheetBodyContent::Form(_) => {
+                if let Some(form) = self.form.borrow().as_ref() {
+                    nodes.extend(form.inspect(&document));
+                }
+            }
+            SheetBodyContent::Blank(_) => {}
         }
         let footer = format!("{ck}.footer");
         nodes.push(

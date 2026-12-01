@@ -72,6 +72,7 @@ mod press;
 mod rule;
 mod runloop;
 mod sheet;
+mod sheet_form;
 mod sheet_rows;
 mod sheet_view;
 mod split_view;
@@ -213,6 +214,10 @@ pub use runloop::{
 pub use sheet::{
     SHEET_WIDTH, SheetAction, SheetFocus, SheetIntent, SheetKey, SheetLayout, SheetSpec,
     focus_cycle as sheet_focus_cycle, key_intent as sheet_key_intent, layout as sheet_layout,
+};
+pub use sheet_form::{
+    SheetForm, SheetFormButton, SheetFormIntent, SheetFormLayout, SheetFormOrder, SheetFormSpec,
+    sheet_form_layout,
 };
 pub use sheet_rows::{SheetBodyContent, SheetPart, SheetRow, sheet_rows_layout};
 pub use sheet_view::{Sheet, SheetButton, SheetContent};

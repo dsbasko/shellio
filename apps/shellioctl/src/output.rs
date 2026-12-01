@@ -1604,6 +1604,16 @@ mod tests {
             "{}",
             overlay_text(&owned)
         );
+        // Форма воркспейса окна называет владельца без панели.
+        if let Some(open) = owned.sheet.as_mut() {
+            open.owner = shellio_control::SheetOwnerView::Workspace;
+            open.panel = None;
+        }
+        assert!(
+            overlay_text(&owned).contains("sheet gallery.sheet (workspace) Перенести проект\n"),
+            "{}",
+            overlay_text(&owned)
+        );
     }
 
     fn sample_tree(workspace: WorkspaceId, workbench: WorkbenchId) -> TreeView {

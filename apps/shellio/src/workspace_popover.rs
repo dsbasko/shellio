@@ -42,8 +42,8 @@ pub struct Line {
 
 /// Строки поповера, открытого в воркспейсе `opened`. Пусто — воркспейса `opened` нет.
 ///
-/// «Проект и рабочая область…» ждёт переключателя (`workbench.switcher`, этап 11), «Новый
-/// воркспейс» и «Изменить…» — форм воркспейса: до них строки видны без действия.
+/// «Проект и рабочая область…» ждёт переключателя (`workbench.switcher`, этап 11): до него строка
+/// видна без действия.
 #[must_use]
 pub fn lines(state: &State, opened: WorkspaceId) -> Vec<Line> {
     let workspaces = state.workspaces_in_order();
@@ -65,8 +65,8 @@ pub fn lines(state: &State, opened: WorkspaceId) -> Vec<Line> {
         .collect();
     for (id, title, key, action) in [
         (SWITCHER_ROW, "Проект и рабочая область…", "s", false),
-        (NEW_ROW, "Новый воркспейс", "n", false),
-        (EDIT_ROW, edit.as_str(), "e", false),
+        (NEW_ROW, "Новый воркспейс", "n", true),
+        (EDIT_ROW, edit.as_str(), "e", true),
         (MANAGE_ROW, "Управление проектами…", "c", true),
     ] {
         lines.push(Line {
@@ -99,6 +99,10 @@ pub enum Pick {
     Current,
     /// «Управление проектами…»: действие `projects.manage`.
     Manage,
+    /// «Новый воркспейс»: форма создания.
+    New,
+    /// «Изменить «X»…»: форма воркспейса `X`, в котором открыт поповер.
+    Edit(WorkspaceId),
 }
 
 /// Почему строка ничего не делает.
@@ -143,6 +147,8 @@ pub fn pick(state: &State, opened: WorkspaceId, row: &str) -> Result<Pick, Refus
     }
     match row {
         MANAGE_ROW => Ok(Pick::Manage),
+        NEW_ROW => Ok(Pick::New),
+        EDIT_ROW => Ok(Pick::Edit(opened)),
         _ => Err(Refused::NoAction),
     }
 }
@@ -233,8 +239,8 @@ mod tests {
                 ("Работа", Some("2 проекта"), Some("⌘2"), true, true),
                 ("Песочница", Some("0 проектов"), Some("⌘3"), false, true),
                 ("Проект и рабочая область…", None, Some("s"), false, false),
-                ("Новый воркспейс", None, Some("n"), false, false),
-                ("Изменить «Работа»…", None, Some("e"), false, false),
+                ("Новый воркспейс", None, Some("n"), false, true),
+                ("Изменить «Работа»…", None, Some("e"), false, true),
                 ("Управление проектами…", None, Some("c"), false, true),
             ]
         );
@@ -266,7 +272,9 @@ mod tests {
         assert_eq!(pick(&state, ws(1), &row(2)), Ok(Pick::Focus(ws(2))));
         assert_eq!(pick(&state, ws(1), &row(1)), Ok(Pick::Current));
         assert_eq!(pick(&state, ws(1), "cat"), Ok(Pick::Manage));
-        for disabled in ["sw", "new", "edit", "ws.x", "other"] {
+        assert_eq!(pick(&state, ws(1), "new"), Ok(Pick::New));
+        assert_eq!(pick(&state, ws(1), "edit"), Ok(Pick::Edit(ws(1))));
+        for disabled in ["sw", "ws.x", "other"] {
             assert_eq!(
                 pick(&state, ws(1), disabled),
                 Err(Refused::NoAction),
@@ -276,7 +284,13 @@ mod tests {
         assert_eq!(pick(&state, ws(1), &row(4)), Err(Refused::Gone));
         // Активный воркспейс сменился после открытия: ни одна строка его не меняет.
         state.window.active_workspace = Some(ws(2));
-        for stale in [row(3), row(1), "cat".to_owned()] {
+        for stale in [
+            row(3),
+            row(1),
+            "cat".to_owned(),
+            "new".to_owned(),
+            "edit".to_owned(),
+        ] {
             assert_eq!(pick(&state, ws(1), &stale), Err(Refused::Stale), "{stale}");
         }
         assert_eq!(pick(&state, ws(2), &row(3)), Ok(Pick::Focus(ws(3))));

@@ -47,18 +47,21 @@ use shellio::projections;
 use shellio::receipts::{Ending, Ring, Sent};
 use shellio::scene::{self, SplitId, ViewportGate};
 use shellio::which_titles;
+use shellio::workspace_form::{self, Form};
 use shellio::workspace_popover::{self, Pick};
 use shellio_appkit::{
-    App, ChromeIntent, ChromeState, CommandLine, CommandPalette, CommandPaletteState, CountKind,
-    DisplayTicks, FieldFocus, Frame, HintItem, HintOverlay, HintOverlayState, InspectNode,
-    KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor, MENU_ACTIONS, MainMenu,
-    MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState, MonitorEvent,
-    NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow, PopoverContent,
-    PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SheetContent, SheetIntent, SplitAxis,
-    SplitDrag, Startup, StatusHint, StatusLine, StatusToast, TabStatus, TabStripFacts,
-    TextFieldIntent, TextFieldState, ThemeSelection, ToastTone, Transition, TransitionPath,
-    TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem,
-    WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
+    App, ButtonKind, ChromeIntent, ChromeState, CommandLine, CommandPalette, CommandPaletteState,
+    CountKind, DisplayTicks, FieldFocus, Frame, HintItem, HintOverlay, HintOverlayState,
+    InspectNode, KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor, MENU_ACTIONS,
+    MainMenu, MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState,
+    MonitorEvent, NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow,
+    PopoverContent, PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SheetBodyContent,
+    SheetButton, SheetContent, SheetForm, SheetFormButton, SheetFormIntent, SheetFormOrder,
+    SheetIntent, SplitAxis, SplitDrag, Startup, StatusHint, StatusLine, StatusToast, TabStatus,
+    TabStripFacts, TextFieldIntent, TextFieldState, ThemeSelection, ToastTone, Transition,
+    TransitionPath, TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey,
+    WhichKeyItem, WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line,
+    late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -75,9 +78,10 @@ use shellio_control::{
     VirtualListView, WhichItemView, WhichKeyView, WindowView,
 };
 use shellio_core::{
-    AppearanceChoice, Command, CoreError, CoreHandle, Delivery, HistoryStep, ListAction, Mirror,
-    MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Query, Reply, ReplyValue, SheetMarker,
-    State, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId, open_workbench,
+    AppearanceChoice, Command, CommandValue, CoreError, CoreHandle, Delivery, HistoryStep,
+    ListAction, Mirror, MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Query, Reply,
+    ReplyValue, SheetMarker, State, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
+    open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
@@ -826,6 +830,7 @@ impl OwnerWindow {
         self.sync_sheet_view();
         self.sync_notifications();
         self.sync_workspace_popover();
+        self.sync_workspace_form();
         self.sync_which_view();
         self.sync_hint_view();
         self.sync_cmdline_view();
@@ -854,11 +859,11 @@ impl OwnerWindow {
     /// Тело, чей sheet заменён другим владельцем, получает закрытие без действия.
     fn open_sheet(&mut self, open: SheetOpen) {
         self.close_popover();
-        let panel = matches!(open.owner, SheetOwner::Panel(_));
+        let marks = !matches!(open.owner, SheetOwner::Gallery);
         let (actions, replaced) = self.sheet.open(&self.window, open);
         with_router(|router| router.open_sheet(actions));
         // Пробный sheet галереи признака не ставит: воркспейсов в галерее нет.
-        if panel && self.sheet_marker.is_none() {
+        if marks && self.sheet_marker.is_none() {
             self.sheet_marker = mark_sheet();
         }
         tell_sheet(replaced);
@@ -889,6 +894,7 @@ impl OwnerWindow {
     /// Sheet тела живёт, пока тело в показанной рабочей области: закрытое, пересобранное или
     /// ушедшее тело закрывает его молча, припаркованное — с исходом «закрыт».
     fn sync_sheet_owner(&mut self) {
+        self.sync_workspace_form();
         let Some(SheetOwner::Panel(body)) = self.sheet.owner() else {
             return;
         };
@@ -988,6 +994,27 @@ impl OwnerWindow {
             Some(lines) => {
                 if let Some(actions) = self.popover.set_rows(&self.window, workspace_rows(lines)) {
                     with_router(|router| router.set_popover_rows(actions));
+                }
+            }
+        }
+    }
+
+    /// Форма воркспейса следует за зеркалом, причинами и введённым именем: доступность кнопок,
+    /// номер и примечание. Воркспейса формы «Воркспейс» больше нет — форма закрывается без
+    /// действия.
+    fn sync_workspace_form(&mut self) {
+        let Some(SheetOwner::Workspace(form)) = self.sheet.owner() else {
+            return;
+        };
+        let name = self.sheet.form_name().to_owned();
+        let Some(view) = form_view(form, &name) else {
+            return;
+        };
+        match view {
+            None => self.finish_sheet(Closing::Dismiss),
+            Some(view) => {
+                if let Some(actions) = self.sheet.update(&self.window, form_content(&view, &name)) {
+                    with_router(|router| router.set_sheet_actions(actions));
                 }
             }
         }
@@ -2353,9 +2380,12 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
     let popover = PopoverUi::new(app, &window.selection().theme(), |intent| {
         defer(move |_| on_popover_row(intent));
     });
-    let sheet = SheetUi::new(app, &window.selection().theme(), |index| {
-        defer(move |_| run_sheet_action(index));
-    });
+    let sheet = SheetUi::new(
+        app,
+        &window.selection().theme(),
+        |index| defer(move |app| run_sheet_action(app, index)),
+        |intent| defer(move |app| on_form_intent(app, intent)),
+    );
     let projection = MIRROR.with(|mirror| mirror.borrow().as_ref().map(Projection::of));
     let applied = window.selection();
     WINDOW.with(|slot| {
@@ -2854,9 +2884,9 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
             Verdict::Swallow
         }
         Some(Decision::Sheet(intent)) => {
-            defer_measured(event, move |_| {
+            defer_measured(event, move |app| {
                 forget_status(seen);
-                on_sheet_key(intent);
+                on_sheet_key(app, intent);
             });
             Verdict::Swallow
         }
@@ -4296,6 +4326,8 @@ fn run_workspace_row(app: &App, opened: WorkspaceId, row: &str, source: ReceiptS
         }
         Some(Ok(Pick::Current)) => note_receipt(Some(Sent::action(name, source)), Ending::Done),
         Some(Ok(Pick::Manage)) => handle(app, UiCommand::ProjectsManage, Some(source)),
+        Some(Ok(Pick::New)) => open_workspace_form(Form::New, source),
+        Some(Ok(Pick::Edit(workspace))) => open_workspace_form(Form::Edit(workspace), source),
         Some(Err(refused)) => {
             with_window(|owner| owner.show_status(Some(refused.message())));
             note_receipt(Some(Sent::action(name, source)), Ending::NotApplicable);
@@ -4654,9 +4686,9 @@ fn run_popover_row(at: usize, source: ReceiptSource) {
 /// Клавиша открытого sheet. `Esc` слой уже снял: вид следует за ним и возвращает ввод. `Tab`
 /// ведёт фокус по кругу контролов sheet, `Enter` и `Space` нажимают контрол под фокусом той же
 /// целью, что щелчок, клавиша действия исполняет его.
-fn on_sheet_key(intent: SheetIntent) {
+fn on_sheet_key(app: &App, intent: SheetIntent) {
     match intent {
-        SheetIntent::Run(index) => run_sheet_action(index),
+        SheetIntent::Run(index) => run_sheet_action(app, index),
         SheetIntent::Cancel => {
             with_window(|owner| owner.bump());
         }
@@ -4675,18 +4707,221 @@ fn on_sheet_key(intent: SheetIntent) {
 }
 
 /// Действие номер `index` открытого sheet: что оно делает, решает его владелец.
-fn run_sheet_action(index: usize) {
-    with_window(|owner| {
-        let Some(kind) = owner.sheet.owner() else {
-            return;
-        };
+fn run_sheet_action(app: &App, index: usize) {
+    let form = with_window(|owner| {
+        let kind = owner.sheet.owner()?;
         match kind {
             // Любое действие пробного sheet закрывает его.
             SheetOwner::Gallery => owner.close_sheet(),
             // Действие sheet тела закрывает его и уходит телу: что делать дальше, решает вид.
             SheetOwner::Panel(_) => owner.finish_sheet(Closing::Action(index)),
+            SheetOwner::Workspace(form) => return Some((form, owner.sheet.form_name().to_owned())),
         }
         owner.bump();
+        None
+    })
+    .flatten();
+    if let Some((form, name)) = form {
+        run_form_action(app, form, &name, index);
+    }
+}
+
+/// Причины окна для форм воркспейса: препятствия удаления у убранных проектов.
+fn form_view(form: Form, name: &str) -> Option<Option<workspace_form::View>> {
+    MIRROR.with(|mirror| {
+        let mirror = mirror.try_borrow().ok()?;
+        let state = mirror.as_ref()?.state();
+        CAUSES.with(|causes| {
+            let causes = causes.try_borrow().ok()?;
+            Some(workspace_form::view(
+                state,
+                &causes.view().causes,
+                form,
+                name,
+            ))
+        })
+    })
+}
+
+/// Состав sheet формы воркспейса с именем `name` в поле.
+fn form_content(view: &workspace_form::View, name: &str) -> SheetContent {
+    let button = |title: &str, enabled: bool| SheetFormButton {
+        title: title.to_owned(),
+        enabled,
+    };
+    SheetContent {
+        ck: workspace_form::CK.to_owned(),
+        icon: Some(workspace_form::ICON.to_owned()),
+        title: view.title.to_owned(),
+        sub: view.sub.map(str::to_owned),
+        note: None,
+        width: Some(view.width),
+        body: SheetBodyContent::Form(SheetForm {
+            label: workspace_form::NAME_LABEL.to_owned(),
+            value: name.to_owned(),
+            placeholder: view.placeholder.to_owned(),
+            order: view.order.as_ref().map(|order| SheetFormOrder {
+                label: workspace_form::ORDER_LABEL.to_owned(),
+                key: order.key(),
+                up: button("Выше", order.up),
+                down: button("Ниже", order.down),
+            }),
+            note: view.note.clone(),
+        }),
+        buttons: view
+            .actions
+            .iter()
+            .map(|action| SheetButton {
+                title: action.title.to_owned(),
+                kind: match action.kind {
+                    workspace_form::Kind::Plain => ButtonKind::Plain,
+                    workspace_form::Kind::Primary => ButtonKind::Primary,
+                    workspace_form::Kind::Danger => ButtonKind::Danger,
+                },
+                enabled: action.enabled,
+                key: action.key.map(str::to_owned),
+            })
+            .collect(),
+    }
+}
+
+/// Форма воркспейса из строки поповера (`S.wsNew`, `S.wsEdit`): открывается с полем в фокусе и
+/// признаком sheet в акторе. Скрытое окно, галерея, модальное наложение и исчезнувший воркспейс —
+/// открывать нечего.
+fn open_workspace_form(form: Form, source: ReceiptSource) {
+    let tag = Some(Sent::action(
+        UiCommand::WorkspacePopover.keymap_name(),
+        source,
+    ));
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    let name = MIRROR.with(|mirror| {
+        let mirror = mirror.borrow();
+        workspace_form::initial_name(mirror.as_ref()?.state(), form)
+    });
+    let opened = name.and_then(|name| Some((form_view(form, &name).flatten()?, name)));
+    let Some((view, name)) = opened else {
+        with_window(|owner| owner.show_status(Some(workspace_form::Refused::Gone.message())));
+        return note_receipt(tag, Ending::NotApplicable);
+    };
+    if modal || shown != Some(true) {
+        return note_receipt(tag, Ending::NotApplicable);
+    }
+    with_window(|owner| {
+        owner.sheet.set_form_name(name.clone());
+        owner.open_sheet(SheetOpen {
+            owner: SheetOwner::Workspace(form),
+            content: form_content(&view, &name),
+        });
+        owner.bump();
+    });
+    note_receipt(tag, Ending::Done);
+}
+
+/// Намерение формы воркспейса: ввод имени пересобирает форму, «Выше» и «Ниже» сразу меняют порядок
+/// (`workspace.order`), форма остаётся открытой.
+fn on_form_intent(app: &App, intent: SheetFormIntent) {
+    let form = with_window(|owner| match owner.sheet.owner() {
+        Some(SheetOwner::Workspace(form)) => Some(form),
+        Some(SheetOwner::Gallery | SheetOwner::Panel(_)) | None => None,
+    })
+    .flatten();
+    let Some(form) = form else {
+        return;
+    };
+    let up = match intent {
+        SheetFormIntent::Changed(name) => {
+            with_window(|owner| {
+                owner.sheet.set_form_name(name);
+                owner.bump();
+            });
+            return;
+        }
+        SheetFormIntent::Up => true,
+        SheetFormIntent::Down => false,
+    };
+    let Form::Edit(workspace) = form else {
+        return;
+    };
+    let command = MIRROR.with(|mirror| {
+        let mirror = mirror.borrow();
+        workspace_form::step(mirror.as_ref()?.state(), workspace, up)
+    });
+    if let Some(command) = command {
+        let sent = Sent::command(command.name(), &command, ReceiptSource::Button);
+        send_ui(app, command, Some(sent));
+    }
+}
+
+/// Действие номер `index` формы воркспейса с именем `name`, проверенное по зеркалу и причинам в
+/// момент нажатия. Команда идёт после закрытия формы: признак sheet снят и смену воркспейса не
+/// держит. Новый воркспейс после ответа становится активным тем же путём, что `Cmd-<n>`.
+fn run_form_action(app: &App, form: Form, name: &str, index: usize) {
+    let run = MIRROR.with(|mirror| {
+        let mirror = mirror.borrow();
+        let state = mirror.as_ref()?.state();
+        CAUSES.with(|causes| {
+            Some(workspace_form::run(
+                state,
+                &causes.borrow().view().causes,
+                form,
+                name,
+                index,
+            ))
+        })
+    });
+    let command = match run {
+        Some(Ok(workspace_form::Run::Command(command))) => command,
+        Some(Ok(workspace_form::Run::Cancel)) => {
+            with_window(|owner| {
+                owner.close_sheet();
+                owner.bump();
+            });
+            return;
+        }
+        Some(Err(refused)) => {
+            with_window(|owner| {
+                if refused == workspace_form::Refused::Gone {
+                    owner.close_sheet();
+                }
+                owner.show_status(Some(refused.message()));
+                owner.bump();
+            });
+            return;
+        }
+        None => return,
+    };
+    with_window(|owner| {
+        owner.finish_sheet(Closing::Action(index));
+        owner.bump();
+    });
+    let tag = Some(Sent::command(
+        command.name(),
+        &command,
+        ReceiptSource::Button,
+    ));
+    if !matches!(command, Command::WorkspaceCreate { .. }) {
+        return send_ui(app, command, tag);
+    }
+    let sent = command.clone();
+    request_jump(command, move |app, outcome| match outcome {
+        Ok(reply) => {
+            note_receipt(tag, Ending::Reply(&reply));
+            if let ReplyValue::Command(CommandValue::Workspace { workspace }) = reply.value {
+                let focus = Command::WindowFocusWorkspace { workspace };
+                let sent = Sent::command(focus.name(), &focus, ReceiptSource::Button);
+                send_ui(app, focus, Some(sent));
+            }
+        }
+        Err(Failure::Core(error)) => {
+            if !on_refused(app, &sent, &error) {
+                note_receipt(tag, Ending::Refused(&error));
+            }
+        }
+        Err(Failure::NoReply | Failure::NoCore) => {
+            note_receipt(tag, Ending::NoReply);
+            with_window(|owner| owner.show_status(Some("Ядро не ответило")));
+        }
     });
 }
 
