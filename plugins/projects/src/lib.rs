@@ -9,6 +9,7 @@ pub mod bulk;
 pub mod face;
 pub mod model;
 pub mod screen;
+pub mod sheet;
 pub mod view;
 
 use shellio_plugin_api::Entry;

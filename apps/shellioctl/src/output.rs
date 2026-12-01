@@ -914,11 +914,13 @@ fn overlay_text(view: &OverlayView) -> String {
         } else {
             ""
         };
+        let owner = match sheet.panel {
+            Some(panel) => format!("{} {panel}", sheet.owner.as_str()),
+            None => sheet.owner.as_str().to_owned(),
+        };
         out.push_str(&format!(
-            "sheet {} ({}) {}{focus}\n",
-            sheet.ck,
-            sheet.owner.as_str(),
-            sheet.title
+            "sheet {} ({owner}) {}{focus}\n",
+            sheet.ck, sheet.title
         ));
         for (index, action) in sheet.actions.iter().enumerate() {
             let mark = if sheet.focus_action == Some(index) {
@@ -1567,6 +1569,7 @@ mod tests {
             popover: None,
             sheet: Some(shellio_control::SheetStateView {
                 owner: shellio_control::SheetOwnerView::Gallery,
+                panel: None,
                 ck: "gallery.sheet".to_owned(),
                 title: "Перенести проект".to_owned(),
                 actions: vec![
@@ -1583,6 +1586,23 @@ mod tests {
             "наложение: нет, PID 7\nsheet gallery.sheet (gallery) Перенести проект, ввод у него\n  \
              Убрать (danger, недоступно)\n\
              * Перенести Cmd-Enter (primary)\n"
+        );
+        // Sheet тела панели называет её.
+        let panel: PanelId =
+            serde_json::from_value(serde_json::json!("00000000-0000-0000-0000-000000000009"))
+                .unwrap();
+        let mut owned = sheet;
+        if let Some(open) = owned.sheet.as_mut() {
+            open.owner = shellio_control::SheetOwnerView::Panel;
+            open.panel = Some(panel);
+            open.focused = false;
+        }
+        assert!(
+            overlay_text(&owned).contains(
+                "sheet gallery.sheet (panel 00000000-0000-0000-0000-000000000009) Перенести проект\n"
+            ),
+            "{}",
+            overlay_text(&owned)
         );
     }
 

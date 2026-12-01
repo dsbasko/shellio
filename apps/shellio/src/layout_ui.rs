@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use shellio::bodies::{
-    self, Bodies, Build, KeyOutcome, KeyRefusal, PageTicket, SharedPages, SharedRequests, Shell,
-    Ticket,
+    self, Bodies, Build, Holder, KeyOutcome, KeyRefusal, PageTicket, SharedPages, SharedRequests,
+    SheetBody, Shell, Ticket,
 };
 use shellio::empty_workbench;
 use shellio::key_router::PanelFocus;
@@ -33,15 +33,17 @@ use shellio::scene::{
 use shellio_appkit::{
     App, ButtonKeys, EmptyCard, EmptyNote, EmptyPlate, ExpandStub, FILTER_PLACEHOLDER,
     FilterGround, Frame, Insets, MainWindow, Menu, MenuEntry, MenuIntent, MenuItem, Pane,
-    PanelView, Plate, Presentation, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView,
-    StubCard, StubIntent, Tab, TabDrag, TabIntent, TabStatus, TabStripState, TextField,
+    PanelView, Plate, Presentation, SheetContent, SplitDirection, SplitDrag, SplitSlot, SplitSpec,
+    SplitView, StubCard, StubIntent, Tab, TabDrag, TabIntent, TabStatus, TabStripState, TextField,
     TextFieldIntent, TextFieldState, ZoneSide, filter_size,
 };
 use shellio_control::{ComponentState, ComponentView, ModeReceiver, PanelNodeView, PartNodeView};
 use shellio_core::{CausesView, Command, PanelId, PluginId, Revision, State, layout_metrics};
 use shellio_layout::{Point, Rect, Viewport, Zone, ZoneMap};
 use shellio_plugin_api::{PageRequest, Registry};
-use shellio_plugin_view::{Body, Done, Handled, PageDone, PanelRequest, PluginView, ViewIntent};
+use shellio_plugin_view::{
+    Body, Done, Handled, PageDone, PanelRequest, PluginView, SheetEvent, ViewIntent,
+};
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
 use crate::window_ui;
@@ -94,6 +96,16 @@ pub enum PanelAction {
 /// Запрос тела панели хосту: номер запроса, по которому вернётся исход, и сам запрос.
 type OnRequest = Rc<dyn Fn(Ticket, PanelRequest)>;
 type OnPage = Rc<dyn Fn(PageTicket, PageRequest)>;
+/// Sheet окна, который открывает тело: тело-владелец и состав.
+type OnSheet = Rc<dyn Fn(SheetBody, SheetContent)>;
+
+/// Связи тел панелей с окном: запросы, чтения страниц и sheet окна. Все вызываются на главном
+/// потоке изнутри AppKit и вызовов тел и не должны синхронно трогать раскладку.
+pub struct BodyLinks {
+    pub request: OnRequest,
+    pub page: OnPage,
+    pub sheet: OnSheet,
+}
 
 /// Намерение строки фильтра панели: ввод, `Enter` или `Esc`.
 type OnFilter = Rc<dyn Fn(PanelId, TextFieldIntent)>;
@@ -237,8 +249,7 @@ pub struct LayoutUi {
     theme: AppTheme,
     motion: Motion,
     on_panel: Rc<dyn Fn(PanelAction)>,
-    on_request: OnRequest,
-    on_page: OnPage,
+    links: BodyLinks,
     on_filter: OnFilter,
     /// Реестр плагинов процесса: `min_size` панелей сцены, модели и значки плагинов.
     registry: Arc<Registry>,
@@ -254,16 +265,15 @@ pub struct LayoutUi {
 
 impl LayoutUi {
     /// Пустая раскладка в содержимом окна `window`. `on_drag` получает конец перетаскивания
-    /// разделителя, `on_panel` — щелчки по вкладкам и телам панелей, `on_request` — запросы тел
-    /// плагинов, `on_filter` — намерения строки фильтра панели; все вызываются на главном потоке
-    /// изнутри AppKit и не должны синхронно трогать раскладку.
+    /// разделителя, `on_panel` — щелчки по вкладкам и телам панелей, `links` — запросы, чтения и
+    /// sheet тел плагинов, `on_filter` — намерения строки фильтра панели; все вызываются на главном
+    /// потоке изнутри AppKit и не должны синхронно трогать раскладку.
     pub fn new(
         app: &App,
         window: &MainWindow,
         on_drag: impl Fn(SplitId, SplitDrag) + 'static,
         on_panel: impl Fn(PanelAction) + 'static,
-        on_request: impl Fn(Ticket, PanelRequest) + 'static,
-        on_page: impl Fn(PageTicket, PageRequest) + 'static,
+        links: BodyLinks,
         on_filter: impl Fn(PanelId, TextFieldIntent) + 'static,
     ) -> LayoutUi {
         let selection = window.selection();
@@ -341,8 +351,7 @@ impl LayoutUi {
             theme,
             motion: selection.motion,
             on_panel,
-            on_request: Rc::new(on_request),
-            on_page: Rc::new(on_page),
+            links,
             on_filter: Rc::new(on_filter),
             registry,
             factories,
@@ -350,6 +359,16 @@ impl LayoutUi {
             input: BTreeSet::new(),
             keys: StripKeys::default(),
         }
+    }
+
+    /// Где тело `body` — владелец sheet окна — по последней сцене.
+    pub fn sheet_holder(&self, body: SheetBody) -> Holder {
+        self.bodies.holder(body)
+    }
+
+    /// Исход sheet окна телу `body`, если оно живо.
+    pub fn sheet_event(&mut self, body: SheetBody, event: SheetEvent) -> bool {
+        self.bodies.sheet(body, event)
     }
 
     /// Обратный вызов исхода запроса `ticket`, если тело его ещё ждёт.
@@ -871,9 +890,8 @@ impl LayoutUi {
             factories: self.factories.as_ref(),
             parking: &self.container,
             requests: self.bodies.requests(),
-            on_request: &self.on_request,
+            links: &self.links,
             pages: self.bodies.pages(),
-            on_page: &self.on_page,
         };
         self.bodies.sync(
             &bodies::Frame {
@@ -1975,23 +1993,24 @@ struct Hosts<'a> {
     /// Корень раскладки: в нём стоят припаркованные контейнеры.
     parking: &'a Pane,
     requests: SharedRequests,
-    on_request: &'a OnRequest,
+    links: &'a BodyLinks,
     pages: SharedPages,
-    on_page: &'a OnPage,
 }
 
 impl Shell for Hosts<'_> {
     fn build(&mut self, order: Build<'_>) -> Option<Body> {
         let factory = self.factories?.get(order.plugin)?;
         let view = self.views.get(&order.panel)?;
-        let on_request = Rc::clone(self.on_request);
+        let on_request = Rc::clone(&self.links.request);
+        let on_sheet = Rc::clone(&self.links.sheet);
         let sink = bodies::sink(
             order.panel,
             order.generation,
             Rc::clone(&self.requests),
             move |ticket, request| on_request(ticket, request),
+            move |body, content| on_sheet(body, content),
         );
-        let on_page = Rc::clone(self.on_page);
+        let on_page = Rc::clone(&self.links.page);
         let pages = bodies::page_reader(
             (order.panel, order.generation),
             Rc::clone(&self.pages),

@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use serde_json::Value;
+use shellio_appkit::SheetContent;
 use shellio_core::{
     CausesView, Command, CoreError, ListAction, PanelData, PanelId, PanelStatus, PluginId, Query,
     Revision, State, WorkspaceId,
@@ -27,7 +28,7 @@ use shellio_layout::{Geometry, Layout};
 use shellio_plugin_api::{PAGE_LIMIT, PageRequest, Presentation, Projections, Refusal, Registry};
 use shellio_plugin_view::{
     Body, Done, Handled, KeyAnswer, ListMove, PageDone, PageReader, PanelRequest, PanelSink,
-    PluginView, ViewIntent,
+    PluginView, SheetEvent, ViewIntent,
 };
 
 use crate::intents::{self, Routed};
@@ -167,18 +168,40 @@ pub fn settle_request<D>(requests: &RefCell<Requests<D>>, ticket: Ticket) -> Opt
 }
 
 /// Отправитель запросов тела панели `panel` поколения `generation`: запрос получает номер и уходит
-/// в `on_request`, исход ждёт в `requests`. Запрос тела, которого уже нет, не уходит.
+/// в `on_request`, исход ждёт в `requests`. Запрос тела, которого уже нет, не уходит. Sheet окна
+/// тело открывает через `on_sheet` со своей панелью и поколением: живо ли тело к открытию,
+/// проверяет окно.
 pub fn sink(
     panel: PanelId,
     generation: u64,
     requests: SharedRequests,
     on_request: impl Fn(Ticket, PanelRequest) + 'static,
+    on_sheet: impl Fn(SheetBody, SheetContent) + 'static,
 ) -> PanelSink {
     PanelSink::new(move |request, done| {
         if let Some(ticket) = begin_request(&requests, panel, generation, done) {
             on_request(ticket, request);
         }
     })
+    .with_sheet(move |content| on_sheet(SheetBody { panel, generation }, content))
+}
+
+/// Тело, от имени которого открыт sheet окна: панель и поколение тела.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SheetBody {
+    pub panel: PanelId,
+    pub generation: u64,
+}
+
+/// Где тело владельца sheet по последней сцене.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    /// Тело живо, его контейнер в показанной рабочей области.
+    Shown,
+    /// Тело живо, контейнер припаркован: рабочая область не показана.
+    Parked,
+    /// Тела этого поколения нет: закрыто, пересобрано или панель ушла.
+    Gone,
 }
 
 /// Чтение страницы в пути: владелец читателя и номер чтения.
@@ -850,6 +873,34 @@ impl Bodies {
         }))
     }
 
+    /// Где тело `body` — владелец sheet окна.
+    pub fn holder(&self, body: SheetBody) -> Holder {
+        let Some(hosted) = self.panels.get(&body.panel) else {
+            return Holder::Gone;
+        };
+        match &hosted.live {
+            Some(live) if live.generation == body.generation && hosted.parked => Holder::Parked,
+            Some(live) if live.generation == body.generation => Holder::Shown,
+            Some(_) | None => Holder::Gone,
+        }
+    }
+
+    /// Исход sheet окна телу `body`, если оно живо. `false` — тела этого поколения нет: поздний
+    /// исход посчитан местом исходов запросов и отброшен.
+    pub fn sheet(&mut self, body: SheetBody, event: SheetEvent) -> bool {
+        let live = self
+            .panels
+            .get_mut(&body.panel)
+            .and_then(|hosted| hosted.live.as_mut())
+            .filter(|live| live.generation == body.generation);
+        let Some(live) = live else {
+            shellio_appkit::late_callback(LATE_DONE);
+            return false;
+        };
+        live.body.view_mut().sheet(event);
+        true
+    }
+
     /// Виды всех построенных тел, включая припаркованные.
     pub fn views_mut(&mut self) -> impl Iterator<Item = &mut dyn PluginView> {
         self.panels
@@ -946,6 +997,9 @@ mod tests {
         }
         fn set_theme(&mut self, _theme: &AppTheme) {
             self.say("theme".to_owned());
+        }
+        fn sheet(&mut self, event: SheetEvent) {
+            self.say(format!("sheet {event:?}"));
         }
         fn set_active(&mut self, active: bool) {
             self.say(format!("active {active}"));
@@ -1326,6 +1380,78 @@ mod tests {
         assert_eq!(host.of(panel), Vec::<String>::new());
         host.visible = true;
         assert_eq!(host.of(panel), ["active true"], "окно показано");
+    }
+
+    /// Владелец sheet — тело своего поколения: исход sheet доходит до живого тела, в том числе
+    /// припаркованного, а пересобранное или закрытое тело его не получает.
+    #[test]
+    fn sheet_belongs_to_the_body_of_its_generation() {
+        let mut host = Host::new();
+        let panel = host.open_list(list("a", false));
+        host.sync();
+        let (_, generation) = *host.shell.generations.last().unwrap();
+        let owner = SheetBody { panel, generation };
+        assert_eq!(host.bodies.holder(owner), Holder::Shown);
+        let heard = |host: &Host| std::mem::take(&mut *host.shell.log.borrow_mut());
+        assert!(host.bodies.sheet(owner, SheetEvent::Action(1)));
+        assert_eq!(heard(&host), [format!("{} sheet Action(1)", tag(panel))]);
+
+        // Уход окна к другой рабочей области паркует контейнер: тело живо и получает исход.
+        let second = host.second_workbench();
+        let first = host.fixture.workbench;
+        host.show(second);
+        host.sync();
+        assert_eq!(host.bodies.holder(owner), Holder::Parked);
+        assert!(host.bodies.sheet(owner, SheetEvent::Dismissed));
+        assert_eq!(heard(&host), [format!("{} sheet Dismissed", tag(panel))]);
+        host.show(first);
+        host.sync();
+        assert_eq!(host.bodies.holder(owner), Holder::Shown);
+
+        // Тело закрыто уходом из `ready` и построено заново: прежнее поколение исхода не получает.
+        let late = late_callbacks();
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::StateNewer);
+        host.sync();
+        assert_eq!(host.bodies.holder(owner), Holder::Gone);
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::Ready);
+        host.sync();
+        let (_, reborn) = *host.shell.generations.last().unwrap();
+        assert_ne!(reborn, generation);
+        assert_eq!(host.bodies.holder(owner), Holder::Gone);
+        heard(&host);
+        assert!(!host.bodies.sheet(owner, SheetEvent::Action(0)));
+        assert!(heard(&host).is_empty(), "новое тело чужой исход не слышит");
+        let counted = |calls: &[shellio_appkit::LateCallbacks]| {
+            calls
+                .iter()
+                .find(|call| call.site == LATE_DONE)
+                .map_or(0, |call| call.count)
+        };
+        // Счётчик общий для процесса: параллельные тесты могут добавить свои поздние вызовы.
+        assert!(counted(&late_callbacks()) > counted(&late));
+        let owner = SheetBody {
+            panel,
+            generation: reborn,
+        };
+        assert_eq!(host.bodies.holder(owner), Holder::Shown);
+
+        // Панель ушла из раскладки: тела нет.
+        host.layout(|layout| layout.close(panel).unwrap());
+        host.sync();
+        assert_eq!(host.bodies.holder(owner), Holder::Gone);
+        assert_eq!(
+            host.bodies.holder(SheetBody {
+                panel: id(0x7e),
+                generation: 1,
+            }),
+            Holder::Gone
+        );
     }
 
     #[test]
@@ -2355,6 +2481,105 @@ mod tests {
             "busy",
             "другой отказ — своей причиной"
         );
+    }
+
+    /// Sheet каталога через хост: состав `preview` из ответа ядра открывает sheet, его кнопка
+    /// действия подтверждает тем же маршрутом намерения, отказ `set_changed` снова даёт sheet
+    /// нового состава, «Отменить» бросает действие.
+    #[test]
+    fn catalog_sheet_runs_its_flow_through_the_host() {
+        use plugin_projects::browse::Browse;
+        use plugin_projects::screen::{Acted, Screen};
+        use plugin_projects::sheet::{CANCEL, CONFIRM};
+        use shellio_core::{CommandValue, MemberState, Reply, ReplyValue, SetMember};
+        use shellio_plugin_api::{CatalogLine, CatalogPage, PageTotals};
+
+        let fixture = fixture();
+        let state = Some(&fixture.state);
+        let (a, b): (ProjectId, ProjectId) = (id(0x61), id(0x62));
+        let line = |project: ProjectId, title: &str| CatalogLine {
+            id: project.to_string(),
+            title: title.to_owned(),
+            roots: Vec::new(),
+            listed: true,
+            position: Some(1),
+            removed: false,
+            last_opened_at: None,
+            workbenches: 0,
+        };
+        let (mut screen, first) = Screen::new(Browse::default(), 1);
+        let page = CatalogPage {
+            revision: 1,
+            workspace: "w".to_owned(),
+            request: first,
+            rows: vec![line(a, "alpha"), line(b, "beta")],
+            totals: PageTotals {
+                listed: 2,
+                registered: 2,
+                removed: 0,
+                found: 2,
+            },
+        };
+        assert_eq!(screen.accept(&page, 10), None);
+        let route = |acted: Acted| {
+            let Acted::Bulk(ask) = acted else {
+                panic!("ожидался шаг массового действия, получено {acted:?}");
+            };
+            match request_command(state, fixture.terminal, PanelRequest::from(ask)) {
+                Ok(Routed::Core { command, .. }) => command,
+                other => panic!("намерение ушло не ядру: {other:?}"),
+            }
+        };
+        let preview = |ready: Vec<ProjectId>| Reply {
+            revision: Revision(7),
+            value: ReplyValue::Command(CommandValue::Composition {
+                ready,
+                refused: Vec::new(),
+            }),
+        };
+
+        for project in [a, b] {
+            assert_eq!(screen.check_row(&project.to_string()), Acted::Local);
+        }
+        let start = screen.act("projects.remove").expect("действие каталога");
+        assert!(matches!(
+            route(start),
+            Command::ProjectRemove { projects, preview: true } if projects == [a, b]
+        ));
+        assert_eq!(
+            screen.answer(Ok(projections::answer(&preview(vec![a, b])))),
+            Acted::Local
+        );
+        let sheet = screen.sheet().expect("sheet состава");
+        assert_eq!(sheet.title, "Убрать из каталога: 2 проекта");
+        assert!(sheet.buttons[CONFIRM].enabled);
+
+        let confirm = screen.sheet_event(SheetEvent::Action(CONFIRM));
+        assert!(matches!(
+            route(confirm),
+            Command::ProjectRemove { projects, preview: false } if projects == [a, b]
+        ));
+        assert_eq!(screen.sheet(), None, "подтверждение ждёт исхода без sheet");
+        let changed = refusal(&Failure::Core(CoreError::set_changed(
+            "project.remove",
+            &[SetMember {
+                project: b,
+                state: MemberState::Missing,
+            }],
+        )));
+        let again = screen.answer(Err(changed));
+        assert!(matches!(
+            route(again),
+            Command::ProjectRemove { projects, preview: true } if projects == [a, b]
+        ));
+        assert_eq!(
+            screen.answer(Ok(projections::answer(&preview(vec![a])))),
+            Acted::Local
+        );
+        assert!(screen.sheet().is_some(), "новый состав — снова sheet");
+
+        assert_eq!(screen.sheet_event(SheetEvent::Action(CANCEL)), Acted::Local);
+        assert_eq!(screen.flow(), None);
     }
 
     /// Зеркало ядра ведут события; тело получает проекции воркспейса своей панели при построении

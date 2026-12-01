@@ -24,7 +24,7 @@ pub use body::Body;
 pub use intent::{Handled, IntentRefusal, ListMove, ViewIntent, check_intents};
 pub use neutral::{NeutralFactory, neutral_card};
 pub use pages::{PageDone, PageReader};
-pub use sink::{Answer, Done, KeyAnswer, PanelRequest, PanelSink};
+pub use sink::{Answer, Done, KeyAnswer, PanelRequest, PanelSink, SheetEvent};
 pub use work::{ViewWork, WorkToken};
 
 /// Фабрика вида плагина. Живёт на главном потоке в таблице фабрик хоста.
@@ -93,6 +93,9 @@ pub trait PluginView {
     fn key(&self, _action: &str) -> Option<KeyAnswer> {
         None
     }
+    /// Исход sheet окна, который открыло тело через [`PanelSink::open_sheet`]. Вид без sheet метод
+    /// не определяет.
+    fn sheet(&mut self, _event: SheetEvent) {}
     /// Снимает подписки вида. Работу по токенам [`ViewWork`] хост отменяет сам до этого вызова.
     fn close_view(&mut self);
 }

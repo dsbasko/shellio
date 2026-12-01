@@ -838,6 +838,14 @@ fn response_golden(response: &Response) -> &'static str {
             UiReply::Overlay(overlay) if overlay.popover.is_some() => {
                 "response.ok.ui.overlay.popover"
             }
+            UiReply::Overlay(overlay)
+                if overlay
+                    .sheet
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.panel.is_some()) =>
+            {
+                "response.ok.ui.overlay.sheet.panel"
+            }
             UiReply::Overlay(overlay) if overlay.sheet.is_some() => "response.ok.ui.overlay.sheet",
             UiReply::Overlay(_) => "response.ok.ui.overlay",
             UiReply::Cmdline(_) => "response.ok.ui.cmdline",
@@ -1017,6 +1025,12 @@ fn responses() -> Result<Vec<Response>, String> {
         ok(
             57,
             OkValue::Ui(UiReply::Overlay(Box::new(overlay_sheet_view()))),
+        ),
+        // `navigator-panel`, задача 23.2: sheet тела панели с её id; эталон пробного sheet без
+        // ключа `panel` не меняется.
+        ok(
+            57,
+            OkValue::Ui(UiReply::Overlay(Box::new(overlay_panel_sheet_view()))),
         ),
         ok(
             64,
@@ -1576,6 +1590,7 @@ fn overlay_sheet_view() -> OverlayView {
         popover: None,
         sheet: Some(SheetStateView {
             owner: SheetOwnerView::Gallery,
+            panel: None,
             ck: "gallery.sheet".into(),
             title: "Перенести проект".into(),
             actions: vec![
@@ -1586,6 +1601,31 @@ fn overlay_sheet_view() -> OverlayView {
             focus_action: Some(2),
             focused: true,
         }),
+    }
+}
+
+/// Sheet массового «Убрать» тела каталога: владелец — панель, фокус у плашки.
+fn overlay_panel_sheet_view() -> OverlayView {
+    let action = |title: &str, kind: &str, key: &str| SheetActionView {
+        title: title.into(),
+        kind: kind.into(),
+        enabled: true,
+        key: Some(key.into()),
+    };
+    OverlayView {
+        sheet: Some(SheetStateView {
+            owner: SheetOwnerView::Panel,
+            panel: Some(body_panels().0),
+            ck: "projects.remove".into(),
+            title: "Убрать из каталога: 2 проекта".into(),
+            actions: vec![
+                action("Отменить", "plain", "Esc"),
+                action("Убрать", "primary", "Enter"),
+            ],
+            focus_action: None,
+            focused: true,
+        }),
+        ..overlay_sheet_view()
     }
 }
 

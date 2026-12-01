@@ -1,10 +1,11 @@
-//! Запросы тела к хосту: команда своей панели, открытие панели любого плагина и намерение из
-//! закрытого списка.
+//! Запросы тела к хосту: команда своей панели, открытие панели любого плагина, намерение из
+//! закрытого списка и sheet окна.
 
 use std::fmt;
 use std::rc::Rc;
 
 use serde_json::Value;
+use shellio_appkit::SheetContent;
 use shellio_plugin_api::{Composition, Intent, Refusal};
 
 /// Запрос тела. Хост превращает его в `panel.command` панели тела или в `panel.open` с её рабочей
@@ -48,22 +49,55 @@ pub enum Answer {
 /// его, только если тело живо и запрос у тела последний.
 pub type Done = Box<dyn FnOnce(Result<Answer, Refusal>)>;
 
+/// Исход sheet окна, который открыло тело ([`PanelSink::open_sheet`]). Хост отдаёт его методом
+/// [`crate::PluginView::sheet`], а не исходом запроса: последний запрос тела его не вытесняет.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetEvent {
+    /// Нажата кнопка подвала номер `n` с нуля: sheet уже закрыт.
+    Action(usize),
+    /// Sheet закрыт без действия: `Esc`, закрытие окна, другой sheet, уход панели из вида.
+    Dismissed,
+}
+
 /// Отправитель запросов тела. Отправка не ждёт актора.
 #[derive(Clone)]
 pub struct PanelSink {
     send: Rc<dyn Fn(PanelRequest, Done)>,
+    sheet: Option<Rc<dyn Fn(SheetContent)>>,
 }
 
 impl PanelSink {
-    /// Отправитель хоста: `send` получает запрос и исход на главном потоке.
+    /// Отправитель хоста: `send` получает запрос и исход на главном потоке. Sheet окна такой
+    /// отправитель не открывает ([`PanelSink::with_sheet`]).
     pub fn new(send: impl Fn(PanelRequest, Done) + 'static) -> Self {
         Self {
             send: Rc::new(send),
+            sheet: None,
+        }
+    }
+
+    /// Тот же отправитель, который открывает sheet окна от имени тела: `open` получает состав на
+    /// главном потоке, исход sheet хост отдаёт телу [`SheetEvent`].
+    #[must_use]
+    pub fn with_sheet(self, open: impl Fn(SheetContent) + 'static) -> Self {
+        Self {
+            sheet: Some(Rc::new(open)),
+            ..self
         }
     }
 
     pub fn send(&self, request: PanelRequest, done: Done) {
         (self.send)(request, done);
+    }
+
+    /// Открывает sheet окна с составом `content` вместо открытого sheet этого тела. `false` —
+    /// хост sheet от тела не принимает: исхода не будет.
+    pub fn open_sheet(&self, content: SheetContent) -> bool {
+        let Some(open) = &self.sheet else {
+            return false;
+        };
+        open(content);
+        true
     }
 }
 
@@ -125,5 +159,32 @@ mod tests {
             *outcomes.borrow(),
             [Ok(Answer::Composition(composition)), Err("busy".to_owned())]
         );
+    }
+
+    #[test]
+    fn sheet_goes_to_the_host_only_when_it_accepts_sheets() {
+        let content = SheetContent {
+            ck: "projects.remove".into(),
+            icon: None,
+            title: "Убрать".into(),
+            sub: None,
+            note: None,
+            width: None,
+            body: 0.0,
+            buttons: Vec::new(),
+        };
+        let plain = PanelSink::new(|_, _| {});
+        assert!(
+            !plain.open_sheet(content.clone()),
+            "без хоста sheet не открыт"
+        );
+
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let sink = plain.with_sheet({
+            let opened = Rc::clone(&opened);
+            move |content| opened.borrow_mut().push(content)
+        });
+        assert!(sink.clone().open_sheet(content.clone()));
+        assert_eq!(*opened.borrow(), [content]);
     }
 }

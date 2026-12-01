@@ -1148,12 +1148,36 @@
 **Files:**
 - Modify: `crates/shellio-plugin-view/src/` (запрос sheet, исход sheet у вида), `docs/adr/0008-plugin-system.md`, `apps/shellio/src/sheet_ui.rs`, `apps/shellio/src/window_ui.rs`, `apps/shellio/src/bodies.rs`, `crates/shellio-control/src/ui.rs`, `apps/shellioctl/src/output.rs`, `plugins/projects/`
 
-- [ ] запрос вида открыть sheet окна с составом данными `SheetContent` (тексты `S.projBulk` и `S.projForget` прототипа); владелец sheet — панель и поколение тела, нажатие и закрытие доходят до вида методом вида, а не исходом в `Requests`; подтверждение `Screen::confirm`, новый состав после повтора `preview` — снова sheet
-- [ ] жизненный цикл: закрытие sheet любым путём (`Esc` через `sync_sheet_view`, `WindowClose`, пересоздание окна, замена другим sheet) бросает действие; закрытие, парковка или пересборка тела закрывает его sheet; владелец `panel` в `ui.overlay.sheet` (провод, эталон, `shellioctl`, запись о `PROTOCOL`)
-- [ ] тесты sheet владельца-панели и хода `Flow` через хост
-- [ ] рубеж `make check-fast PKGS="shellio-plugin-view plugin-projects shellio shellio-control shellioctl"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 23.2».
+
+⚠️ Решение исполнителя: sheet открывается не вариантом `PanelRequest`, а открывателем `PanelSink::with_sheet` / `open_sheet`, исход приходит методом `PluginView::sheet(SheetEvent)`; владелец — `SheetOwner::Panel(SheetBody)`, тело и поколение; там же.
+
+⚠️ Решение исполнителя: sheet тела ставит в актор признак открытого sheet без набора проектов (`try_sheet_open(Vec::new())`), закрытие любым путём его снимает; основание — ADR-0025, «Замок sheet и признак открытого sheet» («Любой открытый sheet окна»); замок на набор — у sheet переноса (задачи 38–41); там же.
+
+⚠️ Задача разделена по правилу деления: строки тела («Состав», «Будут забыты», «Сначала завершите работу») не рисуются. `SheetContent` несёт только высоту тела по метрикам прототипа, строки — задача 23.3 ➕; там же.
+
+⚠️ Решение исполнителя: главная кнопка «Убрать»/«Вернуть» недоступна, когда подтверждать нечего (`confirmed` пуст). В прототипе такого состояния нет, выбор передан задаче 24, которая правит прототип: добавить состояние в прототип или вернуть кнопку всегда доступной; там же.
+
+- [x] запрос вида открыть sheet окна с составом данными `SheetContent` (тексты `S.projBulk` и `S.projForget` прототипа); владелец sheet — панель и поколение тела, нажатие и закрытие доходят до вида методом вида, а не исходом в `Requests`; подтверждение `Screen::confirm`, новый состав после повтора `preview` — снова sheet (`plugins/projects/src/sheet.rs`, `Screen::sheet` и `Screen::sheet_event`; строки тела — задача 23.3 ➕)
+- [x] жизненный цикл: закрытие sheet любым путём (`Esc` через `sync_sheet_view`, `WindowClose`, пересоздание окна, замена другим sheet) бросает действие; закрытие, парковка или пересборка тела закрывает его sheet; владелец `panel` в `ui.overlay.sheet` (провод, эталон, `shellioctl`, запись о `PROTOCOL`). Живое окно — `not_run`: плагин не зарегистрирован до задачи 24, наблюдение — пункт `bulk-remove` задачи 25
+- [x] тесты sheet владельца-панели и хода `Flow` через хост (`sheet_ui` — 3, `sheet_belongs_to_the_body_of_its_generation`, `catalog_sheet_runs_its_flow_through_the_host`, `Screen` — 1, `sheet` — 4, провод и `shellioctl`)
+- [x] рубеж `make check-fast PKGS="shellio-plugin-view plugin-projects shellio shellio-control shellioctl"` (итоговый — с `plugin-navigator plugin-demo-native`, код 0)
+
+### Task 23.3: ➕ Каталог `projects` (этап 7): строки тела sheet массовых действий
+
+Передача задачи 23.2: sheet открывается из вида (`Screen::sheet`, `plugins/projects/src/sheet.rs`). `SheetContent.body` — только высота по метрикам прототипа (`.sec` 34, `--row` 26), тело пусто.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/` (строки тела sheet: заголовок раздела со счётчиком, строка со значком и подписью справа), `plugins/projects/src/sheet.rs`, `plugins/projects/src/view.rs`
+
+- [ ] строки тела по `S.projBulk` («Состав» со счётчиком, строка проекта со значком `folder`) и `S.projForget` («Сначала завершите работу», раздел проекта со строками причин, «Будут забыты» со счётчиком) из компонентов `shellio-appkit` на токенах темы; высота тела — из раскладки строк, а не из констант `sheet.rs`
+- [ ] узлы строк в `ui.inspect`; ключи `data-ck` сводит задача 24
+- [ ] тесты раскладки строк и состава тела
+- [ ] рубеж `make check-fast PKGS="shellio-appkit plugin-projects shellio"`
 
 ### Task 24: Каталог `projects` (этап 7): видимый срез
+
+Передача задачи 23.2: ключи sheet `projects.remove`, `projects.restore`, `projects.forget` временные и сводятся с `data-ck` фабрики sheet вместе со строками тела задачи 23.3. Недоступная главная кнопка при пустом подтверждении эталона не имеет: добавить состояние в прототип или вернуть кнопку всегда доступной.
 
 Передача задачи 23: `r` каталога — поле имени в строке таблицы и списка (`Screen::act` отвечает `NotApplicable`), вид — `plugins/projects/src/view.rs` поверх `face::Face`.
 
@@ -1167,6 +1191,9 @@
 - [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
 
 ### Task 25: Каталог `projects` (этап 7): пункты
+
+Передача задач 23.1 и 23.2 пункту `bulk-remove`: в живом окне не наблюдались путь клавиши (`KeyAnswer::Sent`, квитанция `KEY_RECEIPT`, отказ в строке статуса) и sheet тела панели (`ui.overlay.sheet` с владельцем `panel`).
+Там же наблюдаются отказ `sheet_open` у `Cmd-<n>` под sheet тела и закрытие sheet без действия при `workbench.open` в своём воркспейсе (парковка тела).
 
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`

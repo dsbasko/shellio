@@ -159,10 +159,17 @@ impl Port {
         let requests: SharedRequests = Rc::new(RefCell::new(Requests::default()));
         requests.borrow_mut().open(panel, generation);
         let outbox = Rc::new(RefCell::new(Vec::new()));
-        let sink = bodies::sink(panel, generation, Rc::clone(&requests), {
-            let outbox = Rc::clone(&outbox);
-            move |ticket, request| outbox.borrow_mut().push((ticket, request))
-        });
+        let sink = bodies::sink(
+            panel,
+            generation,
+            Rc::clone(&requests),
+            {
+                let outbox = Rc::clone(&outbox);
+                move |ticket, request| outbox.borrow_mut().push((ticket, request))
+            },
+            // «Демо: натив» sheet не открывает.
+            |_, _| {},
+        );
         Port {
             panel,
             requests,

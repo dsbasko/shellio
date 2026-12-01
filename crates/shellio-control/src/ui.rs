@@ -1176,12 +1176,15 @@ pub struct PopoverStateView {
 pub enum SheetOwnerView {
     /// Пробный sheet галереи `gallery.sheet`.
     Gallery,
+    /// Sheet тела панели: её id — ключ `panel`.
+    Panel,
 }
 
 impl SheetOwnerView {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Gallery => "gallery",
+            Self::Panel => "panel",
         }
     }
 }
@@ -1203,6 +1206,9 @@ pub struct SheetActionView {
 #[serde(deny_unknown_fields)]
 pub struct SheetStateView {
     pub owner: SheetOwnerView,
+    /// Панель, чьё тело открыло sheet; только у владельца `panel`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<PanelId>,
     pub ck: String,
     pub title: String,
     pub actions: Vec<SheetActionView>,
@@ -3342,6 +3348,7 @@ mod tests {
         let sheet = OverlayView {
             sheet: Some(SheetStateView {
                 owner: SheetOwnerView::Gallery,
+                panel: None,
                 ck: "gallery.sheet".into(),
                 title: "Перенести проект".into(),
                 actions: vec![SheetActionView {
@@ -3371,7 +3378,25 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
-            UiReply::Overlay(Box::new(sheet))
+            UiReply::Overlay(Box::new(sheet.clone()))
+        );
+        // Sheet тела панели называет её; у пробного sheet ключа `panel` нет.
+        let owner: PanelId =
+            serde_json::from_value(json!("00000000-0000-0000-0000-000000000005")).unwrap();
+        let mut panel_sheet = sheet;
+        if let Some(open) = panel_sheet.sheet.as_mut() {
+            open.owner = SheetOwnerView::Panel;
+            open.panel = Some(owner);
+        }
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(panel_sheet.clone()))).unwrap();
+        assert_eq!(json["overlay"]["sheet"]["owner"], "panel");
+        assert_eq!(
+            json["overlay"]["sheet"]["panel"],
+            "00000000-0000-0000-0000-000000000005"
+        );
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(panel_sheet))
         );
         let panel: PanelId =
             serde_json::from_value(json!("00000000-0000-0000-0000-000000000003")).unwrap();

@@ -19,10 +19,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::mem::ManuallyDrop;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use shellio::bodies::{self, Failure, KeyOutcome, KeyRefusal, PageTicket, Ticket};
+use shellio::bodies::{
+    self, Failure, Holder, KeyOutcome, KeyRefusal, PageTicket, SheetBody, Ticket,
+};
 use shellio::causes_cache::{self, CausesCache};
 use shellio::empty_workbench;
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
@@ -49,11 +52,11 @@ use shellio_appkit::{
     KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor, MENU_ACTIONS, MainMenu,
     MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState, MonitorEvent,
     NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow, PopoverContent,
-    PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SheetIntent, SplitAxis, SplitDrag,
-    Startup, StatusHint, StatusLine, StatusToast, TabStatus, TabStripFacts, TextFieldIntent,
-    TextFieldState, ThemeSelection, ToastTone, Transition, TransitionPath, TreeListFacts, Verdict,
-    VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton,
-    ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
+    PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SheetContent, SheetIntent, SplitAxis,
+    SplitDrag, Startup, StatusHint, StatusLine, StatusToast, TabStatus, TabStripFacts,
+    TextFieldIntent, TextFieldState, ThemeSelection, ToastTone, Transition, TransitionPath,
+    TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem,
+    WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -80,14 +83,14 @@ use shellio_keymap::{
     which_key_delay,
 };
 use shellio_plugin_api::{CatalogPage, PageRequest, Refusal};
-use shellio_plugin_view::{Answer, Handled, PanelRequest, ViewIntent};
+use shellio_plugin_view::{Answer, Handled, PanelRequest, SheetEvent, ViewIntent};
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 
 use crate::gallery_ui::{self, GalleryUi, InputHooks};
-use crate::layout_ui::{LayoutUi, PanelAction, StripKeys};
+use crate::layout_ui::{BodyLinks, LayoutUi, PanelAction, StripKeys};
 use crate::popover_ui::{PopoverOpen, PopoverOwner, PopoverUi};
-use crate::sheet_ui::{SheetOpen, SheetOwner, SheetUi};
+use crate::sheet_ui::{Closing, Notice, SheetOpen, SheetOwner, SheetUi};
 
 thread_local! {
     /// Окно владельца; создаётся один раз после выбора роли и живёт до выхода процесса.
@@ -668,6 +671,9 @@ struct OwnerWindow {
     popover: PopoverUi,
     /// Sheet окна в обоих режимах: один вид, показ по слою sheet маршрутизатора.
     sheet: SheetUi,
+    /// Маркер признака открытого sheet в акторе у sheet тела панели (ADR-0025, «Замок sheet и
+    /// признак открытого sheet»): пока он стоит, смена воркспейса получает отказ `sheet_open`.
+    sheet_marker: Option<SheetMarker>,
     /// Плагины пунктов меню «Открыть панель» по порядку пунктов.
     open_rows: Vec<&'static str>,
     /// Размер окна для ядра.
@@ -709,24 +715,55 @@ impl OwnerWindow {
 
     /// Открывает sheet окна вместо открытого: вид получает ввод окна, слой маршрутизатора — его
     /// действия. Открытие снимает поповер; модальное наложение закрывает вызывающий до открытия.
+    /// Тело, чей sheet заменён другим владельцем, получает закрытие без действия.
     fn open_sheet(&mut self, open: SheetOpen) {
         self.close_popover();
-        let actions = self.sheet.open(&self.window, open);
+        let panel = matches!(open.owner, SheetOwner::Panel(_));
+        let (actions, replaced) = self.sheet.open(&self.window, open);
         with_router(|router| router.open_sheet(actions));
+        // Пробный sheet галереи признака не ставит: воркспейсов в галерее нет.
+        if panel && self.sheet_marker.is_none() {
+            self.sheet_marker = mark_sheet();
+        }
+        tell_sheet(replaced);
     }
 
-    /// Закрывает sheet окна: слой маршрутизатора снят, вид спрятан, ввод, который ещё у sheet,
-    /// возвращён прежнему ответчику. Возвращает владельца закрытого sheet.
-    fn close_sheet(&mut self) -> Option<SheetOwner> {
+    /// Закрывает sheet окна без действия: слой маршрутизатора снят, вид спрятан, ввод, который ещё
+    /// у sheet, возвращён прежнему ответчику, тело-владелец узнаёт о закрытии.
+    fn close_sheet(&mut self) {
+        self.finish_sheet(Closing::Dismiss);
+    }
+
+    /// Закрывает sheet окна по причине `closing`; исход получает тело-владелец.
+    fn finish_sheet(&mut self, closing: Closing) {
         with_router(|router| router.close_sheet());
-        self.sheet.close()
+        tell_sheet(self.sheet.close(closing));
+        unmark_sheet(self.sheet_marker.take());
     }
 
     /// Вид sheet следует за слоем маршрутизатора: слой, снятый клавишей, прячет вид.
     fn sync_sheet_view(&mut self) {
         let layer = with_router(|router| router.sheet().is_some()).unwrap_or(false);
         if !layer && self.sheet.is_open() {
-            self.sheet.close();
+            tell_sheet(self.sheet.close(Closing::Dismiss));
+            unmark_sheet(self.sheet_marker.take());
+        }
+    }
+
+    /// Sheet тела живёт, пока тело в показанной рабочей области: закрытое, пересобранное или
+    /// ушедшее тело закрывает его молча, припаркованное — с исходом «закрыт».
+    fn sync_sheet_owner(&mut self) {
+        let Some(SheetOwner::Panel(body)) = self.sheet.owner() else {
+            return;
+        };
+        let holder = self
+            .layout
+            .as_ref()
+            .map_or(Holder::Gone, |layout| layout.sheet_holder(body));
+        match holder {
+            Holder::Shown => {}
+            Holder::Parked => self.finish_sheet(Closing::Dismiss),
+            Holder::Gone => self.finish_sheet(Closing::Gone),
         }
     }
 
@@ -1125,6 +1162,7 @@ impl OwnerWindow {
         if switched {
             self.close_popover();
         }
+        self.sync_sheet_owner();
         self.show_hints();
         let Some(layout) = self.layout.as_ref() else {
             return;
@@ -2079,8 +2117,11 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
             &window,
             |split, drag| defer(move |app| on_drag(app, split, drag)),
             |action| defer(move |app| on_panel(app, action)),
-            send_request,
-            send_page,
+            BodyLinks {
+                request: Rc::new(send_request),
+                page: Rc::new(send_page),
+                sheet: Rc::new(|body, content| defer(move |_| open_body_sheet(body, content))),
+            },
             |panel, intent| defer(move |_| on_filter_row(panel, intent)),
         )),
         WindowMode::Gallery => None,
@@ -2173,6 +2214,7 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
             cmdline,
             popover,
             sheet,
+            sheet_marker: None,
             open_rows,
             viewport: ViewportGate::default(),
             pending: Vec::new(),
@@ -4378,12 +4420,97 @@ fn run_sheet_action(index: usize) {
         let Some(kind) = owner.sheet.owner() else {
             return;
         };
-        match (kind, index) {
+        match kind {
             // Любое действие пробного sheet закрывает его.
-            (SheetOwner::Gallery, _) => {
-                owner.close_sheet();
+            SheetOwner::Gallery => owner.close_sheet(),
+            // Действие sheet тела закрывает его и уходит телу: что делать дальше, решает вид.
+            SheetOwner::Panel(_) => owner.finish_sheet(Closing::Action(index)),
+        }
+        owner.bump();
+    });
+}
+
+/// Признак открытого sheet в акторе без набора проектов. Очередь ядра занята или ядра нет — sheet
+/// открывается без признака.
+fn mark_sheet() -> Option<SheetMarker> {
+    CORE.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let link = slot.as_ref()?;
+        match link.core.try_sheet_open(Vec::new()) {
+            Ok(marker) => Some(marker),
+            Err(error) => {
+                owner::say_err(format_args!(
+                    "shellio: признак открытого sheet не поставлен: {error}"
+                ));
+                None
             }
         }
+    })
+}
+
+/// Снимает признак открытого sheet с маркером `marker`.
+fn unmark_sheet(marker: Option<SheetMarker>) {
+    let Some(marker) = marker else {
+        return;
+    };
+    CORE.with(|slot| {
+        if let Ok(slot) = slot.try_borrow()
+            && let Some(link) = slot.as_ref()
+            && let Err(error) = link.core.try_sheet_close(marker)
+        {
+            owner::say_err(format_args!(
+                "shellio: признак открытого sheet не снят: {error}"
+            ));
+        }
+    });
+}
+
+/// Исход sheet телу-владельцу на следующем обороте: закрытие зовут изнутри окна, а вид вправе
+/// ответить на исход новым запросом или новым sheet.
+fn tell_sheet(notice: Option<Notice>) {
+    let Some(Notice { body, event }) = notice else {
+        return;
+    };
+    defer(move |_| {
+        with_window(|owner| {
+            if let Some(layout) = owner.layout.as_mut() {
+                layout.sheet_event(body, event);
+            }
+        });
+    });
+}
+
+/// Sheet, который открывает тело панели. Открывается, только если тело того же поколения живо в
+/// показанной рабочей области видимого окна; припаркованное тело или скрытое окно получают
+/// закрытие без действия, исчезнувшее тело — ничего. Модальное наложение закрывается до открытия.
+fn open_body_sheet(body: SheetBody, content: SheetContent) {
+    let holder = with_window(|owner| {
+        let holder = owner.layout.as_ref()?.sheet_holder(body);
+        Some(match holder {
+            Holder::Shown if !owner.window.is_visible() => Holder::Parked,
+            holder => holder,
+        })
+    })
+    .flatten();
+    match holder {
+        Some(Holder::Shown) => {}
+        Some(Holder::Parked) => {
+            return tell_sheet(Some(Notice {
+                body,
+                event: SheetEvent::Dismissed,
+            }));
+        }
+        Some(Holder::Gone) | None => return,
+    }
+    let modal = with_router(|router| router.modal().map(|modal| modal.kind)).flatten();
+    if let Some(kind) = modal {
+        close_overlay(kind);
+    }
+    with_window(|owner| {
+        owner.open_sheet(SheetOpen {
+            owner: SheetOwner::Panel(body),
+            content,
+        });
         owner.bump();
     });
 }

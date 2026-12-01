@@ -1,0 +1,33 @@
+{
+  "id": 57,
+  "ok": {
+    "ui": {
+      "overlay": {
+        "pid": 4242,
+        "kind": null,
+        "sheet": {
+          "owner": "panel",
+          "panel": "00000000-0000-0000-0000-000000000001",
+          "ck": "projects.remove",
+          "title": "Убрать из каталога: 2 проекта",
+          "actions": [
+            {
+              "title": "Отменить",
+              "kind": "plain",
+              "enabled": true,
+              "key": "Esc"
+            },
+            {
+              "title": "Убрать",
+              "kind": "primary",
+              "enabled": true,
+              "key": "Enter"
+            }
+          ],
+          "focus_action": null,
+          "focused": true
+        }
+      }
+    }
+  }
+}

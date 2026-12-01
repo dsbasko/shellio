@@ -18,7 +18,8 @@ use shellio_appkit::{
 use shellio_layout::Geometry;
 use shellio_plugin_api::{CatalogPage, PageRequest, Presentation, Projections, Refusal};
 use shellio_plugin_view::{
-    Handled, KeyAnswer, PageReader, PanelSink, PluginView, ViewCtx, ViewFactory, ViewIntent,
+    Handled, KeyAnswer, PageReader, PanelSink, PluginView, SheetEvent, ViewCtx, ViewFactory,
+    ViewIntent,
 };
 use shellio_theme::AppTheme;
 
@@ -436,7 +437,8 @@ impl Shared {
         self.sink.send(ask.into(), Box::new(|_| {}));
     }
 
-    /// Шаг массового действия уходит хосту; исход ведёт действие дальше.
+    /// Шаг массового действия уходит хосту; исход ведёт действие дальше, состав `preview`
+    /// открывает sheet окна.
     fn step(&self, ask: Ask) {
         let me = self.me.clone();
         self.sink.send(
@@ -445,9 +447,21 @@ impl Shared {
                 if let Some(shared) = me.upgrade() {
                     let next = shared.screen.borrow_mut().answer(outcome);
                     shared.run(next);
+                    shared.offer_sheet();
                 }
             }),
         );
+    }
+
+    /// Sheet показанного состава уходит хосту. Хост его не принял — действие брошено: исхода
+    /// sheet не будет.
+    fn offer_sheet(&self) {
+        let Some(content) = self.screen.borrow().sheet() else {
+            return;
+        };
+        if !self.sink.open_sheet(content) {
+            self.screen.borrow_mut().drop_flow();
+        }
     }
 
     fn run(&self, acted: Acted) {
@@ -708,6 +722,12 @@ impl PluginView for CatalogView {
         };
         self.shared.show();
         Some(answer)
+    }
+
+    /// Исход sheet массового действия: подтверждение уходит хосту, отмена бросает действие.
+    fn sheet(&mut self, event: SheetEvent) {
+        let acted = self.shared.screen.borrow_mut().sheet_event(event);
+        self.shared.run(acted);
     }
 
     fn close_view(&mut self) {}

@@ -3,12 +3,14 @@
 //! или изменением только вида.
 
 use serde_json::json;
+use shellio_appkit::SheetContent;
 use shellio_plugin_api::{CatalogPage, Intent, PageRequest, Refusal};
-use shellio_plugin_view::{Answer, ListMove, ViewIntent};
+use shellio_plugin_view::{Answer, ListMove, SheetEvent, ViewIntent};
 
 use crate::browse::{Browse, Catalog, Step};
 use crate::bulk::{Action, Ask, Flow, Stage};
 use crate::face::{BulkButton, BulkKind, Face, ListButton, Pane, face};
+use crate::sheet;
 
 /// Исход действия или намерения.
 #[derive(Clone, Debug, PartialEq)]
@@ -302,6 +304,37 @@ impl Screen {
         }
     }
 
+    /// Sheet показанного состава: массовое действие ждёт подтверждения. Название проекта берётся из
+    /// прочитанных строк, без строки — id.
+    #[must_use]
+    pub fn sheet(&self) -> Option<SheetContent> {
+        let flow = self.flow.as_ref()?;
+        let Stage::Sheet(composition) = flow.stage() else {
+            return None;
+        };
+        let rows = self.catalog.rows();
+        sheet::content(flow.action(), flow.projects(), composition, |id| {
+            rows.iter()
+                .find(|line| line.id == id)
+                .map_or_else(|| id.to_owned(), |line| line.title.clone())
+        })
+    }
+
+    /// Исход sheet окна. Кнопка действия подтверждает показанный состав; «Отменить» и закрытие
+    /// без действия бросают действие. Исход sheet, которого уже не показывали, ничего не меняет.
+    pub fn sheet_event(&mut self, event: SheetEvent) -> Acted {
+        if !matches!(self.flow.as_ref().map(Flow::stage), Some(Stage::Sheet(_))) {
+            return Acted::NotApplicable;
+        }
+        match event {
+            SheetEvent::Action(sheet::CONFIRM) => self.confirm(),
+            SheetEvent::Action(_) | SheetEvent::Dismissed => {
+                self.flow = None;
+                Acted::Local
+            }
+        }
+    }
+
     /// Действие манифеста `name`, вызванное клавишей. `None` — действие не каталога.
     ///
     /// «Добавить» открывает форму каталога (этап 9), «Перенести» — sheet переноса (этап 10),
@@ -513,6 +546,61 @@ mod tests {
         assert!(screen.awaits());
         assert_eq!(screen.answer(Ok(Answer::Done)), Acted::Local);
         assert_eq!(screen.flow(), None);
+    }
+
+    /// Показанный состав — sheet с текстами прототипа; кнопка действия подтверждает, «Отменить» и
+    /// закрытие без действия бросают действие, поздний исход sheet ничего не меняет.
+    #[test]
+    fn sheet_shows_the_composition_and_its_outcome_moves_the_action() {
+        let forget = |screen: &mut Screen| {
+            assert!(matches!(
+                screen.act("projects.forget"),
+                Some(Acted::Bulk(_))
+            ));
+            assert_eq!(screen.sheet(), None, "состава ещё нет");
+            let shown = Composition::Forget {
+                free: vec!["r".to_owned()],
+                blocked: Vec::new(),
+                refused: Vec::new(),
+            };
+            assert_eq!(screen.answer(Ok(Answer::Composition(shown))), Acted::Local);
+        };
+
+        let mut screen = screen(PageSection::Removed);
+        assert_eq!(
+            screen.sheet_event(SheetEvent::Action(sheet::CONFIRM)),
+            Acted::NotApplicable,
+            "действия нет"
+        );
+        forget(&mut screen);
+        let content = screen.sheet().expect("sheet состава");
+        assert_eq!(
+            content.title, "Забыть проект «r»?",
+            "название из строки каталога"
+        );
+        assert_eq!(
+            screen.sheet_event(SheetEvent::Action(sheet::CONFIRM)),
+            Acted::Bulk(Ask {
+                intent: Intent::ProjectForget,
+                args: json!({"projects": ["r"]}),
+            })
+        );
+        assert!(screen.awaits());
+        assert_eq!(screen.sheet(), None, "подтверждение ждёт исхода без sheet");
+        assert_eq!(
+            screen.sheet_event(SheetEvent::Dismissed),
+            Acted::NotApplicable,
+            "поздний исход sheet ждущий шаг не бросает"
+        );
+        assert!(screen.awaits());
+
+        for event in [SheetEvent::Action(sheet::CANCEL), SheetEvent::Dismissed] {
+            let mut screen = super::tests::screen(PageSection::Removed);
+            forget(&mut screen);
+            assert_eq!(screen.sheet_event(event), Acted::Local, "{event:?}");
+            assert_eq!(screen.flow(), None, "{event:?}");
+            assert_eq!(screen.sheet(), None);
+        }
     }
 
     #[test]
