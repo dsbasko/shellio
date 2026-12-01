@@ -12,11 +12,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use shellio_appkit::{
-    EmptyAction, EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ListIntent, ListState,
-    Piece, Row, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, VirtualList,
+    BarButton, ButtonKind, ContextBar, ContextBarIntent, ContextBarState, ContextItem, EmptyAction,
+    EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ListIntent, ListState, Piece, Row,
+    Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, VirtualList,
 };
 use shellio_layout::Geometry;
-use shellio_plugin_api::{CatalogPage, PageRequest, Presentation, Projections, Refusal};
+use shellio_plugin_api::{
+    CatalogPage, PageRequest, PageSection, Presentation, Projections, Refusal,
+};
 use shellio_plugin_view::{
     Handled, KeyAnswer, PageReader, PanelSink, PluginView, SheetEvent, ViewCtx, ViewFactory,
     ViewIntent,
@@ -25,7 +28,10 @@ use shellio_theme::AppTheme;
 
 use crate::browse::{Area, Browse, Check, Empty};
 use crate::bulk::Ask;
-use crate::face::{Blank, Body, Column, Detail, Face, Head, Line, Pane, blank_card, section_title};
+use crate::face::{
+    Blank, Body, BulkButton, BulkKind, Column, Detail, Face, Head, Line, Pane, blank_card,
+    section_title,
+};
 use crate::model::MANIFEST;
 use crate::screen::{Acted, Screen};
 
@@ -142,6 +148,109 @@ pub fn head_text(head: &Head) -> String {
     }
 }
 
+/// Id сегмента раздела.
+fn section_id(section: PageSection) -> &'static str {
+    match section {
+        PageSection::All => "section.all",
+        PageSection::Listed => "section.listed",
+        PageSection::Removed => "section.removed",
+    }
+}
+
+fn bar_button(
+    id: &str,
+    title: &str,
+    kind: ButtonKind,
+    key: Option<&str>,
+    tip: &str,
+) -> ContextItem {
+    ContextItem::Button(BarButton {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        icon: None,
+        kind,
+        keys: key.iter().map(|key| (*key).to_owned()).collect(),
+        tip: tip.to_owned(),
+    })
+}
+
+/// Строка действий центра (`.ctx` прототипа) и имя её ключа сверки от ключа тела: сегменты
+/// разделов, сортировка, «Найти в папке» и «Добавить» — `toolbar`; при выборе «Выбрано: N»,
+/// «Снять выбор» и действия раздела — `bulk`. Сбоку и внизу строки нет: верх там — строка списка.
+#[must_use]
+pub fn bar_state(face: &Face) -> Option<(ContextBarState, &'static str)> {
+    if face.pane != Pane::Table {
+        return None;
+    }
+    match &face.head {
+        Head::Sections {
+            current,
+            counts,
+            sort,
+        } => {
+            let items = crate::browse::SECTIONS
+                .iter()
+                .map(|section| Segment {
+                    id: section_id(*section).to_owned(),
+                    label: section_title(*section).to_owned(),
+                    count: counts.map(|counts| counts.of(*section).to_string()),
+                    on: section == current,
+                })
+                .collect();
+            let state = ContextBarState {
+                label: "Разделы каталога".to_owned(),
+                left: vec![ContextItem::Segments {
+                    key: "sections".to_owned(),
+                    items,
+                }],
+                right: vec![
+                    bar_button(
+                        "sort",
+                        sort,
+                        ButtonKind::Plain,
+                        Some("s"),
+                        "Изменить сортировку",
+                    ),
+                    bar_button("scan", "Найти в папке", ButtonKind::Plain, None, ""),
+                    bar_button("add", "Добавить", ButtonKind::Primary, Some("a"), ""),
+                ],
+            };
+            Some((state, "toolbar"))
+        }
+        Head::Bulk { selected, buttons } => {
+            let right = buttons
+                .iter()
+                .enumerate()
+                .map(|(index, button)| {
+                    let (title, key) = button.title();
+                    let kind = match button {
+                        BulkButton::Sheet(BulkKind::Forget) => ButtonKind::Danger,
+                        BulkButton::Show
+                        | BulkButton::Hide
+                        | BulkButton::Sheet(
+                            BulkKind::Remove | BulkKind::Restore | BulkKind::Move,
+                        ) => ButtonKind::Plain,
+                    };
+                    bar_button(&format!("bulk.{}", index + 1), title, kind, key, "")
+                })
+                .collect();
+            let state = ContextBarState {
+                label: "Выбранные проекты".to_owned(),
+                left: vec![
+                    ContextItem::Text {
+                        key: "count".to_owned(),
+                        text: format!("Выбрано: {selected}"),
+                    },
+                    bar_button("clear", "Снять выбор", ButtonKind::Flat, None, ""),
+                ],
+                right,
+            };
+            Some((state, "bulk"))
+        }
+        Head::Compact { .. } | Head::Back { .. } => None,
+    }
+}
+
 fn check_mark(check: Check) -> &'static str {
     match check {
         Check::Off => "☐",
@@ -198,7 +307,7 @@ pub fn list_text(line: &Line) -> String {
 #[must_use]
 pub fn list_rows(face: &Face) -> Vec<Row> {
     let mut rows = Vec::new();
-    if !matches!(face.body, Body::Detail(_)) {
+    if !matches!(face.body, Body::Detail(_)) && bar_state(face).is_none() {
         rows.push(Row::header(HEAD_ROW, &head_text(&face.head)));
     }
     match &face.body {
@@ -279,38 +388,60 @@ fn empty_card(blank: &Blank) -> EmptyCard {
 /// `None` — часть скрыта.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frames {
+    /// Строка действий центра.
+    pub bar: Option<Frame>,
     pub list: Option<Frame>,
     pub detail: Option<Frame>,
     pub empty: Option<Frame>,
 }
 
 /// Раскладка тела: таблица и список — всё тело; детали вглубь — всё тело; внизу список и детали
-/// делят ширину пополам; пустое состояние — под строкой верха.
+/// делят ширину пополам; пустое состояние — под строкой верха. Со строкой действий (`bar`) верх
+/// — она, а таблица и пустое состояние стоят под ней.
 #[must_use]
-pub fn frames(body: &Body, width: f64, height: f64) -> Frames {
+pub fn frames(body: &Body, bar: bool, width: f64, height: f64) -> Frames {
     let width = width.max(0.0);
     let height = height.max(0.0);
     let whole = Frame::new(0.0, 0.0, width, height);
     let head = HEAD.min(height);
     let under = Frame::new(0.0, head, width, height - head);
     let top = Frame::new(0.0, 0.0, width, head);
+    if bar {
+        let (list, empty) = match body {
+            Body::Loading => (None, None),
+            Body::Empty(_) => (None, Some(under)),
+            Body::Table { .. } | Body::List(_) | Body::Detail(_) | Body::Split { .. } => {
+                (Some(under), None)
+            }
+        };
+        return Frames {
+            bar: Some(top),
+            list,
+            detail: None,
+            empty,
+        };
+    }
     match body {
         Body::Loading => Frames {
+            bar: None,
             list: Some(top),
             detail: None,
             empty: None,
         },
         Body::Empty(_) => Frames {
+            bar: None,
             list: Some(top),
             detail: None,
             empty: Some(under),
         },
         Body::Table { .. } | Body::List(_) => Frames {
+            bar: None,
             list: Some(whole),
             detail: None,
             empty: None,
         },
         Body::Detail(_) => Frames {
+            bar: None,
             list: None,
             detail: Some(whole),
             empty: None,
@@ -318,6 +449,7 @@ pub fn frames(body: &Body, width: f64, height: f64) -> Frames {
         Body::Split { detail, .. } => {
             let half = (width / 2.0).floor();
             Frames {
+                bar: None,
                 list: Some(Frame::new(0.0, 0.0, half, height)),
                 detail: detail
                     .is_some()
@@ -334,6 +466,9 @@ struct Shared {
     workspace: RefCell<String>,
     screen: RefCell<Screen>,
     root: Surface,
+    bar: ContextBar,
+    /// Ключ сверки показанной строки действий от ключа тела.
+    bar_key: Cell<&'static str>,
     list: VirtualList,
     detail: VirtualList,
     empty: EmptyState,
@@ -371,6 +506,11 @@ impl Shared {
             rows: Rc::from(detail_rows(&face)),
             selected: None,
         });
+        let bar = bar_state(&face);
+        if let Some((state, key)) = &bar {
+            self.bar.set_state(state.clone());
+            self.bar_key.set(key);
+        }
         let blank = match face.body {
             Body::Empty(empty) => Some(empty),
             _ => None,
@@ -379,7 +519,7 @@ impl Shared {
         if let Some(empty) = blank {
             self.empty.set_card(empty_card(&blank_card(empty)));
         }
-        self.layout(frames(&face.body, width, height));
+        self.layout(frames(&face.body, bar.is_some(), width, height));
         let browse = self.screen.borrow().catalog().browse().clone();
         self.store
             .borrow_mut()
@@ -391,6 +531,8 @@ impl Shared {
             return;
         }
         let none = Frame::new(0.0, 0.0, 0.0, 0.0);
+        self.bar.set_hidden(placed.bar.is_none());
+        self.root.place(&self.bar, placed.bar.unwrap_or(none));
         self.list.set_hidden(placed.list.is_none());
         self.detail.set_hidden(placed.detail.is_none());
         self.empty.set_hidden(placed.empty.is_none());
@@ -491,6 +633,41 @@ impl Shared {
         self.run(acted);
     }
 
+    /// Нажатие в строке действий: сегмент раздела, сортировка, «Снять выбор» и действия выбора;
+    /// «Добавить» и «Найти в папке» — формы каталога этапа 9.
+    fn bar_press(&self, id: &str) {
+        let section = crate::browse::SECTIONS
+            .iter()
+            .find(|section| section_id(**section) == id);
+        let acted = if let Some(section) = section {
+            self.screen.borrow_mut().set_section(*section)
+        } else if let Some(place) = id.strip_prefix("bulk.") {
+            let (width, _) = self.size.get();
+            let face = self.screen.borrow().face(width, now());
+            let button = match (&face.head, place.parse::<usize>()) {
+                (Head::Bulk { buttons, .. }, Ok(n)) => {
+                    n.checked_sub(1).and_then(|at| buttons.get(at)).cloned()
+                }
+                _ => None,
+            };
+            match button {
+                Some(button) => self.screen.borrow_mut().bulk(&button),
+                None => Acted::NotApplicable,
+            }
+        } else {
+            match id {
+                "sort" => self
+                    .screen
+                    .borrow_mut()
+                    .act("projects.sort")
+                    .unwrap_or(Acted::NotApplicable),
+                "clear" => self.screen.borrow_mut().clear_selection(),
+                _ => Acted::NotApplicable,
+            }
+        };
+        self.run(acted);
+    }
+
     /// Действие пустого состояния: «Сбросить фильтр» снимает фильтр; добавление и поиск в папке —
     /// формы каталога этапа 9.
     fn empty_action(&self, index: usize) {
@@ -563,6 +740,20 @@ impl CatalogView {
                 }
             };
             let pressed = weak.clone();
+            let bar = ContextBar::new(
+                ctx.app,
+                ctx.theme,
+                ContextBarState::default(),
+                move |ContextBarIntent::Press { id }| {
+                    let pressed = pressed.clone();
+                    app.perform_in_loop(move |_| {
+                        if let Some(shared) = pressed.upgrade() {
+                            shared.bar_press(&id);
+                        }
+                    });
+                },
+            );
+            let pressed = weak.clone();
             let empty = EmptyState::new(
                 ctx.app,
                 ctx.theme,
@@ -581,6 +772,8 @@ impl CatalogView {
                 workspace: RefCell::new(workspace),
                 screen: RefCell::new(screen),
                 root,
+                bar,
+                bar_key: Cell::new("toolbar"),
                 list,
                 detail,
                 empty,
@@ -628,6 +821,7 @@ impl PluginView for CatalogView {
 
     fn set_theme(&mut self, theme: &AppTheme) {
         self.shared.root.set_theme(theme);
+        self.shared.bar.set_theme(theme);
         let _ = self.shared.list.set_theme(theme);
         let _ = self.shared.detail.set_theme(theme);
         self.shared.empty.set_theme(theme);
@@ -646,12 +840,26 @@ impl PluginView for CatalogView {
     fn focus_preferred(&self) {}
 
     fn inspect(&self, prefix: &str) -> Vec<InspectNode> {
+        self.inspect_keyed(prefix, None)
+    }
+
+    /// Строка действий центра `<панель>.bar` получает ключи от ключа тела: `<тело>.toolbar` или
+    /// `<тело>.bulk`.
+    fn inspect_keyed(&self, prefix: &str, ck: Option<&str>) -> Vec<InspectNode> {
         let parent = prefix.strip_suffix('.').unwrap_or(prefix);
         let body = format!("{prefix}body");
         let mut nodes = self.shared.root.inspect(&body, Some(parent));
         let Some(placed) = self.shared.placed.get() else {
             return nodes;
         };
+        if placed.bar.is_some() {
+            let key = ck.map(|ck| format!("{ck}.{}", self.shared.bar_key.get()));
+            nodes.extend(self.shared.bar.inspect_keyed(
+                &format!("{prefix}bar"),
+                Some(&body),
+                key.as_deref(),
+            ));
+        }
         if placed.list.is_some() {
             nodes.extend(
                 self.shared
@@ -805,17 +1013,14 @@ mod tests {
         };
         let rows = list_rows(&face);
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        assert_eq!(ids, [HEAD_ROW, COLUMNS_ROW, "a", "b"]);
-        assert!(!rows[0].selectable() && !rows[1].selectable() && rows[2].selectable());
+        // Верх центра — строка действий, не строка списка.
+        assert_eq!(ids, [COLUMNS_ROW, "a", "b"]);
+        assert!(!rows[0].selectable() && rows[1].selectable());
         assert_eq!(
-            rows[1].text,
+            rows[0].text,
             "⊟  ·  Проект  ·  Папка  ·  Области  ·  Открыт"
         );
-        assert!(
-            rows[0]
-                .text
-                .starts_with("● Все  ○ В списке  ○ Убранные   По имени")
-        );
+        assert!(head_text(&face.head).starts_with("● Все  ○ В списке  ○ Убранные   По имени"));
         assert!(detail_rows(&face).is_empty());
     }
 
@@ -859,7 +1064,7 @@ mod tests {
         assert!(list_rows(&side).is_empty());
         let texts: Vec<String> = detail_rows(&side).into_iter().map(|row| row.text).collect();
         assert_eq!(texts, ["‹ A", "Статус: В списке слева"]);
-        let side_frames = frames(&side.body, 300.0, 400.0);
+        let side_frames = frames(&side.body, false, 300.0, 400.0);
         assert_eq!(side_frames.list, None);
         assert_eq!(side_frames.detail, Some(Frame::new(0.0, 0.0, 300.0, 400.0)));
 
@@ -876,7 +1081,7 @@ mod tests {
         };
         assert_eq!(list_rows(&bar).len(), 2);
         assert_eq!(detail_rows(&bar)[0].text, "A");
-        let bar_frames = frames(&bar.body, 901.0, 200.0);
+        let bar_frames = frames(&bar.body, false, 901.0, 200.0);
         assert_eq!(bar_frames.list, Some(Frame::new(0.0, 0.0, 450.0, 200.0)));
         assert_eq!(
             bar_frames.detail,
@@ -887,6 +1092,7 @@ mod tests {
                 rows: Vec::new(),
                 detail: None,
             },
+            false,
             900.0,
             200.0,
         );
@@ -895,13 +1101,13 @@ mod tests {
 
     #[test]
     fn empty_state_stands_under_the_head_and_loading_shows_only_the_head() {
-        let empty = frames(&Body::Empty(Empty::NoProjects), 500.0, 300.0);
+        let empty = frames(&Body::Empty(Empty::NoProjects), false, 500.0, 300.0);
         assert_eq!(empty.list, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
         assert_eq!(
             empty.empty,
             Some(Frame::new(0.0, HEAD, 500.0, 300.0 - HEAD))
         );
-        let loading = frames(&Body::Loading, 500.0, 300.0);
+        let loading = frames(&Body::Loading, false, 500.0, 300.0);
         assert_eq!(loading.empty, None);
         assert_eq!(loading.list, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
         let card = empty_card(&blank_card(Empty::NoProjects));
@@ -955,7 +1161,7 @@ mod tests {
             let presentation = Model.adapt(&geometry, &()).variant;
             screen.set_pane(Pane::of(presentation));
             let face = screen.face(width, 0);
-            let placed = frames(&face.body, width, height);
+            let placed = frames(&face.body, bar_state(&face).is_some(), width, height);
             match zone {
                 Zone::Left | Zone::Right => {
                     assert!(matches!(face.body, Body::List(_)), "{zone:?}");
@@ -965,7 +1171,11 @@ mod tests {
                     assert!(
                         matches!(&face.body, Body::Table { columns, .. } if columns.len() == 7)
                     );
-                    assert_eq!(placed.list, Some(Frame::new(0.0, 0.0, width, height)));
+                    assert_eq!(placed.bar, Some(Frame::new(0.0, 0.0, width, HEAD)));
+                    assert_eq!(
+                        placed.list,
+                        Some(Frame::new(0.0, HEAD, width, height - HEAD))
+                    );
                 }
                 Zone::Bottom => {
                     assert!(matches!(face.body, Body::Split { .. }));
@@ -973,6 +1183,102 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn button_ids(items: &[ContextItem]) -> Vec<(String, String, Vec<String>)> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                ContextItem::Button(button) => {
+                    Some((button.id.clone(), button.title.clone(), button.keys.clone()))
+                }
+                ContextItem::Segments { .. } | ContextItem::Text { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Строка действий центра по прототипу: сегменты разделов со счётчиками и три кнопки верха;
+    /// при выборе — «Выбрано: N», «Снять выбор» первой и действия раздела. Сбоку и внизу её нет.
+    #[test]
+    fn center_bar_follows_the_toolbar_and_bulk_of_the_prototype() {
+        let counts = crate::browse::Counts {
+            all: 3,
+            listed: 2,
+            removed: 1,
+        };
+        let face = Face {
+            pane: Pane::Table,
+            head: Head::Sections {
+                current: PageSection::Listed,
+                counts: Some(counts),
+                sort: "Как в списке",
+            },
+            body: Body::Loading,
+        };
+        let Some((state, key)) = bar_state(&face) else {
+            panic!("у центра есть строка действий");
+        };
+        assert_eq!(key, "toolbar");
+        let ContextItem::Segments { key: group, items } = &state.left[0] else {
+            panic!("слева — сегменты");
+        };
+        assert_eq!(group, "sections");
+        let segments: Vec<(&str, Option<&str>, bool)> = items
+            .iter()
+            .map(|segment| (segment.label.as_str(), segment.count.as_deref(), segment.on))
+            .collect();
+        assert_eq!(
+            segments,
+            [
+                ("Все", Some("3"), false),
+                ("В списке", Some("2"), true),
+                ("Убранные", Some("1"), false)
+            ]
+        );
+        let right = button_ids(&state.right);
+        assert_eq!(
+            right,
+            [
+                ("sort".into(), "Как в списке".into(), vec!["s".into()]),
+                ("scan".into(), "Найти в папке".into(), vec![]),
+                ("add".into(), "Добавить".into(), vec!["a".into()]),
+            ]
+        );
+
+        let bulk = Face {
+            head: Head::Bulk {
+                selected: 2,
+                buttons: crate::face::bulk_buttons(PageSection::Removed),
+            },
+            ..face.clone()
+        };
+        let Some((state, key)) = bar_state(&bulk) else {
+            panic!("у выбора есть строка действий");
+        };
+        assert_eq!(key, "bulk");
+        assert_eq!(
+            state.left[0],
+            ContextItem::Text {
+                key: "count".into(),
+                text: "Выбрано: 2".into()
+            }
+        );
+        assert_eq!(button_ids(&state.left)[0].1, "Снять выбор");
+        let titles: Vec<String> = button_ids(&state.right).into_iter().map(|b| b.1).collect();
+        assert_eq!(titles, ["Вернуть", "Забыть"]);
+
+        let side = Face {
+            pane: Pane::Side,
+            ..bulk
+        };
+        assert!(bar_state(&side).is_none());
+        let frames = frames(&Body::Empty(Empty::NoProjects), true, 500.0, 300.0);
+        assert_eq!(frames.bar, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
+        assert_eq!(frames.list, None);
+        assert_eq!(
+            frames.empty,
+            Some(Frame::new(0.0, HEAD, 500.0, 300.0 - HEAD))
+        );
     }
 
     #[test]

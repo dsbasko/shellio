@@ -4,7 +4,7 @@
 
 use serde_json::json;
 use shellio_appkit::SheetContent;
-use shellio_plugin_api::{CatalogPage, Intent, PageRequest, Refusal};
+use shellio_plugin_api::{CatalogPage, Intent, PageRequest, PageSection, Refusal};
 use shellio_plugin_view::{Answer, ListMove, SheetEvent, ViewIntent};
 
 use crate::browse::{Browse, Catalog, Step};
@@ -180,6 +180,11 @@ impl Screen {
             intent,
             args: json!({ "projects": [id] }),
         })
+    }
+
+    /// Щелчок сегмента раздела.
+    pub fn set_section(&mut self, section: PageSection) -> Acted {
+        Acted::read(self.catalog.set_section(section))
     }
 
     /// «Снять выбор».
@@ -862,5 +867,16 @@ mod tests {
             panic!("курсор у конца прочитанного");
         };
         assert_eq!(more.offset, 100);
+    }
+
+    /// Щелчок сегмента раздела читает выдачу нового раздела; тот же раздел ничего не читает.
+    #[test]
+    fn segment_click_switches_the_section() {
+        let mut screen = screen(PageSection::All);
+        assert!(matches!(
+            screen.set_section(PageSection::Removed),
+            Acted::Read(_)
+        ));
+        assert_eq!(screen.catalog().browse().section, PageSection::Removed);
     }
 }

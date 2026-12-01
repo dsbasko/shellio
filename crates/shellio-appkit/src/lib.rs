@@ -41,6 +41,7 @@ mod chrome_bar;
 mod command_line;
 mod command_palette;
 mod components;
+mod context_bar;
 mod counters;
 mod crumb_bar;
 mod display_ticks;
@@ -143,6 +144,10 @@ pub use components::virtual_list::model::{
     reveal as list_reveal, scroll_to as list_scroll_to, visible_rows,
 };
 pub use components::virtual_list::{ListRowFacts, VirtualList, VirtualListFacts};
+pub use context_bar::{
+    CONTEXT_HEIGHT, ContextBar, ContextBarIntent, ContextBarState, ContextFrames, ContextItem,
+    Segment, context_bar_layout, segments_layout,
+};
 pub use counters::{
     CountKind, InstanceCount, LateCallbacks, instance_counts, late_callback, late_callbacks,
     late_callbacks_total,

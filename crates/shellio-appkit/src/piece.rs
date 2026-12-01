@@ -14,6 +14,7 @@ use crate::components::tab_strip::TabStrip;
 use crate::components::text_field::TextField;
 use crate::components::tree_list::TreeList;
 use crate::components::virtual_list::VirtualList;
+use crate::context_bar::ContextBar;
 use crate::crumb_bar::CrumbBar;
 use crate::empty_state::EmptyState;
 use crate::key_sink::KeySink;
@@ -46,6 +47,7 @@ pub enum Piece<'a> {
     Note(&'a EmptyNote),
     Empty(&'a EmptyState),
     Crumbs(&'a CrumbBar),
+    Context(&'a ContextBar),
     Overview(&'a ProjectOverview),
     PopoverRows(&'a PopoverRows),
     Status(&'a StatusLine),
@@ -73,6 +75,7 @@ impl Piece<'_> {
             Piece::Note(note) => note.ns_view(),
             Piece::Empty(empty) => empty.ns_view(),
             Piece::Crumbs(bar) => bar.ns_view(),
+            Piece::Context(bar) => bar.ns_view(),
             Piece::Overview(overview) => overview.ns_view(),
             Piece::PopoverRows(rows) => rows.ns_view(),
             Piece::Status(line) => line.ns_view(),
@@ -186,6 +189,12 @@ impl<'a> From<&'a EmptyNote> for Piece<'a> {
 impl<'a> From<&'a CrumbBar> for Piece<'a> {
     fn from(bar: &'a CrumbBar) -> Self {
         Piece::Crumbs(bar)
+    }
+}
+
+impl<'a> From<&'a ContextBar> for Piece<'a> {
+    fn from(bar: &'a ContextBar) -> Self {
+        Piece::Context(bar)
     }
 }
 
