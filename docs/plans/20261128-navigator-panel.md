@@ -1880,10 +1880,18 @@
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`, `scripts/e2e/plugins.sh`
 
-- [ ] пункты `home` (кнопки Home, чьи формы строит задача 34, проверяются в задаче 36), `workspace-popover`, `list-restore`; ожидания `plugins.sh` для пунктов «Открыть панель» на Home; прогон `navigator.sh`: пункты задачи `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 31».
+
+⚠️ Решение исполнителя: устаревшее действие поповера судится видимой частью — после закрытия сменой воркспейса из CLI цифра строки идёт рабочей области, активный прежний; строки закрытого поповера нажать нечем, отказ `Stale` судят тесты `workspace_popover::tests`. Журнал, «Сценарий».
+
+⚠️ Решение исполнителя: пункты «Открыть панель» на Home остаются недоступными (ADR-0025, `docs/ux.md`); ожидание `menu-list` привязано к виду Home — маршрут `workspace_home` и узлы `home.*`. Журнал, «`plugins.sh`».
+
+- [x] пункты `home` (кнопки Home, чьи формы строит задача 34, проверяются в задаче 36), `workspace-popover`, `list-restore`; ожидания `plugins.sh` для пунктов «Открыть панель» на Home; прогон `navigator.sh`: пункты задачи `pass` (`DONE_STAGE=8`, `home` — этап 9, судится частью без кнопок и без переноса запроса `/` Home в панель — передача задаче 36; щелчки мышью CGEvent с паузами событий; копия `navigator.sh` без проверки оконного менеджера на бандле рабочего дерева — код 0, `workspace-popover`, `home`, `list-restore` и прежние обязательные — `pass`; копия `plugins.sh` — код 0, `menu-list` — `pass`)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2: `clippy` прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, `--no-fail-fast` других не нашёл)
 
 ### Task 32: Рубеж этапа 8
+
+Передача задачи 31: в `navigator.sh` обязательны пункты этапа 8 `workspace-popover` и `list-restore`, `home` судится частью до задачи 36; `workspace-popover` останавливает основного владельца ради нового профиля и поднимает снова. Копии задачи 31 — `target/runs/20261128-navigator-panel/task-31/` (`navigator-3.log`, `plugins-1.log`, код 0).
 
 Передача задачи 30.2.2: `conform-workspace-edit` через `conformance.sh` не прогонялся. Хром `Sheet` расходится с паспортом: строка заголовка 19 против 18 (шапка 37 против 36, всё ниже на 1), `.title` во всю ширину шапки против ширины текста, подписи кнопок 15 против 18 — `fail` с передачей (журнал «Task 30.2.2», «Форма по паспорту»).
 
@@ -1935,6 +1943,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance"`
 
 ### Task 36: Выбор и формы (этап 9): пункты
+
+Передача задачи 31: пункт `home` судит перенос раздела и сортировки Home в первую панель `projects`, но не запроса `/` Home (строка фильтра панели — узел хоста; перенос запроса судит только тест `first_panel_starts_from_the_browse_left_by_home`); остаток пункта — кнопки Home и запрос.
 
 Передача задачи 25.1 пункту `clone-unavailable`: часть «пустой каталог» до Home недостижима и записана `not_run` (`record clone-unavailable` в конце `navigator.sh`) — судится на Home: кнопка «Клонировать» пустого каталога (`Empty::NoProjects`) недоступна с AX-help «Клонирование по URL пока не поддерживается», нажатие квитанции не даёт; запись `not_run` заменяется пунктом.
 

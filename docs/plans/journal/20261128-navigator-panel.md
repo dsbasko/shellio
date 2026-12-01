@@ -2858,3 +2858,33 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (`check-fast.log`) — код 0 с первого прогона.
+
+## Task 31: Home и воркспейс (этап 8): пункты
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-31/`.
+
+### Сценарий
+
+- `navigator.sh`: `DONE_STAGE=8`. `workspace-popover` и `list-restore` (этап 8) обязательны. `home` — этап 9 (`STAGE`): кнопки Home, чьи формы строит задача 34, судит задача 36. До неё пункт судится своей частью и необязателен, как `nav-show-hide`. Пункты идут после `projects-zones`: `workspace-popover`, `home`, `list-restore`.
+- Новые чтения: номер воркспейса `ws_number` по `query.tree` (им же пользуется `projects-per-workspace`), опрос `query.tree` `wait_tree`, фокус формы `form_focus` (first responder `ui.inspect` и `focus_action` `ui.overlay`), закрытие наложений `overlay_clear` в конце каждой части: оставленный sheet держит замок и сорвал бы `workspace focus` следующих пунктов.
+- Щелчок мышью — `click_node`: середина видимого узла `ui.inspect` в точках экрана через кадр окна `ui.window`, события CGEvent (перемещение, нажатие, отпускание). Первый прогон (`navigator-1.log`) слал события без пауз: щелчок по кнопке воркспейса поповер не открыл, клавиши после него (`n`, `Esc`, `Space ⇧W` в `home`) не действовали, а сокет отвечал — `ui workspace popover` открыл поповер, `ui.overlay` читался. Причина не исследована. С паузой 80 мс между событиями, как в дымовом прогоне задачи 30.2.1, щелчок работает (прогоны 2 и 3): это темп событий HID, а не ожидание состояния. Отказ `list-restore` «`query.layout` не прочитан» в прогонах 1 и 2 — отсутствующий каталог `clear` сценария, а не владелец.
+- `workspace-popover`: щелчок по `chrome.workspace` открывает поповер, галочка `current` — только у строки активного; повторный щелчок закрывает. `Space ⇧W` — квитанция `workspace.popover` от `key`. Цифра строки второго воркспейса — одна квитанция, активный — второй, поповер закрыт. Формы: `n`, набор `zznew`, `Enter` — создан и активен (при пустом поле «Создать» недоступна); `e`, `Cmd-A`, `zzedit`, `Enter` — тот же id переименован; `e`, `Tab` до `focus_action` 1, `Space` — пустой удалён. У поля, «Выше» и «Ниже» `focus_action` — `null`, шаг `Tab` узнаётся по смене first responder (второй прогон ждал только `focus_action` и упал на первом `Tab`).
+- Устаревшее действие: поповер, открытый в воркспейсе пунктов, закрывает `workspace focus` второго из CLI. Строки закрытого поповера нажать нечем: AX-узлов нет, своих клавиш у слоя нет. Пункт судит видимую часть: цифра строки после закрытия — клавиша рабочей области (`tab.select` второго воркспейса, второй прогон), квитанция `workspace.popover` одна — от `Space ⇧W` без ревизии, последняя, активный прежний. Отказ `Refused::Stale` строки, нажатой до смены воркспейса и исполненной после, судят тесты `workspace_popover::tests`.
+- «Последний не удаляется»: в основном профиле три воркспейса и больше. Основной владелец останавливается, служебный на новом профиле открывает `e`: «Удалить» — `enabled: false`, примечание `sheet.body.content.form.note` — «Последний воркспейс удалить нельзя.». Затем основной поднимается снова, как в `nav-rename`.
+- `home`: новый воркспейс, `workspace focus` — маршрут `workspace_home`, `layout get` — `no_open_workbench`, видимые `home.navigator` и `home.catalog`, ключ `zone.center.part.1.body.empty`. Два проекта из CLI окно на Home оставляют. Щелчок в `home.navigator.column` снимает `tab_strip.focused` строки вкладок каталога Home. `Space ⇧W`, `c` — `projects.manage` от `key` без отказа, фокус снова у каталога: CLI `ui projects manage` квитанции не пишет (задача 30.1). `t` — «В списке», `s` — «По имени» вместо «По позиции». Первая область воркспейса, `ui projects manage` — новая панель `projects` в разделе «В списке» с «По имени»: умолчание панели — «Все» и в «В списке» «По позиции», поэтому совпадение не случайно. Фильтр `/` Home в пункт не вошёл: строка фильтра панели — узел хоста, перенос запроса судит тест `first_panel_starts_from_the_browse_left_by_home`.
+- `list-restore`: `s` каталога `PJ` в a-feat — «По открытию»; навигатор: `/`, `om`, `Enter`, курсор на omega (не текущий проект: текущий раскрыт и получает курсор сам), `l` — раскрыта. `Cmd-3` (второй) и `Cmd-2` — `workspace.focus.index` от `key`, маршрут — a-feat. Курсор, раскрытие, строка фильтра «om» и подпись сортировки после возврата совпали. После возврата навигатор не фокусируется заново: `nav_focus` снял бы фильтр. Номера `Cmd-<n>` — по `query.tree`.
+
+### `plugins.sh`
+
+- Решение Home (ADR-0025, «Home без рабочей области»; `docs/ux.md`, «Без открытой рабочей области пункты недоступны») пункты «Открыть панель» на Home не включает: `panel.open` требует открытой области, каталог Home открывает `projects.manage`. Базовая копия `plugins.sh` на бандле `HEAD` (`plugins-0.log`) — код 0, `menu-list` — `pass`.
+- Ожидание `menu-list` привязано к виду Home: кроме `no_open_workbench` `query.layout`, маршрут `query.tree` — `workspace_home`, а в `ui.inspect` видны `home.navigator` и `home.catalog` (`home_view`). Без этого пункт судил бы любое окно без области, в том числе заметку «Рабочая область не открыта».
+
+### Прогон
+
+- Копии без проверки оконного менеджера (AeroSpace запущен), как в задаче 26: `navigator-nowm.sh`, `plugins-nowm.sh`; бандл — `make bundle` рабочего дерева (`bundle.log`, продукт не менялся).
+- `navigator-3.log` (`target/e2e/navigator/20261202-023535-70997/`) — код 0: `workspace-popover`, `home`, `list-restore` — `pass`, прежние обязательные пункты — `pass`.
+- `plugins-1.log` (`target/e2e/plugins/20261202-023642-78099/`) — код 0, `menu-list` с ожиданием вида Home — `pass`.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-e2e"` (`check-fast.log`) — код 2: `clippy` прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (бэклог `status-line-v2-breaks-recorded-window-coverage`); `cargo test -p shellio-e2e --no-fail-fast` (`no-fail-fast.log`) других отказов не нашёл.

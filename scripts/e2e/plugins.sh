@@ -2285,8 +2285,27 @@ item_missing_plugin() {
 }
 
 # Подменю «Вид → Открыть панель» по AX: пункты совпадают с plugin list по названиям и порядку, terminal первым;
-# в WorkspaceHome нового профиля пункты недоступны. Просмотр меню квитанций UI не добавляет. Проверка WorkspaceHome
-# идёт при остановленном основном владельце, затем он запускается снова для остальных пунктов.
+# в WorkspaceHome нового профиля пункты недоступны: Home — вид окна без рабочей области, panel.open её требует, а
+# каталог Home открывает projects.manage (ADR-0025, «Home без рабочей области»). WorkspaceHome — маршрут
+# workspace_home query.tree и вид Home в окне: колонка навигатора home.navigator и каталог home.catalog в
+# ui.inspect. Просмотр меню квитанций UI не добавляет. Проверка WorkspaceHome идёт при остановленном основном
+# владельце, затем он запускается снова для остальных пунктов.
+# Вид Home в окне профиля state: видимые узлы home.navigator и home.catalog; опрос ui.inspect, чтение —
+# <prefix>.stdout.
+home_view() {
+  local state="$1" prefix="$2" deadline
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ui_read "$state" "$prefix" inspect &&
+      [[ "$(comp "$prefix.stdout" home.navigator visible 2>/dev/null || echo нет)" == true &&
+        "$(comp "$prefix.stdout" home.catalog visible 2>/dev/null || echo нет)" == true ]]; then
+      return 0
+    fi
+    (($(now_ms) < deadline)) || return 1
+    sleep "$POLL"
+  done
+}
+
 item_menu_list() {
   local item=menu-list dir="$run/menu-list" state pid code count i title want="" off="" last0 file
   failures=()
@@ -2303,6 +2322,12 @@ item_menu_list() {
   ctl "$state" "$dir/home.layout" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || code=$?
   [[ $code -ne 0 && "$(jv "$dir/home.layout.stdout" core_error.details.reason || echo нет)" == no_open_workbench ]] ||
     fatal "условие пункта: новый профиль не в WorkspaceHome: $(oneline "$dir/home.layout.stdout")"
+  ctl "$state" "$dir/home.tree" --json --timeout "$CTL_TIMEOUT_MS" tree --all ||
+    fatal "$item: query.tree не прочитан: $(oneline "$dir/home.tree.stderr")"
+  [[ "$(jv "$dir/home.tree.stdout" ok.value.route || echo нет)" == workspace_home ]] ||
+    fatal "условие пункта: маршрут нового профиля не workspace_home: $(oneline "$dir/home.tree.stdout")"
+  home_view "$state" "$dir/home.inspect" ||
+    failures+=("WorkspaceHome: за $MIRROR_MS мс ui.inspect не показал колонку навигатора и каталог Home: $(oneline "$dir/home.inspect.stdout" | cut -c 1-200)")
   file="$dir/home.plugins.stdout"
   ctl "$state" "$dir/home.plugins" --json --timeout "$CTL_TIMEOUT_MS" plugin list ||
     fatal "$item: plugin list не прочитан: $(oneline "$file") $(oneline "$dir/home.plugins.stderr")"
@@ -2344,7 +2369,7 @@ item_menu_list() {
   fi
   receipts_last "$profile" "$dir/receipts-after" || fatal "$item: $WHY"
   [[ "$LAST" == "$last0" ]] || failures+=("просмотр меню добавил квитанцию UI: $last0 → $LAST")
-  conclude "$item" "AX меню «Вид → Открыть панель»: пункты «${want}» совпали с plugin list по названиям и порядку, terminal первым, при открытой рабочей области доступны; в WorkspaceHome нового профиля те же пункты недоступны; номер последней квитанции UI прежний ($last0)"
+  conclude "$item" "AX меню «Вид → Открыть панель»: пункты «${want}» совпали с plugin list по названиям и порядку, terminal первым, при открытой рабочей области доступны; в WorkspaceHome нового профиля (маршрут workspace_home, колонка навигатора и каталог Home в ui.inspect) те же пункты недоступны; номер последней квитанции UI прежний ($last0)"
 }
 
 # AXPress «Вид → Открыть панель → Демо: список» в A2: одна новая квитанция created с панелью из чтений, панель в

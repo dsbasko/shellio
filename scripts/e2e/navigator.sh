@@ -8,7 +8,8 @@
 # собирает сам (release, --locked). Профили — новые каталоги /tmp/shellio-e2e.*. Подготовка — штатный CLI:
 # два воркспейса, пять проектов и четыре рабочие области основного профиля; сцену пункта готовит сам пункт. Пункты
 # идут на одном профиле по порядку матрицы, каждый ставит нужное ему состояние сам; nav-rename и notify-list
-# перезапускают владельца на том же профиле ради пустого потока уведомлений.
+# перезапускают владельца на том же профиле ради пустого потока уведомлений, workspace-popover останавливает его
+# ради нового профиля с одним воркспейсом и поднимает снова.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -22,7 +23,8 @@
 # Пункт добавляет задача плана, которая строит его поверхность: до неё пункт получает not_run «пункт этапа N» и
 # необязателен (STAGE и DONE_STAGE). Клавишу пункт судит по имени действия keymap в ui.receipts, нажатие в теле
 # панели — по имени команды ядра с источником button там же; набор текста идёт по латинской раскладке. Кнопки
-# строки статуса нажимаются AXPress по описанию, поток уведомлений читается ui.notifications; пункты, которые судят
+# строки статуса нажимаются AXPress по описанию, кнопка воркспейса и колонка навигатора Home — щелчком мыши
+# (CGEvent) в середину узла ui.inspect; поток уведомлений читается ui.notifications; пункты, которые судят
 # уведомления, останавливают часы потока (ui notifications hold) до событий и пускают их после.
 #
 # Сигналы и уборка адресуют только PID, полученные через hello сокетов прогона и сверенные с бинарём бандла
@@ -69,6 +71,14 @@ K_V=9
 K_T=17
 K_L=37
 K_H=4
+K_W=13
+K_N=45
+K_E=14
+K_C=8
+K_S=1
+K_A=0
+K_TAB=48
+K_SPACE=49
 # Цифры 1–5 верхнего ряда: Cmd-<n> — воркспейс n.
 K_DIGITS=(18 19 20 21 23)
 
@@ -85,6 +95,9 @@ SHOW_ACTION="Показать"
 LIST_TITLE="Уведомления"
 SHEET_BLOCKS="Открыт диалог: воркспейс не переключается"
 DETAIL_BAR="Детали проекта"
+NEW_FORM="Новый воркспейс"
+EDIT_FORM="Воркспейс"
+LAST_NOTE="Последний воркспейс удалить нельзя."
 # Ширина min_size навигатора (MinSize::DEFAULT манифеста): уже неё — заглушка «Развернуть».
 NAV_MIN_W=200
 
@@ -102,7 +115,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=7
+DONE_STAGE=8
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -2250,11 +2263,8 @@ item_projects_per_workspace() {
   local item=projects-per-workspace dir="$run/projects-per-workspace" idx section next
   failures=()
   log "== $item"
-  core_cmd "$profile" "$dir/tree" tree --all || fatal "условие пункта: $WHY"
-  idx="$(/usr/bin/perl -MJSON::PP -e 'my ($id) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
-    my $i = 0; for my $w (@{ $v->{ok}{value}{workspaces} }) { $i++; if ($w->{id} eq $id) { print "$i\n"; exit 0 } }
-    exit 1' "$ws2" <"$dir/tree.stdout")" || fatal "условие пункта: второго воркспейса нет в query.tree"
-  ((idx >= 1 && idx <= ${#K_DIGITS[@]})) || fatal "условие пункта: второй воркспейс $idx-й, Cmd-<n> есть только до ${#K_DIGITS[@]}"
+  ws_number "$dir/tree" "$ws2" || fatal "условие пункта: второй воркспейс: $WHY"
+  idx="$NUMBER"
   core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
   catalog_focus "$dir" "$A1"
   wait_ui "$dir/all" "раздел «Все» каталога" section_is "$PJ" all || fatal "условие пункта: $WHY"
@@ -2427,6 +2437,623 @@ side_steps() {
   wait_ui "$dir/$zone-list" "список каталога снова в зоне $zone" pj_side_list "$zone" || failures+=("$zone: $WHY")
 }
 
+# --- воркспейсы, Home и положение списков (этап 8) ---
+
+# Номер воркспейса id среди неудалённых по query.tree (Cmd-<n> и цифра строки поповера) — в NUMBER; чтение —
+# <prefix>.stdout. Номер без клавиши K_DIGITS — тоже отказ. Иначе WHY.
+NUMBER=""
+ws_number() {
+  local prefix="$1" id="$2"
+  NUMBER=""
+  WHY=""
+  ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" tree --all || {
+    WHY="query.tree не прочитан: $(oneline "$prefix.stdout") $(oneline "$prefix.stderr")"
+    return 1
+  }
+  NUMBER="$(/usr/bin/perl -MJSON::PP -e 'my ($id) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    my $i = 0; for my $w (@{ $v->{ok}{value}{workspaces} }) { $i++; if ($w->{id} eq $id) { print "$i\n"; exit 0 } }
+    exit 1' "$id" <"$prefix.stdout")" || {
+    WHY="воркспейса $id нет в query.tree"
+    return 1
+  }
+  ((NUMBER >= 1 && NUMBER <= ${#K_DIGITS[@]})) || {
+    WHY="воркспейс $NUMBER-й, клавиши Cmd-<n> сценарий знает только до ${#K_DIGITS[@]}"
+    return 1
+  }
+}
+
+# Проверки query.tree для wait_tree: последний аргумент — файл чтения.
+active_is() {
+  [[ "$(jv "$2" ok.value.active_workspace 2>/dev/null || echo нет)" == "$1" ]]
+}
+# Активный воркспейс с этим названием.
+active_titled() {
+  local id
+  id="$(jv "$2" ok.value.active_workspace 2>/dev/null)" || return 1
+  [[ "$(jv "$2" "ok.value.workspaces[id=$id].title" 2>/dev/null || echo нет)" == "$1" ]]
+}
+# Воркспейса id в дереве нет (удалён), активный — другой.
+ws_gone() {
+  jv "$2" ok.value.workspaces >/dev/null 2>&1 && ! jv "$2" "ok.value.workspaces[id=$1]" >/dev/null 2>&1 &&
+    ! active_is "$1" "$2"
+}
+route_home() {
+  [[ "$(jv "$1" ok.value.route 2>/dev/null || echo нет)" == workspace_home ]]
+}
+
+# Опрос query.tree до истинности проверки: wait_tree <prefix> <что ждём> <проверка> [аргумент…]; файл чтения
+# добавляется последним аргументом проверки. Иначе WHY.
+wait_tree() {
+  local prefix="$1" what="$2" deadline
+  shift 2
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" tree --all && "$@" "$prefix.stdout"; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс query.tree не показал: $what ($(oneline "$prefix.stdout" | cut -c 1-300))"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Щелчок мышью событиями CGEvent: перемещение, нажатие, отпускание в точке экрана (начало сверху слева). Паузы —
+# темп событий HID, а не ожидание состояния: без них щелчок по кнопке воркспейса поповер не открывал, а клавиши
+# после него не действовали (сокет отвечал); причина не исследована.
+CLICK_JS='ObjC.import("CoreGraphics");
+function run(argv) {
+  const p = $.CGPointMake(Number(argv[0]), Number(argv[1]));
+  for (const t of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
+    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, t, p, $.kCGMouseButtonLeft));
+    delay(0.08);
+  }
+  return "ok";
+}'
+
+# Щелчок мышью по середине видимого узла ui.inspect с этим id: кадр узла (окно, начало снизу) переводится в точку
+# экрана через кадр окна ui.window. Владелец выводится вперёд. Иначе WHY.
+click_node() {
+  local dir="$1" id="$2" point
+  WHY=""
+  to_front "$dir" || return 1
+  ui_read "$profile" "$dir/click-window" window && ui_read "$profile" "$dir/click-inspect" inspect || {
+    WHY="ui.window или ui.inspect не прочитан"
+    return 1
+  }
+  point="$(/usr/bin/perl -MJSON::PP -e 'my ($wf, $if, $id) = @ARGV; local $/;
+    open my $a, "<", $wf or exit 2; my $w = JSON::PP->new->utf8->decode(<$a>)->{ok}{ui}{window};
+    open my $b, "<", $if or exit 2; my $i = JSON::PP->new->utf8->decode(<$b>)->{ok}{ui}{inspect};
+    my ($n) = grep { $_->{id} eq $id && $_->{visible} } @{ $i->{components} }; exit 1 unless $n;
+    my $f = $n->{frame}; my $h = $w->{screens}[0]{frame}{height};
+    printf "%.1f %.1f\n", $w->{frame}{x} + $f->{x} + $f->{width} / 2, $h - ($w->{frame}{y} + $f->{y} + $f->{height} / 2)' \
+    "$dir/click-window.stdout" "$dir/click-inspect.stdout" "$id")" || {
+    WHY="видимого узла $id нет в ui.inspect"
+    return 1
+  }
+  printf '%s щелчок %s (%s)\n' "$(now_ms)" "$id" "$point" >>"$dir/keys.log"
+  # shellcheck disable=SC2086
+  osascript -l JavaScript -e "$CLICK_JS" $point >>"$dir/keys.log" 2>&1 || {
+    WHY="щелчок по $id не отправлен: $(tail -n 1 "$dir/keys.log")"
+    return 1
+  }
+}
+
+# Проверки ui.overlay для wait_overlay: последний аргумент — файл чтения.
+overlay_none() {
+  pop_closed "$1" && [[ "$(sheet_of "$1" ck)" == нет ]]
+}
+ws_sheet() {
+  [[ "$(sheet_of "$2" owner)" == workspace && "$(sheet_of "$2" title)" == "$1" ]]
+}
+# Фокус формы: id узла first responder ui.inspect и focus_action ui.overlay через «|» — в FOCUS; иначе WHY.
+FOCUS=""
+form_focus() {
+  local prefix="$1" fr
+  FOCUS=""
+  WHY=""
+  ui_read "$profile" "$prefix.inspect" inspect && overlay_read "$prefix.overlay" || {
+    WHY="ui.inspect или ui.overlay не прочитан"
+    return 1
+  }
+  fr="$(/usr/bin/perl -MJSON::PP -e 'local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    my ($n) = grep { $_->{first_responder} } @{ $v->{ok}{ui}{inspect}{components} // [] };
+    print $n ? "$n->{id}\n" : "нет\n"' <"$prefix.inspect.stdout")" || fr="?"
+  FOCUS="$fr|$(sheet_of "$prefix.overlay.stdout" focus_action)"
+}
+# Опрос фокуса формы до значения, отличного от prev; иначе WHY.
+wait_focus() {
+  local prefix="$1" prev="$2" deadline
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if form_focus "$prefix" && [[ "$FOCUS" != "$prev" ]]; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс фокус формы не ушёл с $prev"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+# Проверки ui.inspect формы воркспейса.
+form_field_is() {
+  [[ "$(comp "$2" sheet.body.content.form.field state.text_field.value 2>/dev/null || echo нет)" == "$1" ]]
+}
+form_note_is() {
+  [[ "$(comp "$2" sheet.body.content.form.note label 2>/dev/null || echo нет)" == "$1" ]]
+}
+
+# Наложение окна закрыто: Esc, пока ui.overlay показывает поповер или sheet (до трёх раз). Открытый sheet
+# держит замок и сорвал бы следующие пункты.
+overlay_clear() {
+  local dir="$1" n
+  for n in 1 2 3; do
+    overlay_read "$dir/clear-$n" || return 0
+    ! overlay_none "$dir/clear-$n.stdout" || return 0
+    to_front "$dir" || return 0
+    key "$dir/keys.log" "$K_ESC" || return 0
+    wait_overlay "$dir/clear-$n-after" "наложение закрыто" overlay_none || true
+  done
+}
+
+# Поповер воркспейса: щелчок мышью по кнопке воркспейса открывает его с галочкой у активного, повторный щелчок
+# закрывает; Space ⇧W открывает; цифра строки второго воркспейса переключает одним действием. Формы: n — «Новый
+# воркспейс», имя и Enter создают воркспейс и переходят в него; e — «Воркспейс», новое имя и Enter переименовывают;
+# e, Tab до «Удалить» и Space удаляют пустой. Поповер, закрытый сменой воркспейса из CLI, своей клавишей ничего не
+# меняет. На новом профиле с одним воркспейсом «Удалить» недоступна с примечанием прототипа.
+item_workspace_popover() {
+  local item=workspace-popover dir="$run/workspace-popover"
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  ws_number "$dir/tree-ws2" "$ws2" || fatal "условие пункта: второй воркспейс: $WHY"
+  popover_steps "$dir" "$NUMBER"
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back-1" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  form_steps "$dir"
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back-2" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  stale_steps "$dir"
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back-3" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  last_steps "$dir"
+  conclude "$item" "щелчок мышью по кнопке воркспейса — поповер с галочкой у активного, повторный щелчок закрыл; Space ⇧W — workspace.popover от key; цифра второго воркспейса — одна квитанция, активный — второй; n — «${NEW_FORM}», имя и Enter — воркспейс создан и активен; e — «${EDIT_FORM}», новое имя и Enter — переименован; e, Tab до «Удалить», Space — пустой удалён; поповер закрыт сменой воркспейса из CLI, его цифра — клавиша рабочей области, активный прежний; на новом профиле с одним воркспейсом «Удалить» недоступна, «${LAST_NOTE}»"
+}
+
+# Щелчки, Space ⇧W и цифра строки; расхождения — в failures.
+popover_steps() {
+  local dir="$1" number="$2" got
+  click_node "$dir" chrome.workspace || {
+    failures+=("щелчок: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/click-open" "поповер воркспейса после щелчка" pop_is owner workspace || {
+    failures+=("щелчок по кнопке: $WHY")
+    return 0
+  }
+  got="$(pop "$dir/click-open.stdout" "rows[id=ws.$ws].current") $(pop "$dir/click-open.stdout" "rows[id=ws.$ws2].current")"
+  [[ "$got" == "true нет" ]] || failures+=("галочка: «${got}», ожидалась у активного (true) и не у второго (нет)")
+  click_node "$dir" chrome.workspace || {
+    failures+=("повторный щелчок: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/click-close" "поповер закрыт повторным щелчком" pop_closed || failures+=("повторный щелчок: $WHY")
+  overlay_clear "$dir"
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_SPACE" || fatal "$item: Space не отправлен"
+  press "$dir" leader workspace.popover "$K_W" shift || {
+    failures+=("Space ⇧W: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/leader-open" "поповер воркспейса после Space ⇧W" pop_is owner workspace || {
+    failures+=("Space ⇧W: $WHY")
+    return 0
+  }
+  press "$dir" digit workspace.popover "${K_DIGITS[number - 1]}" || {
+    failures+=("цифра $number: $WHY")
+    return 0
+  }
+  wait_tree "$dir/switched" "активный — второй воркспейс" active_is "$ws2" || failures+=("цифра $number: $WHY")
+  receipts_count "$dir" digit 1 || failures+=("цифра $number: $WHY")
+  wait_overlay "$dir/digit-closed" "поповер закрыт выбором строки" pop_closed || failures+=("цифра $number: $WHY")
+}
+
+# Открыть поповер воркспейса из CLI и нажать его клавишу code: форма sheet title; иначе WHY.
+form_open() {
+  local dir="$1" name="$2" code="$3" title="$4"
+  ui_cmd "$profile" "$dir/$name-pop" ui workspace popover || return 1
+  wait_overlay "$dir/$name-popover" "поповер воркспейса" pop_is owner workspace || return 1
+  to_front "$dir" || return 1
+  key "$dir/keys.log" "$code" || {
+    WHY="клавиша поповера не отправлена"
+    return 1
+  }
+  wait_overlay "$dir/$name-sheet" "форма «${title}»" ws_sheet "$title"
+}
+
+# Новый, изменение и удаление пустого; расхождения — в failures.
+form_steps() {
+  local dir="$1" made got prev n
+  form_open "$dir" new "$K_N" "$NEW_FORM" || {
+    failures+=("n: $WHY")
+    return 0
+  }
+  type_text "$dir" zznew || fatal "$item: $WHY"
+  wait_ui "$dir/new-typed" "поле формы с текстом zznew" form_field_is zznew || {
+    failures+=("новый: $WHY")
+    return 0
+  }
+  got="$(sheet_of "$dir/new-sheet.stdout" 'actions[1].title') $(sheet_of "$dir/new-sheet.stdout" 'actions[1].enabled')"
+  [[ "$got" == "Создать false" ]] || failures+=("пустое поле: «${got}», ожидалось «Создать false»")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_overlay "$dir/new-closed" "форма закрыта" overlay_none || failures+=("Создать: $WHY")
+  wait_tree "$dir/new-active" "активный — новый воркспейс zznew" active_titled zznew || {
+    failures+=("Создать: $WHY")
+    return 0
+  }
+  made="$(jv "$dir/new-active.stdout" ok.value.active_workspace)" || fatal "$item: нет активного воркспейса"
+  form_open "$dir" edit "$K_E" "$EDIT_FORM" || {
+    failures+=("e: $WHY")
+    return 0
+  }
+  wait_ui "$dir/edit-field" "поле формы с именем zznew" form_field_is zznew || failures+=("изменение: $WHY")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_A" command || fatal "$item: Cmd-A не отправлен"
+  type_text "$dir" zzedit || fatal "$item: $WHY"
+  wait_ui "$dir/edit-typed" "поле формы с текстом zzedit" form_field_is zzedit || {
+    failures+=("изменение: $WHY")
+    return 0
+  }
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_overlay "$dir/edit-closed" "форма закрыта" overlay_none || failures+=("Сохранить: $WHY")
+  wait_tree "$dir/edit-active" "активный zznew переименован в zzedit" all_of "active_is $made" "active_titled zzedit" ||
+    failures+=("Сохранить: $WHY")
+  form_open "$dir" delete "$K_E" "$EDIT_FORM" || {
+    failures+=("e: $WHY")
+    return 0
+  }
+  got="$(sheet_of "$dir/delete-sheet.stdout" 'actions[1].title') $(sheet_of "$dir/delete-sheet.stdout" 'actions[1].enabled')"
+  [[ "$got" == "Удалить true" ]] || {
+    failures+=("пустой воркспейс: «${got}», ожидалось «Удалить true»")
+    return 0
+  }
+  # Tab ведёт фокус по кругу контролов формы: поле, «Выше», «Ниже», затем действия; у поля и сдвигов
+  # focus_action — null, поэтому шаг узнаётся по смене first responder формы или focus_action.
+  form_focus "$dir/delete-focus-0" || fatal "$item: $WHY"
+  for n in 1 2 3 4 5 6 7 8; do
+    [[ "$FOCUS" != *"|1" ]] || break
+    prev="$FOCUS"
+    to_front "$dir" || fatal "$item: $WHY"
+    key "$dir/keys.log" "$K_TAB" || fatal "$item: Tab не отправлен"
+    wait_focus "$dir/delete-focus-$n" "$prev" || {
+      failures+=("Tab $n: $WHY")
+      return 0
+    }
+  done
+  [[ "$FOCUS" == *"|1" ]] || {
+    failures+=("Tab не довёл фокус до «Удалить»: first responder и focus_action — $FOCUS")
+    return 0
+  }
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_SPACE" || fatal "$item: Space не отправлен"
+  wait_overlay "$dir/delete-closed" "форма закрыта" overlay_none || failures+=("Удалить: $WHY")
+  wait_tree "$dir/deleted" "воркспейс zzedit удалён" ws_gone "$made" || failures+=("Удалить: $WHY")
+}
+
+# Поповер, открытый в воркспейсе пунктов, закрывает смена воркспейса из CLI; цифра его строки после этого — клавиша
+# рабочей области (выбор вкладки), а не строка поповера: среди новых квитанций workspace.popover только у Space ⇧W,
+# активный — второй воркспейс. Расхождения — в failures.
+stale_steps() {
+  local dir="$1"
+  ws_number "$dir/tree-ws" "$ws" || fatal "$item: воркспейс пунктов: $WHY"
+  ui_cmd "$profile" "$dir/stale-pop" ui workspace popover || fatal "$item: $WHY"
+  wait_overlay "$dir/stale-open" "поповер воркспейса" pop_is owner workspace || {
+    failures+=("устаревший: $WHY")
+    return 0
+  }
+  core_cmd "$profile" "$dir/stale-focus" workspace focus --target "$ws2" --all || fatal "$item: $WHY"
+  wait_overlay "$dir/stale-closed" "поповер закрыт сменой воркспейса" pop_closed || {
+    failures+=("смена воркспейса из CLI: $WHY")
+    return 0
+  }
+  to_front "$dir" || fatal "$item: $WHY"
+  receipts_last "$dir/stale.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  key "$dir/keys.log" "${K_DIGITS[NUMBER - 1]}" || fatal "$item: цифра не отправлена"
+  key "$dir/keys.log" "$K_SPACE" || fatal "$item: Space не отправлен"
+  key "$dir/keys.log" "$K_W" shift || fatal "$item: ⇧W не отправлен"
+  wait_receipts "$dir/stale-receipts" "$BEFORE" 1 || {
+    failures+=("устаревший: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/stale-marker" "поповер Space ⇧W" pop_is owner workspace || failures+=("устаревший: $WHY")
+  receipts_get "$dir/stale-all" "$BEFORE" || fatal "$item: ui.receipts не прочитан"
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    my @r = @{ $v->{ok}{ui}{receipts}{receipts} }; my @p = grep { $_->{action} eq "workspace.popover" } @r;
+    exit !(@p == 1 && $p[0] == $r[-1] && !defined $p[0]{revision})' <"$dir/stale-all.stdout" ||
+    failures+=("цифра закрытого поповера: квитанции «$(oneline "$dir/stale-all.stdout" | cut -c 1-300)», ожидалась одна workspace.popover без ревизии — последней, от Space ⇧W")
+  wait_tree "$dir/stale-active" "активный — по-прежнему второй воркспейс" active_is "$ws2" ||
+    failures+=("цифра закрытого поповера: $WHY")
+}
+
+# Новый профиль с одним воркспейсом: основной владелец останавливается, служебный открывает «Изменить…», затем
+# основной поднимается снова. Расхождения — в failures.
+last_steps() {
+  local dir="$1" main="$profile" got
+  mkdir -p "$dir/last"
+  quit_owner "$profile" "$dir/last" "$owner_pid"
+  owner_pid=""
+  new_profile
+  profile="$NEW_PROFILE"
+  launch_normal "$profile" "$dir/last/owner"
+  owner_pid="$OWNER_PID"
+  if form_open "$dir" last "$K_E" "$EDIT_FORM"; then
+    got="$(sheet_of "$dir/last-sheet.stdout" 'actions[1].title') $(sheet_of "$dir/last-sheet.stdout" 'actions[1].enabled')"
+    [[ "$got" == "Удалить false" ]] || failures+=("единственный воркспейс: «${got}», ожидалось «Удалить false»")
+    wait_ui "$dir/last-note" "примечание «${LAST_NOTE}»" form_note_is "$LAST_NOTE" || failures+=("единственный: $WHY")
+  else
+    failures+=("единственный воркспейс, e: $WHY")
+  fi
+  overlay_clear "$dir"
+  quit_owner "$profile" "$dir/last" "$owner_pid"
+  profile="$main"
+  launch_normal "$profile" "$dir/last/main"
+  owner_pid="$OWNER_PID"
+}
+
+# Home каталога PJ: проверки ui.inspect для wait_ui; последний аргумент — файл чтения.
+home_shown() {
+  [[ "$(comp "$1" home.navigator visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$1" home.catalog visible 2>/dev/null || echo нет)" == true ]]
+}
+home_empty() {
+  home_shown "$1" &&
+    [[ "$(jv "$1" 'ok.ui.inspect.components[ck=zone.center.part.1.body.empty].visible' 2>/dev/null || echo нет)" == true ]]
+}
+home_focus_is() {
+  [[ "$(comp "$2" home.catalog.part.tabs state.tab_strip.focused 2>/dev/null || echo нет)" == "$1" ]]
+}
+home_row() {
+  [[ "$(comp "$2" "home.catalog.list.row.$1" visible 2>/dev/null || echo нет)" == true ]]
+}
+# Раздел и подпись сортировки каталога по префиксу узлов: home.catalog или layout.panel.<id>.
+section_at() {
+  local s
+  for s in all listed removed; do
+    if [[ "$(comp "$1" "$2.bar.sections.section.$s" selected 2>/dev/null || echo нет)" == true ]]; then
+      echo "$s"
+      return 0
+    fi
+  done
+  echo нет
+}
+sort_at() {
+  comp "$1" "$2.bar.button.sort" label 2>/dev/null || echo нет
+}
+browse_is() {
+  [[ "$(section_at "$4" "$1")" == "$2" && "$(sort_at "$4" "$1")" == "$3" ]]
+}
+sort_not() {
+  [[ "$(sort_at "$3" "$1")" != "$2" && "$(sort_at "$3" "$1")" != нет ]]
+}
+
+# Home пустого воркспейса: маршрут workspace_home без рабочей области, колонка навигатора и пустой каталог. Два
+# проекта из CLI окно на Home оставляют. Щелчок в колонку навигатора снимает фокус с каталога, «Управление
+# проектами…» поповера (c) возвращает его телу каталога. t и s на Home — раздел «В списке» и следующая сортировка;
+# первая панель projects первой области воркспейса начинает с них. Добавление папки кнопкой Home — задача 36.
+item_home() {
+  local item=home dir="$run/home" ws3 name id h1="" code sort bench pj2
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/ws" workspace new "e2e-navigator-h-$$" --all || fatal "условие пункта: $WHY"
+  ws3="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "условие пункта: нет id воркспейса: $(oneline "$dir/ws.stdout")"
+  core_cmd "$profile" "$dir/focus" workspace focus --target "$ws3" --all || fatal "условие пункта: $WHY"
+  wait_tree "$dir/route" "маршрут workspace_home" route_home || failures+=("пустой воркспейс: $WHY")
+  code=0
+  ctl "$profile" "$dir/layout" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || code=$?
+  [[ $code -ne 0 && "$(jv "$dir/layout.stdout" core_error.details.reason || echo нет)" == no_open_workbench ]] ||
+    failures+=("на Home есть открытая рабочая область: $(oneline "$dir/layout.stdout" | cut -c 1-200)")
+  wait_ui "$dir/empty" "Home: колонка навигатора и пустой каталог" home_empty || failures+=("пустой воркспейс: $WHY")
+  for name in hone htwo; do
+    mkdir -p "$roots/$name"
+    core_cmd "$profile" "$dir/add-$name" project add "$roots/$name" --title "$name" --workspace "$ws3" ||
+      fatal "условие пункта: $WHY"
+    id="$(jv "$dir/add-$name.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта $name"
+    [[ -n "$h1" ]] || h1="$id"
+  done
+  wait_ui "$dir/rows" "строка hone в каталоге Home" home_row "$h1" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  wait_tree "$dir/route-2" "маршрут workspace_home после добавления" route_home || failures+=("после добавления: $WHY")
+  home_steps "$dir"
+  sort="$SORT"
+  core_cmd "$profile" "$dir/bench" workbench new --target "$h1" h-main --workspace "$ws3" || fatal "условие пункта: $WHY"
+  bench="$(jv "$dir/bench.stdout" ok.value.workbench)" || fatal "условие пункта: нет id области h-main"
+  core_cmd "$profile" "$dir/bench-open" workbench open --target "$bench" --workspace "$ws3" ||
+    fatal "условие пункта: $WHY"
+  ui_cmd "$profile" "$dir/manage" ui projects manage || fatal "$item: $WHY"
+  pj2="$(wait_panel "$dir" projects)" || fatal "$item: $WHY"
+  if [[ -n "$sort" ]]; then
+    wait_ui "$dir/panel" "панель каталога области — «В списке», «${sort}»" browse_is "layout.panel.$pj2" listed "$sort" ||
+      failures+=("первая панель projects: $WHY")
+  fi
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  conclude "$item" "пустой воркспейс — маршрут workspace_home, layout get — no_open_workbench, колонка навигатора и пустой каталог; щелчок в колонку снял фокус каталога, Space ⇧W и c — projects.manage от key, фокус в теле каталога; t и s на Home — «В списке» и «${sort}»; ui projects manage в первой области — панель $pj2 с тем же разделом и сортировкой"
+}
+
+# Шаги Home с клавиатуры; сортировка после s — в SORT (пусто — не дошли). Расхождения — в failures.
+SORT=""
+home_steps() {
+  local dir="$1" before
+  SORT=""
+  click_node "$dir" home.navigator.column || {
+    failures+=("щелчок в колонку навигатора: $WHY")
+    return 0
+  }
+  wait_ui "$dir/unfocused" "фокус ушёл из каталога Home" home_focus_is false || {
+    failures+=("щелчок в колонку навигатора: $WHY")
+    return 0
+  }
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_SPACE" || fatal "$item: Space не отправлен"
+  press "$dir" leader workspace.popover "$K_W" shift || {
+    failures+=("Space ⇧W: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/popover" "поповер воркспейса" pop_is owner workspace || {
+    failures+=("Space ⇧W: $WHY")
+    return 0
+  }
+  press "$dir" manage projects.manage "$K_C" || {
+    failures+=("«Управление проектами…»: $WHY")
+    return 0
+  }
+  [[ "$OUTCOME" == ok ]] || failures+=("«Управление проектами…»: отказ $OUTCOME")
+  wait_ui "$dir/focused" "фокус в теле каталога Home" home_focus_is true || {
+    failures+=("«Управление проектами…»: $WHY")
+    return 0
+  }
+  press "$dir" section projects.next_section "$K_T" || {
+    failures+=("t: $WHY")
+    return 0
+  }
+  wait_ui "$dir/listed" "раздел «В списке» каталога Home" section_is_at home.catalog listed || {
+    failures+=("t: $WHY")
+    return 0
+  }
+  before="$(sort_at "$dir/listed.stdout" home.catalog)"
+  press "$dir" sort projects.sort "$K_S" || {
+    failures+=("s: $WHY")
+    return 0
+  }
+  wait_ui "$dir/sorted" "сортировка каталога Home сменилась с «${before}»" sort_not home.catalog "$before" || {
+    failures+=("s: $WHY")
+    return 0
+  }
+  SORT="$(sort_at "$dir/sorted.stdout" home.catalog)"
+}
+section_is_at() {
+  [[ "$(section_at "$3" "$1")" == "$2" ]]
+}
+
+# Панель плагина plugin открытой рабочей области: опрос query.layout, id печатается; иначе WHY. Вызывается через
+# $(…).
+wait_panel() {
+  local dir="$1" plugin="$2" deadline
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ctl "$profile" "$dir/panel-$plugin" --json --timeout "$CTL_TIMEOUT_MS" layout get --all &&
+      jv "$dir/panel-$plugin.stdout" "ok.value.panels[plugin=$plugin].id" 2>/dev/null; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс в открытой области нет панели $plugin: $(oneline "$dir/panel-$plugin.stdout" | cut -c 1-200)"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Проверка навигатора NAV и каталога PJ после возврата: курсор, раскрытие, строка фильтра и сортировка.
+lists_are() {
+  local file="${!#}"
+  [[ "$(tree_fact "$file" selected 2>/dev/null || echo нет)" == "$1" &&
+    "$(tree_fact "$file" expanded 2>/dev/null || echo нет)" == "$2" &&
+    "$(row_text "$file" q:filter)" == "$3" &&
+    "$(sort_at "$file" "layout.panel.$PJ")" == "$4" ]]
+}
+expanded_has() {
+  [[ "$(tree_fact "$2" expanded 2>/dev/null || echo нет)" == *"\"$1\""* ]]
+}
+
+# Положение списков: фильтр «om» навигатора, курсор и раскрытие omega (не текущий проект), сортировка каталога s;
+# Cmd-<n> второго воркспейса и Cmd-<n> воркспейса пунктов — всё восстановлено. Навигатор после возврата не
+# фокусируется заново: nav_focus снял бы фильтр.
+item_list_restore() {
+  local item=list-restore dir="$run/list-restore" n_ws n_ws2 sel expanded chip sort
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  ws_number "$dir/tree-ws" "$ws" || fatal "условие пункта: $WHY"
+  n_ws="$NUMBER"
+  ws_number "$dir/tree-ws2" "$ws2" || fatal "условие пункта: $WHY"
+  n_ws2="$NUMBER"
+  catalog_focus "$dir" "$A2"
+  ui_read "$profile" "$dir/sort-0" inspect || fatal "$item: ui.inspect не прочитан"
+  sort="$(sort_at "$dir/sort-0.stdout" "layout.panel.$PJ")"
+  press "$dir" sort projects.sort "$K_S" || {
+    record "$item" fail "s: $WHY"
+    return 0
+  }
+  wait_ui "$dir/sorted" "сортировка каталога сменилась с «${sort}»" sort_not "layout.panel.$PJ" "$sort" || {
+    record "$item" fail "s: $WHY"
+    return 0
+  }
+  sort="$(sort_at "$dir/sorted.stdout" "layout.panel.$PJ")"
+  nav_focus "$dir" "$item"
+  press "$dir" slash panel.filter "$K_SLASH" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  wait_mode "$dir/typing" input || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  type_text "$dir" om || fatal "$item: $WHY"
+  wait_ui "$dir/found" "выдача «om»: omega" has_row "p:$P_D" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_mode "$dir/left" navigation || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  cursor_to "$dir" "p:$P_D" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  ui_read "$profile" "$dir/expanded-0" inspect || fatal "$item: ui.inspect не прочитан"
+  if ! expanded_has "p:$P_D" "$dir/expanded-0.stdout"; then
+    press "$dir" expand list.expand "$K_L" || {
+      record "$item" fail "$WHY"
+      return 0
+    }
+  fi
+  wait_ui "$dir/before" "omega раскрыта, курсор на ней, запрос «om»" all_of "expanded_has p:$P_D" "sel_is p:$P_D" \
+    "chip_is om" || {
+    record "$item" fail "$WHY"
+    return 0
+  }
+  sel="$(tree_fact "$dir/before.stdout" selected)"
+  expanded="$(tree_fact "$dir/before.stdout" expanded)"
+  chip="$(row_text "$dir/before.stdout" q:filter)"
+  press "$dir" away workspace.focus.index "${K_DIGITS[n_ws2 - 1]}" command || {
+    record "$item" fail "Cmd-$n_ws2: $WHY"
+    return 0
+  }
+  wait_tree "$dir/away" "активный — второй воркспейс" active_is "$ws2" || failures+=("Cmd-$n_ws2: $WHY")
+  press "$dir" back workspace.focus.index "${K_DIGITS[n_ws - 1]}" command || {
+    record "$item" fail "Cmd-$n_ws: $WHY"
+    return 0
+  }
+  wait_tree "$dir/back" "активный — воркспейс пунктов" active_is "$ws" || failures+=("Cmd-$n_ws: $WHY")
+  [[ "$(route_of "$dir/route")" == "$A2" ]] || failures+=("маршрут после возврата — $(route_of "$dir/route"), ожидалась a-feat $A2")
+  wait_ui "$dir/restored" "курсор $sel, раскрытие $expanded, запрос «${chip}», сортировка «${sort}»" lists_are "$sel" \
+    "$expanded" "$chip" "$sort" || failures+=("после возврата: $WHY")
+  mkdir -p "$dir/clear"
+  nav_focus "$dir/clear" "$item"
+  conclude "$item" "s каталога — «${sort}»; навигатор: / «om», курсор и раскрытие omega; Cmd-$n_ws2 и Cmd-$n_ws — workspace.focus.index от key, маршрут a-feat; курсор, раскрытие, запрос и сортировка восстановлены"
+}
+
 prepare
 preconditions
 setup_main
@@ -2444,6 +3071,9 @@ item_notify_list
 item_bulk_remove
 item_projects_per_workspace
 item_projects_zones
+item_workspace_popover
+item_home
+item_list_restore
 record clone-unavailable not_run "пункт этапа 9; часть «пустой каталог» до Home недостижима: каталог открывается панелью рабочей области, область принадлежит проекту своего воркспейса, а пустое состояние каталога — ни одного зарегистрированного и убранного проекта; «Забыть» последнего проекта стирает его области и уводит маршрут на Home (этап 8). Пустой каталог на Home, выбор и форма — задача 36"
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
