@@ -41,6 +41,9 @@ pub struct SheetSpec {
     pub sub: Option<f64>,
     /// Высота содержимого тела без полей.
     pub body: f64,
+    /// Верхнее поле первого элемента содержимого: оно схлопывается за край содержимого (CSS
+    /// margin collapse), и содержимое начинается ниже на него.
+    pub lead: f64,
     /// Высота набора примечания в ширине [`note_width`]; `None` — примечания нет.
     pub note: Option<f64>,
     /// Ширины кнопок подвала слева направо.
@@ -102,12 +105,17 @@ pub fn layout(width: f64, height: f64, spec: &SheetSpec) -> SheetLayout {
         .note
         .map_or(BUTTON_HEIGHT, |note| note.max(BUTTON_HEIGHT));
     let footer_height = FOOT_LINE + 2.0 * FOOT_Y + row_height;
-    let natural = BODY_TOP + spec.body + BODY_BOTTOM;
+    let natural = BODY_TOP + spec.lead + spec.body + BODY_BOTTOM;
     let limit = (height - BOTTOM_ROOM).max(0.0);
     let room = (limit - y - footer_height - BORDER).max(0.0);
     let body_height = natural.min(room);
     let body = Frame::new(inner_x, y, inner_width, body_height);
-    let content = Frame::new(inner_x + HEAD_X, y + BODY_TOP, text_width, spec.body);
+    let content = Frame::new(
+        inner_x + HEAD_X,
+        y + BODY_TOP + spec.lead,
+        text_width,
+        spec.body,
+    );
     let footer = Frame::new(inner_x, y + body_height, inner_width, footer_height);
     let row_y = footer.y + FOOT_LINE + FOOT_Y;
     let button_y = row_y + (row_height - BUTTON_HEIGHT) / 2.0;
@@ -311,6 +319,7 @@ mod tests {
             title_line: 18.0,
             sub: Some(16.0),
             body: 100.0,
+            lead: 0.0,
             note: Some(16.0),
             buttons: vec![80.0, 100.0],
         }
@@ -330,6 +339,23 @@ mod tests {
         assert_eq!(frames.content, Frame::new(379.0, 64.0, 422.0, 100.0));
         assert!(!frames.scrolls);
         assert_eq!(frames.footer, Frame::new(361.0, 176.0, 458.0, 47.0));
+    }
+
+    /// Верхнее поле первого элемента формы схлопывается за край содержимого: содержимое ниже на
+    /// него, тело выше на него (`.form-l { margin-top: 10px }` в `.sheet-b`).
+    #[test]
+    fn collapsed_lead_moves_the_content_down_and_grows_the_body() {
+        let frames = layout(
+            1180.0,
+            720.0,
+            &SheetSpec {
+                lead: 10.0,
+                ..spec()
+            },
+        );
+        assert_eq!(frames.body, Frame::new(361.0, 60.0, 458.0, 126.0));
+        assert_eq!(frames.content, Frame::new(379.0, 74.0, 422.0, 100.0));
+        assert_eq!(frames.footer, Frame::new(361.0, 186.0, 458.0, 47.0));
     }
 
     /// Кнопки прижаты к правому краю подвала с промежутком 8, примечание занимает остаток слева.
@@ -402,6 +428,7 @@ mod tests {
             400.0,
             &SheetSpec {
                 body: 900.0,
+                lead: 0.0,
                 ..spec()
             },
         );

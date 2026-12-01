@@ -2824,3 +2824,37 @@
 
 - Положение в окне (`inspect-open.json` против паспорта): кнопка воркспейса x=81 против 84 — исключение `chrome.workspace` (ADR-0023); плашка поповера стоит от кнопки и сдвинута так же — x=81 против 84, верх 37 против 36,5. Исключение ключи `chrome.workspace.popover…` не покрывает, новых исключений исполнитель не добавляет: расхождение `fail` с передачей задаче 32.
 - `cargo test -p shellio-e2e --no-fail-fast` (`e2e-tests.log`) — единственный отказ унаследованный `coverage_subcommand_passes_the_recorded_p15_window`. Фикстур, зависящих от порядка привязок лидера или списка which-key, в `crates`, `apps` и `scripts/e2e` нет.
+
+## Task 30.2.2: Формы воркспейса (этап 8): `workspace-edit` и пересъём
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-30.2.2/`.
+
+### Прототип
+
+- `S.wsNew` и `S.wsEdit` (`prototype/js/core/projects.js`) получили ключ sheet `sheet`, как `S.projBulk`: шапка, тело, низ и кнопки ключует `S.sheet`. Части формы — под содержимым тела: `sheet.body.content.form.label`, `.field`, `.note`, строка порядка — `.form.order.label`, `.order.key` (`kbd`), `.order.up`, `.order.down` с подписями `.label` (`K.btn` с `ck`).
+- `K.field` (`prototype/js/core/kit.js`) получил необязательный `o.ck`: у прежних вызовов его нет, их разметка не изменилась.
+
+### Ключи
+
+- В таблице шаблонов (`crates/shellio-conformance/src/keys.rs`) не было ни одного ключа sheet: `workspace-edit` — первое состояние sheet в реестре. Добавлены хром sheet (`sheet`, `.dim`, `.icon`, `.title`, `.sub`, `.body`, `.body.content`, `.footer`, `.note`, `.action.{n}` с `.label`, `.key`, `.key.{n}`) и части формы. Род (`cdp::kind_of`): плашка `sheet` — `Plate`, блочные `.sub` и `.note` sheet — `Text`. Тест `sheet_form_keys_take_their_element_kinds`.
+- Продукт (`crates/shellio-appkit/src/sheet_form.rs`): узлы формы несут `ck`, равный id узла, у поля — только у самого поля.
+
+### Рецепт и AXPress строки поповера
+
+- Рецепт `workspace-edit` — два шага `press_control`: `chrome.workspace`, затем строка 6 поповера «Изменить «Работа»…» (номер — по паспорту `workspace-popover`: три воркспейса сцены `p17`, затем `s`, `n`, `e`). Шаги клавиш (`e`) `conformance.sh` исполняет один раз до ячеек, а `press_control` — в каждой ячейке после осей: `press_control` и `key` дали бы в продукте `e` без поповера.
+- Строка поповера в продукте не отвечала на AXPress: заливка строки — простой `NSView` с ролью кнопки, а ячейки текстов строки выходили детьми дерева доступности и перехватывали поиск `AX_CK_JS` (первый дымовой прогон — `AXStaticText`, поповер остался открыт). Заливка стала классом `ShellioPopoverRow` (`crates/shellio-appkit/src/popover_rows.rs`): `accessibilityPerformPress` нажимает строку тем же путём, что щелчок (`press_row`), `accessibilityChildren` пуст. Повторный прогон: строка 6 открывает «Воркспейс», строка 5 — «Новый воркспейс».
+- Реестр: состояние `workspace-edit` (`layout`, `p17`) во всех пяти списках исключений и в назначении, где стоит `workspace-popover`.
+
+### Форма по паспорту
+
+- Пробный съём (`passports-1.log`, `trial-light-normal.json`): «Выше» 51,54 и «Ниже» 50,5 — дробные и в прототипе. Ширины продукта (`small_width` без округления) совпали до сотых, правки ширин не понадобилось.
+- Верхнее поле `.form-l` (10) первой подписи в прототипе схлопывается за край содержимого тела (margin collapse): `sheet.body.content` начинается у подписи. В продукте поле было внутри формы — содержимое на 10 выше и на 10 длиннее. Теперь раскладка формы начинается с подписи, поле `FORM_LEAD` даёт `SheetSpec::lead`: содержимое ниже на него, тело выше на него, прокрутка и `reveal` считают от `top` видимой области. Тест `collapsed_lead_moves_the_content_down_and_grows_the_body`, кадровые тесты формы — без верхнего поля.
+- Дымовой прогон (`smoke.sh`, `smoke.log`) против пробного паспорта относительно плашки: подписи, поле, клавиша, «Выше», «Ниже» — в пределах точки. Остаток — хром `Sheet`, а не форма: строка заголовка 19 против 18 (`intrinsicContentSize` против `line-height`), из-за неё шапка 37 против 36 и всё ниже на 1; `.title` во всю ширину шапки против ширины текста; подписи кнопок высотой 15 против 18, как у кнопок прочих поверхностей. Примечание в две строки — текст мира дымового прогона («Убранные проекты удалятся…»), у сцены `p17` — одна строка. Расхождения хрома — `fail` с передачей задаче 32.
+
+### Пересъём
+
+- `make passports` (`passports.log`) — код 0, 196 ячеек, у каждой два съёма совпали. У 192 перенятых паспортов изменился только штамп `validity` (`diff-passports.py`, `diff-passports.txt`), новые — четыре ячейки `workspace-edit`.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (`check-fast.log`) — код 0 с первого прогона.

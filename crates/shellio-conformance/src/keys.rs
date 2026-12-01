@@ -218,6 +218,30 @@ pub const TEMPLATES: &[&str] = &[
     "picker.title",
     "picker.item.{n}",
     "picker.item.{n}.label",
+    // Sheet: затемнение, плашка с шапкой, тело с содержимым и низ с кнопками по порядку. Форма тела —
+    // подпись и поле, строка порядка с клавишей и малыми кнопками, примечание.
+    "sheet",
+    "sheet.dim",
+    "sheet.icon",
+    "sheet.title",
+    "sheet.sub",
+    "sheet.body",
+    "sheet.body.content",
+    "sheet.body.content.form.label",
+    "sheet.body.content.form.field",
+    "sheet.body.content.form.order.label",
+    "sheet.body.content.form.order.key",
+    "sheet.body.content.form.order.up",
+    "sheet.body.content.form.order.up.label",
+    "sheet.body.content.form.order.down",
+    "sheet.body.content.form.order.down.label",
+    "sheet.body.content.form.note",
+    "sheet.footer",
+    "sheet.note",
+    "sheet.action.{n}",
+    "sheet.action.{n}.label",
+    "sheet.action.{n}.key",
+    "sheet.action.{n}.key.{n}",
     // Палитра.
     "palette",
     "palette.header",
@@ -659,6 +683,54 @@ mod tests {
             assert!(Surface::Layout.owns(key), "{key}");
         }
         assert!(check_key("chrome.workspace.popover.row.1.trail").is_err());
+    }
+
+    #[test]
+    fn sheet_form_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        use crate::registry::Surface;
+        for (tag, key, kind) in [
+            ("div", "sheet", ElementKind::Plate),
+            ("div", "sheet.dim", ElementKind::Container),
+            ("svg", "sheet.icon", ElementKind::Icon),
+            ("div", "sheet.title", ElementKind::Text),
+            ("div", "sheet.sub", ElementKind::Text),
+            ("div", "sheet.body", ElementKind::Container),
+            ("div", "sheet.body.content", ElementKind::Container),
+            ("label", "sheet.body.content.form.label", ElementKind::Text),
+            ("input", "sheet.body.content.form.field", ElementKind::Text),
+            (
+                "label",
+                "sheet.body.content.form.order.label",
+                ElementKind::Text,
+            ),
+            (
+                "kbd",
+                "sheet.body.content.form.order.key",
+                ElementKind::Badge,
+            ),
+            (
+                "button",
+                "sheet.body.content.form.order.up",
+                ElementKind::Control,
+            ),
+            (
+                "span",
+                "sheet.body.content.form.order.down.label",
+                ElementKind::Text,
+            ),
+            ("div", "sheet.body.content.form.note", ElementKind::Text),
+            ("div", "sheet.footer", ElementKind::Container),
+            ("button", "sheet.action.3", ElementKind::Control),
+            ("span", "sheet.action.3.label", ElementKind::Text),
+            ("kbd", "sheet.action.3.key", ElementKind::Badge),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+            assert!(Surface::Layout.owns(key), "{key}");
+        }
+        assert!(check_key("sheet.body.content.form.field.input").is_err());
     }
 
     #[test]

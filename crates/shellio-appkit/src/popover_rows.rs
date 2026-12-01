@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityStaticTextRole, NSEvent, NSFont,
     NSFontWeightRegular, NSImageView, NSResponder, NSTextField, NSView,
 };
-use objc2_foundation::{NSObject, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSObject, NSRect, NSSize, NSString};
 use shellio_theme::AppTheme;
 
 use crate::app::App;
@@ -32,6 +32,7 @@ use crate::style;
 
 counter!(ROWS_OWNER, Owner, "PopoverRows");
 counter!(ROWS_VIEW, Class, "ShellioPopoverRows");
+counter!(ROW_VIEW, Class, "ShellioPopoverRow");
 
 /// Строка `.row`: поля по краям 4, внутри 2 сверху и снизу.
 pub(crate) const ROW_MARGIN: f64 = 4.0;
@@ -296,15 +297,71 @@ define_class!(
             let Some(index) = hit else {
                 return;
             };
-            self.ivars().owner.call(|model| {
-                let at = model.state.borrow().action_of(index);
-                if let Some(at) = at {
-                    (model.on_intent)(PopoverRowsIntent::Activate(at));
-                }
-            });
+            press_row(&self.ivars().owner, index);
         }
     }
 );
+
+/// Нажимает строку `index` по порядку состава, если у неё есть действие. `false` — действия или
+/// владельца нет.
+fn press_row(owner: &Callback<RowsModel>, index: usize) -> bool {
+    owner
+        .call(|model| {
+            let at = model.state.borrow().action_of(index);
+            at.map(|at| (model.on_intent)(PopoverRowsIntent::Activate(at)))
+                .is_some()
+        })
+        .unwrap_or(false)
+}
+
+struct RowIvars {
+    _live: Live,
+    owner: Callback<RowsModel>,
+    /// Номер строки в составе: вид строки с этим номером не переходит к другой строке.
+    index: usize,
+}
+
+define_class!(
+    // SAFETY: NSView не требует от подкласса ничего сверх переопределённого ниже метода, `Drop` у
+    // класса нет.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ShellioPopoverRow"]
+    #[ivars = RowIvars]
+    struct RowView;
+
+    impl RowView {
+        // SAFETY: селектор и результат — как у `accessibilityPerformPress` NSAccessibility:
+        // `AXPress` строки нажимает её, как щелчок.
+        #[unsafe(method(accessibilityPerformPress))]
+        fn accessibility_perform_press(&self) -> bool {
+            press_row(&self.ivars().owner, self.ivars().index)
+        }
+
+        // SAFETY: селектор и результат — как у `accessibilityChildren` NSAccessibility. Строка —
+        // одна кнопка со своим названием: поля её текстов и плашки клавиши детьми не выходят, иначе
+        // их ячейки перехватывают нажатие доступности.
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<NSArray>> {
+            Some(NSArray::new())
+        }
+    }
+);
+
+impl RowView {
+    /// Заливка строки как обычный вид: строкам нужны только её кадр, слой и нажатие доступности.
+    fn fill(mtm: MainThreadMarker, owner: Callback<RowsModel>, index: usize) -> Retained<NSView> {
+        let this = RowView::alloc(mtm).set_ivars(RowIvars {
+            _live: ROW_VIEW.live(),
+            owner,
+            index,
+        });
+        // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
+        let view: Retained<RowView> =
+            unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        Retained::into_super(view)
+    }
+}
 
 impl RowsView {
     fn new(mtm: MainThreadMarker, owner: Callback<RowsModel>) -> Retained<RowsView> {
@@ -606,7 +663,7 @@ impl PopoverRows {
         let state = self.view.rust().state.borrow();
         let mut rows = root.ivars().rows.borrow_mut();
         while rows.len() < state.rows.len() {
-            let fill = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+            let fill = RowView::fill(mtm, root.ivars().owner.clone(), rows.len());
             layered(&fill);
             let views = RowViews {
                 fill,

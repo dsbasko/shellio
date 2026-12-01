@@ -1865,9 +1865,15 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] формы воркспейса по прототипу: ключи частей формы, ширины «Выше» и «Ниже»
-- [ ] правка прототипа «`data-ck` форм воркспейса», состояние `workspace-edit` с рецептом, полный `make passports` (перенятые не меняются)
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.2.2».
+
+⚠️ Решение исполнителя: рецепт `workspace-edit` — два `press_control` (`chrome.workspace`, строка 6 «Изменить…»), а не `press_control` и `key e`: клавиши `conformance.sh` исполняет до ячеек. Строка поповера получила AXPress (`ShellioPopoverRow`) — без него второй шаг в продукте не исполнялся. Журнал, «Рецепт и AXPress строки поповера».
+
+⚠️ Правка вне списка файлов: `crates/shellio-conformance/src/keys.rs` и `cdp.rs` — шаблоны и род ключей sheet (первое состояние sheet в реестре), `prototype/js/core/kit.js` — `K.field` с `ck`. Журнал, «Ключи».
+
+- [x] формы воркспейса по прототипу: ключи частей формы, ширины «Выше» и «Ниже» (узлы формы с `ck`; ширины прототипа тоже дробные — 51,54 и 50,5 — и совпали с продуктом до сотых; схлопнутое верхнее поле первой подписи — `SheetSpec::lead`, тест `collapsed_lead_moves_the_content_down_and_grows_the_body`; дымовой прогон `task-30.2.2/smoke.sh`: части формы в пределах точки, хром `Sheet` — строка заголовка 19 против 18 и всё ниже на 1, `.title` во всю ширину, подписи кнопок 15 против 18 — `fail` с передачей задаче 32)
+- [x] правка прототипа «`data-ck` форм воркспейса», состояние `workspace-edit` с рецептом, полный `make passports` (перенятые не меняются) (`make passports` — код 0, 196 ячеек, у 192 перенятых только штамп; тест `sheet_form_keys_take_their_element_kinds`)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (код 0 с первого прогона, `task-30.2.2/check-fast.log`)
 
 ### Task 31: Home и воркспейс (этап 8): пункты
 
@@ -1878,6 +1884,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 32: Рубеж этапа 8
+
+Передача задачи 30.2.2: `conform-workspace-edit` через `conformance.sh` не прогонялся. Хром `Sheet` расходится с паспортом: строка заголовка 19 против 18 (шапка 37 против 36, всё ниже на 1), `.title` во всю ширину шапки против ширины текста, подписи кнопок 15 против 18 — `fail` с передачей (журнал «Task 30.2.2», «Форма по паспорту»).
 
 Передача задачи 26: рубежи этапов 4–7 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): формальные `conform-*` и пункты этапов 4–7 судит этот рубеж. Копии задачи 26 (`target/runs/20261128-navigator-panel/task-26/`): `navigator.sh` и `plugins.sh` — код 0, `conformance.sh` — код 3 (переданный набор `projects-*` задач 24.6.1, 24.6.2, 24.7.3 и расхождения задачи ➕ 26.1). `make check` наследует отказы коммита владельца `412016b7`: `coverage_subcommand_passes_the_recorded_p15_window` и `shellio-theme --test icons` (значок `awake`).
 

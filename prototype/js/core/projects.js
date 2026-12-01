@@ -579,8 +579,8 @@
   const uniqueWs = (title, except) => !S.workspaces().some((w) => w.id !== except && w.title.toLowerCase() === title.toLowerCase());
   S.wsNew = () => {
     S.sheet({
-      icon: 'folder', title: 'Новый воркспейс', sub: 'Проекты, сессии и уведомления воркспейсов не пересекаются.', width: 420, state: { name: '' },
-      body: (o) => `<label class="form-l">Название</label>${K.field({ bind: 'name', value: o.state.name, placeholder: 'Клиенты' }).replace('<input', '<input data-autofocus')}`,
+      ck: 'sheet', icon: 'folder', title: 'Новый воркспейс', sub: 'Проекты, сессии и уведомления воркспейсов не пересекаются.', width: 420, state: { name: '' },
+      body: (o, ck) => `<label class="form-l"${ck ? ` data-ck="${ck}.form.label"` : ''}>Название</label>${K.field({ bind: 'name', value: o.state.name, placeholder: 'Клиенты', ck: ck && `${ck}.form.field` }).replace('<input', '<input data-autofocus')}`,
       onBind: () => S.render(),
       actions: [{ label: 'Отменить', key: 'Esc' }, { label: 'Создать', kind: 'primary', key: 'Enter', disabled: (o) => !o.state.name.trim() || !uniqueWs(o.state.name.trim()), run: (o) => { const id = S.uid('ws'); W.workspaces.push({ id, title: o.state.name.trim(), position: Math.max(...W.workspaces.map((w) => w.position)) + 1, deletedAt: null }); S.goWs(id); } }],
     });
@@ -600,11 +600,14 @@
       if (other) { [w.position, other.position] = [other.position, w.position]; S.render(); }
     };
     S.sheet({
-      icon: 'folder', title: 'Воркспейс', width: 440, state: st,
-      body: () => {
+      ck: 'sheet', icon: 'folder', title: 'Воркспейс', width: 440, state: st,
+      body: (_, ck) => {
         const b = deleteBlockers(id); const list = S.workspaces(); const i = list.indexOf(w);
         const why = b.last ? 'Последний воркспейс удалить нельзя.' : b.live.length ? `Сначала перенесите или уберите ${projWord(b.live.length)}.` : b.removedBusy.length ? `У убранных проектов есть незавершённая работа: ${b.removedBusy.map((p) => esc(p.title)).join(', ')}.` : 'Убранные проекты удалятся вместе с воркспейсом и вернутся только вместе с ним.';
-        return `<label class="form-l">Название</label>${K.field({ bind: 'name', value: st.name }).replace('<input', '<input data-autofocus')}<label class="form-l">Порядок и номер</label><div style="display:flex;align-items:center;gap:6px">${K.kbd(`Cmd-${i + 1}`)}${K.btn('Выше', { small: true, do: 'up', disabled: i === 0 })}${K.btn('Ниже', { small: true, do: 'down', disabled: i === list.length - 1 })}</div><div class="add-note">${why}</div>`;
+        // Ключи сверки формы — `<ck>.form.label|field|note`, строка порядка — `<ck>.form.order.label|key|up|down`.
+        const k = (part) => (ck ? ` data-ck="${ck}.form.${part}"` : '');
+        const at = (part) => ck && `${ck}.form.${part}`;
+        return `<label class="form-l"${k('label')}>Название</label>${K.field({ bind: 'name', value: st.name, ck: at('field') }).replace('<input', '<input data-autofocus')}<label class="form-l"${k('order.label')}>Порядок и номер</label><div style="display:flex;align-items:center;gap:6px">${K.kbd(`Cmd-${i + 1}`, at('order.key'))}${K.btn('Выше', { small: true, do: 'up', disabled: i === 0, ck: at('order.up') })}${K.btn('Ниже', { small: true, do: 'down', disabled: i === list.length - 1, ck: at('order.down') })}</div><div class="add-note"${k('note')}>${why}</div>`;
       },
       on: { up: () => move(-1), down: () => move(1) },
       onBind: () => S.render(),

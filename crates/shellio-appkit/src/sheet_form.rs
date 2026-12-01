@@ -38,6 +38,9 @@ const LABEL_BOTTOM: f64 = 4.0;
 const ROW_GAP: f64 = 6.0;
 /// Примечание под полями (`.add-note { margin-top: 8px }`).
 const NOTE_TOP: f64 = 8.0;
+/// Верхнее поле первой подписи: оно схлопывается за край содержимого тела sheet, и содержимое
+/// начинается ниже на него.
+pub(crate) const FORM_LEAD: f64 = LABEL_TOP;
 
 /// Малая кнопка строки порядка.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,11 +106,12 @@ pub struct SheetFormLayout {
 }
 
 /// Раскладка формы шириной `width`: подпись, поле во всю ширину, подпись и строка порядка
-/// (`display: flex; align-items: center; gap: 6px`), примечание.
+/// (`display: flex; align-items: center; gap: 6px`), примечание. Верхнее поле первой подписи —
+/// [`FORM_LEAD`] вне формы.
 #[must_use]
 pub fn sheet_form_layout(width: f64, spec: &SheetFormSpec) -> SheetFormLayout {
     let width = width.max(0.0);
-    let mut y = LABEL_TOP;
+    let mut y = 0.0;
     let label = Frame::new(0.0, y, width, spec.label_line);
     y += spec.label_line + LABEL_BOTTOM;
     let field = Frame::new(0.0, y, width, spec.field);
@@ -390,49 +394,62 @@ impl SheetFormView {
         let Some(form) = form.as_ref() else {
             return Vec::new();
         };
+        // Ключи сверки — id узлов: содержимое тела ключует sheet (`data-ck` форм `S.wsNew`,
+        // `S.wsEdit` прототипа).
         let mut nodes = Vec::new();
         let label = format!("{parent}.form.label");
-        nodes.push(inspect::typeset_node(&label, "Label", parent, &self.label));
+        nodes.push(
+            inspect::typeset_node(&label, "Label", parent, &self.label).with_ck(label.clone()),
+        );
+        let field = format!("{parent}.form.field");
         nodes.extend(
             self.field
-                .inspect(&format!("{parent}.form.field"), Some(parent)),
+                .inspect(&field, Some(parent))
+                .into_iter()
+                .map(|node| {
+                    if node.id == field {
+                        node.with_ck(field.clone())
+                    } else {
+                        node
+                    }
+                }),
         );
         if form.order.is_some() {
             let order = format!("{parent}.form.order");
-            nodes.push(inspect::typeset_node(
-                &format!("{order}.label"),
-                "Label",
-                parent,
-                &self.order_label,
-            ));
+            let order_label = format!("{order}.label");
+            nodes.push(
+                inspect::typeset_node(&order_label, "Label", parent, &self.order_label)
+                    .with_ck(order_label.clone()),
+            );
             if let Some(badge) = self.key.borrow().as_ref() {
-                nodes.push(badge.node(&format!("{order}.key"), parent));
+                let key = format!("{order}.key");
+                nodes.push(badge.node(&key, parent).with_ck(key.clone()));
             }
             for (name, button) in [("up", &self.up), ("down", &self.down)] {
                 let id = format!("{order}.{name}");
-                nodes.push(inspect::node(
-                    &id,
-                    "Button",
-                    Some(parent),
-                    button,
-                    Some(button.isEnabled()),
-                    None,
-                ));
-                nodes.push(inspect::typeset_node(
-                    &format!("{id}.label"),
-                    "Label",
-                    &id,
-                    button.label(),
-                ));
+                nodes.push(
+                    inspect::node(
+                        &id,
+                        "Button",
+                        Some(parent),
+                        button,
+                        Some(button.isEnabled()),
+                        None,
+                    )
+                    .with_ck(id.clone()),
+                );
+                let label = format!("{id}.label");
+                nodes.push(
+                    inspect::typeset_node(&label, "Label", &id, button.label())
+                        .with_ck(label.clone()),
+                );
             }
         }
         if form.note.is_some() {
-            nodes.push(inspect::typeset_node(
-                &format!("{parent}.form.note"),
-                "SheetNote",
-                parent,
-                &self.note,
-            ));
+            let note = format!("{parent}.form.note");
+            nodes.push(
+                inspect::typeset_node(&note, "SheetNote", parent, &self.note).with_ck(note.clone()),
+            );
         }
         nodes
     }
@@ -464,16 +481,17 @@ mod tests {
         }
     }
 
-    /// «Новый воркспейс»: подпись с полями 10 и 4, поле во всю ширину, без строки порядка.
+    /// «Новый воркспейс»: подпись с полем 4 снизу (верхнее схлопнуто за край), поле во всю ширину,
+    /// без строки порядка.
     #[test]
     fn name_only_form_is_a_label_and_a_field() {
         let frames = sheet_form_layout(382.0, &spec(false, None));
-        assert_eq!(frames.label, Frame::new(0.0, 10.0, 382.0, 18.0));
-        assert_eq!(frames.field, Frame::new(0.0, 32.0, 382.0, 32.0));
+        assert_eq!(frames.label, Frame::new(0.0, 0.0, 382.0, 18.0));
+        assert_eq!(frames.field, Frame::new(0.0, 22.0, 382.0, 32.0));
         assert_eq!(frames.order_label, None);
         assert_eq!(frames.order, None);
         assert_eq!(frames.note, None);
-        assert_eq!(frames.height, 64.0);
+        assert_eq!(frames.height, 54.0);
     }
 
     /// «Воркспейс»: вторая подпись, строка порядка высотой малой кнопки с клавишей по середине и
@@ -481,16 +499,16 @@ mod tests {
     #[test]
     fn order_row_and_note_follow_the_field() {
         let frames = sheet_form_layout(402.0, &spec(true, Some(32.0)));
-        assert_eq!(frames.order_label, Some(Frame::new(0.0, 74.0, 402.0, 18.0)));
+        assert_eq!(frames.order_label, Some(Frame::new(0.0, 64.0, 402.0, 18.0)));
         assert_eq!(
             frames.order,
             Some([
-                Frame::new(0.0, 98.5, 34.0, 17.0),
-                Frame::new(40.0, 96.0, 50.0, 22.0),
-                Frame::new(96.0, 96.0, 48.0, 22.0),
+                Frame::new(0.0, 88.5, 34.0, 17.0),
+                Frame::new(40.0, 86.0, 50.0, 22.0),
+                Frame::new(96.0, 86.0, 48.0, 22.0),
             ])
         );
-        assert_eq!(frames.note, Some(Frame::new(0.0, 126.0, 402.0, 32.0)));
-        assert_eq!(frames.height, 158.0);
+        assert_eq!(frames.note, Some(Frame::new(0.0, 116.0, 402.0, 32.0)));
+        assert_eq!(frames.height, 148.0);
     }
 }

@@ -109,6 +109,7 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
                     | "whichkey"
                     | "status.toast.list"
                     | "chrome.workspace.popover"
+                    | "sheet"
             ) =>
         {
             ElementKind::Plate
@@ -116,6 +117,8 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "div" if ck == "palette.empty" => ElementKind::Text,
         // Подписи заглушки и пустой части прототип рисует блочными элементами.
         "div" if matches!(last, "label" | "title" | "hint") => ElementKind::Text,
+        // Подзаголовок и примечания sheet прототип рисует блочными элементами.
+        "div" if ck.starts_with("sheet.") && matches!(last, "sub" | "note") => ElementKind::Text,
         _ => ElementKind::Container,
     }
 }

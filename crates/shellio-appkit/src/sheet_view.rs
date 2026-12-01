@@ -40,7 +40,7 @@ use crate::sheet::{
     SHEET_WIDTH, SheetAction, SheetFocus, SheetSpec, focus_cycle, layout, note_width, reveal,
     scroll_by, sub_width,
 };
-use crate::sheet_form::{SheetFormIntent, SheetFormView};
+use crate::sheet_form::{FORM_LEAD, SheetFormIntent, SheetFormView};
 use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, lines};
 use crate::status_line::key_badges;
 use crate::style::{self, Side};
@@ -95,6 +95,9 @@ struct BoxIvars {
     /// Сдвиг прокрутки и его предел у видимой области тела; у прочих видов предел нулевой.
     offset: Cell<f64>,
     range: Cell<f64>,
+    /// Начало содержимого в видимой области тела без прокрутки: поле тела и верхнее поле
+    /// первого элемента содержимого.
+    top: Cell<f64>,
     /// Колёсико идёт следующему ответчику: так содержимое тела отдаёт его видимой области.
     passes_wheel: bool,
 }
@@ -184,6 +187,7 @@ impl SheetBox {
             focusable,
             offset: Cell::new(0.0),
             range: Cell::new(0.0),
+            top: Cell::new(BODY_TOP),
             passes_wheel,
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
@@ -200,7 +204,7 @@ impl SheetBox {
         self.ivars().offset.set(offset);
         if let Some(document) = self.subviews().firstObject() {
             let mut frame = document.frame();
-            frame.origin.y = BODY_TOP - offset;
+            frame.origin.y = self.ivars().top.get() - offset;
             without_actions(|| document.setFrame(frame));
         }
     }
@@ -659,7 +663,7 @@ impl Sheet {
             return;
         }
         let frame = view.convertRect_toView(view.bounds(), Some(&self.document));
-        let top = BODY_TOP + frame.origin.y;
+        let top = self.clip.ivars().top.get() + frame.origin.y;
         let offset = reveal(
             self.clip.ivars().offset.get(),
             self.clip.bounds().size.height,
@@ -835,6 +839,11 @@ impl Sheet {
                     .as_ref()
                     .map_or(0.0, |form| form.height(sub_width(sheet_width)))
             }),
+            lead: if matches!(content.body, SheetBodyContent::Form(_)) {
+                FORM_LEAD
+            } else {
+                0.0
+            },
             note,
             buttons: widths,
         };
@@ -885,11 +894,12 @@ impl Sheet {
             self.clip.ivars().range.set(frames.scroll_range);
             let document = Frame::new(
                 frames.content.x - frames.body.x,
-                BODY_TOP,
+                frames.content.y - frames.body.y,
                 frames.content.width,
                 frames.content.height,
             );
             self.document.setFrame(document.rect());
+            self.clip.ivars().top.set(document.y);
             // Сдвиг остаётся в новом пределе: окно могло вырасти.
             self.clip.scroll_to(self.clip.ivars().offset.get());
             let whole = Frame::new(0.0, 0.0, document.width, document.height).rect();

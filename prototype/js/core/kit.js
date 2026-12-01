@@ -119,9 +119,10 @@ window.K = {};
 
   K.bar = (pct, tone) => `<span class="${cx('bar', tone)}"><i style="width:${Math.min(100, pct)}%"></i></span>`;
 
+  // ck — ключ сверки поля.
   K.field = (o) => o.rows
-    ? `<textarea class="${cx('field', o.mono && 'mono')}" rows="${o.rows}" data-bind="${o.bind}" placeholder="${esc(o.placeholder || '')}"${o.ro ? ' readonly' : ''}>${esc(o.value || '')}</textarea>`
-    : `<input class="${cx('field', o.mono && 'mono')}" data-bind="${o.bind}" placeholder="${esc(o.placeholder || '')}" value="${esc(o.value || '')}"${o.ro ? ' readonly' : ''}>`;
+    ? `<textarea class="${cx('field', o.mono && 'mono')}" rows="${o.rows}" data-bind="${o.bind}"${o.ck ? ` data-ck="${o.ck}"` : ''} placeholder="${esc(o.placeholder || '')}"${o.ro ? ' readonly' : ''}>${esc(o.value || '')}</textarea>`
+    : `<input class="${cx('field', o.mono && 'mono')}" data-bind="${o.bind}"${o.ck ? ` data-ck="${o.ck}"` : ''} placeholder="${esc(o.placeholder || '')}" value="${esc(o.value || '')}"${o.ro ? ' readonly' : ''}>`;
 
   // ck — ключ сверки тела: линия между колонками i и i + 1 — `<ck>.divider.<i>`.
   K.cols = (items, cls = '', ck) => `<div class="cols ${cls}">${items.filter(Boolean).map((c, i) => `${i ? `<div class="div-v"${ck ? ` data-ck="${ck}.divider.${i}"` : ''}></div>` : ''}<div class="col" style="${c.w ? `flex:0 0 ${c.w}` : 'flex:1 1 0'}">${c.html}</div>`).join('')}</div>`;
