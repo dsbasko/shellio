@@ -16,9 +16,12 @@ pub const TABLE_ROW_HEIGHT: f64 = 28.0;
 pub const TABLE_LINE: f64 = 1.0;
 /// Поле ячейки слева и справа (`padding: 0 10px`).
 pub const TABLE_CELL_PAD: f64 = 10.0;
+/// Кнопка-значок строки (`.btn.only { width: 22px; height: 22px }`) и её значок (`K.btn`: 13).
+pub const TABLE_ACTION: f64 = 22.0;
+pub const TABLE_ACTION_ICON: f64 = 13.0;
 
 /// Заголовок колонки.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TableHead {
     /// Общий флажок (`head.<колонка>.box`).
     Check(CheckState),
@@ -41,7 +44,7 @@ pub struct TableColumn {
 }
 
 /// Кнопка-значок строки (`K.iconBtn`, `.btn.only`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TableAction {
     /// Id нажатия, он же часть имени узла.
     pub id: String,
@@ -51,7 +54,7 @@ pub struct TableAction {
 }
 
 /// Ячейка строки.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TableCell {
     /// Флажок строки (`<колонка>.box`).
     Check(bool),
@@ -66,7 +69,7 @@ pub enum TableCell {
 }
 
 /// Строка таблицы.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TableRow {
     /// Устойчивый id строки: имя узла и id нажатия.
     pub id: String,
@@ -121,6 +124,42 @@ pub fn table_columns_layout(width: f64, columns: &[TableColumn]) -> Vec<ColumnSp
             span
         })
         .collect()
+}
+
+/// Начало по вертикали части высотой `size` по середине полосы высотой `extent` (`vertical-align:
+/// middle` ячейки): линия снизу стоит внутри полосы.
+#[must_use]
+pub fn table_middle(extent: f64, size: f64) -> f64 {
+    ((extent - size) / 2.0).max(0.0)
+}
+
+/// Кадры кнопок-значков ячейки `span` строки высотой `height`: подряд от начала содержимого
+/// (`text-align: left`, кнопки `inline-flex` без промежутка), по середине высоты.
+#[must_use]
+pub fn table_action_frames(span: ColumnSpan, height: f64, count: usize) -> Vec<(f64, f64)> {
+    let start = span.content().x;
+    let y = table_middle(height, TABLE_ACTION);
+    (0..count)
+        .map(|index| (start + TABLE_ACTION * index as f64, y))
+        .collect()
+}
+
+/// Текст строки для чтений списка: подписи ячеек через « · », пустые ячейки и кнопки без текста.
+#[must_use]
+pub fn table_row_text(row: &TableRow) -> String {
+    row.cells
+        .iter()
+        .filter_map(|cell| match cell {
+            TableCell::Check(_) | TableCell::Blank | TableCell::Actions(_) => None,
+            TableCell::Title { label, mark } => Some(match mark {
+                Some(mark) if !mark.is_empty() => format!("{label} · {mark}"),
+                _ => label.clone(),
+            }),
+            TableCell::Text { text, .. } if text.is_empty() => None,
+            TableCell::Text { text, .. } => Some(text.clone()),
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// Часть ячейки, у которой есть узел.
@@ -277,6 +316,41 @@ mod tests {
         assert_eq!(spans[1].width, 380.0);
         let tight = table_columns_layout(100.0, &narrow);
         assert_eq!(tight[1].width, 0.0);
+    }
+
+    /// Флажок и кнопки встают по середине строки, кнопки — подряд от поля ячейки; текст строки
+    /// собирает подписи без пустых ячеек.
+    #[test]
+    fn parts_sit_in_the_middle_and_actions_follow_the_cell_pad() {
+        assert_eq!(table_middle(TABLE_ROW_HEIGHT, 14.0), 7.0);
+        assert_eq!(table_middle(TABLE_HEAD_HEIGHT, 14.0), 6.0);
+        let span = ColumnSpan {
+            x: 1000.0,
+            width: 76.0,
+        };
+        assert_eq!(
+            table_action_frames(span, TABLE_ROW_HEIGHT, 2),
+            [(1010.0, 3.0), (1032.0, 3.0)]
+        );
+        let row = TableRow {
+            id: "a".to_owned(),
+            cells: vec![
+                TableCell::Check(true),
+                TableCell::Title {
+                    label: "A".to_owned(),
+                    mark: Some("Убран".to_owned()),
+                },
+                TableCell::Text {
+                    text: "/src/a".to_owned(),
+                    mono: true,
+                },
+                TableCell::Blank,
+                TableCell::Actions(Vec::new()),
+            ],
+            on: false,
+            dim: true,
+        };
+        assert_eq!(table_row_text(&row), "A · Убран · /src/a");
     }
 
     /// Ключи как у `K.table` каталога: ячейка `row.<n>.<колонка>`, флажок `.box`, название

@@ -26,6 +26,7 @@ use crate::popover_rows::PopoverRows;
 use crate::split_view::{Pane, SplitView};
 use crate::status_line::StatusLine;
 use crate::surface::Surface;
+use crate::table_view::DataTable;
 use crate::window::MainWindow;
 
 /// Компонент, который можно разместить в окне или в подложке.
@@ -46,6 +47,7 @@ pub enum Piece<'a> {
     Stub(&'a ExpandStub),
     Note(&'a EmptyNote),
     Empty(&'a EmptyState),
+    Table(&'a DataTable),
     Crumbs(&'a CrumbBar),
     Context(&'a ContextBar),
     Overview(&'a ProjectOverview),
@@ -74,6 +76,7 @@ impl Piece<'_> {
             Piece::Stub(stub) => stub.ns_view(),
             Piece::Note(note) => note.ns_view(),
             Piece::Empty(empty) => empty.ns_view(),
+            Piece::Table(table) => table.ns_view(),
             Piece::Crumbs(bar) => bar.ns_view(),
             Piece::Context(bar) => bar.ns_view(),
             Piece::Overview(overview) => overview.ns_view(),
@@ -207,6 +210,12 @@ impl<'a> From<&'a ProjectOverview> for Piece<'a> {
 impl<'a> From<&'a PopoverRows> for Piece<'a> {
     fn from(rows: &'a PopoverRows) -> Self {
         Piece::PopoverRows(rows)
+    }
+}
+
+impl<'a> From<&'a DataTable> for Piece<'a> {
+    fn from(table: &'a DataTable) -> Self {
+        Piece::Table(table)
     }
 }
 

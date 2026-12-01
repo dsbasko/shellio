@@ -1,20 +1,28 @@
 //! Флажок — правило `.check` прототипа (`K.check`): квадрат 14 с радиусом 4 и внутренней линией
 //! 1,25 цветом `text-3`; включённый — заливка `nav-chip` и галочка 10 цветом `nav-ink`; частичный —
 //! линия `nav-chip` и черта 8×2 с радиусом 1 того же цвета. Один вид на строку и общий флажок
-//! таблицы: состояние меняется на месте. Нажатие разбирает владелец по кадру флажка.
+//! таблицы: состояние меняется на месте. Щелчок и `AXPress` (метка `f`) зовут одну функцию
+//! нажатия, которую задаёт владелец; без неё флажок нажатия не принимает.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSAccessibility, NSAccessibilityCheckBoxRole, NSImageView, NSView};
+use objc2::runtime::NSObject;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{
+    NSAccessibility, NSAccessibilityCheckBoxRole, NSEvent, NSImageView, NSResponder, NSView,
+};
 use objc2_foundation::{NSNumber, NSRect, NSString};
 use shellio_theme::{Colors, Srgb8};
 
 use crate::chrome_bar::Frame;
+use crate::counters::{Live, counter};
 use crate::icon;
 use crate::inspect::{self, InspectNode};
 use crate::layer::{self, without_actions};
+
+counter!(CHECK_PLATE, Class, "ShellioCheckBox");
 
 /// Сторона флажка.
 pub const CHECK_SIDE: f64 = 14.0;
@@ -26,7 +34,7 @@ const BAR_HEIGHT: f64 = 2.0;
 const BAR_RADIUS: f64 = 1.0;
 
 /// Состояние флажка: общий флажок таблицы бывает частичным.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CheckState {
     #[default]
     Off,
@@ -99,9 +107,69 @@ pub fn check_glyph_frames() -> (Frame, Frame) {
     )
 }
 
+struct PlateIvars {
+    _live: Live,
+    on_press: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+define_class!(
+    // SAFETY: NSView не требует от подкласса ничего сверх переопределённых ниже методов, `Drop` у
+    // класса нет.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ShellioCheckBox"]
+    #[ivars = PlateIvars]
+    struct CheckPlate;
+
+    impl CheckPlate {
+        // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. Щелчок по флажку дальше
+        // не идёт: строка таблицы под ним не выбирается.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {
+            self.press();
+        }
+
+        // SAFETY: селектор и результат — как у `accessibilityPerformPress` NSAccessibility:
+        // `AXPress` флажка — то же нажатие, что щелчок.
+        #[unsafe(method(accessibilityPerformPress))]
+        fn accessibility_perform_press(&self) -> bool {
+            self.press()
+        }
+
+        // SAFETY: селектор и результат — как у `mouseDownCanMoveWindow` NSView.
+        #[unsafe(method(mouseDownCanMoveWindow))]
+        fn mouse_down_can_move_window(&self) -> bool {
+            false
+        }
+    }
+);
+
+impl CheckPlate {
+    fn new(mtm: MainThreadMarker) -> Retained<CheckPlate> {
+        let this = CheckPlate::alloc(mtm).set_ivars(PlateIvars {
+            _live: CHECK_PLATE.live(),
+            on_press: RefCell::new(None),
+        });
+        // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
+        unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] }
+    }
+
+    /// Нажатие уходит владельцу; `false` — функции нажатия нет.
+    fn press(&self) -> bool {
+        let on_press = self.ivars().on_press.borrow().clone();
+        match on_press {
+            Some(on_press) => {
+                on_press();
+                true
+            }
+            None => false,
+        }
+    }
+}
+
 /// Вид флажка.
 pub struct CheckBox {
-    plate: Retained<NSView>,
+    plate: Retained<CheckPlate>,
     tick: Retained<NSImageView>,
     bar: Retained<NSView>,
     state: Cell<CheckState>,
@@ -111,7 +179,7 @@ impl CheckBox {
     /// Выключенный флажок с AX-именем `label`; краски ставит [`CheckBox::apply_theme`].
     #[must_use]
     pub fn new(mtm: MainThreadMarker, label: &str) -> Self {
-        let plate = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+        let plate = CheckPlate::new(mtm);
         plate.setWantsLayer(true);
         plate.setAccessibilityElement(true);
         // SAFETY: неизменяемая строковая константа AppKit.
@@ -137,6 +205,12 @@ impl CheckBox {
     #[must_use]
     pub fn view(&self) -> &NSView {
         &self.plate
+    }
+
+    /// Функция нажатия: её зовут щелчок и `AXPress`. Вызывается на главном потоке изнутри AppKit
+    /// и не должна синхронно освобождать флажок.
+    pub fn on_press(&self, on_press: impl Fn() + 'static) {
+        self.plate.ivars().on_press.replace(Some(Rc::new(on_press)));
     }
 
     #[must_use]

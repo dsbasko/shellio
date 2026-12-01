@@ -76,6 +76,7 @@ mod status_line;
 mod style;
 mod surface;
 mod table_model;
+mod table_view;
 mod theme_cell;
 mod which_key;
 mod window;
@@ -219,10 +220,12 @@ pub use surface::{
     SurfaceRadius, SurfaceSpec,
 };
 pub use table_model::{
-    CellPart, ColumnSpan, TABLE_CELL_PAD, TABLE_HEAD_HEIGHT, TABLE_LINE, TABLE_ROW_HEIGHT,
-    TableAction, TableCell, TableColumn, TableHead, TableKeys, TableRow, cell_parts, head_parts,
-    table_columns_layout,
+    CellPart, ColumnSpan, TABLE_ACTION, TABLE_ACTION_ICON, TABLE_CELL_PAD, TABLE_HEAD_HEIGHT,
+    TABLE_LINE, TABLE_ROW_HEIGHT, TableAction, TableCell, TableColumn, TableHead, TableKeys,
+    TableRow, cell_parts, head_parts, table_action_frames, table_columns_layout, table_middle,
+    table_row_text,
 };
+pub use table_view::{DataTable, TableIntent, TableState, table_list_state, table_row_revision};
 pub use theme_cell::{CellObserver, SystemInputs, ThemeSelection};
 pub use which_key::{WhichKey, WhichKeyItem, WhichKeyState};
 pub use window::{DEFAULT_TITLE, MainWindow, Startup, WINDOW_HEIGHT, WINDOW_WIDTH};

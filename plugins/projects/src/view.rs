@@ -1,9 +1,7 @@
-//! Фабрика вида каталога. Тело собрано из безопасных компонентов `shellio-appkit`: список строк
-//! (таблица центра, список сбоку и внизу), список деталей и пустое состояние. Что показывать,
+//! Фабрика вида каталога. Тело собрано из безопасных компонентов `shellio-appkit`: строка действий
+//! и таблица центра, список строк сбоку и внизу, список деталей и пустое состояние. Что показывать,
 //! решает [`crate::face`] по зоне и ширине тела; вид только раскладывает части. Строки читаются
 //! страницами `query.catalog` через читатель хоста, действия уходят хосту намерениями.
-//!
-//! Вид за фабрикой: плагин ещё не зарегистрирован, вид по прототипу строит видимый срез.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -13,9 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use shellio_appkit::{
     BarButton, ButtonKind, CheckState, ContextBar, ContextBarIntent, ContextBarState, ContextItem,
-    EmptyAction, EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ListIntent, ListState,
-    Piece, Row, Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, TableAction, TableCell,
-    TableColumn, TableHead, TableRow, VirtualList,
+    DataTable, EmptyAction, EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ListIntent,
+    ListState, Piece, Row, Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
+    TABLE_HEAD_HEIGHT, TableAction, TableCell, TableColumn, TableHead, TableIntent, TableRow,
+    TableState, VirtualList,
 };
 use shellio_layout::Geometry;
 use shellio_plugin_api::{
@@ -43,8 +42,6 @@ pub const ROW: f64 = 28.0;
 
 /// Id строки верха в списке и в деталях.
 const HEAD_ROW: &str = "head";
-/// Id строки заголовков колонок таблицы.
-const COLUMNS_ROW: &str = "columns";
 
 /// Фабрика тела панели на главном потоке. Просмотр каталога по воркспейсам один на фабрику и
 /// переживает тело панели (правило «Положение списков при возврате»).
@@ -93,14 +90,20 @@ impl ViewFactory for Factory {
     }
 }
 
-/// Число строк, видимых в теле высотой `height`.
-fn page(height: f64) -> usize {
-    if height <= HEAD {
+/// Число строк, видимых в теле высотой `height`: под строкой верха, у таблицы — ещё и под
+/// закреплённой строкой заголовков.
+fn page(height: f64, table: bool) -> usize {
+    let top = if table {
+        HEAD + TABLE_HEAD_HEIGHT
+    } else {
+        HEAD
+    };
+    if height <= top {
         return 1;
     }
     // Высота тела — тысячи точек, не больше.
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let rows = ((height - HEAD) / ROW).floor() as usize;
+    let rows = ((height - top) / ROW).floor() as usize;
     rows.max(1)
 }
 
@@ -267,16 +270,8 @@ pub fn bar_state(face: &Face) -> Option<(ContextBarState, &'static str)> {
     }
 }
 
-fn check_mark(check: Check) -> &'static str {
-    match check {
-        Check::Off => "☐",
-        Check::Mixed => "⊟",
-        Check::On => "☑",
-    }
-}
-
 fn row_check(checked: bool) -> &'static str {
-    check_mark(if checked { Check::On } else { Check::Off })
+    if checked { "☑" } else { "☐" }
 }
 
 /// Название строки с отметкой «Убран» или «В списке».
@@ -285,23 +280,6 @@ fn titled(line: &Line) -> String {
         Some(mark) => format!("{} · {mark}", line.title),
         None => line.title.clone(),
     }
-}
-
-/// Текст строки таблицы по колонкам.
-#[must_use]
-pub fn table_text(line: &Line, columns: &[Column]) -> String {
-    columns
-        .iter()
-        .filter_map(|column| match column {
-            Column::Check => Some(row_check(line.checked).to_owned()),
-            Column::Project => Some(titled(line)),
-            Column::Folder => Some(line.folder.clone()),
-            Column::Workbenches => Some(line.workbenches.to_string()),
-            Column::Opened => Some(line.opened.clone()),
-            Column::Sessions | Column::Actions => None,
-        })
-        .collect::<Vec<_>>()
-        .join("  ·  ")
 }
 
 /// Текст строки списка: флажок, название и папка.
@@ -432,7 +410,7 @@ pub fn table_row(line: &Line, columns: &[Column]) -> TableRow {
     }
 }
 
-/// Строки списка: верх, заголовки колонок таблицы и строки проектов.
+/// Строки списка сбоку и внизу: верх и строки проектов. Таблицу центра показывает свой вид.
 #[must_use]
 pub fn list_rows(face: &Face) -> Vec<Row> {
     let mut rows = Vec::new();
@@ -440,27 +418,6 @@ pub fn list_rows(face: &Face) -> Vec<Row> {
         rows.push(Row::header(HEAD_ROW, &head_text(&face.head)));
     }
     match &face.body {
-        Body::Table {
-            columns,
-            check,
-            rows: lines,
-        } => {
-            let titles = columns
-                .iter()
-                .filter_map(|column| match column {
-                    Column::Check => Some(check_mark(*check)),
-                    Column::Sessions | Column::Actions => None,
-                    other => Some(other.title()),
-                })
-                .collect::<Vec<_>>()
-                .join("  ·  ");
-            rows.push(Row::header(COLUMNS_ROW, &titles));
-            rows.extend(
-                lines
-                    .iter()
-                    .map(|line| Row::new(&line.id, &table_text(line, columns))),
-            );
-        }
         Body::List(lines) | Body::Split { rows: lines, .. } => {
             rows.extend(
                 lines
@@ -468,9 +425,32 @@ pub fn list_rows(face: &Face) -> Vec<Row> {
                     .map(|line| Row::new(&line.id, &list_text(line))),
             );
         }
-        Body::Loading | Body::Empty(_) | Body::Detail(_) => {}
+        Body::Table { .. } | Body::Loading | Body::Empty(_) | Body::Detail(_) => {}
     }
     rows
+}
+
+/// Таблица центра: колонки ширины тела с общим флажком и строки проектов, курсор — строка под
+/// ним. `None` — тело не таблица.
+#[must_use]
+pub fn table_state(face: &Face) -> Option<TableState> {
+    let Body::Table {
+        columns,
+        check,
+        rows,
+    } = &face.body
+    else {
+        return None;
+    };
+    Some(TableState {
+        label: MANIFEST.title.to_owned(),
+        columns: table_columns(columns, *check),
+        rows: rows.iter().map(|line| table_row(line, columns)).collect(),
+        selected: rows
+            .iter()
+            .find(|line| line.cursor)
+            .map(|line| line.id.clone()),
+    })
 }
 
 /// Строки деталей: сбоку — «К списку» с названием, внизу — название; затем пары.
@@ -513,12 +493,14 @@ fn empty_card(blank: &Blank) -> EmptyCard {
     }
 }
 
-/// Кадры частей тела шириной `width` и высотой `height`: список, детали и пустое состояние.
-/// `None` — часть скрыта.
+/// Кадры частей тела шириной `width` и высотой `height`: строка действий, таблица, список,
+/// детали и пустое состояние. `None` — часть скрыта.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frames {
     /// Строка действий центра.
     pub bar: Option<Frame>,
+    /// Таблица центра с закреплённой строкой заголовков.
+    pub table: Option<Frame>,
     pub list: Option<Frame>,
     pub detail: Option<Frame>,
     pub empty: Option<Frame>,
@@ -526,7 +508,7 @@ pub struct Frames {
 
 /// Раскладка тела: таблица и список — всё тело; детали вглубь — всё тело; внизу список и детали
 /// делят ширину пополам; пустое состояние — под строкой верха. Со строкой действий (`bar`) верх
-/// — она, а таблица и пустое состояние стоят под ней.
+/// — она, а таблица, список и пустое состояние стоят под ней.
 #[must_use]
 pub fn frames(body: &Body, bar: bool, width: f64, height: f64) -> Frames {
     let width = width.max(0.0);
@@ -535,50 +517,61 @@ pub fn frames(body: &Body, bar: bool, width: f64, height: f64) -> Frames {
     let head = HEAD.min(height);
     let under = Frame::new(0.0, head, width, height - head);
     let top = Frame::new(0.0, 0.0, width, head);
+    let none = Frames {
+        bar: None,
+        table: None,
+        list: None,
+        detail: None,
+        empty: None,
+    };
     if bar {
-        let (list, empty) = match body {
-            Body::Loading => (None, None),
-            Body::Empty(_) => (None, Some(under)),
-            Body::Table { .. } | Body::List(_) | Body::Detail(_) | Body::Split { .. } => {
-                (Some(under), None)
-            }
-        };
-        return Frames {
-            bar: Some(top),
-            list,
-            detail: None,
-            empty,
+        let bar = Some(top);
+        return match body {
+            Body::Loading => Frames { bar, ..none },
+            Body::Empty(_) => Frames {
+                bar,
+                empty: Some(under),
+                ..none
+            },
+            Body::Table { .. } => Frames {
+                bar,
+                table: Some(under),
+                ..none
+            },
+            Body::List(_) | Body::Detail(_) | Body::Split { .. } => Frames {
+                bar,
+                list: Some(under),
+                ..none
+            },
         };
     }
     match body {
         Body::Loading => Frames {
-            bar: None,
             list: Some(top),
-            detail: None,
-            empty: None,
+            ..none
         },
         Body::Empty(_) => Frames {
-            bar: None,
             list: Some(top),
-            detail: None,
             empty: Some(under),
+            ..none
         },
-        Body::Table { .. } | Body::List(_) => Frames {
-            bar: None,
+        Body::Table { .. } => Frames {
+            table: Some(whole),
+            ..none
+        },
+        Body::List(_) => Frames {
             list: Some(whole),
-            detail: None,
-            empty: None,
+            ..none
         },
         Body::Detail(_) => Frames {
-            bar: None,
-            list: None,
             detail: Some(whole),
-            empty: None,
+            ..none
         },
         Body::Split { detail, .. } => {
             let half = (width / 2.0).floor();
             Frames {
                 bar: None,
+                table: None,
                 list: Some(Frame::new(0.0, 0.0, half, height)),
                 detail: detail
                     .is_some()
@@ -598,6 +591,7 @@ struct Shared {
     bar: ContextBar,
     /// Ключ сверки показанной строки действий от ключа тела.
     bar_key: Cell<&'static str>,
+    table: DataTable,
     list: VirtualList,
     detail: VirtualList,
     /// Пустое состояние на каждый вид: число действий карточки задаёт создание `EmptyState`.
@@ -613,7 +607,8 @@ struct Shared {
 
 impl Shared {
     fn rows(&self) -> usize {
-        page(self.size.get().1)
+        let table = self.screen.borrow().pane() == Pane::Table;
+        page(self.size.get().1, table)
     }
 
     /// Части получают состояние экрана; просмотр запоминается по воркспейсу.
@@ -636,6 +631,9 @@ impl Shared {
             rows: Rc::from(detail_rows(&face)),
             selected: None,
         });
+        if let Some(table) = table_state(&face) {
+            self.table.set_state(&table);
+        }
         let bar = bar_state(&face);
         if let Some((state, key)) = &bar {
             self.bar.set_state(state.clone());
@@ -664,6 +662,8 @@ impl Shared {
         let none = Frame::new(0.0, 0.0, 0.0, 0.0);
         self.bar.set_hidden(placed.bar.is_none());
         self.root.place(&self.bar, placed.bar.unwrap_or(none));
+        self.table.set_hidden(placed.table.is_none());
+        self.root.place(&self.table, placed.table.unwrap_or(none));
         self.list.set_hidden(placed.list.is_none());
         self.detail.set_hidden(placed.detail.is_none());
         self.root.place(&self.list, placed.list.unwrap_or(none));
@@ -750,9 +750,7 @@ impl Shared {
 
     fn list_intent(&self, intent: &ListIntent) {
         let acted = match intent {
-            ListIntent::Select { id } | ListIntent::Activate { id }
-                if id == HEAD_ROW || id == COLUMNS_ROW =>
-            {
+            ListIntent::Select { id } | ListIntent::Activate { id } if id == HEAD_ROW => {
                 Acted::NotApplicable
             }
             ListIntent::Select { id } => self.screen.borrow_mut().press_row(id),
@@ -761,6 +759,28 @@ impl Shared {
                 &ViewIntent::List(shellio_plugin_view::ListMove::Collapse),
                 1,
             ),
+        };
+        self.run(acted);
+    }
+
+    /// Намерение таблицы центра: строка — как строка списка, флажок строки — её отметка, общий
+    /// флажок — `V`, «+» и «−» — показ и скрытие в списке. «Действия» обработчика пока не имеют.
+    fn table_intent(&self, intent: TableIntent) {
+        let acted = match intent {
+            TableIntent::Select { id } => return self.list_intent(&ListIntent::Select { id }),
+            TableIntent::Activate { id } => return self.list_intent(&ListIntent::Activate { id }),
+            TableIntent::Cancel => return self.list_intent(&ListIntent::Cancel),
+            TableIntent::Check { id } => self.screen.borrow_mut().check_row(&id),
+            TableIntent::CheckAll => self
+                .screen
+                .borrow_mut()
+                .act("projects.select_all")
+                .unwrap_or(Acted::NotApplicable),
+            TableIntent::Action { row, action } => match action.as_str() {
+                "show" => self.screen.borrow_mut().list_row(&row, ListButton::Show),
+                "hide" => self.screen.borrow_mut().list_row(&row, ListButton::Hide),
+                _ => Acted::NotApplicable,
+            },
         };
         self.run(acted);
     }
@@ -872,6 +892,16 @@ impl CatalogView {
                 }
             };
             let pressed = weak.clone();
+            let table = DataTable::new(ctx.app, ctx.theme, move |intent| {
+                let pressed = pressed.clone();
+                app.perform_in_loop(move |_| {
+                    if let Some(shared) = pressed.upgrade() {
+                        shared.table_intent(intent);
+                    }
+                });
+            });
+            table.set_hidden(true);
+            let pressed = weak.clone();
             let bar = ContextBar::new(
                 ctx.app,
                 ctx.theme,
@@ -917,6 +947,7 @@ impl CatalogView {
                 root,
                 bar,
                 bar_key: Cell::new("toolbar"),
+                table,
                 list,
                 detail,
                 empties,
@@ -965,6 +996,7 @@ impl PluginView for CatalogView {
     fn set_theme(&mut self, theme: &AppTheme) {
         self.shared.root.set_theme(theme);
         self.shared.bar.set_theme(theme);
+        self.shared.table.set_theme(theme);
         let _ = self.shared.list.set_theme(theme);
         let _ = self.shared.detail.set_theme(theme);
         for (_, empty) in &self.shared.empties {
@@ -989,7 +1021,8 @@ impl PluginView for CatalogView {
     }
 
     /// Строка действий центра `<панель>.bar` получает ключи от ключа тела: `<тело>.toolbar` или
-    /// `<тело>.bulk`.
+    /// `<тело>.bulk`; таблица центра `<панель>.list` — `<тело>.table`, её строки называются по
+    /// `ProjectId`, как строки списка.
     fn inspect_keyed(&self, prefix: &str, ck: Option<&str>) -> Vec<InspectNode> {
         let parent = prefix.strip_suffix('.').unwrap_or(prefix);
         let body = format!("{prefix}body");
@@ -1001,6 +1034,14 @@ impl PluginView for CatalogView {
             let key = ck.map(|ck| format!("{ck}.{}", self.shared.bar_key.get()));
             nodes.extend(self.shared.bar.inspect_keyed(
                 &format!("{prefix}bar"),
+                Some(&body),
+                key.as_deref(),
+            ));
+        }
+        if placed.table.is_some() {
+            let key = ck.map(|ck| format!("{ck}.table"));
+            nodes.extend(self.shared.table.inspect_keyed(
+                &format!("{prefix}list"),
                 Some(&body),
                 key.as_deref(),
             ));
@@ -1122,10 +1163,14 @@ mod tests {
 
     #[test]
     fn page_counts_whole_rows_under_the_head() {
-        assert_eq!(page(HEAD + 10.0 * ROW), 10);
-        assert_eq!(page(HEAD + 10.5 * ROW), 10);
-        assert_eq!(page(HEAD), 1);
-        assert_eq!(page(0.0), 1);
+        assert_eq!(page(HEAD + 10.0 * ROW, false), 10);
+        assert_eq!(page(HEAD + 10.5 * ROW, false), 10);
+        assert_eq!(page(HEAD, false), 1);
+        assert_eq!(page(0.0, false), 1);
+        // Таблица центра: под строкой действий ещё закреплённая строка заголовков.
+        assert_eq!(page(HEAD + TABLE_HEAD_HEIGHT + 10.0 * ROW, true), 10);
+        assert_eq!(page(HEAD + 10.0 * ROW, true), 9);
+        assert_eq!(page(HEAD + TABLE_HEAD_HEIGHT, true), 1);
     }
 
     #[test]
@@ -1142,15 +1187,11 @@ mod tests {
         assert_eq!(store.get("w2"), Browse::default());
     }
 
+    /// Таблица центра — свой вид, а не строки списка: колонки ширины тела, строки по порядку
+    /// выдачи, курсор — строка под ним; список сбоку строк таблицы не получает.
     #[test]
-    fn table_rows_follow_the_columns_of_the_width() {
-        let narrow = crate::face::columns(700.0);
-        assert_eq!(table_text(&line("a", false), &narrow), "☐  ·  A · В списке");
+    fn center_table_follows_the_columns_of_the_width() {
         let wide = crate::face::columns(720.0);
-        assert_eq!(
-            table_text(&line("a", true), &wide),
-            "☑  ·  A · В списке  ·  /src/a  ·  2  ·  только что"
-        );
         let face = Face {
             pane: Pane::Table,
             head: Head::Sections {
@@ -1159,22 +1200,50 @@ mod tests {
                 sort: "По имени",
             },
             body: Body::Table {
-                columns: wide,
+                columns: wide.clone(),
                 check: Check::Mixed,
-                rows: vec![line("a", true), line("b", false)],
+                rows: vec![
+                    line("a", true),
+                    Line {
+                        cursor: true,
+                        ..line("b", false)
+                    },
+                ],
             },
         };
-        let rows = list_rows(&face);
-        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        // Верх центра — строка действий, не строка списка.
-        assert_eq!(ids, [COLUMNS_ROW, "a", "b"]);
-        assert!(!rows[0].selectable() && rows[1].selectable());
+        // Верх центра — строка действий, таблица — свой вид: строк списка нет.
+        assert!(list_rows(&face).is_empty());
+        let Some(table) = table_state(&face) else {
+            panic!("у центра есть таблица");
+        };
+        let keys: Vec<&str> = table.columns.iter().map(|c| c.key.as_str()).collect();
         assert_eq!(
-            rows[0].text,
-            "⊟  ·  Проект  ·  Папка  ·  Области  ·  Открыт"
+            keys,
+            [
+                "check",
+                "title",
+                "folder",
+                "workbenches",
+                "sessions",
+                "opened",
+                "actions"
+            ]
         );
+        assert_eq!(table.columns[0].head, TableHead::Check(CheckState::Mixed));
+        let ids: Vec<&str> = table.rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(table.rows[0].cells[0], TableCell::Check(true));
+        assert_eq!(table.selected.as_deref(), Some("b"));
         assert!(head_text(&face.head).starts_with("● Все  ○ В списке  ○ Убранные   По имени"));
         assert!(detail_rows(&face).is_empty());
+        let side = Face {
+            pane: Pane::Side,
+            body: Body::List(vec![line("a", false)]),
+            ..face
+        };
+        assert!(table_state(&side).is_none());
+        let placed = frames(&side.body, false, 300.0, 400.0);
+        assert_eq!(placed.table, None);
     }
 
     #[test]
@@ -1331,9 +1400,10 @@ mod tests {
                     );
                     assert_eq!(placed.bar, Some(Frame::new(0.0, 0.0, width, HEAD)));
                     assert_eq!(
-                        placed.list,
+                        placed.table,
                         Some(Frame::new(0.0, HEAD, width, height - HEAD))
                     );
+                    assert_eq!(placed.list, None);
                 }
                 Zone::Bottom => {
                     assert!(matches!(face.body, Body::Split { .. }));

@@ -1297,21 +1297,33 @@
 Вид: строка заголовков закреплена над прокруткой (`position: sticky`, высота 26 с линией), поэтому она — полоса над списком, а не строка списка: `frames()` и `page()` меняются, `COLUMNS_ROW` и его тесты уходят. Строки — поставщик `RowViews` для `VirtualList::with_row_views` (образец — `PaletteRows`, `command_palette/view.rs:494`): имя узла по `ProjectId`, курсор, прокрутка и дочитывание страниц остаются у списка; ключ — по порядку выдачи. Щелчок флажка — собственное намерение, не `ListIntent::Select`; общий флажок выбирает всё (переключатель искать в `browse.rs` и `screen.rs` до нового). Метка `f` — как у сегментов `ContextBar` (`press.rs`). Кнопки строки — `.btn.only` 22×22 цветом `text-3`; `title.input` (поле имени в строке) и обработчик «Действия» — если их нет, строкой ⚠️, а не молча.
 Сомнительные числа для сверки в задаче 24.6: шаг строки при `border-collapse` (28 с линией внутри или 29), высота узла `table`.
 
-**Files:**
-- Modify: `plugins/projects/`, `crates/shellio-appkit/src/`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 24.5».
 
-- [ ] таблица центра в окне с заголовками колонок, флажками (общий — с состоянием «частично») и кнопками строки по паспорту центра поверх `table_model`; щелчок флажка и нажатие по метке `f`; ключи `table` по передаче задачи 24.1
-- [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
+⚠️ Решение исполнителя: метки `f` получают путь нажатия (щелчок и `AXPress` флажка, общего флажка и кнопок строки — одна функция, `Pressable::press`), а правило целей тела в `apps/shellio/src/hint_targets.rs` не добавлено — сегменты и кнопки `ContextBar` целями тоже не стали, а номер метки зависит от порядка документа (строка действий раньше таблицы); правило для обеих частей сразу — передача задаче 24.6; журнал, раздел «Task 24.5», «Метки».
+
+⚠️ Решение исполнителя: «Действия» строки (`more`) нажатие принимают, но ничего не делают (`Acted::NotApplicable`), а поля имени в строке (`title.input`) нет — у меню действий проекта каталога и у переименования в каталоге обработчика нет (`projects.rename` — формы этапа 9); там же, «Обработчики».
+
+⚠️ Решение исполнителя: узел таблицы — `<панель>.list` (класс `DataTable`) с ключом `<тело>.table`, строки — `<панель>.list.row.<ProjectId>`, как прежние строки списка; узел — видимая часть (заголовки и прокрутка), строка — 28 с линией внутри; наведение (`tr:hover`) не построено; там же, «Вид».
+
+**Files:**
+- Create: `crates/shellio-appkit/src/table_view.rs`
+- Modify: `crates/shellio-appkit/src/check_box.rs`, `crates/shellio-appkit/src/table_model.rs`, `crates/shellio-appkit/src/lib.rs`, `crates/shellio-appkit/src/piece.rs`, `plugins/projects/src/view.rs`, `docs/ux.md`
+
+- [x] таблица центра в окне с заголовками колонок, флажками (общий — с состоянием «частично») и кнопками строки по паспорту центра поверх `table_model`; щелчок флажка и нажатие по метке `f`; ключи `table` по передаче задачи 24.1 (вид `DataTable`; цели меток `f` — задача 24.6 ➕ по решению выше)
+- [x] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"` (код 0)
 
 ### Task 24.6: ➕ Каталог `projects` (этап 7): состояния центра и пересъём
+
+Передача задачи 24.5: таблица — `DataTable` (`crates/shellio-appkit/src/table_view.rs`), узел `<панель>.list` с ключом `<тело>.table`, строки по `ProjectId`, ключи `row.<n>` по номеру выдачи; в живом окне не наблюдались ни рисунок, ни щелчок флажка, общего флажка и «+»/«−» — проверить первыми вместе с шагом строки (28 с линией внутри) и высотой узла `table` (сейчас видимая часть). Цели меток `f` тела (сегменты и кнопки `ContextBar`, флажки и кнопки таблицы) — правило в `apps/shellio/src/hint_targets.rs` в порядке документа прототипа (`overlays.js` `hintsOpen`: `[data-do]` внутри `tr` — свои цели) с тестом порядка. Накладная полоса прокрутки ставится один раз (`keep_overlay_scroller` в `DataTable::new`): при постоянной полосе колонки строк и заголовков расходятся — проверить вместе с шагом строки.
 
 Передача задачи 24.4: у «Добавить» значок `plus` 13 через 6 перед подписью (`<toolbar>.button.3.icon`); пустой каталог — три кнопки, «Клонировать» недоступна, ключи `<тело>.empty` с `.icon|.title|.hint|.action.<n>` и `.label|.key`. Сверить первыми: ключ `<тело>.empty` стоит на блоке `<id>.block`, а не на месте `<id>` — сравнить с ключами пустой части зоны (`EmptyPlate::inspect`, `empty_state.rs`); «Проект» и «Папка» широкой таблицы делят остаток поровну — вывод из CSS (`table-layout: fixed` без ширины у обеих), не из паспорта.
 
 Передача задачи 24.3: ширина тела центра в `p17` — 558, с `zoom` — 1166. Сверить первыми: линия между сегментами у прототипа — `border-left` самого сегмента (ширина `sections.2|3` может разойтись на 1), плашка клавиши главной кнопки без рамки (`.btn.primary kbd`), а продукт даёт `button.3.key` 17×17. Новых шагов рецепта не нужно: `split` открывает `projects` новой частью, `zoom` даёт таблицу ≥ 720, `key` — `v`, `j`. Запись окна против паспортов — по стенду задачи 12.1 (`target/runs/20261128-navigator-panel/task-12.1/`).
 
 **Files:**
-- Modify: `plugins/projects/`, `crates/shellio-appkit/src/`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
+- Modify: `plugins/projects/`, `crates/shellio-appkit/src/`, `apps/shellio/src/hint_targets.rs`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
 
+- [ ] щелчок флажка строки (строка под курсором не открывается), общего флажка и «+»/«−» в живом окне; цели меток `f` тела — сегменты и кнопки `ContextBar`, флажки и кнопки таблицы — правилом в `hint_targets.rs` в порядке документа прототипа с тестом порядка
 - [ ] состояния `projects-center`, `projects-center-compact`, `projects-bulk` с рецептами; `make passports STATES="…"`
 - [ ] запись окна `p17` трёх состояний против паспортов оракулом: расхождения — правка продукта; неустранённое — `fail` с передачей
 - [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
