@@ -1463,11 +1463,35 @@
 Передача задач 23.1 и 23.2 пункту `bulk-remove`: в живом окне не наблюдались путь клавиши (`KeyAnswer::Sent`, квитанция `KEY_RECEIPT`, отказ в строке статуса) и sheet тела панели (`ui.overlay.sheet` с владельцем `panel`).
 Там же наблюдаются отказ `sheet_open` у `Cmd-<n>` под sheet тела и закрытие sheet без действия при `workbench.open` в своём воркспейсе (парковка тела).
 
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 25».
+
+⚠️ Задача разделена по правилу деления: сделаны тест `PerWorkspace` с переносом `moved` и пункт `bulk-remove` с живой пробой пути клавиши и sheet тела панели; пункты `projects-per-workspace`, `projects-zones`, `clone-unavailable` и `DONE_STAGE=7` — задача 25.1 ➕; основание — проба и пункт `bulk-remove` заняли итерацию, а `DONE_STAGE=7` без всех трёх пунктов этапа сделал бы недостроенный пункт обязательным (`not_run`, код 3); журнал, раздел «Task 25», «Деление».
+
+⚠️ Правка вне списка файлов: тест — новый `apps/shellio/tests/per_workspace.rs` (настоящий реестр приложения, ядро в памяти), как `field_moves_to_the_calling_workbench_with_its_data` у «Демо: поле»; там же, «Тест».
+
+⚠️ Решение исполнителя: отказ `set_changed` пункт судит по квитанции `project.remove` от `button` с кодом `invalid_argument` и следующей квитанции повторного `preview`: квитанция несёт код ошибки, а не её причину (`reason` — только в деталях ошибки и в stderr владельца); причину до `Flow::refused` доводит тест хоста `catalog_sheet_runs_its_flow_through_the_host`; там же, «Отказ».
+
+⚠️ Бэклог `catalog-sheet-names-left-member-by-id`: повторный sheet подписывает убранный из CLI проект его id и показывает прежний состав — новый состав виден только доступностью главной кнопки; пункт эти подписи не судит; там же, «Повторный sheet».
+
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
 
-- [ ] тест `PerWorkspace` с переносом `moved`; пункты `projects-per-workspace`, `projects-zones`, `bulk-remove`, `clone-unavailable` (пустой каталог); прогон `navigator.sh` и `plugins.sh`: пункты задачи `pass`
-- [ ] рубеж `make check-fast PKGS="shellio shellio-e2e"`
+- [x] тест `PerWorkspace` с переносом `moved`; пункты `projects-per-workspace`, `projects-zones`, `bulk-remove`, `clone-unavailable` (пустой каталог); прогон `navigator.sh` и `plugins.sh`: пункты задачи `pass` (сделаны тест `catalog_moves_within_its_workspace_and_each_workspace_has_its_own` и пункт `bulk-remove` — `pass`, прогон копии `navigator.sh` — код 0; `projects-per-workspace`, `projects-zones`, `clone-unavailable` — задача 25.1 ➕; копия `plugins.sh` — код 3: пункты регистрации каталога `plugin-catalog`, `menu-list`, `picker-singleton` — `pass`, `native-zones` и `demo-snapshot` — `fail`, передача задаче 26: причина `native-zones` не установлена — в прогоне `20261130-052125-37452` до регистрации каталога он проходил, повтор не делался)
+- [x] рубеж `make check-fast PKGS="shellio shellio-e2e"` (код 2: `fmt`, `clippy` и тесты `shellio` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, бэклог `status-line-v2-breaks-recorded-window-coverage`; `cargo test -p shellio-e2e --no-fail-fast` — тот же единственный отказ)
+
+### Task 25.1: ➕ Каталог `projects` (этап 7): пункты по зонам и воркспейсам
+
+Передача задачи 25: помощники каталога в `navigator.sh` — `catalog_focus` (`panel open projects --all`, фокус, режим навигации; панель — в `PJ`, исход открытия — в `OUTCOME`), `sheet_of`/`sheet_is`/`sheet_closed`, `picked_is`; узлы каталога в `ui.inspect` — `layout.panel.<PJ>.bar|list|list.row.<ProjectId>…` с ключами `zone.<зона>.part.<n>.body.*`; `ui list bottom` ставит курсор каталога. `D` и `V` — с `shift`.
+Передача задачи 25 (не наблюдались пунктом `bulk-remove`, передача задач 23.1–23.2): отказ `sheet_open` у `Cmd-<n>` под sheet тела, закрытие sheet без действия при `workbench.open` в своём воркспейсе (парковка тела), отказ запроса с клавиши в строке статуса.
+Передача задачи 25: `ws2` пунктов без проектов и областей — пункту `projects-per-workspace` нужны свой проект и область там; `clone-unavailable` — пустой каталог (`Empty::NoProjects`, `face.rs`) в рабочей области: проверить, достижим ли он до Home (этап 8), иначе `not_run` с причиной.
+
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 25.1».
+
+**Files:**
+- Modify: `scripts/e2e/navigator.sh`
+
+- [ ] пункты `projects-per-workspace` (`panel open projects` вместо `projects.manage` этапа 8), `projects-zones`, `clone-unavailable` (пустой каталог); `DONE_STAGE=7`; наблюдения передачи задач 23.1–23.2 (`sheet_open` у `Cmd-<n>` под sheet тела, закрытие sheet при `workbench.open` в своём воркспейсе, отказ запроса с клавиши в строке статуса); прогон `navigator.sh`: пункты этапа 7 `pass`
+- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 26: Рубеж этапа 7
 
@@ -1478,6 +1502,8 @@
 Передача задачи 24.6.2: там же маски `row.20.action.{1,2}.icon` (0,297 и 0,282) — `fail` до решения о мере маски у края прокрутки: фон зоны под плиткой в снимке продукта на пороге `ICON_FG` (бэклог `icon-mask-shell-background-at-fg-threshold`).
 
 Передача задачи 24.7.3: тот же случай в `conform-projects-bottom` — маски `list.row.5.icon`, `.action.{1,2}.icon` (0,687; 0,770; 0,708), тот же бэклог; `conform-projects-left|right` на записи `light-normal` вне `status.*` чистые.
+
+Передача задачи 25: копия `plugins.sh` (`target/e2e/plugins/20261201-154423-14333/`) — код 3: `native-zones` (первая правка поля в правой зоне не сохранена: AX — «z-right», `data.value` прежнее, правок на одну меньше; причина не установлена, в прогоне `20261130-052125-37452` до регистрации каталога пункт проходил, повтор не делался) и `demo-snapshot` (`tile.fill` тёмной темы, расхождение 4 при допуске 3 — уход тона вне встроенного экрана, известен с плана [`plugin-host`](completed/20261124-plugin-host.md), задача 12); пункты регистрации каталога — `pass`.
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–7 `pass`

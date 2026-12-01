@@ -65,6 +65,7 @@ K_ENTER=36
 K_ESC=53
 K_SLASH=44
 K_DOWN=125
+K_V=9
 
 # Тексты интерфейса, которые судят пункты.
 MARK_UNLISTED="Вне списка"
@@ -178,6 +179,8 @@ BEFORE=""
 LAST=""
 OUTCOME=""
 KREV=""
+# Панель каталога «Все проекты» пункта.
+PJ=""
 NAV=""
 
 log() {
@@ -2059,6 +2062,130 @@ notify_steps() {
     failures+=("повтор уведомления $id: «${got}», ожидалось «refused stale»: $(oneline "$dir/again.stdout") $(oneline "$dir/again.stderr")")
 }
 
+# --- каталог «Все проекты» ---
+
+# Sheet окна (ui.overlay): поле sheet; «нет» — sheet или поля нет.
+sheet_of() {
+  jv "$1" "ok.ui.overlay.sheet.$2" 2>/dev/null || echo нет
+}
+# Проверки sheet для wait_overlay: последний аргумент — файл чтения.
+sheet_is() {
+  [[ "$(sheet_of "$3" "$1")" == "$2" ]]
+}
+sheet_closed() {
+  [[ "$(jv "$1" ok.ui.overlay.pid 2>/dev/null || echo нет)" != нет && "$(sheet_of "$1" ck)" == нет ]]
+}
+# Счётчик выбора каталога PJ в ui.inspect.
+picked_is() {
+  [[ "$(comp "$2" "layout.panel.$PJ.bar.count" label 2>/dev/null || echo нет)" == "$1" ]]
+}
+
+# Каталог в открытой рабочей области воркспейса пунктов: panel open projects, фокус на нём; PanelId — в PJ, исход
+# открытия — в OUTCOME. Иначе ошибка исполнения.
+catalog_focus() {
+  local dir="$1" bench="$2"
+  core_cmd "$profile" "$dir/catalog" panel open projects --workbench "$bench" --all || fatal "$item: $WHY"
+  PJ="$(jv "$dir/catalog.stdout" ok.value.panel)" || fatal "$item: нет панели каталога: $(oneline "$dir/catalog.stdout")"
+  OUTCOME="$(jv "$dir/catalog.stdout" ok.value.outcome || echo ?)"
+  core_cmd "$profile" "$dir/catalog-focus" panel focus "$PJ" --all || fatal "$item: $WHY"
+  front_ok "$owner_pid" "$dir" || fatal "$item: $WHY"
+  wait_mode "$dir/catalog-mode" navigation || fatal "$item: $WHY"
+}
+
+# Массовое «Убрать» двух проектов каталога: выбор v, D — sheet тела панели с составом; пока sheet открыт, второй
+# убран из CLI; Enter — отказ подтверждения (код invalid_argument: набор изменился) и повторный preview, снова
+# sheet; Enter — оба в «Убранных». Проекты пункта свои: zz-bulk-1 и zz-bulk-2 стоят последними по имени.
+item_bulk_remove() {
+  local item=bulk-remove dir="$run/bulk-remove" b1 b2 name id got
+  failures=()
+  log "== $item"
+  for name in zz-bulk-1 zz-bulk-2; do
+    mkdir -p "$roots/$name"
+    core_cmd "$profile" "$dir/add-$name" project add "$roots/$name" --title "$name" --workspace "$ws" ||
+      fatal "условие пункта: $WHY"
+    id="$(jv "$dir/add-$name.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта $name"
+    case "$name" in
+      zz-bulk-1) b1="$id" ;;
+      zz-bulk-2) b2="$id" ;;
+    esac
+  done
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  catalog_focus "$dir" "$A1"
+  ui_cmd "$profile" "$dir/bottom" ui list bottom || fatal "$item: $WHY"
+  bulk_steps "$dir" "$b1" "$b2"
+  got="$(catalog "$dir/removed" removed)"
+  for name in zz-bulk-1 zz-bulk-2; do
+    [[ "$(pos_in "$got" "$name")" != нет ]] || failures+=("$name не в «Убранных»: $got")
+  done
+  conclude "$item" "v на zz-bulk-2 и zz-bulk-1 («Выбрано: 2»), D — projects.remove от key, sheet тела каталога «Убрать из каталога: 2 проекта» со строками обоих; zz-bulk-2 убран из CLI, Enter — project.remove от button с отказом invalid_argument и повторный preview, снова sheet; Enter — project.remove без отказа, sheet закрыт, оба в «Убранных»"
+}
+
+# Шаги bulk-remove по порядку; первое расхождение, после которого следующий шаг не судится, обрывает их.
+bulk_steps() {
+  local dir="$1" b1="$2" b2="$3" title="Убрать из каталога: 2 проекта" got
+  press "$dir" pick-2 projects.select "$K_V" || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" up list.up "$K_K" || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" pick-1 projects.select "$K_V" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_ui "$dir/picked" "«Выбрано: 2» в строке выбора каталога" picked_is "Выбрано: 2" || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" remove projects.remove "$K_D" shift || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_overlay "$dir/sheet-1" "sheet «${title}»" sheet_is title "$title" || {
+    failures+=("$WHY")
+    return 0
+  }
+  got="$(sheet_of "$dir/sheet-1.stdout" owner) $(sheet_of "$dir/sheet-1.stdout" panel) $(sheet_of "$dir/sheet-1.stdout" 'actions[1].title') $(sheet_of "$dir/sheet-1.stdout" 'actions[1].enabled')"
+  [[ "$got" == "panel $PJ Убрать true" ]] ||
+    failures+=("sheet: «${got}», ожидалось «panel $PJ Убрать true» (владелец — тело каталога, «Убрать» доступна)")
+  ui_read "$profile" "$dir/rows-1" inspect || fatal "$item: ui.inspect не прочитан"
+  for got in "$b1" "$b2"; do
+    comp "$dir/rows-1.stdout" "sheet.body.content.row.$got" ck >/dev/null ||
+      failures+=("в составе sheet нет строки $got")
+  done
+  core_cmd "$profile" "$dir/cli-remove" project remove "$b2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  to_front "$dir" || fatal "$item: $WHY"
+  receipts_last "$dir/confirm-1.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_receipts "$dir/confirm-1" "$BEFORE" 2 || {
+    failures+=("первое подтверждение: $WHY")
+    return 0
+  }
+  got="$(rc "$dir/confirm-1.stdout" 0 action) $(rc "$dir/confirm-1.stdout" 0 source) $(rc "$dir/confirm-1.stdout" 0 error)"
+  got="$got|$(rc "$dir/confirm-1.stdout" 1 action) $(rc "$dir/confirm-1.stdout" 1 source) $(rc "$dir/confirm-1.stdout" 1 error)"
+  [[ "$got" == "project.remove button invalid_argument|project.remove button нет" ]] ||
+    failures+=("первое подтверждение: квитанции «${got}», ожидалось «project.remove button invalid_argument|project.remove button нет» (отказ, затем preview)")
+  wait_overlay "$dir/sheet-2" "снова sheet «${title}»" sheet_is title "$title" || {
+    failures+=("$WHY")
+    return 0
+  }
+  receipts_last "$dir/confirm-2.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_receipts "$dir/confirm-2" "$BEFORE" 1 || {
+    failures+=("второе подтверждение: $WHY")
+    return 0
+  }
+  got="$(rc "$dir/confirm-2.stdout" 0 action) $(rc "$dir/confirm-2.stdout" 0 source) $(rc "$dir/confirm-2.stdout" 0 error)"
+  [[ "$got" == "project.remove button нет" ]] ||
+    failures+=("второе подтверждение: квитанция «${got}», ожидалась «project.remove button» без отказа")
+  wait_overlay "$dir/closed" "sheet закрыт" sheet_closed || failures+=("$WHY")
+}
+
 prepare
 preconditions
 setup_main
@@ -2073,6 +2200,7 @@ item_nav_zones
 record nav-collapse not_run "необязательный: у навигатора нет действия, которое сворачивает или раскрывает больше одного корня (клавиши строки и list.* действуют на один узел); групповую свёртку умеет только модель TreeList, замер 100 корней — приёмочный проход"
 item_empty_workbench
 item_notify_list
+item_bulk_remove
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"
