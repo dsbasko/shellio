@@ -808,7 +808,8 @@ pub fn popover_open() -> PopoverOpen {
     }
 }
 
-/// Пробный sheet: заголовок, тело и по кнопке каждого вида подвала; главное действие — с клавишей.
+/// Пробный sheet: значок, заголовок, пояснение, тело выше места (прокручивается), примечание и по
+/// кнопке каждого вида подвала; главное действие — с клавишей.
 pub fn sheet_open() -> SheetOpen {
     let button = |title: &str, kind, enabled, key: Option<&str>| SheetButton {
         title: title.to_owned(),
@@ -818,9 +819,12 @@ pub fn sheet_open() -> SheetOpen {
     };
     let content = SheetContent {
         ck: ids::SHEET.to_owned(),
+        icon: Some("folder".to_owned()),
         title: "Перенести проект".to_owned(),
+        sub: Some("Папки на диске не затрагиваются.".to_owned()),
+        note: Some("Перенос станет доступен, когда список будет пуст".to_owned()),
         width: None,
-        body: 96.0,
+        body: 900.0,
         buttons: vec![
             button("Убрать", ButtonKind::Danger, false, None),
             button("Отменить", ButtonKind::Plain, true, None),

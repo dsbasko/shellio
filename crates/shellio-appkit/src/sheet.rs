@@ -41,7 +41,8 @@ pub struct SheetSpec {
     pub sub: Option<f64>,
     /// Высота содержимого тела без полей.
     pub body: f64,
-    pub note: bool,
+    /// Высота набора примечания в ширине [`note_width`]; `None` — примечания нет.
+    pub note: Option<f64>,
     /// Ширины кнопок подвала слева направо.
     pub buttons: Vec<f64>,
 }
@@ -60,6 +61,9 @@ pub struct SheetLayout {
     pub content: Frame,
     /// Содержимое выше видимой области: тело прокручивается.
     pub scrolls: bool,
+    /// Наибольший сдвиг прокрутки тела: поля тела прокручиваются вместе с содержимым
+    /// (`overflow: auto` у `.sheet-b` с полями внутри).
+    pub scroll_range: f64,
     pub footer: Frame,
     pub note: Option<Frame>,
     pub buttons: Vec<Frame>,
@@ -87,14 +91,17 @@ pub fn layout(width: f64, height: f64, spec: &SheetSpec) -> SheetLayout {
         (inner_x + inner_width - HEAD_X - title_x).max(0.0),
         spec.title_line,
     );
-    let text_width = (inner_width - 2.0 * HEAD_X).max(0.0);
+    let text_width = sub_width(spec.width);
     let mut y = header.height;
     let sub = spec.sub.map(|text| {
         let frame = Frame::new(inner_x + HEAD_X, y, text_width, text);
         y += text + SUB_BOTTOM;
         frame
     });
-    let footer_height = FOOT_LINE + 2.0 * FOOT_Y + BUTTON_HEIGHT;
+    let row_height = spec
+        .note
+        .map_or(BUTTON_HEIGHT, |note| note.max(BUTTON_HEIGHT));
+    let footer_height = FOOT_LINE + 2.0 * FOOT_Y + row_height;
     let natural = BODY_TOP + spec.body + BODY_BOTTOM;
     let limit = (height - BOTTOM_ROOM).max(0.0);
     let room = (limit - y - footer_height - BORDER).max(0.0);
@@ -102,7 +109,8 @@ pub fn layout(width: f64, height: f64, spec: &SheetSpec) -> SheetLayout {
     let body = Frame::new(inner_x, y, inner_width, body_height);
     let content = Frame::new(inner_x + HEAD_X, y + BODY_TOP, text_width, spec.body);
     let footer = Frame::new(inner_x, y + body_height, inner_width, footer_height);
-    let button_y = footer.y + FOOT_LINE + FOOT_Y;
+    let row_y = footer.y + FOOT_LINE + FOOT_Y;
+    let button_y = row_y + (row_height - BUTTON_HEIGHT) / 2.0;
     let mut right = inner_x + inner_width - FOOT_X;
     let mut buttons: Vec<Frame> = spec
         .buttons
@@ -115,14 +123,13 @@ pub fn layout(width: f64, height: f64, spec: &SheetSpec) -> SheetLayout {
         })
         .collect();
     buttons.reverse();
-    let note = spec.note.then(|| {
-        let left = inner_x + FOOT_X;
-        let end = if spec.buttons.is_empty() {
-            inner_x + inner_width - FOOT_X
-        } else {
-            right
-        };
-        Frame::new(left, button_y, (end - left).max(0.0), BUTTON_HEIGHT)
+    let note = spec.note.map(|note| {
+        Frame::new(
+            inner_x + FOOT_X,
+            row_y + (row_height - note) / 2.0,
+            note_width(spec.width, &spec.buttons),
+            note,
+        )
     });
     SheetLayout {
         plate: Frame::new(x, 0.0, spec.width, footer.y + footer_height + BORDER),
@@ -133,10 +140,41 @@ pub fn layout(width: f64, height: f64, spec: &SheetSpec) -> SheetLayout {
         body,
         content,
         scrolls: natural > body_height,
+        scroll_range: (natural - body_height).max(0.0),
         footer,
         note,
         buttons,
     }
+}
+
+/// Ширина набора пояснения в sheet шириной `width`: без линий и полей шапки.
+pub fn sub_width(width: f64) -> f64 {
+    ((width - 2.0 * BORDER).max(0.0) - 2.0 * HEAD_X).max(0.0)
+}
+
+/// Ширина примечания подвала в sheet шириной `width` с кнопками шириной `buttons`
+/// (`.note { flex: 1 }`): остаток подвала без полей, кнопок и промежутков.
+pub fn note_width(width: f64, buttons: &[f64]) -> f64 {
+    let inner = (width - 2.0 * BORDER).max(0.0) - 2.0 * FOOT_X;
+    let taken: f64 = buttons.iter().map(|button| button + FOOT_GAP).sum();
+    (inner - taken).max(0.0)
+}
+
+/// Сдвиг прокрутки тела после колёсика на `delta` точек вниз от сдвига `offset`, в пределах
+/// `0..=range`.
+pub fn scroll_by(offset: f64, delta: f64, range: f64) -> f64 {
+    (offset + delta).clamp(0.0, range.max(0.0))
+}
+
+/// Сдвиг прокрутки, при котором часть тела `top..bottom` (в точках содержимого вместе с полями)
+/// видна в области высотой `visible`: видимая часть сдвиг не меняет, иначе она встаёт по середине
+/// области, как фокус в браузере (`focus()` прокручивает к середине, если элемент не виден).
+pub fn reveal(offset: f64, visible: f64, top: f64, bottom: f64, range: f64) -> f64 {
+    if top >= offset && bottom <= offset + visible {
+        return offset;
+    }
+    let center = (top + bottom) / 2.0 - visible / 2.0;
+    center.clamp(0.0, range.max(0.0))
 }
 
 /// Клавиша открытого sheet. Остальные приходят записью keymap.
@@ -273,7 +311,7 @@ mod tests {
             title_line: 18.0,
             sub: Some(16.0),
             body: 100.0,
-            note: true,
+            note: Some(16.0),
             buttons: vec![80.0, 100.0],
         }
     }
@@ -305,7 +343,7 @@ mod tests {
                 Frame::new(705.0, 187.0, 100.0, 26.0),
             ]
         );
-        assert_eq!(frames.note, Some(Frame::new(375.0, 187.0, 234.0, 26.0)));
+        assert_eq!(frames.note, Some(Frame::new(375.0, 192.0, 234.0, 16.0)));
         let bare = layout(
             1180.0,
             720.0,
@@ -314,7 +352,27 @@ mod tests {
                 ..spec()
             },
         );
-        assert_eq!(bare.note, Some(Frame::new(375.0, 187.0, 430.0, 26.0)));
+        assert_eq!(bare.note, Some(Frame::new(375.0, 192.0, 430.0, 16.0)));
+        assert_eq!(note_width(460.0, &[80.0, 100.0]), 234.0);
+        assert_eq!(note_width(460.0, &[]), 430.0);
+    }
+
+    /// Примечание в две строки выше кнопки: подвал растёт, кнопки и примечание стоят по середине
+    /// строки подвала (`align-items: center`).
+    #[test]
+    fn two_line_note_grows_the_footer() {
+        let frames = layout(
+            1180.0,
+            720.0,
+            &SheetSpec {
+                note: Some(32.0),
+                ..spec()
+            },
+        );
+        assert_eq!(frames.footer.height, 1.0 + 10.0 + 32.0 + 10.0);
+        assert_eq!(frames.note, Some(Frame::new(375.0, 187.0, 234.0, 32.0)));
+        assert_eq!(frames.buttons[0].y, 187.0 + 3.0);
+        assert_eq!(frames.plate.height, 224.0 + 6.0);
     }
 
     /// Без значка и пояснения заголовок начинается у поля шапки, тело идёт сразу за шапкой.
@@ -352,6 +410,29 @@ mod tests {
         assert_eq!(frames.body.height, 360.0 - 1.0 - 47.0 - 60.0);
         assert_eq!(frames.footer.y + frames.footer.height + 1.0, 360.0);
         assert_eq!(frames.content.height, 900.0);
+        // Поля тела прокручиваются вместе с содержимым: 4 + 900 + 12 против видимой высоты.
+        assert_eq!(frames.scroll_range, 4.0 + 900.0 + 12.0 - frames.body.height);
+        assert_eq!(layout(1180.0, 720.0, &spec()).scroll_range, 0.0);
+    }
+
+    /// Колёсико сдвигает тело в пределах диапазона прокрутки.
+    #[test]
+    fn wheel_scrolls_within_the_range() {
+        assert_eq!(scroll_by(0.0, 30.0, 100.0), 30.0);
+        assert_eq!(scroll_by(90.0, 30.0, 100.0), 100.0);
+        assert_eq!(scroll_by(10.0, -30.0, 100.0), 0.0);
+        assert_eq!(scroll_by(0.0, 30.0, 0.0), 0.0);
+    }
+
+    /// Фокус на невидимой части тела ставит её по середине области, видимая часть сдвиг не
+    /// меняет; сдвиг не выходит из диапазона.
+    #[test]
+    fn focus_reveals_a_hidden_part_at_the_middle() {
+        assert_eq!(reveal(0.0, 200.0, 20.0, 46.0, 500.0), 0.0);
+        assert_eq!(reveal(0.0, 200.0, 300.0, 326.0, 500.0), 213.0);
+        assert_eq!(reveal(300.0, 200.0, 20.0, 46.0, 500.0), 0.0);
+        assert_eq!(reveal(0.0, 200.0, 680.0, 706.0, 500.0), 500.0);
+        assert_eq!(reveal(100.0, 200.0, 90.0, 116.0, 500.0), 3.0);
     }
 
     /// Своя ширина формы сохраняет плашку по середине окна.

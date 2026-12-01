@@ -707,12 +707,24 @@ pub(crate) fn centered_text(
     color: &NSColor,
     line: f64,
 ) -> Retained<NSAttributedString> {
+    lined_text(text, font, color, line, NSTextAlignment::Center)
+}
+
+/// Текст с переносом по словам и выравниванием `alignment`: строки высотой `line`, набор по
+/// середине строки, как межстрочный интервал прототипа.
+pub(crate) fn lined_text(
+    text: &str,
+    font: &NSFont,
+    color: &NSColor,
+    line: f64,
+    alignment: NSTextAlignment,
+) -> Retained<NSAttributedString> {
     let text = NSMutableAttributedString::from_nsstring(&NSString::from_str(text));
     let range = NSRange::new(0, text.length());
     let paragraph = NSMutableParagraphStyle::new();
     paragraph.setMinimumLineHeight(line);
     paragraph.setMaximumLineHeight(line);
-    paragraph.setAlignment(NSTextAlignment::Center);
+    paragraph.setAlignment(alignment);
     paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
     let natural = NSLayoutManager::new().defaultLineHeightForFont(font);
     let lift = NSNumber::new_f64(line_lift(line, natural));

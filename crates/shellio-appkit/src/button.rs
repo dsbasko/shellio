@@ -2,12 +2,14 @@
 //! главная (`primary`), опасная (`danger`) и плоская (`flat`); недоступная бледнеет до 0,45.
 //! Чистая часть — краска и ширина, вид — `NSButton` без рамки со своим слоем и полем подписи.
 
+use std::cell::Cell;
+
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSControl, NSFont, NSFontWeightMedium, NSFontWeightRegular,
-    NSLineBreakMode, NSResponder, NSTextField, NSView,
+    NSAccessibility, NSButton, NSControl, NSEvent, NSFont, NSFontWeightMedium, NSFontWeightRegular,
+    NSLineBreakMode, NSResponder, NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use shellio_theme::{AppTheme, Colors, Srgb8};
@@ -175,8 +177,19 @@ pub fn button_label(width: f64, title_width: f64, title_height: f64) -> Frame {
     )
 }
 
+/// Что нужно кнопке, чтобы перекраситься самой под указателем.
+#[derive(Clone, Copy)]
+struct PointerPaint {
+    kind: ButtonKind,
+    surface: Srgb8,
+    theme: AppTheme,
+}
+
 pub(crate) struct ButtonIvars {
     _live: Live,
+    /// Краска под указателем: `None` — кнопка за указателем не следит.
+    pointer: Cell<Option<PointerPaint>>,
+    press: Cell<ButtonPress>,
     /// Подпись кнопки: поле внутри неё, ячейка кнопки подписи не рисует.
     label: Retained<NSTextField>,
     /// Кнопка берёт фокус клавиатуры и входит в цикл Tab. Кнопку строки списка ведут клавиши
@@ -211,6 +224,44 @@ define_class!(
         #[unsafe(method(mouseDownCanMoveWindow))]
         fn mouse_down_can_move_window(&self) -> bool {
             false
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.set_press(ButtonPress::Hover);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_press(ButtonPress::Rest);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. `mouseDown:` NSButton ведёт
+        // нажатие до отпускания и только потом возвращается: всё это время кнопка нажата
+        // (`.btn:active`).
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            self.set_press(ButtonPress::Pressed);
+            // SAFETY: тот же селектор у суперкласса с тем же аргументом.
+            let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            let inside = self.window().is_some_and(|window| {
+                let point = self.convertPoint_fromView(
+                    window.mouseLocationOutsideOfEventStream(),
+                    None,
+                );
+                let bounds = self.bounds();
+                point.x >= 0.0
+                    && point.y >= 0.0
+                    && point.x < bounds.size.width
+                    && point.y < bounds.size.height
+            });
+            self.set_press(if inside {
+                ButtonPress::Hover
+            } else {
+                ButtonPress::Rest
+            });
         }
 
         // SAFETY: селектор, аргумент и результат — как у `hitTest:` NSView. Подпись внутри кнопки
@@ -251,6 +302,8 @@ impl PushButton {
         label.setAccessibilityElement(false);
         let this = PushButton::alloc(mtm).set_ivars(ButtonIvars {
             _live: BUTTON_VIEW.live(),
+            pointer: Cell::new(None),
+            press: Cell::new(ButtonPress::Rest),
             label,
             focusable,
         });
@@ -274,6 +327,67 @@ impl PushButton {
     pub(crate) fn set_hint(&self, tooltip: &str, help: &str) {
         self.setToolTip(Some(&NSString::from_str(tooltip)));
         self.setAccessibilityHelp(Some(&NSString::from_str(help)));
+    }
+
+    /// Кнопка вида `kind` на поверхности `surface` сама перекрашивается под указателем и при
+    /// нажатии (`.btn:hover`, `.btn:active`); красит её сразу по текущему положению указателя.
+    /// Остальные кнопки за указателем не следят.
+    pub(crate) fn track_pointer(&self, kind: ButtonKind, surface: Srgb8, theme: &AppTheme) {
+        let first = self.ivars().pointer.get().is_none();
+        self.ivars().pointer.set(Some(PointerPaint {
+            kind,
+            surface,
+            theme: *theme,
+        }));
+        if first {
+            let options = NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveInKeyWindow
+                | NSTrackingAreaOptions::InVisibleRect;
+            let owner: &NSObject = self;
+            // SAFETY: владелец области — сама кнопка, она держит область до освобождения; область
+            // не держит владельца, и после освобождения кнопки события ей не приходят.
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    NSRect::ZERO,
+                    options,
+                    Some(owner.as_ref()),
+                    None,
+                )
+            };
+            self.addTrackingArea(&area);
+        }
+        self.repaint();
+    }
+
+    /// Положение указателя забыто: кнопка в покое, пока он снова не войдёт. Скрытие вида
+    /// `mouseExited:` не присылает.
+    pub(crate) fn reset_pointer(&self) {
+        self.set_press(ButtonPress::Rest);
+    }
+
+    fn set_press(&self, press: ButtonPress) {
+        if self.ivars().pointer.get().is_none() || self.ivars().press.replace(press) == press {
+            return;
+        }
+        self.repaint();
+    }
+
+    fn repaint(&self) {
+        let Some(paint) = self.ivars().pointer.get() else {
+            return;
+        };
+        let colors = &paint.theme.colors;
+        self.apply(
+            &button_paint(
+                paint.kind,
+                self.ivars().press.get(),
+                self.isEnabled(),
+                paint.surface,
+                colors,
+            ),
+            &paint.theme,
+        );
     }
 
     /// Красит кнопку: заливка, линия и радиус слоя, цвет и вес подписи, доля недоступной.

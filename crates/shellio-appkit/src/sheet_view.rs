@@ -4,6 +4,8 @@
 //!
 //! Показ отдаёт плашке ввод окна (`tabindex="-1"` прототипа), скрытие возвращает его прежнему
 //! ответчику, пока ввод ещё внутри sheet. Нажатие кнопки подвала отдаёт владельцу номер действия.
+//! Тело выше своего места прокручивается колёсиком и фокусом клавиатуры; кнопки подвала стоят на
+//! пикселях экрана и перекрашиваются под указателем.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,22 +14,33 @@ use objc2::rc::{self, Retained};
 use objc2::runtime::NSObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSControl, NSEvent, NSFont, NSFontWeightSemibold, NSResponder, NSText, NSTextField, NSView,
+    NSControl, NSEvent, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImageView,
+    NSLineBreakMode, NSResponder, NSText, NSTextAlignment, NSTextField, NSView,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSAlignmentOptions, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
 use shellio_theme::{AppTheme, Shadow};
 
 use crate::app::App;
-use crate::button::{ButtonKind, ButtonPress, PushButton, button_paint, button_width};
+use crate::button::{
+    BUTTON_BORDER, BUTTON_HEIGHT, BUTTON_PAD, ButtonKind, ButtonPress, KEY_GAP, PRIMARY_KEY_MARGIN,
+    PushButton, button_paint, button_width,
+};
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
+use crate::icon;
 use crate::inspect::{self, InspectNode};
+use crate::key_badge::{KEY_SIZE, KeyBadge};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, Detach, bind_target};
-use crate::piece::Piece;
+use crate::panel_stub::lined_text;
+use crate::piece::{Piece, ns_rect};
 use crate::popover_view::input_view;
-use crate::sheet::{SHEET_WIDTH, SheetAction, SheetFocus, SheetSpec, focus_cycle, layout};
+use crate::sheet::{
+    SHEET_WIDTH, SheetAction, SheetFocus, SheetSpec, focus_cycle, layout, note_width, reveal,
+    scroll_by, sub_width,
+};
+use crate::status_line::key_badges;
 use crate::style::{self, Side};
 use crate::window::MainWindow;
 
@@ -36,6 +49,14 @@ counter!(SHEET_BOX, Class, "ShellioSheetBox");
 
 /// Линия плашки и подвала.
 const BORDER: f64 = 1.0;
+/// Значок шапки (`icon(spec.icon, 18)`).
+const ICON: f64 = 18.0;
+/// Поле тела над содержимым (`.sheet-b { padding-top: 4px }`): прокручивается вместе с ним.
+const BODY_TOP: f64 = 4.0;
+/// Промежуток соседних клавиш кнопки (`kbd + kbd { margin-left: 3px }`).
+const KEYS_GAP: f64 = 3.0;
+/// Шаг колёсика без точных сдвигов, в точках на строку.
+const WHEEL_LINE: f64 = 10.0;
 
 /// Кнопка подвала. Скрытое действие кнопки не получает: номер действия — номер кнопки.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +72,13 @@ pub struct SheetButton {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SheetContent {
     pub ck: String,
+    /// Значок шапки по имени набора прототипа; `None` — без значка.
+    pub icon: Option<String>,
     pub title: String,
+    /// Пояснение под заголовком (`.sheet-sub`); `None` — без пояснения.
+    pub sub: Option<String>,
+    /// Примечание подвала слева от кнопок (`.sheet-f .note`); `None` — без примечания.
+    pub note: Option<String>,
     /// Ширина плашки вместе с линиями; `None` — [`SHEET_WIDTH`].
     pub width: Option<f64>,
     /// Высота содержимого тела без полей.
@@ -63,6 +90,11 @@ struct BoxIvars {
     _live: Live,
     /// Вид принимает ввод окна: плашка держит его, пока sheet открыт.
     focusable: bool,
+    /// Сдвиг прокрутки и его предел у видимой области тела; у прочих видов предел нулевой.
+    offset: Cell<f64>,
+    range: Cell<f64>,
+    /// Колёсико идёт следующему ответчику: так содержимое тела отдаёт его видимой области.
+    passes_wheel: bool,
 }
 
 define_class!(
@@ -98,18 +130,59 @@ define_class!(
         // плашке остаётся здесь: по цепочке ответчиков к видам под sheet он не уходит.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: &NSEvent) {}
+
+        // SAFETY: селектор и аргумент — как у `scrollWheel:` NSResponder. Видимая область тела
+        // сдвигает содержимое; содержимое отдаёт колёсико дальше по цепочке ответчиков, то есть ей
+        // же, где бы под указателем ни стоял вид тела; остальное колёсико sheet глотает: виды под
+        // ним не прокручиваются.
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            if self.ivars().passes_wheel {
+                // SAFETY: тот же селектор у суперкласса с тем же аргументом: NSResponder отдаёт
+                // событие следующему ответчику.
+                let _: () = unsafe { msg_send![super(self), scrollWheel: event] };
+                return;
+            }
+            let range = self.ivars().range.get();
+            if range <= 0.0 {
+                return;
+            }
+            let step = if event.hasPreciseScrollingDeltas() {
+                1.0
+            } else {
+                WHEEL_LINE
+            };
+            let offset = scroll_by(
+                self.ivars().offset.get(),
+                -event.scrollingDeltaY() * step,
+                range,
+            );
+            self.scroll_to(offset);
+        }
     }
 );
 
 impl SheetBox {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        Self::with_focus(mtm, false)
+        Self::build(mtm, false, false)
     }
 
     fn with_focus(mtm: MainThreadMarker, focusable: bool) -> Retained<Self> {
+        Self::build(mtm, focusable, false)
+    }
+
+    /// Содержимое тела: колёсико над ним прокручивает видимую область.
+    fn document(mtm: MainThreadMarker) -> Retained<Self> {
+        Self::build(mtm, false, true)
+    }
+
+    fn build(mtm: MainThreadMarker, focusable: bool, passes_wheel: bool) -> Retained<Self> {
         let this = SheetBox::alloc(mtm).set_ivars(BoxIvars {
             _live: SHEET_BOX.live(),
             focusable,
+            offset: Cell::new(0.0),
+            range: Cell::new(0.0),
+            passes_wheel,
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<SheetBox> =
@@ -117,6 +190,126 @@ impl SheetBox {
         view.setWantsLayer(true);
         view
     }
+
+    /// Ставит сдвиг прокрутки видимой области тела: содержимое (единственный подвид) встаёт выше
+    /// своего поля на сдвиг.
+    fn scroll_to(&self, offset: f64) {
+        let offset = offset.clamp(0.0, self.ivars().range.get().max(0.0));
+        self.ivars().offset.set(offset);
+        if let Some(document) = self.subviews().firstObject() {
+            let mut frame = document.frame();
+            frame.origin.y = BODY_TOP - offset;
+            without_actions(|| document.setFrame(frame));
+        }
+    }
+}
+
+/// Клавиша кнопки подвала: у обычной кнопки — плашка `kbd`, у главной — набор шрифтом и цветом
+/// подписи весом 400 без плашки (`.btn.primary kbd`).
+enum KeyMark {
+    Badge(KeyBadge),
+    Bare(Retained<NSTextField>),
+}
+
+impl KeyMark {
+    fn new(mtm: MainThreadMarker, text: &str, kind: ButtonKind) -> KeyMark {
+        match kind {
+            ButtonKind::Primary => {
+                let field = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+                field.setLineBreakMode(NSLineBreakMode::ByClipping);
+                KeyMark::Bare(field)
+            }
+            ButtonKind::Plain | ButtonKind::Danger | ButtonKind::Flat => {
+                KeyMark::Badge(KeyBadge::new(mtm, text))
+            }
+        }
+    }
+
+    fn view(&self) -> &NSView {
+        match self {
+            KeyMark::Badge(badge) => badge.view(),
+            KeyMark::Bare(field) => field,
+        }
+    }
+
+    fn width(&self) -> f64 {
+        match self {
+            KeyMark::Badge(badge) => badge.width(),
+            KeyMark::Bare(field) => field.font().map_or(0.0, |font| {
+                style::typeset_width(&field.stringValue().to_string(), &font)
+            }),
+        }
+    }
+
+    fn apply_theme(&self, theme: &AppTheme, ink: shellio_theme::Srgb8) {
+        match self {
+            KeyMark::Badge(badge) => badge.apply_theme(&theme.colors),
+            KeyMark::Bare(field) => {
+                // SAFETY: вес шрифта — неизменяемая константа AppKit.
+                let regular = unsafe { NSFontWeightRegular };
+                field.setFont(Some(&NSFont::systemFontOfSize_weight(
+                    theme.metrics.font.tab,
+                    regular,
+                )));
+                field.setTextColor(Some(&layer::ns_color(ink)));
+            }
+        }
+    }
+
+    /// Ставит клавишу в кнопку с левого края `x` по середине высоты кнопки.
+    fn place(&self, button: &PushButton, x: f64) {
+        match self {
+            KeyMark::Badge(badge) => badge.place(x, (BUTTON_HEIGHT - KEY_SIZE) / 2.0),
+            KeyMark::Bare(field) => {
+                let height = field.intrinsicContentSize().height;
+                let typeset = Frame::new(x, (BUTTON_HEIGHT - height) / 2.0, self.width(), height);
+                field.setFrame(style::label_field_rect(button, typeset));
+            }
+        }
+    }
+
+    fn node(&self, id: &str, parent: &str) -> InspectNode {
+        match self {
+            KeyMark::Badge(badge) => badge.node(id, parent),
+            KeyMark::Bare(field) => inspect::typeset_node(id, "ButtonKey", parent, field),
+        }
+    }
+}
+
+/// Подпись и клавиши внутри поставленной кнопки: без клавиш подпись по середине, с клавишами —
+/// от поля кнопки, клавиши за ней через промежуток `.btn` (у главной ещё поле клавиши).
+fn place_button(button: &PushButton, kind: ButtonKind, title: NSSize, marks: &[KeyMark]) {
+    if marks.is_empty() {
+        button.place_label(title);
+        return;
+    }
+    let start = BUTTON_PAD + BUTTON_BORDER;
+    let typeset = Frame::new(
+        start,
+        (BUTTON_HEIGHT - title.height) / 2.0,
+        title.width,
+        title.height,
+    );
+    button
+        .label()
+        .setFrame(style::label_field_rect(button, typeset));
+    let margin = match kind {
+        ButtonKind::Primary => PRIMARY_KEY_MARGIN,
+        ButtonKind::Plain | ButtonKind::Danger | ButtonKind::Flat => 0.0,
+    };
+    let mut x = start + title.width + KEY_GAP + margin;
+    for mark in marks {
+        mark.place(button, x);
+        x += mark.width() + KEYS_GAP;
+    }
+}
+
+/// Ширина клавиш кнопки с промежутками; `None` — клавиш нет.
+fn keys_width(keys: &[KeyMark]) -> Option<f64> {
+    (!keys.is_empty()).then(|| {
+        keys.iter().map(KeyMark::width).sum::<f64>()
+            + KEYS_GAP * keys.len().saturating_sub(1) as f64
+    })
 }
 
 /// Sheet на главном потоке. Один вид на всё время окна: состав меняет [`Sheet::set_content`],
@@ -135,7 +328,9 @@ pub struct Sheet {
     plate: Retained<SheetBox>,
     /// Заливка, линия и радиус плашки; выше кадра обрезки на радиус и линию.
     skin: Retained<SheetBox>,
+    icon: Retained<NSImageView>,
     title: Retained<NSTextField>,
+    sub: Retained<NSTextField>,
     /// Видимая область тела: обрезает содержимое при прокрутке.
     clip: Retained<SheetBox>,
     /// Содержимое тела во всю свою высоту.
@@ -143,7 +338,10 @@ pub struct Sheet {
     body: RefCell<Option<Retained<NSView>>>,
     footer: Retained<SheetBox>,
     footer_line: Retained<SheetBox>,
+    note: Retained<NSTextField>,
     buttons: RefCell<Vec<Retained<PushButton>>>,
+    /// Клавиши каждой кнопки подвала в порядке кнопок.
+    keys: RefCell<Vec<Vec<KeyMark>>>,
     content: RefCell<SheetContent>,
     theme: Cell<AppTheme>,
     shown: Cell<bool>,
@@ -178,16 +376,22 @@ impl Sheet {
         root.addSubview(&plate);
         let skin = SheetBox::new(mtm);
         plate.addSubview(&skin);
+        let icon = NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO);
+        skin.addSubview(&icon);
         let title = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         skin.addSubview(&title);
+        let sub = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+        skin.addSubview(&sub);
         let clip = SheetBox::new(mtm);
         skin.addSubview(&clip);
-        let document = SheetBox::new(mtm);
+        let document = SheetBox::document(mtm);
         clip.addSubview(&document);
         let footer = SheetBox::new(mtm);
         skin.addSubview(&footer);
         let footer_line = SheetBox::new(mtm);
         footer.addSubview(&footer_line);
+        let note = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+        skin.addSubview(&note);
         root.setHidden(true);
         let sheet = Sheet {
             targets: RefCell::new(Detach::default()),
@@ -199,16 +403,23 @@ impl Sheet {
             ring: CALayer::new(),
             plate,
             skin,
+            icon,
             title,
+            sub,
             clip,
             document,
             body: RefCell::new(None),
             footer,
             footer_line,
+            note,
             buttons: RefCell::new(Vec::new()),
+            keys: RefCell::new(Vec::new()),
             content: RefCell::new(SheetContent {
                 ck: String::new(),
+                icon: None,
                 title: String::new(),
+                sub: None,
+                note: None,
                 width: None,
                 body: 0.0,
                 buttons: Vec::new(),
@@ -234,17 +445,35 @@ impl Sheet {
         let mtm = MainThreadMarker::from(&*self.root);
         self.title
             .setStringValue(&NSString::from_str(&content.title));
+        self.icon.setHidden(content.icon.is_none());
+        self.sub.setHidden(content.sub.is_none());
+        self.note.setHidden(content.note.is_none());
+        // Другой sheet открывается с начала тела; тот же, пересобранный по состоянию (галочка,
+        // доступность кнопки, примечание), сдвиг держит, как `scrollTop` браузера.
+        if self.content.borrow().ck != content.ck {
+            self.clip.scroll_to(0.0);
+        }
         if self.content.borrow().buttons != content.buttons {
             let mut buttons = self.buttons.borrow_mut();
+            let mut keys = self.keys.borrow_mut();
             let mut targets = self.targets.borrow_mut();
             targets.run();
             for button in buttons.drain(..) {
                 button.removeFromSuperview();
             }
+            keys.clear();
             for (index, spec) in content.buttons.iter().enumerate() {
                 let button = PushButton::new(mtm, &spec.title);
                 button.setEnabled(spec.enabled);
                 self.skin.addSubview(&button);
+                let marks: Vec<KeyMark> = key_badges(spec.key.as_slice())
+                    .iter()
+                    .map(|text| KeyMark::new(mtm, text, spec.kind))
+                    .collect();
+                for mark in &marks {
+                    button.addSubview(mark.view());
+                }
+                keys.push(marks);
                 let callback = Callback::new(&self.on_action, "Sheet.action");
                 let control: &NSControl = &button;
                 bind_target(
@@ -295,6 +524,9 @@ impl Sheet {
         }
         self.root.setHidden(false);
         let first = !self.shown.replace(true);
+        if first {
+            self.clip.scroll_to(0.0);
+        }
         self.place(window);
         if !first {
             return;
@@ -332,6 +564,9 @@ impl Sheet {
         }
         self.root.setHidden(true);
         self.shown.set(false);
+        for button in self.buttons.borrow().iter() {
+            button.reset_pointer();
+        }
     }
 
     /// Первый ответчик окна, пока он внутри плашки.
@@ -415,7 +650,34 @@ impl Sheet {
         let Some(next) = focus_cycle(items.len(), at, forward) else {
             return false;
         };
-        window.makeFirstResponder(Some(&items[next]))
+        let moved = window.makeFirstResponder(Some(&items[next]));
+        if moved {
+            self.reveal(&items[next]);
+        }
+        moved
+    }
+
+    /// Прокручивает тело так, чтобы контрол `view` из него был виден; контрол подвала тело не
+    /// трогает.
+    fn reveal(&self, view: &NSView) {
+        if !view.isDescendantOf(&self.document) {
+            return;
+        }
+        let frame = view.convertRect_toView(view.bounds(), Some(&self.document));
+        let top = BODY_TOP + frame.origin.y;
+        let offset = reveal(
+            self.clip.ivars().offset.get(),
+            self.clip.bounds().size.height,
+            top,
+            top + frame.size.height,
+            self.clip.ivars().range.get(),
+        );
+        self.clip.scroll_to(offset);
+    }
+
+    /// Сдвиг прокрутки тела.
+    pub fn scroll_offset(&self) -> f64 {
+        self.clip.ivars().offset.get()
     }
 
     /// Нажимает контрол sheet под фокусом. `false` — фокус не на доступном контроле.
@@ -473,17 +735,67 @@ impl Sheet {
         )));
         self.title.setTextColor(Some(&layer::ns_color(colors.text)));
         let content = self.content.borrow();
-        for (button, spec) in self.buttons.borrow().iter().zip(&content.buttons) {
-            button.apply(
-                &button_paint(
-                    spec.kind,
-                    ButtonPress::Rest,
-                    spec.enabled,
-                    colors.surface,
-                    colors,
-                ),
-                &theme,
-            );
+        let description = NSString::from_str(&content.title);
+        self.icon.setImage(
+            content
+                .icon
+                .as_deref()
+                .and_then(|name| icon::image(name, ICON, &description))
+                .as_deref(),
+        );
+        self.icon
+            .setContentTintColor(Some(&layer::ns_color(colors.text_2)));
+        // SAFETY: вес шрифта — неизменяемая константа AppKit.
+        let regular = unsafe { NSFontWeightRegular };
+        let small = NSFont::systemFontOfSize_weight(theme.metrics.font.small, regular);
+        // Шрифт и цвет поля читает `ui.inspect`, набор несёт их в атрибутах. Пояснение идёт
+        // строками `lh-sm`, примечание наследует строку тела `lh-body`.
+        let lines = [
+            (
+                &self.sub,
+                content.sub.as_deref(),
+                colors.text_2,
+                theme.metrics.line_height.small,
+            ),
+            (
+                &self.note,
+                content.note.as_deref(),
+                colors.text_3,
+                theme.metrics.line_height.body,
+            ),
+        ];
+        for (field, text, color, line) in lines {
+            let color = layer::ns_color(color);
+            field.setFont(Some(&small));
+            field.setTextColor(Some(&color));
+            field.setAttributedStringValue(&lined_text(
+                text.unwrap_or_default(),
+                &small,
+                &color,
+                line,
+                NSTextAlignment::Natural,
+            ));
+        }
+        let keys = self.keys.borrow();
+        for ((button, spec), marks) in self
+            .buttons
+            .borrow()
+            .iter()
+            .zip(&content.buttons)
+            .zip(keys.iter())
+        {
+            button.track_pointer(spec.kind, colors.surface, &theme);
+            let ink = button_paint(
+                spec.kind,
+                ButtonPress::Rest,
+                spec.enabled,
+                colors.surface,
+                colors,
+            )
+            .text;
+            for mark in marks {
+                mark.apply_theme(&theme, ink);
+            }
         }
     }
 
@@ -492,26 +804,47 @@ impl Sheet {
         let theme = self.theme.get();
         let content = self.content.borrow();
         let buttons = self.buttons.borrow();
+        let keys = self.keys.borrow();
         let titles: Vec<NSSize> = buttons.iter().map(|button| button.title_size()).collect();
+        let sheet_width = content.width.unwrap_or(SHEET_WIDTH);
+        let widths: Vec<f64> = content
+            .buttons
+            .iter()
+            .zip(&titles)
+            .zip(keys.iter())
+            .map(|((spec, title), marks)| button_width(spec.kind, title.width, keys_width(marks)))
+            .collect();
+        // Поле с переносом шире набора на поля ячейки: набор переносится в ширине части.
+        let field = |width: f64| width + 2.0 * style::LABEL_INSET;
+        let sub = content
+            .sub
+            .is_some()
+            .then(|| style::wrapped_height(&self.sub, field(sub_width(sheet_width))));
+        let note = content
+            .note
+            .is_some()
+            .then(|| style::wrapped_height(&self.note, field(note_width(sheet_width, &widths))));
         let spec = SheetSpec {
-            width: content.width.unwrap_or(SHEET_WIDTH),
-            icon: false,
+            width: sheet_width,
+            icon: content.icon.is_some(),
             title_line: self.title.intrinsicContentSize().height,
-            sub: None,
+            sub,
             body: content.body,
-            note: false,
-            buttons: content
-                .buttons
-                .iter()
-                .zip(&titles)
-                .map(|(spec, title)| button_width(spec.kind, title.width, None))
-                .collect(),
+            note,
+            buttons: widths,
         };
         let frames = layout(width, height, &spec);
         let plate = frames.plate;
         // Кожа выше обрезки на радиус и линию: её верхняя линия и верхние углы за кадром плашки.
         let lift = theme.metrics.radius.float + BORDER;
         let local = |frame: Frame| in_skin(frame, plate, lift);
+        // Значок и кнопки встают на пиксели экрана: дробный край размывает линии.
+        let aligned = |frame: Frame| {
+            self.skin.backingAlignedRect_options(
+                ns_rect(local(frame)),
+                NSAlignmentOptions::AlignAllEdgesNearest,
+            )
+        };
         without_actions(|| {
             self.root
                 .setFrame(Frame::new(0.0, 0.0, width, height).rect());
@@ -526,6 +859,9 @@ impl Sheet {
                     NSSize::new(plate.width, plate.height),
                 ));
             }
+            if let Some(icon) = frames.icon {
+                self.icon.setFrame(aligned(icon));
+            }
             let title = local(frames.title);
             self.title.setFrame(
                 Frame::new(
@@ -536,14 +872,21 @@ impl Sheet {
                 )
                 .rect(),
             );
+            if let Some(sub) = frames.sub {
+                self.sub
+                    .setFrame(style::label_field_rect(&self.skin, local(sub)));
+            }
             self.clip.setFrame(local(frames.body).rect());
+            self.clip.ivars().range.set(frames.scroll_range);
             let document = Frame::new(
                 frames.content.x - frames.body.x,
-                frames.content.y - frames.body.y,
+                BODY_TOP,
                 frames.content.width,
                 frames.content.height,
             );
             self.document.setFrame(document.rect());
+            // Сдвиг остаётся в новом пределе: окно могло вырасти.
+            self.clip.scroll_to(self.clip.ivars().offset.get());
             if let Some(body) = self.body.borrow().as_deref() {
                 body.setFrame(Frame::new(0.0, 0.0, document.width, document.height).rect());
             }
@@ -551,9 +894,18 @@ impl Sheet {
             self.footer.setFrame(footer.rect());
             self.footer_line
                 .setFrame(Frame::new(0.0, 0.0, footer.width, BORDER).rect());
-            for ((button, frame), title) in buttons.iter().zip(&frames.buttons).zip(&titles) {
-                button.setFrame(local(*frame).rect());
-                button.place_label(*title);
+            if let Some(note) = frames.note {
+                self.note
+                    .setFrame(style::label_field_rect(&self.skin, local(note)));
+            }
+            for (((button, frame), title), (spec, marks)) in buttons
+                .iter()
+                .zip(&frames.buttons)
+                .zip(&titles)
+                .zip(content.buttons.iter().zip(keys.iter()))
+            {
+                button.setFrame(aligned(*frame));
+                place_button(button, spec.kind, *title, marks);
             }
         });
     }
@@ -592,14 +944,55 @@ impl Sheet {
             .collect();
         plate.style = Some(skin);
         nodes.push(plate);
+        if let Some(name) = content.icon.as_deref() {
+            let id = format!("{ck}.icon");
+            let tint = self
+                .icon
+                .contentTintColor()
+                .and_then(|color| style::rgba(&color));
+            nodes.push(
+                inspect::node(&id, "Icon", Some(ck), &self.icon, None, None)
+                    .with_icon(name, ICON, tint)
+                    .with_ck(id.clone()),
+            );
+        }
         let title = format!("{ck}.title");
         nodes.push(inspect::typeset_node(&title, "Label", ck, &self.title).with_ck(title.clone()));
+        if content.sub.is_some() {
+            let id = format!("{ck}.sub");
+            nodes.push(inspect::typeset_node(&id, "SheetSub", ck, &self.sub).with_ck(id.clone()));
+        }
+        let body = format!("{ck}.body");
+        nodes.push(
+            inspect::node(&body, "SheetBody", Some(ck), &self.clip, None, None)
+                .with_ck(body.clone()),
+        );
+        // Содержимое тела во всю высоту: его кадр уходит вверх на сдвиг прокрутки.
+        let document = format!("{body}.content");
+        nodes.push(
+            inspect::node(
+                &document,
+                "SheetContent",
+                Some(&body),
+                &self.document,
+                None,
+                None,
+            )
+            .with_ck(document.clone()),
+        );
         let footer = format!("{ck}.footer");
         nodes.push(
             inspect::node(&footer, "SheetFooter", Some(ck), &self.footer, None, None)
                 .with_line(&self.footer_line, Side::Top)
                 .with_ck(footer.clone()),
         );
+        if content.note.is_some() {
+            let id = format!("{ck}.note");
+            nodes.push(
+                inspect::typeset_node(&id, "SheetNote", &footer, &self.note).with_ck(id.clone()),
+            );
+        }
+        let keys = self.keys.borrow();
         for (index, button) in self.buttons.borrow().iter().enumerate() {
             let id = format!("{ck}.action.{}", index + 1);
             nodes.push(
@@ -617,6 +1010,16 @@ impl Sheet {
             nodes.push(
                 inspect::typeset_node(&label, "Label", &id, button.label()).with_ck(label.clone()),
             );
+            // Ключи клавиш — как у `K.kbd`: одна клавиша — `<кнопка>.key`, несколько — с номером.
+            let marks = keys.get(index).map_or(&[][..], Vec::as_slice);
+            for (number, mark) in marks.iter().enumerate() {
+                let key = if marks.len() > 1 {
+                    format!("{id}.key.{}", number + 1)
+                } else {
+                    format!("{id}.key")
+                };
+                nodes.push(mark.node(&key, &id).with_ck(key.clone()));
+            }
         }
         nodes
     }
