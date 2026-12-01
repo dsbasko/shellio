@@ -1,0 +1,65 @@
+{
+  "scene": "p17",
+  "steps": [
+    {
+      "op": "move_project_cli",
+      "project": "blog",
+      "to": "Песочница"
+    },
+    {
+      "op": "key",
+      "keys": "Cmd-3"
+    }
+  ],
+  "post": {
+    "parts": {
+      "left": 1,
+      "center": 1
+    },
+    "composition": {
+      "zones": {
+        "left": [
+          {
+            "tabs": [
+              "navigator"
+            ],
+            "active": 1,
+            "body": "ready"
+          }
+        ],
+        "center": [
+          {
+            "tabs": [
+              "projects"
+            ],
+            "body": "ready",
+            "active": 1,
+            "tools": [
+              "split",
+              "zoom",
+              "menu"
+            ]
+          }
+        ]
+      },
+      "focus": {
+        "zone": "center",
+        "part": 1
+      },
+      "titlebar": [
+        "chrome.window.close",
+        "chrome.window.minimize",
+        "chrome.window.zoom",
+        "chrome.workspace",
+        "chrome.search",
+        "chrome.zones.left",
+        "chrome.zones.bottom",
+        "chrome.zones.right",
+        "chrome.appearance"
+      ],
+      "statusline": [
+        "status.mode"
+      ]
+    }
+  }
+}

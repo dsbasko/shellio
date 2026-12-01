@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use shellio_appkit::{
     BarButton, ButtonKind, CheckState, ContextBar, ContextBarIntent, ContextBarState, ContextItem,
-    DataTable, EmptyAction, EmptyCard, EmptyState, Fact, FactSheet, FactSheetIntent,
+    DataTable, EmptyAction, EmptyCard, EmptyKeyed, EmptyState, Fact, FactSheet, FactSheetIntent,
     FactSheetState, FocusLayer, Frame, InspectNode, ItemIntent, ItemList, ItemListState, ItemRow,
     ListIntent, Piece, Rule, Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
     TABLE_HEAD_HEIGHT, TABLE_ROW_HEIGHT, TableAction, TableCell, TableColumn, TableHead,
@@ -1141,11 +1141,13 @@ impl PluginView for CatalogView {
                 .iter()
                 .find(|(kind, _)| Some(*kind) == blank)
         {
+            // `.empty` каталога растянут на место списка (`flex: 1`): ключ у места, а не у блока.
             let key = ck.map(|ck| format!("{ck}.empty"));
-            nodes.extend(empty.inspect_keyed(
+            nodes.extend(empty.inspect_keyed_at(
                 &format!("{prefix}empty"),
                 Some(&body),
                 key.as_deref(),
+                EmptyKeyed::Place,
             ));
         }
         nodes

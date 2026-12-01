@@ -223,6 +223,28 @@ struct EmptyModel {
     on_action: Box<dyn Fn(usize)>,
 }
 
+/// Узел пустого состояния с ключом сверки `.empty` прототипа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EmptyKeyed {
+    /// Блок по центру места: `.empty` по размеру своего содержимого.
+    #[default]
+    Block,
+    /// Место целиком: `.empty { flex: 1 }` растянут на колонку тела, блок — его содержимое.
+    Place,
+}
+
+/// Ключ `base` переходит с блока `<id>.block` на место `<id>`.
+fn key_place(nodes: &mut [InspectNode], id: &str, base: &str) {
+    let block = format!("{id}.block");
+    for node in nodes {
+        if node.id == id {
+            node.ck = Some(base.to_owned());
+        } else if node.id == block {
+            node.ck = None;
+        }
+    }
+}
+
 /// Пустое состояние на главном потоке. Хост держит одно на место и переиспользует его;
 /// освобождение убирает его из иерархии.
 pub struct EmptyState {
@@ -314,6 +336,24 @@ impl EmptyState {
     /// Узлы `ui.inspect`, как [`EmptyState::inspect_keyed`] без ключей сверки.
     pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
         self.inspect_keyed(id, parent, None)
+    }
+
+    /// Узлы `ui.inspect`, как [`EmptyState::inspect_keyed`], но ключ `<ck>` получает узел, который
+    /// называет `at`: блок или место целиком. Части блока ключи получают одинаково.
+    pub fn inspect_keyed_at(
+        &self,
+        id: &str,
+        parent: Option<&str>,
+        ck: Option<&str>,
+        at: EmptyKeyed,
+    ) -> Vec<InspectNode> {
+        let mut nodes = self.inspect_keyed(id, parent, ck);
+        if at == EmptyKeyed::Place
+            && let Some(base) = ck
+        {
+            key_place(&mut nodes, id, base);
+        }
+        nodes
     }
 
     /// Узлы `ui.inspect`: место `<id>`, блок `<id>.block` по центру места и его части — `.icon`,
@@ -841,6 +881,32 @@ mod tests {
             && close(frame.y, y)
             && close(frame.width, width)
             && close(frame.height, height)
+    }
+
+    #[test]
+    fn place_takes_the_key_from_the_block_and_parts_keep_theirs() {
+        let node = |id: &str, parent: &str, ck: Option<&str>| {
+            let mut node =
+                inspect::rect_node(id, "EmptyBlock", parent, 1, Frame::new(0.0, 0.0, 1.0, 1.0));
+            node.ck = ck.map(str::to_owned);
+            node
+        };
+        let base = "zone.center.part.1.body.empty";
+        let mut nodes = vec![
+            node("p.empty", "p", None),
+            node("p.empty.block", "p.empty", Some(base)),
+            node(
+                "p.empty.block.icon",
+                "p.empty.block",
+                Some(&format!("{base}.icon")),
+            ),
+        ];
+        key_place(&mut nodes, "p.empty", base);
+        let keys: Vec<Option<&str>> = nodes.iter().map(|n| n.ck.as_deref()).collect();
+        assert_eq!(
+            keys,
+            [Some(base), None, Some("zone.center.part.1.body.empty.icon")]
+        );
     }
 
     /// Паспорт `layout-empty-workbench`: тело 936×640 в (237, 47), блок 441,77×158 по центру,

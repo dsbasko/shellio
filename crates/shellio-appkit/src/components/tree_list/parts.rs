@@ -205,7 +205,19 @@ impl TreeKeys {
             TreeRowKind::Query => Some(self.query()),
         }
     }
+
+    /// Ключ следующей строки с оформлением `look`: текст пустого списка получает ключ `.empty`
+    /// без номера, остальные — как [`TreeKeys::take`] по виду строки.
+    pub(super) fn take_row(&mut self, look: &TreeLook) -> Option<String> {
+        if look.kind == TreeRowKind::Note && look.empty {
+            return Some(format!("{}.empty", self.base));
+        }
+        self.take(look.kind)
+    }
 }
+
+/// Остаток ключа текста пустого списка после ключа строки.
+pub(super) const EMPTY_HINT: &str = ".hint";
 
 #[cfg(test)]
 mod tests {
@@ -584,5 +596,33 @@ mod tests {
             keys.take(look.kind).as_deref(),
             Some("zone.left.part.1.body.row.1")
         );
+    }
+
+    #[test]
+    fn empty_list_note_takes_the_empty_key_and_other_notes_none() {
+        let mut keys = TreeKeys::new("zone.left.part.1.body");
+        let note = |empty: bool| TreeLook {
+            kind: TreeRowKind::Note,
+            empty,
+            ..TreeLook::default()
+        };
+        let item = TreeLook::default();
+        assert_eq!(
+            keys.take_row(&item).as_deref(),
+            Some("zone.left.part.1.body.row.1")
+        );
+        assert_eq!(
+            keys.take_row(&note(true)).as_deref(),
+            Some("zone.left.part.1.body.empty")
+        );
+        assert_eq!(keys.take_row(&note(false)), None);
+        assert_eq!(
+            keys.take_row(&item).as_deref(),
+            Some("zone.left.part.1.body.row.2"),
+            "пустой список номеров не берёт"
+        );
+        // Ключи частей — шаблоны таблицы `shellio-conformance`: `body.empty.hint`,
+        // `body.empty.action.{n}.label` и `.key`.
+        assert_eq!(EMPTY_HINT, ".hint");
     }
 }

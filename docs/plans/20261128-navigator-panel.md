@@ -1776,8 +1776,26 @@
 **Files:**
 - Modify: `prototype/js/`, `conformance/registry.toml`, `conformance/recipes/`, `crates/shellio-conformance/src/`, `apps/shellio/src/`, `crates/shellio-appkit/src/components/tree_list/`, `plugins/navigator/`
 
-- [ ] состояния `ws-empty`, `navigator-list-empty` с рецептами и правкой прототипа, если её требуют ключи, полный `make passports`; сцена `hints-f-label` — ровно 29 целей
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl plugin-navigator"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.1.4».
+
+⚠️ Решение исполнителя: шага рецепта для перехода на Home не добавлено. `ws-empty` — `key Cmd-3` («Песочница» — третий воркспейс сцены), `navigator-list-empty` — `move_project_cli blog → Песочница`, затем `key Cmd-3`: `Cmd-3` разбирают оба интерпретатора, перенос из CLI не ставит проект в список. Журнал, «Рецепты».
+
+⚠️ Решение исполнителя: ключи пустого списка навигатора — `<тело>.empty` с `.hint`, `.action.{n}`, `.label`, `.key` (шаблоны каталога `keys.rs`); текст `.nav-none` в прототипе — блок вместо `span` с `<br>`, вид не изменился. Журнал, «Прототип».
+
+⚠️ Правка вне списка файлов: `crates/shellio-appkit/src/empty_state.rs` и `plugins/projects/src/view.rs` — ключ `.empty` пустого каталога у места, а не у блока (`EmptyKeyed::Place`, `.empty { flex: 1 }`); рубеж расширен `plugin-projects`. Журнал, «Продукт».
+
+- [x] состояния `ws-empty`, `navigator-list-empty` с рецептами и правкой прототипа, если её требуют ключи, полный `make passports`; сцена `hints-f-label` — ровно 29 целей (рецепты с составом Home из фактов прототипа; `data-ck` `case 'empty'` навигатора; продукт: текст `Note` строками 16 по месту набора, `TreeLook::empty` и `TreeKeys::take_row`, ключи текста и кнопок строки, место пустого каталога с ключом `.empty`; тесты `empty_list_note_takes_the_empty_key_and_other_notes_none`, `only_the_empty_list_note_is_keyed_as_empty`, `place_takes_the_key_from_the_block_and_parts_keep_theirs`; `make passports` — код 0, 188 ячеек, у 180 перенятых изменился только штамп; дымовые прогоны `task-30.1.4/smoke.sh` и `smoke-recipe.sh` (путь рецептов: из рабочей области на Home пустого воркспейса, перенос из CLI) против `light-normal`: ключи левой колонки совпали без лишних и недостающих, кадры пустых состояний навигатора и каталога в допуске, строка статуса — `status.mode`; оракул, остальные ячейки и фокус части центра — `not_run`, задача 30.1.5; `hints-f-label` — сцена `fresh_bench` без Home, `hint_targets.rs` не менялся, 29 целей; `conformance.sh` постусловия Home не сверяет — задача 30.1.5 ➕)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl plugin-navigator"` (с ➕ `plugin-projects` — код 0 с первого прогона, `task-30.1.4/check-fast.log`; ➕ `cargo test -p shellio-e2e --no-fail-fast` — единственный отказ унаследованный `coverage_subcommand_passes_the_recorded_p15_window`)
+
+### Task 30.1.5: ➕ Home (этап 8): `conformance.sh` на Home
+
+Передача задачи 30.1.4: состояния `ws-empty` и `navigator-list-empty` в реестре, паспорта сняты. Свой скрипт по кадрам и набору ключей `light-normal` на пути рецептов расхождений не нашёл; оракул, остальные ячейки и фокус части центра — `not_run` (`ui mode get` окна в фоне — `receiver: null`). `conformance.sh` сверяет постусловие рецепта по `query.layout` рабочей области сцены (`recipe_plan verify`, `settle_layout`), а после шага `key Cmd-3` окно на Home: постусловие «левая 1, центр 1» против четырёх зон даст `fail` до сверки. Состав Home — узлы `home.*` `ui.inspect` с ключами `zone.left.part.1` и `zone.center.part.1` (вкладки — `navigator` и `projects`). Шаг `move_project_cli` исполняет `world_step move` (`project move … --to`), `key` разбирает `Cmd-`. Рубеж `shellio-e2e` падает на унаследованном `coverage_subcommand_passes_the_recorded_p15_window` (бэклог `status-line-v2-breaks-recorded-window-coverage`): этот отказ не новый.
+
+**Files:**
+- Modify: `scripts/e2e/conformance.sh`
+
+- [ ] `conformance.sh`: после шагов рецепта, который уводит окно на Home, постусловие сверяется по виду Home (части, вкладки, фокус), ожидание поколения — по `ui.window`; пункты `conform-ws-empty` и `conform-navigator-list-empty` доходят до оракула; прогон двух пунктов копией сценария
+- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 30.2: ➕ Поповер воркспейса (этап 8): видимый срез поповера и форм
 

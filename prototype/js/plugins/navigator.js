@@ -109,9 +109,12 @@
       case 'sect': return K.navSect(it.title, it.sub, it.id === 'sessions' ? (S.wb() ? sessActions(ck) : '') : it.add ? addAction(ck) : '', !!it.add, ck);
       case 'none': return `<div class="nav-none" data-k="${k}">Ничего не найдено</div>`;
       case 'cap': return `<div class="nav-none" data-k="${k}">Показано ${LIMIT} из ${it.total}<button type="button" class="lnk" data-do="catalog">Открыть каталог</button></div>`;
-      case 'empty':
-        if (it.any) return `<div class="nav-none" data-k="${k}">В списке пока нет проектов.<br>${K.btn('Выбрать проекты', { do: 'add', small: true, key: 'a' })}</div>`;
-        return `<div class="nav-none" data-k="${k}">В этом воркспейсе пока нет проектов.<br>${K.btn('Добавить проект', { do: 'add', small: true, key: 'a' })}${it.removed ? `<button type="button" class="lnk" data-do="catalog">Убранные в каталоге · ${it.removed}</button>` : ''}</div>`;
+      case 'empty': {
+        const at = (part) => (ck ? ` data-ck="${ck}${part}"` : '');
+        const add = (label) => K.btn(label, { do: 'add', small: true, key: 'a', ck: ck && `${ck}.action.1`, keyCk: true });
+        if (it.any) return `<div class="nav-none" data-k="${k}"${at('')}><div${at('.hint')}>В списке пока нет проектов.</div>${add('Выбрать проекты')}</div>`;
+        return `<div class="nav-none" data-k="${k}"${at('')}><div${at('.hint')}>В этом воркспейсе пока нет проектов.</div>${add('Добавить проект')}${it.removed ? `<button type="button" class="lnk" data-do="catalog"${at('.action.2')}><span${at('.action.2.label')}>Убранные в каталоге · ${it.removed}</span></button>` : ''}</div>`;
+      }
       case 'session': {
         const s = it.s;
         const f = S.focused();
@@ -140,10 +143,10 @@
     const focused = S.focused() === p && !!St.kbNav;
     const cut = list.findIndex((it) => it.t === 'sect' && it.id === 'sessions');
     // Ключи сверки: строки и разделы считаются отдельно по порядку списка через обе части колонки,
-    // текст без выбора ключа не получает.
+    // текст без выбора ключа не получает, кроме пустого списка с его кнопками.
     const body = p.geo && p.geo.ck;
     let rows = 0; let sects = 0;
-    const cks = list.map((it) => (!body ? '' : it.t === 'sect' ? `${body}.section.${sects += 1}` : selectable(it) ? `${body}.row.${rows += 1}` : ''));
+    const cks = list.map((it) => (!body ? '' : it.t === 'sect' ? `${body}.section.${sects += 1}` : selectable(it) ? `${body}.row.${rows += 1}` : it.t === 'empty' ? `${body}.empty` : ''));
     const render = (from, to) => list.slice(from, to).map((it, n) => rowOf(p, it, from + n === i, focused, cks[from + n])).join('');
     const end = cut >= 0 ? cut : list.length;
     const chip = p.filter && !p.filtering ? `<button type="button" class="nav-filter" data-do="clearFilter" title="Сбросить фильтр" data-k="nav-filter"${body ? ` data-ck="${body}.query"` : ''}>${S.icon('filter', 12, body && `${body}.query.icon`)}<span${body ? ` data-ck="${body}.query.label"` : ''}>${esc(p.filter)}</span>${S.icon('close', 11, body && `${body}.query.clear`)}</button>` : '';

@@ -165,6 +165,10 @@ pub fn row_node(row: &Row, flags: Flags, renaming: bool) -> TreeNode {
         }
         Face::Note { text, actions } => TreeNode::leaf(&id, &text).with_look(TreeLook {
             kind: TreeRowKind::Note,
+            // Кнопку «Добавить» несёт только пустой список (`case 'empty'` прототипа).
+            empty: actions
+                .iter()
+                .any(|action| matches!(action, NoteAction::Add { .. })),
             actions: actions
                 .into_iter()
                 .map(|action| {
@@ -375,6 +379,7 @@ mod tests {
             .find(|node| node.id == "n:empty")
             .unwrap();
         assert_eq!(note.look.kind, TreeRowKind::Note);
+        assert!(note.look.empty, "пустой список получает ключ сверки");
         assert_eq!(
             note.look.actions[0].title.as_deref(),
             Some("Выбрать проекты")
@@ -447,6 +452,28 @@ mod tests {
         let again = outline(&rows(2), None, Some(&linked));
         assert!(Rc::ptr_eq(&linked.roots, &again.roots));
         assert_ne!(outline(&rows(3), None, Some(&linked)).roots, linked.roots);
+    }
+
+    #[test]
+    fn only_the_empty_list_note_is_keyed_as_empty() {
+        let state = same(
+            &[
+                Row::Empty {
+                    registered: false,
+                    removed: 1,
+                },
+                Row::NoHits,
+                Row::Cap { total: 300 },
+            ],
+            None,
+        );
+        let empty: Vec<(String, bool)> = state
+            .roots
+            .iter()
+            .map(|node| (node.id.clone(), node.look.empty))
+            .collect();
+        assert_eq!(empty.iter().filter(|(_, empty)| *empty).count(), 1);
+        assert!(empty.iter().any(|(id, empty)| id == "n:empty" && *empty));
     }
 
     #[test]

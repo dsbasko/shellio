@@ -30,7 +30,7 @@ use objc2_app_kit::{
     NSImageView, NSLineBreakMode, NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate,
     NSResponder, NSScrollView, NSTableCellView, NSTableColumn, NSTableColumnResizingOptions,
     NSTableRowView, NSTableView, NSTableViewGridLineStyle, NSTableViewSelectionHighlightStyle,
-    NSTableViewStyle, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
+    NSTableViewStyle, NSTextAlignment, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
     NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRange, NSRect, NSSize, NSString};
@@ -55,6 +55,7 @@ use crate::inspect::{self, InspectNode, NodeState, Transition, TransitionPath};
 use crate::key_badge::KeyMark;
 use crate::layer;
 use crate::own::{Callback, ComponentId, View};
+use crate::panel_stub::lined_text;
 use crate::runloop;
 use crate::style;
 
@@ -815,7 +816,7 @@ impl TreeList {
             Some(keys) if nav => (0..facts.count)
                 .map(|row| {
                     self.item_at(row)
-                        .and_then(|item| keys.take(item.ivars().look.borrow().kind))
+                        .and_then(|item| keys.take_row(&item.ivars().look.borrow()))
                 })
                 .collect(),
             _ => Vec::new(),
@@ -1920,16 +1921,23 @@ fn typeset(field: &NSTextField) -> Size {
     )
 }
 
-/// Высота текста без выбора с переносом по ширине `width`: кегль `small`, до целых точек вверх.
+/// Высота текста без выбора с переносом по ширине места набора `width`: кегль `small`, строки
+/// высотой `line_height.small`, до целых точек вверх.
 fn note_height(mtm: MainThreadMarker, text: &str, theme: &AppTheme, width: f64) -> f64 {
     let field = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
     // SAFETY: вес шрифта — неизменяемая константа AppKit.
     let weight = unsafe { NSFontWeightRegular };
-    field.setFont(Some(&NSFont::systemFontOfSize_weight(
-        theme.metrics.font.small,
-        weight,
-    )));
-    field.setPreferredMaxLayoutWidth(width);
+    let font = NSFont::systemFontOfSize_weight(theme.metrics.font.small, weight);
+    field.setFont(Some(&font));
+    field.setAttributedStringValue(&lined_text(
+        text,
+        &font,
+        &NSColor::textColor(),
+        theme.metrics.line_height.small,
+        NSTextAlignment::Natural,
+    ));
+    // Поле шире места набора на поля ячейки, как его ставит раскладка.
+    field.setPreferredMaxLayoutWidth(width + 2.0 * style::LABEL_INSET);
     field.fittingSize().height.ceil()
 }
 
@@ -2101,9 +2109,10 @@ impl TreeCell {
         {
             row.setNeedsDisplay(true);
         }
-        // Подписи стиля `Nav` встают по месту набора: поле шире него на поля ячейки. Текст без
-        // выбора и стиль `Plain` ставят поле как есть.
-        let inset = shown.style == TreeStyle::Nav && shown.look.kind != TreeRowKind::Note;
+        // Подписи стиля `Nav` встают по месту набора: поле шире него на поля ячейки, у текста без
+        // выбора тоже (`.nav-none` набирает текст от края своих полей). Стиль `Plain` ставит поле
+        // как есть.
+        let inset = shown.style == TreeStyle::Nav;
         let size = |field: &NSTextField| {
             if inset {
                 typeset(field)
@@ -2270,12 +2279,30 @@ impl TreeCell {
         let holder = match shown.look.kind {
             TreeRowKind::Note => {
                 let id = row.id.clone();
+                row.ck = key.map(str::to_owned);
                 let mut nodes = vec![row];
+                if key.is_some() {
+                    // Текст пустого списка — свой узел: место набора с переносом.
+                    let mut hint = inspect::typeset_node(
+                        &format!("{id}{}", parts::EMPTY_HINT),
+                        "TreeLabel",
+                        &id,
+                        &ivars.label,
+                    );
+                    hint.facts.visible &= seen(&ivars.label);
+                    hint.ck = key
+                        .map(|key| format!("{key}{}", parts::EMPTY_HINT))
+                        .filter(|_| hint.facts.visible);
+                    nodes.push(hint);
+                }
                 for (place, button) in ivars.titled.borrow().iter().enumerate() {
+                    let suffix = format!(".action.{}", place + 1);
+                    let ck = key.map(|key| format!("{key}{suffix}"));
                     nodes.extend(button.nodes(
-                        &format!("{id}.action.{}", place + 1),
+                        &format!("{id}{suffix}"),
                         &id,
                         row_shown,
+                        ck.as_deref(),
                     ));
                 }
                 return nodes;
@@ -2567,10 +2594,18 @@ impl TreeCell {
                 ));
             }
             (TreeStyle::Nav, TreeRowKind::Note) => {
-                ivars
-                    .label
-                    .setTextColor(Some(&layer::ns_color(colors.text_3)));
-                ivars.label.setFont(Some(&font(sizes.small, regular)));
+                // `.nav-none`: строки высотой `--lh-sm`, а не естественной высоты шрифта.
+                let face = font(sizes.small, regular);
+                let ink = layer::ns_color(colors.text_3);
+                ivars.label.setTextColor(Some(&ink));
+                ivars.label.setFont(Some(&face));
+                ivars.label.setAttributedStringValue(&lined_text(
+                    &ivars.title.borrow(),
+                    &face,
+                    &ink,
+                    theme.metrics.line_height.small,
+                    NSTextAlignment::Natural,
+                ));
             }
             (TreeStyle::Nav, TreeRowKind::Query) => {
                 // `.nav-filter`: текст и оба значка цветом `text_2`, кегль `small`.
@@ -2737,8 +2772,8 @@ impl NoteButton {
     }
 
     /// Узлы кнопки `id` под строкой `parent`: кнопка, место набора подписи и клавиши. `shown` —
-    /// видна ли строка.
-    fn nodes(&self, id: &str, parent: &str, shown: bool) -> Vec<InspectNode> {
+    /// видна ли строка, `ck` — ключ сверки кнопки: подпись получает `.label`, клавиша — `.key`.
+    fn nodes(&self, id: &str, parent: &str, shown: bool, ck: Option<&str>) -> Vec<InspectNode> {
         if self.button.isHidden() {
             return Vec::new();
         }
@@ -2756,13 +2791,22 @@ impl NoteButton {
             None,
         );
         button.facts.visible &= shown;
+        let keyed = |node: &InspectNode, suffix: &str| {
+            ck.filter(|_| node.facts.visible)
+                .map(|ck| format!("{ck}{suffix}"))
+        };
+        button.ck = keyed(&button, "");
         let mut label =
             inspect::typeset_node(&format!("{id}.label"), "Label", id, self.button.label());
         label.facts.visible &= shown;
+        label.ck = keyed(&label, ".label");
         let mut nodes = vec![button, label];
+        // Клавиша кнопки одна: `K.btn` прототипа ключует её `.key` без номера.
+        let single = self.keys.len() == 1;
         for (place, key) in self.keys.iter().enumerate() {
             let mut node = key.node(&format!("{id}.key.{}", place + 1), id);
             node.facts.visible &= shown;
+            node.ck = keyed(&node, ".key").filter(|_| single);
             nodes.push(node);
         }
         nodes

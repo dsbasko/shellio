@@ -1,0 +1,3125 @@
+{
+  "composition": {
+    "focus": {
+      "part": 1,
+      "zone": "center"
+    },
+    "statusline": [
+      "status.mode"
+    ],
+    "titlebar": [
+      "chrome.window.close",
+      "chrome.window.minimize",
+      "chrome.window.zoom",
+      "chrome.workspace",
+      "chrome.search",
+      "chrome.zones.left",
+      "chrome.zones.bottom",
+      "chrome.zones.right",
+      "chrome.appearance"
+    ],
+    "zones": {
+      "center": [
+        {
+          "active": 1,
+          "body": "ready",
+          "tabs": [
+            "projects"
+          ],
+          "tools": [
+            "split",
+            "zoom",
+            "menu"
+          ]
+        }
+      ],
+      "left": [
+        {
+          "active": 1,
+          "body": "ready",
+          "tabs": [
+            "navigator"
+          ]
+        }
+      ]
+    }
+  },
+  "elements": [
+    {
+      "ck": "chrome",
+      "fill": {
+        "a": 1.000000,
+        "b": 232,
+        "g": 237,
+        "r": 239
+      },
+      "frame": {
+        "h": 40.000000,
+        "w": 1180.000000,
+        "x": 0.000000,
+        "y": 0.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "visible": true
+    },
+    {
+      "ck": "chrome.window.close",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 87,
+        "g": 95,
+        "r": 255
+      },
+      "frame": {
+        "h": 12.000000,
+        "w": 12.000000,
+        "x": 14.000000,
+        "y": 13.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome",
+      "radius": 0.000000,
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 63,
+            "g": 70,
+            "r": 226
+          },
+          "inset": true,
+          "spread": 0.500000,
+          "x": 0.000000,
+          "y": 0.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "chrome.window.minimize",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 46,
+        "g": 188,
+        "r": 254
+      },
+      "frame": {
+        "h": 12.000000,
+        "w": 12.000000,
+        "x": 34.000000,
+        "y": 13.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome",
+      "radius": 0.000000,
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 22,
+            "g": 161,
+            "r": 225
+          },
+          "inset": true,
+          "spread": 0.500000,
+          "x": 0.000000,
+          "y": 0.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "chrome.window.zoom",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 64,
+        "g": 200,
+        "r": 40
+      },
+      "frame": {
+        "h": 12.000000,
+        "w": 12.000000,
+        "x": 54.000000,
+        "y": 13.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome",
+      "radius": 0.000000,
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 44,
+            "g": 167,
+            "r": 22
+          },
+          "inset": true,
+          "spread": 0.500000,
+          "x": 0.000000,
+          "y": 0.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "chrome.workspace",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 94.531250,
+        "x": 84.000000,
+        "y": 8.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 6.000000,
+        "right": 3.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome",
+      "radius": 5.000000,
+      "visible": true
+    },
+    {
+      "ck": "chrome.workspace.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 9
+          }
+        ],
+        "family": "-apple-system",
+        "size": 13.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 71.531250,
+        "x": 90.000000,
+        "y": 10.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "chrome.workspace",
+      "text": "Песочница",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "chrome.workspace.chevron",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 11.000000,
+        "w": 11.000000,
+        "x": 164.531250,
+        "y": 14.000000
+      },
+      "icon": {
+        "name": "chevD",
+        "size": 11.000000
+      },
+      "kind": "icon",
+      "parent": "chrome.workspace",
+      "visible": true
+    },
+    {
+      "ck": "chrome.search",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 246,
+        "g": 249,
+        "r": 250
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 460.000000,
+        "x": 360.000000,
+        "y": 6.500000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 9.000000,
+        "right": 6.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "chrome.search.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 14.000000,
+        "x": 370.000000,
+        "y": 12.500000
+      },
+      "icon": {
+        "name": "search",
+        "size": 14.000000
+      },
+      "kind": "icon",
+      "parent": "chrome.search",
+      "visible": true
+    },
+    {
+      "ck": "chrome.search.label",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 22
+          }
+        ],
+        "family": "-apple-system",
+        "size": 13.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 390.398438,
+        "x": 392.000000,
+        "y": 10.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "chrome.search",
+      "text": "Сессии, файлы, команды",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "chrome.search.kbd",
+      "color": {
+        "a": 1.000000,
+        "b": 47,
+        "g": 53,
+        "r": 56
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 246,
+        "g": 249,
+        "r": 250
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": true,
+            "family": "JetBrainsMono-Regular",
+            "glyphs": 2
+          }
+        ],
+        "family": "JetBrains Mono",
+        "size": 10.500000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 17.000000,
+        "w": 22.601562,
+        "x": 790.398438,
+        "y": 11.000000
+      },
+      "kind": "badge",
+      "line_color": {
+        "a": 1.000000,
+        "b": 98,
+        "g": 107,
+        "r": 111
+      },
+      "line_height": 14.000000,
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 4.000000,
+        "right": 4.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome.search",
+      "radius": 4.000000,
+      "text": "⌘K",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "chrome.zones",
+      "fill": {
+        "a": 1.000000,
+        "b": 232,
+        "g": 237,
+        "r": 239
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 92.000000,
+        "x": 1042.000000,
+        "y": 6.500000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "parent": "chrome",
+      "visible": true
+    },
+    {
+      "ck": "chrome.zones.left",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 220,
+        "g": 226,
+        "r": 229
+      },
+      "frame": {
+        "h": 24.000000,
+        "w": 30.000000,
+        "x": 1043.000000,
+        "y": 7.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome.zones",
+      "radius": 0.000000,
+      "visible": true
+    },
+    {
+      "ck": "chrome.zones.left.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "frame": {
+        "h": 15.000000,
+        "w": 15.000000,
+        "x": 1050.500000,
+        "y": 12.000000
+      },
+      "icon": {
+        "name": "sideL",
+        "size": 15.000000
+      },
+      "kind": "icon",
+      "parent": "chrome.zones.left",
+      "visible": true
+    },
+    {
+      "ck": "chrome.zones.bottom",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 220,
+        "g": 226,
+        "r": 229
+      },
+      "frame": {
+        "h": 24.000000,
+        "w": 30.000000,
+        "x": 1073.000000,
+        "y": 7.500000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome.zones",
+      "radius": 0.000000,
+      "visible": true
+    },
+    {
+      "ck": "chrome.zones.bottom.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "frame": {
+        "h": 15.000000,
+        "w": 15.000000,
+        "x": 1081.000000,
+        "y": 12.000000
+      },
+      "icon": {
+        "name": "sideB",
+        "size": 15.000000
+      },
+      "kind": "icon",
+      "parent": "chrome.zones.bottom",
+      "visible": true
+    },
+    {
+      "ck": "chrome.zones.right",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 24.000000,
+        "w": 30.000000,
+        "x": 1103.000000,
+        "y": 7.500000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome.zones",
+      "radius": 0.000000,
+      "visible": true
+    },
+    {
+      "ck": "chrome.zones.right.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 15.000000,
+        "w": 15.000000,
+        "x": 1111.000000,
+        "y": 12.000000
+      },
+      "icon": {
+        "name": "sideR",
+        "size": 15.000000
+      },
+      "kind": "icon",
+      "parent": "chrome.zones.right",
+      "visible": true
+    },
+    {
+      "ck": "chrome.appearance",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 24.000000,
+        "w": 28.000000,
+        "x": 1142.000000,
+        "y": 7.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "chrome",
+      "radius": 5.000000,
+      "visible": true
+    },
+    {
+      "ck": "chrome.appearance.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 15.000000,
+        "w": 15.000000,
+        "x": 1148.500000,
+        "y": 12.000000
+      },
+      "icon": {
+        "name": "sun",
+        "size": 15.000000
+      },
+      "kind": "icon",
+      "parent": "chrome.appearance",
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1",
+      "fill": {
+        "a": 1.000000,
+        "b": 232,
+        "g": 237,
+        "r": 239
+      },
+      "frame": {
+        "h": 640.000000,
+        "w": 222.000000,
+        "x": 8.000000,
+        "y": 46.000000
+      },
+      "kind": "plate",
+      "line_width": 0.000000,
+      "radius": 0.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body",
+      "frame": {
+        "h": 640.000000,
+        "w": 222.000000,
+        "x": 8.000000,
+        "y": 46.000000
+      },
+      "kind": "container",
+      "parent": "zone.left.part.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.section.1",
+      "frame": {
+        "h": 22.000000,
+        "w": 222.000000,
+        "x": 8.000000,
+        "y": 48.000000
+      },
+      "kind": "container",
+      "parent": "zone.left.part.1.body",
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.section.1.title",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght2580000",
+            "glyphs": 7
+          }
+        ],
+        "family": "-apple-system",
+        "size": 11.000000,
+        "weight": 600.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 61.695312,
+        "x": 16.000000,
+        "y": 50.000000
+      },
+      "kind": "text",
+      "letter_spacing": 0.660000,
+      "line_height": 18.000000,
+      "parent": "zone.left.part.1.body.section.1",
+      "text": "Проекты",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.section.1.detail",
+      "color": {
+        "a": 1.000000,
+        "b": 47,
+        "g": 53,
+        "r": 56
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 6
+          }
+        ],
+        "family": "-apple-system",
+        "size": 11.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 31.593750,
+        "x": 83.695312,
+        "y": 50.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.left.part.1.body.section.1",
+      "text": "0 из 1",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.section.1.action.1",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 22.000000,
+        "x": 200.000000,
+        "y": 47.750000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.left.part.1.body.section.1",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.section.1.action.1.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 13.000000,
+        "w": 13.000000,
+        "x": 204.500000,
+        "y": 52.250000
+      },
+      "icon": {
+        "name": "plus",
+        "size": 13.000000
+      },
+      "kind": "icon",
+      "parent": "zone.left.part.1.body.section.1.action.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.empty",
+      "frame": {
+        "h": 58.000000,
+        "w": 222.000000,
+        "x": 8.000000,
+        "y": 72.000000
+      },
+      "kind": "container",
+      "parent": "zone.left.part.1.body",
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.empty.hint",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 27
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 16.000000,
+        "w": 206.000000,
+        "x": 16.000000,
+        "y": 78.000000
+      },
+      "kind": "text",
+      "line_height": 16.000000,
+      "parent": "zone.left.part.1.body.empty",
+      "text": "В списке пока нет проектов.",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.empty.action.1",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 246,
+        "g": 249,
+        "r": 250
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 144.593750,
+        "x": 16.000000,
+        "y": 102.000000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 98,
+        "g": 107,
+        "r": 111
+      },
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 8.000000,
+        "right": 8.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.left.part.1.body.empty",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.empty.action.1.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 15
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 16.000000,
+        "w": 103.593750,
+        "x": 25.000000,
+        "y": 105.000000
+      },
+      "kind": "text",
+      "line_height": 16.000000,
+      "parent": "zone.left.part.1.body.empty.action.1",
+      "text": "Выбрать проекты",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.1.body.empty.action.1.key",
+      "color": {
+        "a": 1.000000,
+        "b": 47,
+        "g": 53,
+        "r": 56
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 246,
+        "g": 249,
+        "r": 250
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": true,
+            "family": "JetBrainsMono-Regular",
+            "glyphs": 1
+          }
+        ],
+        "family": "JetBrains Mono",
+        "size": 10.500000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 17.000000,
+        "w": 17.000000,
+        "x": 134.593750,
+        "y": 104.500000
+      },
+      "kind": "badge",
+      "line_color": {
+        "a": 1.000000,
+        "b": 98,
+        "g": 107,
+        "r": 111
+      },
+      "line_height": 14.000000,
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 4.000000,
+        "right": 4.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.left.part.1.body.empty.action.1",
+      "radius": 4.000000,
+      "text": "a",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center",
+      "fill": {
+        "a": 1.000000,
+        "b": 232,
+        "g": 237,
+        "r": 239
+      },
+      "frame": {
+        "h": 642.000000,
+        "w": 938.000000,
+        "x": 236.000000,
+        "y": 46.000000
+      },
+      "kind": "container",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 642.000000,
+        "w": 938.000000,
+        "x": 236.000000,
+        "y": 46.000000
+      },
+      "kind": "plate",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center",
+      "radius": 7.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1::after",
+      "fill": {
+        "a": 0.040000,
+        "b": 140,
+        "g": 103,
+        "r": 72
+      },
+      "frame": {
+        "h": 640.000000,
+        "w": 936.000000,
+        "x": 237.000000,
+        "y": 47.000000
+      },
+      "kind": "pseudo",
+      "parent": "zone.center.part.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs",
+      "fill": {
+        "a": 1.000000,
+        "b": 243,
+        "g": 247,
+        "r": 248
+      },
+      "frame": {
+        "h": 34.000000,
+        "w": 936.000000,
+        "x": 237.000000,
+        "y": 47.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.tab.1",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 136.671875,
+        "x": 241.000000,
+        "y": 50.500000
+      },
+      "kind": "tab",
+      "parent": "zone.center.part.1.tabs",
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 139,
+            "g": 149,
+            "r": 154
+          },
+          "inset": false,
+          "spread": 1.000000,
+          "x": 0.000000,
+          "y": 0.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.tab.1::after",
+      "fill": {
+        "a": 1.000000,
+        "b": 140,
+        "g": 103,
+        "r": 72
+      },
+      "frame": {
+        "h": 3.000000,
+        "w": 120.671875,
+        "x": 249.000000,
+        "y": 77.500000
+      },
+      "kind": "pseudo",
+      "parent": "zone.center.part.1.tabs.tab.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.tab.1.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "frame": {
+        "h": 13.000000,
+        "w": 13.000000,
+        "x": 251.000000,
+        "y": 57.000000
+      },
+      "icon": {
+        "name": "folder",
+        "size": 13.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.tabs.tab.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.tab.1.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 11
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.500000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 77.671875,
+        "x": 271.000000,
+        "y": 54.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.tabs.tab.1",
+      "text": "Все проекты",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.tab.1.close",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 16.000000,
+        "w": 16.000000,
+        "x": 355.671875,
+        "y": 55.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.tabs.tab.1",
+      "radius": 4.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.tab.1.close.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 10.000000,
+        "w": 10.000000,
+        "x": 358.671875,
+        "y": 58.500000
+      },
+      "icon": {
+        "name": "close",
+        "size": 10.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.tabs.tab.1.close",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.split",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 22.000000,
+        "x": 1097.000000,
+        "y": 52.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.tabs",
+      "radius": 5.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.split.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 14.000000,
+        "x": 1101.000000,
+        "y": 56.500000
+      },
+      "icon": {
+        "name": "splitCols",
+        "size": 14.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.tabs.split",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.zoom",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 22.000000,
+        "x": 1121.000000,
+        "y": 52.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.tabs",
+      "radius": 5.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.zoom.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 14.000000,
+        "x": 1125.000000,
+        "y": 56.500000
+      },
+      "icon": {
+        "name": "expand",
+        "size": 14.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.tabs.zoom",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.menu",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 22.000000,
+        "x": 1145.000000,
+        "y": 52.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.tabs",
+      "radius": 5.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.tabs.menu.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 14.000000,
+        "x": 1149.000000,
+        "y": 56.500000
+      },
+      "icon": {
+        "name": "more",
+        "size": 14.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.tabs.menu",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body",
+      "frame": {
+        "h": 606.000000,
+        "w": 936.000000,
+        "x": 237.000000,
+        "y": 81.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar",
+      "frame": {
+        "h": 34.000000,
+        "w": 936.000000,
+        "x": 237.000000,
+        "y": 81.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections",
+      "fill": {
+        "a": 1.000000,
+        "b": 232,
+        "g": 237,
+        "r": 239
+      },
+      "frame": {
+        "h": 24.000000,
+        "w": 223.210938,
+        "x": 249.000000,
+        "y": 85.500000
+      },
+      "kind": "plate",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body.toolbar",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.1",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 220,
+        "g": 226,
+        "r": 229
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 49.531250,
+        "x": 250.000000,
+        "y": 86.500000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 9.000000,
+        "right": 9.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.toolbar.sections",
+      "radius": 0.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.1.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 3
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 22.179688,
+        "x": 259.000000,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.sections.1",
+      "text": "Все",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.1.count",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 1
+          }
+        ],
+        "family": "-apple-system",
+        "size": 11.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 5.351562,
+        "x": 285.179688,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.sections.1",
+      "text": "1",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.2",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 82.617188,
+        "x": 299.531250,
+        "y": 86.500000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 9.000000,
+        "right": 9.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.toolbar.sections",
+      "radius": 0.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.2.label",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 8
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 52.617188,
+        "x": 309.531250,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.sections.2",
+      "text": "В списке",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.2.count",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 1
+          }
+        ],
+        "family": "-apple-system",
+        "size": 11.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 7.000000,
+        "x": 366.148438,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.sections.2",
+      "text": "0",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.3",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 89.062500,
+        "x": 382.148438,
+        "y": 86.500000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 9.000000,
+        "right": 9.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.toolbar.sections",
+      "radius": 0.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.3.label",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 8
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 59.062500,
+        "x": 392.148438,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.sections.3",
+      "text": "Убранные",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.sections.3.count",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 1
+          }
+        ],
+        "family": "-apple-system",
+        "size": 11.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 7.000000,
+        "x": 455.210938,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.sections.3",
+      "text": "0",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.1",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 98.187500,
+        "x": 837.828125,
+        "y": 86.500000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 98,
+        "g": 107,
+        "r": 111
+      },
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 8.000000,
+        "right": 8.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.toolbar",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.1.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 8
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 57.187500,
+        "x": 846.828125,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.button.1",
+      "text": "По имени",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.1.key",
+      "color": {
+        "a": 1.000000,
+        "b": 47,
+        "g": 53,
+        "r": 56
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 246,
+        "g": 249,
+        "r": 250
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": true,
+            "family": "JetBrainsMono-Regular",
+            "glyphs": 1
+          }
+        ],
+        "family": "JetBrains Mono",
+        "size": 10.500000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 17.000000,
+        "w": 17.000000,
+        "x": 910.015625,
+        "y": 89.000000
+      },
+      "kind": "badge",
+      "line_color": {
+        "a": 1.000000,
+        "b": 98,
+        "g": 107,
+        "r": 111
+      },
+      "line_height": 14.000000,
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 4.000000,
+        "right": 4.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.toolbar.button.1",
+      "radius": 4.000000,
+      "text": "s",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.2",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 101.820312,
+        "x": 944.015625,
+        "y": 86.500000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 98,
+        "g": 107,
+        "r": 111
+      },
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 8.000000,
+        "right": 8.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.toolbar",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.2.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 13
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 83.820312,
+        "x": 953.015625,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.button.2",
+      "text": "Найти в папке",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.3",
+      "color": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 140,
+        "g": 103,
+        "r": 72
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 111.164062,
+        "x": 1053.835938,
+        "y": 86.500000
+      },
+      "kind": "control",
+      "line_color": {
+        "a": 1.000000,
+        "b": 140,
+        "g": 103,
+        "r": 72
+      },
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 8.000000,
+        "right": 8.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.toolbar",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.3.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 13.000000,
+        "w": 13.000000,
+        "x": 1062.835938,
+        "y": 91.000000
+      },
+      "icon": {
+        "name": "plus",
+        "size": 13.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.body.toolbar.button.3",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.3.label",
+      "color": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 8
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 57.539062,
+        "x": 1081.835938,
+        "y": 88.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.toolbar.button.3",
+      "text": "Добавить",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.toolbar.button.3.key",
+      "color": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 1
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 6.625000,
+        "x": 1149.375000,
+        "y": 88.500000
+      },
+      "kind": "badge",
+      "line_height": 18.000000,
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.toolbar.button.3",
+      "radius": 4.000000,
+      "text": "a",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table",
+      "frame": {
+        "h": 54.500000,
+        "w": 936.000000,
+        "x": 237.000000,
+        "y": 115.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.check",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 34.000000,
+        "x": 237.000000,
+        "y": 115.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body.table",
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 139,
+            "g": 149,
+            "r": 154
+          },
+          "inset": true,
+          "spread": 0.000000,
+          "x": 0.000000,
+          "y": -1.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.check.box",
+      "frame": {
+        "h": 14.000000,
+        "w": 14.000000,
+        "x": 247.000000,
+        "y": 122.320312
+      },
+      "kind": "plate",
+      "line_width": 0.000000,
+      "parent": "zone.center.part.1.body.table.head.check",
+      "radius": 4.000000,
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 68,
+            "g": 75,
+            "r": 79
+          },
+          "inset": true,
+          "spread": 1.250000,
+          "x": 0.000000,
+          "y": 0.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.title",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 282.000000,
+        "x": 271.000000,
+        "y": 115.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body.table",
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 139,
+            "g": 149,
+            "r": 154
+          },
+          "inset": true,
+          "spread": 0.000000,
+          "x": 0.000000,
+          "y": -1.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.title.label",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 6
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 43.750000,
+        "x": 281.000000,
+        "y": 121.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.head.title",
+      "text": "Проект",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.folder",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 282.000000,
+        "x": 553.000000,
+        "y": 115.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body.table",
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 139,
+            "g": 149,
+            "r": 154
+          },
+          "inset": true,
+          "spread": 0.000000,
+          "x": 0.000000,
+          "y": -1.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.folder.label",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 5
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 36.742188,
+        "x": 563.000000,
+        "y": 121.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.head.folder",
+      "text": "Папка",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.workbenches",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 78.000000,
+        "x": 835.000000,
+        "y": 115.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body.table",
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 139,
+            "g": 149,
+            "r": 154
+          },
+          "inset": true,
+          "spread": 0.000000,
+          "x": 0.000000,
+          "y": -1.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.workbenches.label",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 7
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 51.046875,
+        "x": 851.953125,
+        "y": 121.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.head.workbenches",
+      "text": "Области",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.sessions",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 68.000000,
+        "x": 913.000000,
+        "y": 115.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body.table",
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 139,
+            "g": 149,
+            "r": 154
+          },
+          "inset": true,
+          "spread": 0.000000,
+          "x": 0.000000,
+          "y": -1.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.sessions.label",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 6
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 44.632812,
+        "x": 926.367188,
+        "y": 121.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.head.sessions",
+      "text": "Сессии",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.opened",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 116.000000,
+        "x": 981.000000,
+        "y": 115.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body.table",
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 139,
+            "g": 149,
+            "r": 154
+          },
+          "inset": true,
+          "spread": 0.000000,
+          "x": 0.000000,
+          "y": -1.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.opened.label",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 6
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 45.289062,
+        "x": 991.000000,
+        "y": 121.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.head.opened",
+      "text": "Открыт",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.head.actions",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 76.000000,
+        "x": 1097.000000,
+        "y": 115.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body.table",
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 139,
+            "g": 149,
+            "r": 154
+          },
+          "inset": true,
+          "spread": 0.000000,
+          "x": 0.000000,
+          "y": -1.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1",
+      "fill": {
+        "a": 1.000000,
+        "b": 211,
+        "g": 220,
+        "r": 224
+      },
+      "frame": {
+        "h": 28.000000,
+        "w": 936.000000,
+        "x": 237.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body.table",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.check",
+      "frame": {
+        "h": 28.000000,
+        "w": 34.000000,
+        "x": 237.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body.table.row.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.check.box",
+      "frame": {
+        "h": 14.000000,
+        "w": 14.000000,
+        "x": 247.000000,
+        "y": 149.093750
+      },
+      "kind": "plate",
+      "line_width": 0.000000,
+      "parent": "zone.center.part.1.body.table.row.1.check",
+      "radius": 4.000000,
+      "shadow": [
+        {
+          "blur": 0.000000,
+          "color": {
+            "a": 1.000000,
+            "b": 68,
+            "g": 75,
+            "r": 79
+          },
+          "inset": true,
+          "spread": 1.250000,
+          "x": 0.000000,
+          "y": 0.000000
+        }
+      ],
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.title",
+      "frame": {
+        "h": 28.000000,
+        "w": 282.000000,
+        "x": 271.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body.table.row.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.title.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
+            "glyphs": 4
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 500.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 25.390625,
+        "x": 281.000000,
+        "y": 145.750000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.row.1.title",
+      "text": "blog",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.folder",
+      "frame": {
+        "h": 28.000000,
+        "w": 282.000000,
+        "x": 553.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body.table.row.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.folder.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": true,
+            "family": "JetBrainsMono-Regular",
+            "glyphs": 80
+          },
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 1
+          }
+        ],
+        "family": "JetBrains Mono",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 15.500000,
+        "w": 324.000000,
+        "x": 563.000000,
+        "y": 147.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.row.1.folder",
+      "text": "/private/tmp/shellio-conformance-p17/src/blog",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.workbenches",
+      "frame": {
+        "h": 28.000000,
+        "w": 78.000000,
+        "x": 835.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body.table.row.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.workbenches.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 1
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 7.562500,
+        "x": 895.437500,
+        "y": 147.750000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.row.1.workbenches",
+      "text": "0",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.sessions",
+      "frame": {
+        "h": 28.000000,
+        "w": 68.000000,
+        "x": 913.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body.table.row.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.opened",
+      "frame": {
+        "h": 28.000000,
+        "w": 116.000000,
+        "x": 981.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body.table.row.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.opened.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 13
+          }
+        ],
+        "family": "-apple-system",
+        "size": 12.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 86.421875,
+        "x": 991.000000,
+        "y": 147.750000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.table.row.1.opened",
+      "text": "не открывался",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.actions",
+      "frame": {
+        "h": 28.000000,
+        "w": 76.000000,
+        "x": 1097.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "bottom"
+      ],
+      "line_width": 1.000000,
+      "parent": "zone.center.part.1.body.table.row.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.action.1",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 22.000000,
+        "x": 1107.000000,
+        "y": 143.750000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.table.row.1.actions",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.action.1.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 13.000000,
+        "w": 13.000000,
+        "x": 1111.500000,
+        "y": 148.250000
+      },
+      "icon": {
+        "name": "plus",
+        "size": 13.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.body.table.row.1.action.1",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.action.2",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 22.000000,
+        "w": 22.000000,
+        "x": 1129.000000,
+        "y": 143.750000
+      },
+      "kind": "control",
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "zone.center.part.1.body.table.row.1.actions",
+      "radius": 6.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.table.row.1.action.2.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 13.000000,
+        "w": 13.000000,
+        "x": 1133.500000,
+        "y": 148.250000
+      },
+      "icon": {
+        "name": "more",
+        "size": 13.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.body.table.row.1.action.2",
+      "visible": true
+    },
+    {
+      "ck": "status",
+      "fill": {
+        "a": 1.000000,
+        "b": 232,
+        "g": 237,
+        "r": 239
+      },
+      "frame": {
+        "h": 26.000000,
+        "w": 1180.000000,
+        "x": 0.000000,
+        "y": 694.000000
+      },
+      "kind": "container",
+      "line_color": {
+        "a": 1.000000,
+        "b": 139,
+        "g": 149,
+        "r": 154
+      },
+      "line_sides": [
+        "top"
+      ],
+      "line_width": 1.000000,
+      "visible": true
+    },
+    {
+      "ck": "status.mode",
+      "color": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 140,
+        "g": 103,
+        "r": 72
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght2BC0000",
+            "glyphs": 4
+          }
+        ],
+        "family": "-apple-system",
+        "size": 11.000000,
+        "weight": 700.000000
+      },
+      "frame": {
+        "h": 25.000000,
+        "w": 56.000000,
+        "x": 0.000000,
+        "y": 695.000000
+      },
+      "kind": "control",
+      "letter_spacing": 0.880000,
+      "line_height": 18.000000,
+      "line_width": 0.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 0.000000,
+        "right": 0.000000,
+        "top": 0.000000
+      },
+      "parent": "status",
+      "radius": 0.000000,
+      "text": "НАВИ",
+      "truncated": false,
+      "visible": true
+    }
+  ],
+  "validity": {
+    "cell": "light-high",
+    "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
+    "prototype": "1781f4d7706a8d28ff7cc434f9af70a3629cdf18d7ca59f27c7e3d54969700c3",
+    "recipe": "7a1f9dad0f160326d3222e25bbc9d279d628ffb75a64a0abdacc1e4872197b44",
+    "scene": "6764bad9634d67536c94972b884cf08325f96e9935dcb6bfe6222a6ba645c070",
+    "schema": 8
+  },
+  "window": {
+    "dpr": 2.000000,
+    "height": 720.000000,
+    "width": 1180.000000
+  }
+}
