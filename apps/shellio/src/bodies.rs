@@ -40,10 +40,11 @@ pub const LATE_REQUEST: &str = "PluginHost.request";
 /// Место поздних исходов в счётчиках `ui.stats`: исход пришёл телу, которого уже нет.
 pub const LATE_DONE: &str = "PluginHost.done";
 
-/// Запрос тела в пути: панель, поколение тела и номер запроса.
+/// Запрос тела в пути: владелец тела, поколение тела и номер запроса. Владелец — панель тела или
+/// часть вида Home ([`crate::home::HomePart`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Ticket {
-    pub panel: PanelId,
+pub struct Ticket<K = PanelId> {
+    pub owner: K,
     pub generation: u64,
     pub seq: u64,
 }
@@ -65,13 +66,13 @@ struct Pending<D> {
     last: Option<(u64, D)>,
 }
 
-/// Исходы запросов живых тел. `D` — обратный вызов исхода.
-pub struct Requests<D> {
-    bodies: BTreeMap<PanelId, Pending<D>>,
+/// Исходы запросов живых тел. `D` — обратный вызов исхода, `K` — владелец тела.
+pub struct Requests<D, K = PanelId> {
+    bodies: BTreeMap<K, Pending<D>>,
     seq: u64,
 }
 
-impl<D> Default for Requests<D> {
+impl<D, K> Default for Requests<D, K> {
     fn default() -> Self {
         Self {
             bodies: BTreeMap::new(),
@@ -80,11 +81,11 @@ impl<D> Default for Requests<D> {
     }
 }
 
-impl<D> Requests<D> {
-    /// Тело панели `panel` поколения `generation` построено.
-    pub fn open(&mut self, panel: PanelId, generation: u64) {
+impl<D, K: Ord + Copy> Requests<D, K> {
+    /// Тело владельца `owner` поколения `generation` построено.
+    pub fn open(&mut self, owner: K, generation: u64) {
         self.bodies.insert(
-            panel,
+            owner,
             Pending {
                 generation,
                 last: None,
@@ -92,23 +93,23 @@ impl<D> Requests<D> {
         );
     }
 
-    /// Тело панели закрыто: его запросы в пути исхода не получат. Возвращает неотданный исход.
-    pub fn close(&mut self, panel: PanelId) -> Option<D> {
+    /// Тело владельца закрыто: его запросы в пути исхода не получат. Возвращает неотданный исход.
+    pub fn close(&mut self, owner: K) -> Option<D> {
         self.bodies
-            .remove(&panel)
+            .remove(&owner)
             .and_then(|pending| pending.last)
             .map(|(_, done)| done)
     }
 
     /// Запрос тела поколения `generation`. `Err` возвращает исход: такого тела уже нет. Прежний
     /// запрос тела исхода не получит.
-    pub fn begin(&mut self, panel: PanelId, generation: u64, done: D) -> Result<Ticket, D> {
-        match self.bodies.get_mut(&panel) {
+    pub fn begin(&mut self, owner: K, generation: u64, done: D) -> Result<Ticket<K>, D> {
+        match self.bodies.get_mut(&owner) {
             Some(pending) if pending.generation == generation => {
                 self.seq += 1;
                 pending.last = Some((self.seq, done));
                 Ok(Ticket {
-                    panel,
+                    owner,
                     generation,
                     seq: self.seq,
                 })
@@ -118,10 +119,10 @@ impl<D> Requests<D> {
     }
 
     /// Исход запроса `ticket` пришёл.
-    pub fn settle(&mut self, ticket: Ticket) -> Settled<D> {
+    pub fn settle(&mut self, ticket: Ticket<K>) -> Settled<D> {
         let Some(pending) = self
             .bodies
-            .get_mut(&ticket.panel)
+            .get_mut(&ticket.owner)
             .filter(|pending| pending.generation == ticket.generation)
         else {
             return Settled::Stale;
@@ -139,15 +140,15 @@ impl<D> Requests<D> {
 /// Запросы тел окна: общие для отправителей тел и адаптера.
 pub type SharedRequests = Rc<RefCell<Requests<Done>>>;
 
-/// Запрос тела панели `panel` поколения `generation`. `None` — тела уже нет: запрос не уходит,
+/// Запрос тела владельца `owner` поколения `generation`. `None` — тела уже нет: запрос не уходит,
 /// исход отброшен, поздний вызов посчитан.
-pub fn begin_request<D>(
-    requests: &RefCell<Requests<D>>,
-    panel: PanelId,
+pub fn begin_request<D, K: Ord + Copy>(
+    requests: &RefCell<Requests<D, K>>,
+    owner: K,
     generation: u64,
     done: D,
-) -> Option<Ticket> {
-    let begun = requests.borrow_mut().begin(panel, generation, done);
+) -> Option<Ticket<K>> {
+    let begun = requests.borrow_mut().begin(owner, generation, done);
     begun
         .map_err(|_done| shellio_appkit::late_callback(LATE_REQUEST))
         .ok()
@@ -155,7 +156,10 @@ pub fn begin_request<D>(
 
 /// Исход запроса `ticket`: обратный вызов, если его ещё ждут. Исход закрытого тела — поздний
 /// вызов: он посчитан и отброшен.
-pub fn settle_request<D>(requests: &RefCell<Requests<D>>, ticket: Ticket) -> Option<D> {
+pub fn settle_request<D, K: Ord + Copy>(
+    requests: &RefCell<Requests<D, K>>,
+    ticket: Ticket<K>,
+) -> Option<D> {
     let settled = requests.borrow_mut().settle(ticket);
     match settled {
         Settled::Deliver(done) => Some(done),

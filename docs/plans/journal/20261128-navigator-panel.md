@@ -2270,3 +2270,39 @@
 - Известные нестабильные тесты, к правке не относятся: `keymap_service::tests::watcher_*` (FSEvents, `.backlog/adr-0018-keymap-watcher-tests-depend-on-fsevents.md`) — прогоны 1 и 3; `leftover_sockets_are_replaced_by_new_owner_only` (`.backlog/instance-leftover-socket-connect-succeeded-once.md`) — прогон 2, отдельно 5 из 5 `ok`.
 - Итерация 2026-12-01 (с 20:05): рубеж `make check-fast PKGS="shellio shellioctl shellio-control shellio-core shellio-plugin-api"` (`check-fast-4.log`) — код 2: fmt и clippy прошли, в `shellio --lib` 298 из 299, отказ — `watcher_applies_an_edit_under_a_symlinked_path` по сроку 300 с. Тесты всех пяти пакетов с `--no-fail-fast -- --skip keymap_service::tests::watcher_` (`test-no-fail-fast-skip-watcher.log`) — код 0. Отдельный прогон двух тестов наблюдения (`watcher-probe.log`) — 1 из 2, второй по сроку 300 с; на HEAD они шли 269 с (`watcher-head.log`), в записи бэклога — 9,6 с. Доставка FSEvents на машине деградировала, к правке задачи не относится (`keymap_service.rs` задача меняет только список `HOST_ACTIONS`). Срок `WATCH_GUARD` и состав рубежа не менялись; рубеж не отмечен, задача остаётся открытой до прогона с кодом 0. Повтор записан в `.backlog/adr-0018-keymap-watcher-tests-depend-on-fsevents.md`.
 - Итерация 2026-12-01 (с 20:26): тот же рубеж без правок кода (`check-fast-5.log`) — код 0: fmt и clippy прошли, `shellio --lib` 299 из 299 за 225 с, оба теста наблюдения `ok` после предупреждения «running for over 60 seconds», остальные пакеты — без отказов. Рубеж отмечен.
+
+## Task 28: Home (этап 8): вид за фабрикой
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-28/`.
+
+### Вид `WorkspaceHome`
+
+- `apps/shellio/src/home_ui.rs` — `HomeHost`: вид Home одного воркспейса из двух тел, `HomePart::Navigator` и `HomePart::Catalog` (`shellio::home`). Тела строят фабрики `LayoutUi.factories` — те же экземпляры, что строят тела панелей: `Lists` навигатора и `Store` каталога живут в экземпляре фабрики, свежая `factory()` дала бы Home отдельное хранилище и фильтры Home не дошли бы до панели `projects`.
+- Данные тела — `Value::Null`: `type State = ()` у обеих моделей (по типу модели, отдельно не наблюдалось).
+- `LayoutUi::render` после `Bodies::sync`: сцена без `bench` и живой активный воркспейс — Home этого воркспейса, проекции — `Bodies::projections_of` той же сцены (тот же кэш ревизии и `CatalogStamps`). Новые проекции того же воркспейса уходят телам `project`, только если изменились данные (`same_data`), как у тел панелей.
+- `HomeKey` закрепляет воркспейс: `home::page_route` читает каталог воркспейса владельца, а `CatalogView::project` при чужом `projections.workspace` пересобирает экран со старым читателем. Поэтому смена воркспейса или уход окна с Home закрывает вид (запросы, затем чтения, затем тела — как `Hosted::close`) и строит новый с новым поколением; проекции чужого воркспейса прежнему виду не отдаются. `pages.open` и `requests.open` — до `Body::build`: тело читает страницу из конструктора.
+- Окно вид не показывает: тела живут вне иерархии окна, на месте Home — прежняя `EmptyNote` (`NO_WORKBENCH`); узлов `ui.inspect` и ключей `ck` вид не добавляет, `adapt`, активность и фокус тела не получают. Построение вида — живой вызывающий для новых функций бинаря (`clippy -D warnings`).
+
+### Оконный обработчик действий каталога
+
+- `bodies::Requests<D, K = PanelId>` и `Ticket<K = PanelId>` обобщены по владельцу по образцу `Reads<K, D>` задачи 27, поле `Ticket::panel` → `owner`; путь панели (`bodies::sink`, `SharedRequests`, `tests/demo_native.rs`) не изменился. Исход по-прежнему получает только последний запрос тела: у навигатора и каталога Home свои ключи `HomePart`, поколение — поколение вида Home.
+- `home::sink(owner, part, requests, on_request)` — отправитель тела Home без sheet; `home::request(state, workspace, request)` — намерение тем же `home::route`, команда своей панели — отказ `no_panel`, открытие панели — `no_workbench` (`panel.open` требует открытой рабочей области; пункты «Открыть панель» на Home отключены, `plugins.sh`).
+- `window_ui.rs`: хвост `send_request` (команда ядру в области, оконное намерение `run_host`, квитанции) вынесен в `dispatch<T: Asker>`, чтение страницы — в `read_page<T: PageAsker>`; `send_home_request` и `send_home_page` идут теми же путями, исходы — `LayoutUi::take_home_done` и `take_home_page`. Копий пути нет.
+- Sheet окна от тела Home не открывается: `SheetOwner` и провод `SheetOwnerView` (`shellio-control`) знают только галерею и тело панели, новый вариант провода вывел бы задачу за пакеты рубежа. Без `with_sheet` вид каталога бросает массовое действие (`offer_sheet` → `drop_flow`). Передача задаче 30.
+- `Manage::FocusCatalog` по-прежнему `not_applicable` / `unavailable`: скрытый вид фокусировать нечем. Передача задаче 30.
+
+### Фильтры и сортировка по `WorkspaceId`
+
+- Хранилище — `Store` фабрики `projects` по строке `WorkspaceId`: тело каталога Home кладёт в него просмотр своего воркспейса при каждом показе, первая панель каталога того же воркспейса строит `Screen` из него. Тест `first_panel_starts_from_the_browse_left_by_home` (`plugins/projects/src/view.rs`): раздел, сортировка и фильтр Home — первая страница панели, другой воркспейс — со своего.
+
+### Тесты
+
+- `home.rs`: `home_requests_route_intents_and_refuse_panel_requests`, `home_sink_answers_the_last_request_of_its_live_body`, `home_parts_are_built_by_the_panel_plugins`.
+- `tests/home.rs`: `home_intent_lands_in_the_home_workspace` — на ядре в памяти намерение тела Home «Песочницы» добавляет проект в «Песочницу» при активной «Работе».
+
+### Рубеж и дымовой прогон
+
+- `make check-fast PKGS="shellio plugin-projects"` (`check-fast.log`) — код 0: fmt и clippy workspace прошли, `shellio --lib` 302 из 302 за 190 с, тесты наблюдения FSEvents в этот раз прошли.
+- `make bundle` и запуск с временным `SHELLIO_STATE_DIR` (`smoke-*.log`, `smoke-stats.json`): окно стартует на Home «Основного» (`route: workspace_home`); новый воркспейс, `workspace focus` туда и обратно, `project add` в Home «Песочницы», `project open` (рабочая область, вид Home закрыт) и возврат на Home другого воркспейса — процесс жив, отказов чтений и запросов в выводе нет; в `ui.stats` `ContextBar` 5 создано и 5 освобождено — тело каталога Home пересобирается по каждому новому Home и освобождается при уходе.
+- `Lists` навигатора общий с телом панели того же воркспейса: `Screen::new`, `project` и `refresh` пишут в него только то, что следует из проекций (раскрытие текущего по маршруту, сброс курсора при новом запросе), а не из размера или вида тела, поэтому скрытое тело Home без `adapt` положение списка панели не сдвигает.
+- `late_callbacks` дымового прогона пуст. Свежий профиль стартует на Home, поэтому вид Home строится и закрывается в каждом сценарии `make e2e`: чтение страницы в пути при закрытии вида даёт поздний `PluginHost.done`. Счёт поздних вызовов судит `window-cycle` `appkit.sh` (`stats_summary`, строка «late»); проверка — задаче 32, первой, которая запускает `make e2e`.

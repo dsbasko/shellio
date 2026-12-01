@@ -12,9 +12,9 @@ use std::rc::Rc;
 use serde_json::Value;
 use shellio_core::{Command, Query, State, TreeScope, WorkspaceId};
 use shellio_plugin_api::{Intent, PageRequest, Refusal};
-use shellio_plugin_view::{PageDone, PageReader};
+use shellio_plugin_view::{Done, PageDone, PageReader, PanelRequest, PanelSink};
 
-use crate::bodies::{self, Read, Reads};
+use crate::bodies::{self, Read, Reads, Requests, Ticket};
 use crate::intents::{self, Routed};
 use crate::scene;
 
@@ -34,6 +34,73 @@ pub fn page_reader(
     on_page: impl Fn(HomeTicket, PageRequest) + 'static,
 ) -> PageReader {
     bodies::page_reader(owner, pages, on_page)
+}
+
+/// Тело вида Home: колонка навигатора или тело каталога. У Home нет панелей, поэтому тело
+/// называет его часть, а не `PanelId`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HomePart {
+    Navigator,
+    Catalog,
+}
+
+impl HomePart {
+    pub const ALL: [HomePart; 2] = [HomePart::Navigator, HomePart::Catalog];
+
+    /// Плагин, фабрика которого строит тело части: та же, что строит тела его панелей, поэтому
+    /// положение списков и просмотр каталога по воркспейсу у Home и у панелей общие.
+    #[must_use]
+    pub const fn plugin(self) -> &'static str {
+        match self {
+            HomePart::Navigator => shellio_core::NAVIGATOR_PLUGIN,
+            HomePart::Catalog => PROJECTS_PLUGIN,
+        }
+    }
+}
+
+/// Запрос тела Home в пути: часть, поколение вида Home и номер запроса.
+pub type HomeRequest = Ticket<HomePart>;
+/// Исходы запросов тел Home окна: исход получает только последний запрос живого тела.
+pub type HomeRequests = Rc<RefCell<Requests<Done, HomePart>>>;
+
+/// Отправитель запросов тела части `part` вида Home `owner`: запрос получает номер и уходит в
+/// `on_request` вместе с воркспейсом Home, исход ждёт в `requests`. Запрос тела, которого уже нет,
+/// не уходит. Sheet окна такой отправитель не открывает: владельца sheet без панели у окна нет.
+pub fn sink(
+    owner: HomeKey,
+    part: HomePart,
+    requests: HomeRequests,
+    on_request: impl Fn(HomeRequest, WorkspaceId, PanelRequest) + 'static,
+) -> PanelSink {
+    let (workspace, generation) = owner;
+    PanelSink::new(move |request, done| {
+        if let Some(ticket) = bodies::begin_request(&requests, part, generation, done) {
+            on_request(ticket, workspace, request);
+        }
+    })
+}
+
+/// Путь запроса тела Home воркспейса `workspace` по зеркалу `state`. Намерение — тот же выбор
+/// пути и области, что у тела панели, с воркспейсом Home. Команды своей панели и открытия панели у
+/// Home нет: панели нет, а `panel.open` требует открытой рабочей области.
+pub fn request(
+    state: Option<&State>,
+    workspace: WorkspaceId,
+    request: PanelRequest,
+) -> Result<Routed, Refusal> {
+    match request {
+        PanelRequest::Intent { intent, args } => route(state, workspace, intent, args),
+        PanelRequest::Command { name, .. } => Err(Refusal::new(
+            "name",
+            "no_panel",
+            format!("«{name}» не выполнено: у Home нет панели"),
+        )),
+        PanelRequest::Open { plugin, .. } => Err(Refusal::new(
+            "plugin",
+            "no_workbench",
+            format!("Панель «{plugin}» не открыта: рабочая область не открыта"),
+        )),
+    }
 }
 
 /// Чтение страницы каталога Home `owner` по зеркалу `state`: `query.catalog` воркспейса Home, а не
@@ -288,6 +355,119 @@ mod tests {
         let mut deleted = world.state.clone();
         deleted.workspaces.get_mut(&workspace).unwrap().deleted_at = Some(UnixMillis(1));
         assert_eq!(gone(Some(&deleted), workspace), Err("no_source".to_owned()));
+    }
+
+    /// Обработчик запросов тел Home: намерение — путь Home, команда панели и открытие панели —
+    /// отказ без ядра: у Home нет ни панели, ни рабочей области.
+    #[test]
+    fn home_requests_route_intents_and_refuse_panel_requests() {
+        let world = world();
+        let state = Some(&world.state);
+        let workspace: WorkspaceId = id(OTHER);
+        let args = json!({"workspace": workspace.to_string(), "roots": ["/tmp/repo"]});
+        let intent = PanelRequest::Intent {
+            intent: Intent::ProjectAdd,
+            args: args.clone(),
+        };
+        assert_eq!(
+            request(state, workspace, intent.clone()),
+            route(state, workspace, Intent::ProjectAdd, args)
+        );
+        let Ok(Routed::Core { scope, .. }) = request(state, workspace, intent.clone()) else {
+            panic!("project.add Home");
+        };
+        assert_eq!(scope, TreeScope::Workspace(workspace));
+        let reason = |state: Option<&State>, workspace, asked: PanelRequest| {
+            request(state, workspace, asked).map_err(|refusal| refusal.reason)
+        };
+        assert_eq!(reason(state, id(0x7f), intent), Err("no_source".to_owned()));
+        let command = PanelRequest::Command {
+            name: "projects.sort".to_owned(),
+            args: json!({}),
+        };
+        assert_eq!(
+            reason(state, workspace, command),
+            Err("no_panel".to_owned())
+        );
+        let open = PanelRequest::Open {
+            plugin: "terminal".to_owned(),
+            args: None,
+        };
+        assert_eq!(
+            reason(state, workspace, open),
+            Err("no_workbench".to_owned())
+        );
+    }
+
+    /// Отправитель тела Home шлёт запрос с воркспейсом Home и частью тела; исход получает только
+    /// последний запрос живого тела, запрос пересобранного вида — нет.
+    #[test]
+    fn home_sink_answers_the_last_request_of_its_live_body() {
+        let workspace: WorkspaceId = id(OTHER);
+        let requests = HomeRequests::default();
+        let sent: Rc<RefCell<Vec<(HomeRequest, WorkspaceId)>>> = Rc::default();
+        let sink_of = |owner: HomeKey, part| {
+            let sent = Rc::clone(&sent);
+            sink(
+                owner,
+                part,
+                Rc::clone(&requests),
+                move |ticket, workspace, _| {
+                    sent.borrow_mut().push((ticket, workspace));
+                },
+            )
+        };
+        let answered: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+        let done = |tag: &'static str| {
+            let answered = Rc::clone(&answered);
+            Box::new(move |_| answered.borrow_mut().push(tag)) as Done
+        };
+        let ask = || PanelRequest::Intent {
+            intent: Intent::ProjectsManage,
+            args: json!({}),
+        };
+
+        let first = (workspace, 1);
+        for part in HomePart::ALL {
+            requests.borrow_mut().open(part, first.1);
+        }
+        let catalog = sink_of(first, HomePart::Catalog);
+        let navigator = sink_of(first, HomePart::Navigator);
+        catalog.send(ask(), done("catalog-1"));
+        catalog.send(ask(), done("catalog-2"));
+        navigator.send(ask(), done("navigator"));
+        let flying: Vec<(HomeRequest, WorkspaceId)> = sent.borrow_mut().drain(..).collect();
+        assert_eq!(flying.len(), 3);
+        assert!(flying.iter().all(|(_, to)| *to == workspace));
+        for (ticket, _) in flying {
+            if let Some(done) = bodies::settle_request(&requests, ticket) {
+                done(Err(no_home()));
+            }
+        }
+        // Первый запрос каталога вытеснен вторым, у навигатора — свой последний запрос.
+        assert_eq!(*answered.borrow(), ["catalog-2", "navigator"]);
+
+        // Вид Home пересобран: запрос прежнего в пути исхода не получит, прежний отправитель не шлёт.
+        catalog.send(ask(), done("stale"));
+        let (stale, _) = sent.borrow_mut().pop().unwrap();
+        for part in HomePart::ALL {
+            drop(requests.borrow_mut().close(part));
+            requests.borrow_mut().open(part, 2);
+        }
+        assert!(bodies::settle_request(&requests, stale).is_none());
+        catalog.send(ask(), done("old"));
+        assert!(sent.borrow().is_empty());
+        assert_eq!(answered.borrow().len(), 2);
+    }
+
+    /// Тела Home строят фабрики плагинов их панелей.
+    #[test]
+    fn home_parts_are_built_by_the_panel_plugins() {
+        let registry = crate::plugins::registry().unwrap();
+        for part in HomePart::ALL {
+            let plugin = shellio_plugin_api::PluginId::new(part.plugin()).unwrap();
+            assert!(registry.get(&plugin).is_some(), "{plugin}");
+        }
     }
 
     fn page_request(limit: u32) -> PageRequest {

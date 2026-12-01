@@ -31,7 +31,7 @@ use shellio::empty_workbench;
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
 use shellio::history::{History, Jump};
-use shellio::home::{self, Manage};
+use shellio::home::{self, HomeRequest, HomeTicket, Manage};
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::intents::{self, HostIntent, Routed};
 use shellio::key_actions::{self, KeyAction};
@@ -376,6 +376,38 @@ impl CoreLink {
     }
 }
 
+/// Тело, которому окно отвечает на запрос: тело панели или тело вида Home.
+trait Asker: Copy + Send + 'static {
+    /// Исход запроса `name` с готовым отказом: его получает тело, если оно живо и запрос у него
+    /// последний.
+    fn deliver(self, name: &'static str, outcome: Result<Answer, Refusal>);
+}
+
+impl Asker for Ticket {
+    fn deliver(self, name: &'static str, outcome: Result<Answer, Refusal>) {
+        deliver_request(self, name, outcome);
+    }
+}
+
+impl Asker for HomeRequest {
+    fn deliver(self, name: &'static str, outcome: Result<Answer, Refusal>) {
+        deliver_home_request(self, name, outcome);
+    }
+}
+
+/// Состояние зеркала для разбора запроса или чтения тела. Вызывается изнутри AppKit и вызовов
+/// тела: занятое зеркало читается как отсутствующее.
+fn with_mirror_state<R>(read: impl FnOnce(Option<&State>) -> R) -> R {
+    MIRROR.with(|mirror| {
+        let mirror = mirror.try_borrow().ok();
+        let state = mirror
+            .as_ref()
+            .and_then(|mirror| mirror.as_ref())
+            .map(|mirror| mirror.state());
+        read(state)
+    })
+}
+
 /// Запрос тела панели: команда своей панели, открытие панели плагина в её рабочей области или
 /// намерение в области, которую выбрал хост. Вызывается изнутри AppKit, поэтому окно владельца не
 /// трогает: команда уходит ядру сразу, исход возвращается в очередь главного потока по номеру
@@ -384,14 +416,27 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
     let intent = matches!(request, PanelRequest::Intent { .. });
     // Запрос, отправленный видом в ответ на клавишу, пишет квитанцию клавиши.
     let keyed = KEY_RECEIPT.with(|slot| slot.borrow_mut().take());
-    let routed = MIRROR.with(|mirror| {
-        let mirror = mirror.try_borrow().ok();
-        let state = mirror
-            .as_ref()
-            .and_then(|mirror| mirror.as_ref())
-            .map(|mirror| mirror.state());
-        bodies::request_command(state, ticket.panel, request)
-    });
+    let routed = with_mirror_state(|state| bodies::request_command(state, ticket.owner, request));
+    dispatch(ticket, routed, intent, keyed);
+}
+
+/// Запрос тела вида Home воркспейса `workspace`: намерение тем же путём, что у тела панели, с
+/// воркспейсом Home ([`home::request`]). Оконный обработчик действий каталога Home.
+fn send_home_request(ticket: HomeRequest, workspace: WorkspaceId, request: PanelRequest) {
+    let intent = matches!(request, PanelRequest::Intent { .. });
+    let keyed = KEY_RECEIPT.with(|slot| slot.borrow_mut().take());
+    let routed = with_mirror_state(|state| home::request(state, workspace, request));
+    dispatch(ticket, routed, intent, keyed);
+}
+
+/// Исполнение разобранного запроса тела `ticket`: команда ядру в выбранной области, оконное
+/// намерение окну, отказ — сразу. Исход возвращается в очередь главного потока.
+fn dispatch<T: Asker>(
+    ticket: T,
+    routed: Result<Routed, Refusal>,
+    intent: bool,
+    keyed: Option<Option<Sent>>,
+) {
     let (command, scope) = match routed {
         Ok(Routed::Core { command, scope }) => (command, scope),
         // Оконное намерение исполняет окно: команда ядру не подаётся.
@@ -403,13 +448,13 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
             return defer(move |app| {
                 let outcome = run_host(app, intent, source, &args);
                 note_keyed(keyed, outcome.as_ref().err());
-                deliver_request(ticket, intent.name(), outcome.map(|()| Answer::Done));
+                ticket.deliver(intent.name(), outcome.map(|()| Answer::Done));
             });
         }
         Err(refusal) => {
             return defer(move |_| {
                 note_keyed(keyed, Some(&refusal));
-                deliver_request(ticket, "намерение", Err(refusal));
+                ticket.deliver("намерение", Err(refusal));
             });
         }
     };
@@ -432,7 +477,11 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
             if keyed_tag && let Err(Failure::Core(error)) = &outcome {
                 with_window(|owner| owner.show_status(Some(error.message())));
             }
-            finish_request(ticket, name, outcome.as_ref().map(projections::answer));
+            let outcome = outcome
+                .as_ref()
+                .map(projections::answer)
+                .map_err(bodies::refusal);
+            ticket.deliver(name, outcome);
         });
     };
     // Исход уходит ровно один раз: ядру вместе с командой или сразу, если ядра нет.
@@ -486,7 +535,7 @@ fn run_host(
                 send_ui(app, command, None);
                 Ok(())
             }
-            // Вида Home ещё нет (задачи 28 и 30 плана `navigator-panel`): фокусировать нечего.
+            // Вид Home окно ещё не показывает (задача 30 плана `navigator-panel`): фокусировать нечего.
             Manage::FocusCatalog(_) => Err(intents::unavailable(intent)),
         },
     }
@@ -513,11 +562,60 @@ fn on_projects_manage(app: &App, source: Option<ReceiptSource>) {
             let sent = source.map(|source| Sent::command(name, &command, source));
             send_ui(app, command, sent);
         }
-        // Вида Home ещё нет (задачи 28 и 30 плана `navigator-panel`): фокусировать нечего.
+        // Вид Home окно ещё не показывает (задача 30 плана `navigator-panel`): фокусировать нечего.
         Ok(Manage::FocusCatalog(_)) | Err(_) => note_receipt(
             source.map(|source| Sent::action(name, source)),
             Ending::NotApplicable,
         ),
+    }
+}
+
+/// Читатель страницы, которому окно отдаёт её исход: тело панели или вид Home.
+trait PageAsker: Copy + Send + 'static {
+    /// Исход чтения: его получает владелец, если он ещё жив.
+    fn deliver(self, outcome: Result<CatalogPage, Refusal>);
+}
+
+impl PageAsker for PageTicket {
+    fn deliver(self, outcome: Result<CatalogPage, Refusal>) {
+        if let Err(refusal) = &outcome {
+            owner::say_err(format_args!(
+                "shellio: query.catalog панели {} отклонено: {refusal}",
+                self.owner.0
+            ));
+        }
+        let done = with_window(|owner| {
+            owner
+                .layout
+                .as_ref()
+                .and_then(|layout| layout.take_page(self))
+        })
+        .flatten();
+        // Вне окна владельца: тело вправе ответить на страницу новым чтением.
+        if let Some(done) = done {
+            done(outcome);
+        }
+    }
+}
+
+impl PageAsker for HomeTicket {
+    fn deliver(self, outcome: Result<CatalogPage, Refusal>) {
+        if let Err(refusal) = &outcome {
+            owner::say_err(format_args!(
+                "shellio: query.catalog Home воркспейса {} отклонено: {refusal}",
+                self.owner.0
+            ));
+        }
+        let done = with_window(|owner| {
+            owner
+                .layout
+                .as_ref()
+                .and_then(|layout| layout.take_home_page(self))
+        })
+        .flatten();
+        if let Some(done) = done {
+            done(outcome);
+        }
     }
 }
 
@@ -526,17 +624,21 @@ fn on_projects_manage(app: &App, source: Option<ReceiptSource>) {
 /// и страница, и отказ до ядра возвращаются в очередь главного потока по номеру чтения.
 fn send_page(ticket: PageTicket, request: PageRequest) {
     let (panel, _) = ticket.owner;
-    let routed = MIRROR.with(|mirror| {
-        let mirror = mirror.try_borrow().ok();
-        let state = mirror
-            .as_ref()
-            .and_then(|mirror| mirror.as_ref())
-            .map(|mirror| mirror.state());
-        bodies::page_route(state, panel, &request)
-    });
+    let routed = with_mirror_state(|state| bodies::page_route(state, panel, &request));
+    read_page(ticket, routed, request);
+}
+
+/// Чтение страницы каталога видом Home: `query.catalog` воркспейса Home, тем же путём, что у тела.
+fn send_home_page(ticket: HomeTicket, request: PageRequest) {
+    let routed = with_mirror_state(|state| home::page_route(state, ticket.owner, &request));
+    read_page(ticket, routed, request);
+}
+
+/// Исполнение разобранного чтения `ticket` вне главного потока; исход — в очередь главного потока.
+fn read_page<T: PageAsker>(ticket: T, routed: Result<Query, Refusal>, request: PageRequest) {
     let query = match routed {
         Ok(query) => query,
-        Err(refusal) => return defer(move |_| deliver_page(ticket, Err(refusal))),
+        Err(refusal) => return defer(move |_| ticket.deliver(Err(refusal))),
     };
     let link = CORE.with(|slot| {
         slot.try_borrow().ok().and_then(|link| {
@@ -546,7 +648,7 @@ fn send_page(ticket: PageTicket, request: PageRequest) {
     });
     let Some((core, runtime)) = link else {
         let refusal = bodies::refusal(&Failure::NoCore);
-        return defer(move |_| deliver_page(ticket, Err(refusal)));
+        return defer(move |_| ticket.deliver(Err(refusal)));
     };
     runtime.spawn(async move {
         let outcome = match core.query(query).await {
@@ -557,34 +659,8 @@ fn send_page(ticket: PageTicket, request: PageRequest) {
             Ok(_) => Err(bodies::refusal(&Failure::NoReply)),
             Err(error) => Err(bodies::refusal(&Failure::Core(error))),
         };
-        defer(move |_| deliver_page(ticket, outcome));
+        defer(move |_| ticket.deliver(outcome));
     });
-}
-
-/// Исход чтения страницы `ticket`: его получает тело, если оно ещё живо.
-fn deliver_page(ticket: PageTicket, outcome: Result<CatalogPage, Refusal>) {
-    if let Err(refusal) = &outcome {
-        owner::say_err(format_args!(
-            "shellio: query.catalog панели {} отклонено: {refusal}",
-            ticket.owner.0
-        ));
-    }
-    let done = with_window(|owner| {
-        owner
-            .layout
-            .as_ref()
-            .and_then(|layout| layout.take_page(ticket))
-    })
-    .flatten();
-    // Вне окна владельца: тело вправе ответить на страницу новым чтением.
-    if let Some(done) = done {
-        done(outcome);
-    }
-}
-
-/// Исход запроса тела `ticket`: его получает тело, если оно живо и запрос у него последний.
-fn finish_request(ticket: Ticket, name: &'static str, outcome: Result<Answer, &Failure>) {
-    deliver_request(ticket, name, outcome.map_err(bodies::refusal));
 }
 
 /// Исход запроса тела `ticket` с готовым отказом: отказ ядра или отказ хоста до ядра.
@@ -592,7 +668,7 @@ fn deliver_request(ticket: Ticket, name: &'static str, outcome: Result<Answer, R
     if let Err(refusal) = &outcome {
         owner::say_err(format_args!(
             "shellio: {name} панели {} отклонена: {refusal}",
-            ticket.panel
+            ticket.owner
         ));
     }
     let done = with_window(|owner| {
@@ -603,6 +679,27 @@ fn deliver_request(ticket: Ticket, name: &'static str, outcome: Result<Answer, R
     })
     .flatten();
     // Вне окна владельца: тело вправе ответить на исход новым запросом.
+    if let Some(done) = done {
+        done(outcome);
+    }
+}
+
+/// Исход запроса тела Home `ticket` с готовым отказом: его получает тело, если вид Home жив и
+/// запрос у тела последний.
+fn deliver_home_request(ticket: HomeRequest, name: &'static str, outcome: Result<Answer, Refusal>) {
+    if let Err(refusal) = &outcome {
+        owner::say_err(format_args!(
+            "shellio: {name} Home ({:?}) отклонена: {refusal}",
+            ticket.owner
+        ));
+    }
+    let done = with_window(|owner| {
+        owner
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.take_home_done(ticket))
+    })
+    .flatten();
     if let Some(done) = done {
         done(outcome);
     }
@@ -2157,6 +2254,8 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
             BodyLinks {
                 request: Rc::new(send_request),
                 page: Rc::new(send_page),
+                home_request: Rc::new(send_home_request),
+                home_page: Rc::new(send_home_page),
                 sheet: Rc::new(|body, content| defer(move |_| open_body_sheet(body, content))),
             },
             |panel, intent| defer(move |_| on_filter_row(panel, intent)),

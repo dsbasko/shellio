@@ -1583,9 +1583,15 @@
 **Files:**
 - Modify: `apps/shellio/src/window_ui.rs`, `apps/shellio/src/layout_ui.rs`
 
-- [ ] вид `WorkspaceHome`: колонка навигатора и тело каталога той же модели, оконный обработчик действий каталога, фильтры и сортировка по `WorkspaceId`; окно ещё не показывает Home
-- [ ] тесты обработчика действий и восстановления фильтров
-- [ ] рубеж `make check-fast PKGS="shellio plugin-projects"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 28».
+
+⚠️ Решение исполнителя: sheet окна от тела Home не открывается — `SheetOwnerView` провода знает только галерею и тело панели, новый вариант вывел бы задачу за пакеты рубежа; отправитель Home без `with_sheet`, массовое действие каталога на Home бросается до задачи 30; там же.
+
+⚠️ Решение исполнителя: вид Home строится скрытым, когда окно на Home (живой вызывающий для `clippy -D warnings`), а `Manage::FocusCatalog` остаётся `not_applicable` / `unavailable`: фокусировать скрытый вид нечем; там же.
+
+- [x] вид `WorkspaceHome`: колонка навигатора и тело каталога той же модели, оконный обработчик действий каталога, фильтры и сортировка по `WorkspaceId`; окно ещё не показывает Home (`HomeHost` в `home_ui.rs` — тела фабрик `navigator` и `projects` окна, общий `Store`; обработчик — `home::request` и `dispatch` в `window_ui.rs`; sheet и фокус Home — ⚠️ выше, передача задаче 30)
+- [x] тесты обработчика действий и восстановления фильтров (`home.rs`, `tests/home.rs` `home_intent_lands_in_the_home_workspace`, `first_panel_starts_from_the_browse_left_by_home`; дымовой прогон бандла — журнал)
+- [x] рубеж `make check-fast PKGS="shellio plugin-projects"` (код 0)
 
 ### Task 29: Поповер воркспейса (этап 8): модель, действия и формы
 
@@ -1600,6 +1606,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellioctl shellio-control"`
 
 ### Task 30: Home и воркспейс (этап 8): видимый срез
+
+Передача задачи 28: вид Home — `HomeHost` (`apps/shellio/src/home_ui.rs`) в `LayoutUi`, тела вне иерархии окна без `adapt`, активности и фокуса; поставить их на место заметки `NO_WORKBENCH` с геометрией колонки (`Zone::Left`) и центра (`Zone::Center`). Sheet тела Home — новый владелец `SheetOwner` и вариант `SheetOwnerView` (рубеж задачи расширяется пакетами `shellio-control` и `shellioctl`), затем `with_sheet` в `home::sink`; `Manage::FocusCatalog` в `on_projects_manage` и `run_host` — фокус тела каталога Home.
 
 ⚠️ Передача задачи 4: кнопка и ссылка с подписью пустых состояний навигатора («Добавить проект», «Выбрать проекты», «Убранные в каталоге · N») в `TreeList` стиля `Nav` не нарисованы; модель, раскладка `TreeTitled` и число убранных готовы (журнал, раздел «Task 4», записи шестого, шестнадцатого и семнадцатого срезов).
 
@@ -1625,6 +1633,8 @@
 Передача задачи 26: рубежи этапов 4–7 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): формальные `conform-*` и пункты этапов 4–7 судит этот рубеж. Копии задачи 26 (`target/runs/20261128-navigator-panel/task-26/`): `navigator.sh` и `plugins.sh` — код 0, `conformance.sh` — код 3 (переданный набор `projects-*` задач 24.6.1, 24.6.2, 24.7.3 и расхождения задачи ➕ 26.1). `make check` наследует отказы коммита владельца `412016b7`: `coverage_subcommand_passes_the_recorded_p15_window` и `shellio-theme --test icons` (значок `awake`).
 
 Передача задачи 26.1: сверка судится только на встроенном экране, на внешнем мониторе тёмные заливки и маски расходятся из-за профиля экрана (бэклог `conformance-screen-color-profile-not-checked`). Полоса вкладок центра или кнопка зоны изредка становится first responder без запроса хоста, кольцо фокуса каждый прогон в других состояниях. Причину ищет задача ➕ 26.2, если она не устранена — `fail` (бэклог `layout-split-center-stray-tab-strip-first-responder`).
+
+Передача задачи 28: вид Home строится скрытым при каждом старте на Home свежего профиля; поздний `PluginHost.done` чтения страницы при закрытии вида может попасть в счёт «late» `window-cycle` `appkit.sh` (журнал, раздел «Task 28»).
 
 Передача задачи 26.2: first responder без запроса хоста устранён в `MainWindow::show` (выбор AppKit при показе окна), сверка `20261201-175244-29264` его не нашла. Цвет судится на встроенном экране: в задаче 26.2 его не было, условие «вне `status.*` только `projects-*`» — на этом рубеже.
 

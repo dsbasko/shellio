@@ -1,6 +1,7 @@
 //! Пути хоста `WorkspaceHome` на ядре в памяти (ADR-0025, «Home без рабочей области»): команды
 //! окна `workspace.create` и `workspace.restore` — те же команды, что у CLI, в области всех
-//! воркспейсов, а чтение страницы Home — `query.catalog` воркспейса Home.
+//! воркспейсов, чтение страницы Home — `query.catalog` воркспейса Home, а намерение тела Home
+//! исполняется в воркспейсе Home.
 
 // allow-unwrap-in-tests не распространяется на вспомогательные функции интеграционного теста.
 #![allow(clippy::unwrap_used)]
@@ -8,6 +9,7 @@
 use std::error::Error;
 use std::sync::Arc;
 
+use serde_json::json;
 use shellio::home::{self, HostCommand};
 use shellio::intents::Routed;
 use shellio::projections;
@@ -18,7 +20,8 @@ use shellio_core::{
     Command, CommandValue, Core, CoreHandle, Delivery, Event, Mirror, MirrorStep, ReplyValue,
     Revision, TreeScope, UnixMillis, WorkspaceId,
 };
-use shellio_plugin_api::{PageMatch, PageOrder, PageRequest, PageSection};
+use shellio_plugin_api::{Intent, PageMatch, PageOrder, PageRequest, PageSection};
+use shellio_plugin_view::PanelRequest;
 use tokio::runtime::Handle;
 use tokio::sync::broadcast::Receiver;
 
@@ -201,5 +204,59 @@ async fn home_page_is_the_query_catalog_of_its_workspace() -> TestResult<()> {
         gone.map_err(|refusal| refusal.reason),
         Err("no_source".into())
     );
+    Ok(())
+}
+
+/// Оконный обработчик действий каталога Home: намерение тела Home исполняется в воркспейсе Home,
+/// даже когда активен другой; цель чужого воркспейса ядро в области Home не принимает.
+#[tokio::test]
+async fn home_intent_lands_in_the_home_workspace() -> TestResult<()> {
+    let mut link = Link::start().await?;
+    let work = link.live()[0];
+    link.host(HostCommand::WorkspaceCreate {
+        title: "Песочница".into(),
+    })
+    .await?;
+    let sandbox = link
+        .live()
+        .into_iter()
+        .find(|workspace| *workspace != work)
+        .ok_or("воркспейс не создан")?;
+    assert_eq!(link.mirror.state().window.active_workspace, Some(work));
+
+    let add = |workspace: WorkspaceId, root: &str| PanelRequest::Intent {
+        intent: Intent::ProjectAdd,
+        args: json!({"workspace": workspace.to_string(), "roots": [root]}),
+    };
+    let routed = home::request(
+        Some(link.mirror.state()),
+        sandbox,
+        add(sandbox, "/src/beta"),
+    )
+    .map_err(|refusal| refusal.to_string())?;
+    let Routed::Core { command, scope } = routed else {
+        return Err("project.add Home должен уйти ядру".into());
+    };
+    assert_eq!(scope, TreeScope::Workspace(sandbox));
+    let reply = link.core.request_in(scope, command).await?;
+    link.catch_up(reply.revision).await?;
+    let homes: Vec<WorkspaceId> = link
+        .mirror
+        .state()
+        .projects
+        .values()
+        .map(|project| project.workspace)
+        .collect();
+    assert_eq!(homes, [sandbox]);
+
+    // Тело Home «Песочницы» не добавляет проект в «Работу».
+    let foreign = home::request(Some(link.mirror.state()), sandbox, add(work, "/src/gamma"));
+    if let Ok(Routed::Core { command, scope }) = foreign {
+        assert!(
+            link.core.request_in(scope, command).await.is_err(),
+            "цель чужого воркспейса в области Home"
+        );
+    }
+    assert_eq!(link.mirror.state().projects.len(), 1);
     Ok(())
 }

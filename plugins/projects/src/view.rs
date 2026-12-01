@@ -1287,6 +1287,31 @@ mod tests {
         assert_eq!(store.get("w2"), Browse::default());
     }
 
+    /// Просмотр, который Home воркспейса оставил в общем хранилище фабрики, — начало первой панели
+    /// каталога того же воркспейса: её первая страница несёт раздел, сортировку и фильтр Home.
+    /// Другой воркспейс начинает со своего.
+    #[test]
+    fn first_panel_starts_from_the_browse_left_by_home() {
+        let mut store = Store::default();
+        let (mut home, first) = Screen::new(store.get("w1"), 1);
+        assert_eq!(first, Browse::default().request(0));
+        home.set_section(PageSection::Removed);
+        home.act("projects.sort").unwrap();
+        home.intent(&ViewIntent::Filter { text: "pay".into() }, 10);
+        let left = home.catalog().browse().clone();
+        assert_eq!(left.section, PageSection::Removed);
+        assert_ne!(left.sort, Browse::default().sort);
+        assert_eq!(left.filter, "pay");
+        store.put("w1", &left);
+
+        let (panel, first) = Screen::new(store.get("w1"), 2);
+        assert_eq!(panel.catalog().browse(), &left);
+        assert_eq!(first, left.request(0));
+        assert_eq!(first.query.as_deref(), Some("pay"));
+        let (_, other) = Screen::new(store.get("w2"), 2);
+        assert_eq!(other, Browse::default().request(0));
+    }
+
     /// Таблица центра — свой вид, а не строки списка: колонки ширины тела, строки по порядку
     /// выдачи, курсор — строка под ним; список сбоку строк таблицы не получает.
     #[test]

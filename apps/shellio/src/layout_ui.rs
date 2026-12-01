@@ -24,6 +24,7 @@ use shellio::bodies::{
     SheetBody, Shell, Ticket,
 };
 use shellio::empty_workbench;
+use shellio::home::{HomeRequest, HomeTicket};
 use shellio::key_router::PanelFocus;
 use shellio::plugins::{self, Factories};
 use shellio::scene::{
@@ -46,6 +47,7 @@ use shellio_plugin_view::{
 };
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
+use crate::home_ui::{HomeBuild, HomeHost, OnHomePage, OnHomeRequest};
 use crate::window_ui;
 
 /// Id узлов `ui.inspect` раскладки.
@@ -105,6 +107,9 @@ pub struct BodyLinks {
     pub request: OnRequest,
     pub page: OnPage,
     pub sheet: OnSheet,
+    /// Запросы и чтения тел вида Home.
+    pub home_request: OnHomeRequest,
+    pub home_page: OnHomePage,
 }
 
 /// Намерение строки фильтра панели: ввод, `Enter` или `Esc`.
@@ -224,6 +229,8 @@ pub struct LayoutUi {
     filters: BTreeMap<PanelId, FilterRow>,
     /// Заглушки по месту тела: создаются при первой нужде и переиспользуются.
     stubs: BTreeMap<Host, ExpandStub>,
+    /// Тела вида Home: окно их ещё не показывает.
+    home: HomeHost,
     /// Тела плагинов в контейнерах панелей.
     bodies: Bodies,
     /// Контейнеры панелей: показанной рабочей области и припаркованные.
@@ -333,6 +340,7 @@ impl LayoutUi {
         LayoutUi {
             filters: BTreeMap::new(),
             stubs: BTreeMap::new(),
+            home: HomeHost::default(),
             bodies: Bodies::default(),
             views: BTreeMap::new(),
             plates: BTreeMap::new(),
@@ -379,6 +387,16 @@ impl LayoutUi {
     /// Обратный вызов исхода чтения страницы `ticket`, если тело его ещё ждёт.
     pub fn take_page(&self, ticket: PageTicket) -> Option<PageDone> {
         bodies::settle_page(&self.bodies.pages(), ticket)
+    }
+
+    /// Обратный вызов исхода запроса тела Home `ticket`, если оно его ещё ждёт.
+    pub fn take_home_done(&self, ticket: HomeRequest) -> Option<Done> {
+        self.home.take_done(ticket)
+    }
+
+    /// Обратный вызов исхода чтения страницы видом Home, если он его ещё ждёт.
+    pub fn take_home_page(&self, ticket: HomeTicket) -> Option<PageDone> {
+        self.home.take_page(ticket)
     }
 
     /// Сколько тел построено в контейнере каждой панели: живые и припаркованные контейнеры.
@@ -893,17 +911,35 @@ impl LayoutUi {
             links: &self.links,
             pages: self.bodies.pages(),
         };
-        self.bodies.sync(
-            &bodies::Frame {
-                state,
-                revision,
-                causes,
-                registry: &self.registry,
-                bench: next.bench.as_ref(),
-                visible,
-                held,
+        let frame = bodies::Frame {
+            state,
+            revision,
+            causes,
+            registry: &self.registry,
+            bench: next.bench.as_ref(),
+            visible,
+            held,
+        };
+        self.bodies.sync(&frame, &mut hosts);
+        // Окно без показанной рабочей области — Home активного воркспейса.
+        let home = next
+            .bench
+            .is_none()
+            .then_some(state.window.active_workspace)
+            .flatten()
+            .and_then(|workspace| {
+                let projections = self.bodies.projections_of(&frame, workspace)?;
+                Some((workspace, projections))
+            });
+        self.home.sync(
+            &HomeBuild {
+                app,
+                theme: &self.theme,
+                factories: self.factories.as_ref(),
+                on_request: &self.links.home_request,
+                on_page: &self.links.home_page,
             },
-            &mut hosts,
+            home,
         );
         for op in ops {
             if let Op::RemovePlate(key) = op {
@@ -970,6 +1006,7 @@ impl LayoutUi {
         for body in self.bodies.views_mut() {
             body.set_theme(theme);
         }
+        self.home.set_theme(theme);
         for stub in self.stubs.values() {
             stub.set_theme(theme);
         }
