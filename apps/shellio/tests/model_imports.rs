@@ -19,6 +19,10 @@ const FORBIDDEN: [&str; 5] = [
     "super::view",
 ];
 
+/// Плагины, чей crate уже лежит в `plugins/`, а вид и регистрация идут следующими задачами плана
+/// (`navigator-panel`: вид — задача 23, регистрация — задача 24, она же снимает список).
+const UNREGISTERED: [&str; 1] = ["projects"];
+
 fn plugins_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins")
 }
@@ -77,7 +81,18 @@ fn every_plugin_directory_is_a_registered_plugin() {
         .map(|plugin| plugin.id().as_str().to_owned())
         .collect();
     assert!(on_disk.len() >= 2, "плагины не найдены: {on_disk:?}");
-    assert_eq!(on_disk, registered);
+    for pending in UNREGISTERED {
+        assert!(on_disk.contains(pending), "«{pending}» нет в plugins/");
+        assert!(
+            !registered.contains(pending),
+            "«{pending}» зарегистрирован: уберите его из UNREGISTERED"
+        );
+    }
+    let expected: BTreeSet<String> = on_disk
+        .into_iter()
+        .filter(|plugin| !UNREGISTERED.contains(&plugin.as_str()))
+        .collect();
+    assert_eq!(expected, registered);
 }
 
 #[test]
@@ -106,6 +121,9 @@ fn every_plugin_forbids_unsafe_code_and_has_a_view_module() {
             "плагин «{}» не запрещает unsafe",
             name(&plugin)
         );
+        if UNREGISTERED.contains(&name(&plugin).as_str()) {
+            continue;
+        }
         let src = plugin.join("src");
         assert!(
             src.join("view.rs").is_file() || src.join("view").is_dir(),

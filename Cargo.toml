@@ -19,6 +19,7 @@ members = [
     "plugins/demo-list",
     "plugins/demo-native",
     "plugins/navigator",
+    "plugins/projects",
     "plugins/terminal",
     "spikes/probe-appkit-shell",
     "spikes/probe-diff-view",

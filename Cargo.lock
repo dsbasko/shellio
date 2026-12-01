@@ -825,6 +825,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin-projects"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shellio-layout",
+ "shellio-plugin-api",
+ "shellio-plugin-view",
+]
+
+[[package]]
 name = "plugin-terminal"
 version = "0.1.0"
 dependencies = [
@@ -1230,6 +1241,7 @@ dependencies = [
  "plugin-demo-list",
  "plugin-demo-native",
  "plugin-navigator",
+ "plugin-projects",
  "plugin-terminal",
  "rustix",
  "serde_json",

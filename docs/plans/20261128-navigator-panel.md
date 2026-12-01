@@ -1044,9 +1044,21 @@
 **Files:**
 - Create: `plugins/projects/`
 
-- [ ] UI-free модель по правилу «Каталог `projects`»: разделы «Все», «В списке», «Убранные» со счётчиками, сортировки на стороне ядра, множественный выбор и общий флажок «частично», постраничность, массовые «Убрать», «Вернуть», «Забыть», «Перенести» через `preview`; плагин ещё не регистрируется
-- [ ] тесты модели; контрактный тест геометрии на фикстурах
-- [ ] рубеж `make check-fast PKGS="plugin-projects"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 20».
+
+⚠️ Решение исполнителя: раздел, сортировки, фильтр, курсор и выбор — UI-тип `Browse` + `Catalog` без `PanelId`, модель панели без данных: Home держит его по `WorkspaceId` без панели (правила «Home без рабочей области», «Положение списков при возврате»); там же.
+
+⚠️ Решение исполнителя: общий флажок считается от размера выборки `totals.found`, `V` дочитывает недочитанную выборку и выбирает всю; выбор теряет проекты вне новой выборки при фильтре и перечитывании, смена раздела его снимает; там же.
+
+⚠️ Решение исполнителя: состав `preview` — собственные типы crate, их заполняет хост; пути значения от `PanelSink` к виду нет (`Done` без значения) — передано задаче 23; там же.
+
+⚠️ Правка вне списка файлов: `apps/shellio/Cargo.toml` получил зависимость `plugin-projects` без регистрации — тест `walk_sees_the_dependencies_that_exist` (`apps/shellio/tests/dependency_graph.rs`) требует, чтобы приложение и `shellio-plugin-view` достигались от каждого члена `plugins/`; рубеж расширен пакетом `shellio`; там же.
+
+⚠️ Решение исполнителя: `apps/shellio/tests/model_imports.rs` требует регистрации и модуля `view` у каждого каталога `plugins/`, а план регистрирует `projects` задачей 24 — тест получил список `UNREGISTERED = ["projects"]`, который сам падает после регистрации; там же.
+
+- [x] UI-free модель по правилу «Каталог `projects`»: разделы «Все», «В списке», «Убранные» со счётчиками, сортировки на стороне ядра, множественный выбор и общий флажок «частично», постраничность, массовые «Убрать», «Вернуть», «Забыть», «Перенести» через `preview`; плагин ещё не регистрируется (`plugins/projects`: `model.rs`, `browse.rs`, `bulk.rs`; `apps/shellio` не менялся)
+- [x] тесты модели; контрактный тест геометрии на фикстурах (30 тестов `plugin-projects`)
+- [x] рубеж `make check-fast PKGS="plugin-projects"` (итоговый — `make check-fast PKGS="plugin-projects shellio"` код 0; `Cargo.lock` изменился — `make check-spikes` код 0)
 
 ### Task 21: Sheet (этап 7): ввод
 
@@ -1072,6 +1084,8 @@
 
 ### Task 23: Каталог `projects` (этап 7): виды за фабрикой
 
+Передача задачи 20: модель — `plugins/projects` (`Browse`, `Catalog`, `bulk::Flow`); вид ведёт чтения `Catalog` через `PageReader` (`accept`, `more`, `refresh` по ревизии каталога проекций) и шлёт `Ask` как `PanelRequest::Intent`. Значение `preview` до вида не доходит (`Done` у `PanelSink` без значения): задача даёт хосту путь ответа и перевод ответа ядра в `bulk::Composition` — рубеж тогда добавляет `shellio-plugin-view` и `shellio`, либо путь выносится задачей ➕.
+
 **Files:**
 - Modify: `plugins/projects/`
 
@@ -1080,6 +1094,8 @@
 - [ ] рубеж `make check-fast PKGS="plugin-projects"`
 
 ### Task 24: Каталог `projects` (этап 7): видимый срез
+
+Передача задачи 20: регистрация снимает `UNREGISTERED` в `apps/shellio/tests/model_imports.rs` (тест падает, пока `projects` в нём и зарегистрирован); зависимость `plugin-projects` у `apps/shellio` уже есть.
 
 **Files:**
 - Modify: `apps/shellio/src/plugins.rs`, `prototype/js/plugins/projects.js`, `prototype/js/core/kit.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/picker-new-part.json`, `scripts/e2e/plugins.sh`

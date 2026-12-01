@@ -9,6 +9,7 @@ publish.workspace = true
 plugin-demo-list = { path = "../../plugins/demo-list" }
 plugin-demo-native = { path = "../../plugins/demo-native" }
 plugin-navigator = { path = "../../plugins/navigator" }
+plugin-projects = { path = "../../plugins/projects" }
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 plugin-terminal = { path = "../../plugins/terminal" }
 serde_json = "1.0"
