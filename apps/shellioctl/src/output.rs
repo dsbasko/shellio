@@ -1613,6 +1613,14 @@ mod tests {
             overlay_text(&owned).contains("sheet gallery.sheet (workspace) Перенести проект\n"),
             "{}",
             overlay_text(&owned)
+        ); // Sheet тела Home называет владельца без панели.
+        if let Some(open) = owned.sheet.as_mut() {
+            open.owner = shellio_control::SheetOwnerView::Home;
+        }
+        assert!(
+            overlay_text(&owned).contains("sheet gallery.sheet (home) Перенести проект\n"),
+            "{}",
+            overlay_text(&owned)
         );
     }
 

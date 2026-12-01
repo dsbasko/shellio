@@ -1722,7 +1722,27 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`
 
-- [ ] заглушка «Развернуть» по `stub` кадров Home; строка фильтра `/` на Home; sheet тела Home (`SheetOwner` для Home, `with_sheet` в `home::sink`); тесты хоста; прототип, реестр и паспорта не меняются
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.1.3».
+
+⚠️ Деление задачи: строка фильтра `/` на Home — задача 30.1.3.1 ➕. `/` привязан в контексте плагина `panel.<plugin>`, а на Home `key_focus()` пуст: получателя клавиш у Home нет, `ModeReceiver` знает только панель и приёмник галереи. Строке нужен новый получатель и правка провода. Журнал, «Деление».
+
+⚠️ Решение исполнителя: заглушка части Home — с кнопкой «Развернуть», как у части рабочей области без развёрнутой панели (`stub` в `shell.js`). Развернуть на Home нечего; прецедент задачи 30.1.1 — только то, что контрол виден (кнопка «Развернуть панель» строки вкладок Home ничего не делает). Кнопка и щелчок в заглушку отдают фокус части, как щелчок мимо кнопки у заглушки панели. Журнал, «Заглушка».
+
+⚠️ Правка вне списка файлов: владелец `home` провода — в `crates/shellio-control/src/ui.rs` (`SheetOwnerView`), а не в `wire.rs`. Журнал, «Sheet».
+
+- [x] заглушка «Развернуть» по `stub` кадров Home; строка фильтра `/` на Home; sheet тела Home (`SheetOwner` для Home, `with_sheet` в `home::sink`); тесты хоста; прототип, реестр и паспорта не меняются (заглушка: `HomeFrames::stub`, `ExpandStub` на часть в `HomeHost`, тело под ней скрыто, неактивно и живо, узлы `home.<часть>.stub` с ключами `<ключ тела>.stub…`; sheet: `HomeSheet`, `SheetOwner::Home` и `Teller`, провод `ui.overlay.sheet.owner` — `home`, `open_home_sheet`, уход с Home закрывает sheet молча; тесты `home_part_below_its_min_size_is_a_stub`, `home_sink_opens_the_sheet_on_behalf_of_its_view_and_part`, `home_sheet_tells_its_own_view_and_is_replaced_by_a_new_one`, `stub_nodes_hang_under_the_body_with_stub_keys`, `stub_card_names_the_part_and_keeps_the_button`, провод и вывод CLI владельца `home`; строка фильтра — ⚠️ выше, задача 30.1.3.1; в окне не наблюдалось, дымовой прогон — первый пункт задачи 30.1.3.1)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` (код 0 с первого прогона, `task-30.1.3/check-fast.log`)
+
+### Task 30.1.3.1: ➕ Home (этап 8): клавиши контекста плагина и строка фильтра на Home
+
+Передача задачи 30.1.3: заглушка (`HomeHost::place`, `stub_nodes`) и sheet тела Home (`open_home_sheet`, `SheetOwner::Home`) стоят, в окне не наблюдались. Клавиши контекста `panel.<plugin>` на Home не действуют: `LayoutUi::key_focus` берёт панель только из `scene.bench`, получатель `ModeReceiver` — панель или приёмник галереи (провод `shellio-control`). `/` (`panel.filter`) и клавиши списка (`LIST_KEYS`) идут через этот контекст. CLI `ui panel filter` доходит до `LayoutUi::open_filter`, но тот ищет панель через `scene::intent_target` и на Home возвращает `None`. Строка фильтра хоста (`FilterRow`, `filter_step`, `place_filters`) ключуется `PanelId`.
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-control/src/`, `apps/shellioctl/src/`
+
+- [ ] дымовой прогон заглушки и sheet тела Home задачи 30.1.3 (`make bundle`, изолированный `SHELLIO_STATE_DIR`): малое окно даёт `home.<часть>.stub` с ключами и скрытое тело, щелчок в заглушку переводит фокус части; массовое действие каталога на Home открывает sheet владельца `home`, «Убрать» исполняет его, уход с Home закрывает sheet; нажатие кнопок пустых состояний навигатора
+- [ ] получатель клавиш Home: контекст `panel.<plugin>` части Home с фокусом (клавиши списка, `/`), режим и ввод части; провод и CLI получателя; тесты
+- [ ] строка фильтра `/` на Home: над телом части с фокусом (каталог — в плитке, навигатор — в колонке), `Enter` и `Esc`, скрыта под заглушкой и уходит с видом Home, узлы `home.<часть>.filter` с ключами `<ключ места>.filter…`; тесты хоста; прототип, реестр и паспорта не меняются
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"`
 
 ### Task 30.1.4: ➕ Home (этап 8): состояния `ws-empty`, `navigator-list-empty` и пересъём

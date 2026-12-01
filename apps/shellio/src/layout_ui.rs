@@ -24,7 +24,7 @@ use shellio::bodies::{
     SheetBody, Shell, Ticket,
 };
 use shellio::empty_workbench;
-use shellio::home::{HomePart, HomeRequest, HomeTicket};
+use shellio::home::{HomePart, HomeRequest, HomeSheet, HomeTicket};
 use shellio::key_router::PanelFocus;
 use shellio::plugins::{self, Factories};
 use shellio::scene::{
@@ -47,7 +47,7 @@ use shellio_plugin_view::{
 };
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
-use crate::home_ui::{HomeBuild, HomeHost, OnHomeFocus, OnHomePage, OnHomeRequest};
+use crate::home_ui::{HomeBuild, HomeHost, OnHomeFocus, OnHomePage, OnHomeRequest, OnHomeSheet};
 use crate::window_ui;
 
 /// Id узлов `ui.inspect` раскладки.
@@ -112,6 +112,8 @@ pub struct BodyLinks {
     pub home_page: OnHomePage,
     /// Щелчок в тело или по вкладке части Home.
     pub home_focus: OnHomeFocus,
+    /// Sheet окна, который открывает тело Home.
+    pub home_sheet: OnHomeSheet,
 }
 
 /// Намерение строки фильтра панели: ввод, `Enter` или `Esc`.
@@ -379,6 +381,16 @@ impl LayoutUi {
     /// Исход sheet окна телу `body`, если оно живо.
     pub fn sheet_event(&mut self, body: SheetBody, event: SheetEvent) -> bool {
         self.bodies.sheet(body, event)
+    }
+
+    /// Где тело Home `sheet` — владелец sheet окна: вид Home закрыт — `Gone`.
+    pub fn home_sheet_holder(&self, sheet: HomeSheet) -> Holder {
+        self.home.sheet_holder(sheet)
+    }
+
+    /// Исход sheet окна телу Home `sheet`, если оно живо.
+    pub fn home_sheet_event(&mut self, sheet: HomeSheet, event: SheetEvent) -> bool {
+        self.home.sheet_event(sheet, event)
     }
 
     /// Обратный вызов исхода запроса `ticket`, если тело его ещё ждёт.
@@ -963,6 +975,7 @@ impl LayoutUi {
                 on_request: &self.links.home_request,
                 on_page: &self.links.home_page,
                 on_focus: &self.links.home_focus,
+                on_sheet: &self.links.home_sheet,
             },
             home,
         );
@@ -1821,7 +1834,7 @@ fn column_body(panel: &shellio_appkit::InspectNode, host: &str) -> shellio_appki
 }
 
 /// Класс производного места части колонки навигатора под заглушкой.
-const COLUMN_PART: &str = "ColumnPart";
+pub(crate) const COLUMN_PART: &str = "ColumnPart";
 
 /// Производные узлы места под показанной заглушкой для сверки: контейнер панели под ней скрыт и
 /// ключей не несёт. Тело части — узел с кадром заглушки, её родитель. У колонки навигатора плитки
@@ -1960,7 +1973,7 @@ fn plate_ck(base: &str, suffix: &str, class: &str, tab: u32) -> Option<String> {
 }
 
 /// Ключ сверки узла заглушки «Развернуть».
-fn stub_ck(base: &str, suffix: &str) -> Option<String> {
+pub(crate) fn stub_ck(base: &str, suffix: &str) -> Option<String> {
     match suffix {
         "" => Some(base.to_owned()),
         ".label" | ".expand" | ".expand.label" => Some(format!("{base}{suffix}")),

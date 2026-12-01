@@ -31,7 +31,7 @@ use shellio::empty_workbench;
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
 use shellio::history::{History, Jump};
-use shellio::home::{self, HomeRequest, HomeTicket, Manage};
+use shellio::home::{self, HomeRequest, HomeSheet, HomeTicket, Manage};
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::intents::{self, HostIntent, Routed};
 use shellio::key_actions::{self, KeyAction};
@@ -96,7 +96,7 @@ use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 use crate::gallery_ui::{self, GalleryUi, InputHooks};
 use crate::layout_ui::{BodyLinks, LayoutUi, PanelAction, StripKeys};
 use crate::popover_ui::{PopoverOpen, PopoverOwner, PopoverUi};
-use crate::sheet_ui::{Closing, Notice, SheetOpen, SheetOwner, SheetUi};
+use crate::sheet_ui::{Closing, Notice, SheetOpen, SheetOwner, SheetUi, Teller};
 
 thread_local! {
     /// Окно владельца; создаётся один раз после выбора роли и живёт до выхода процесса.
@@ -919,17 +919,21 @@ impl OwnerWindow {
         }
     }
 
-    /// Sheet тела живёт, пока тело в показанной рабочей области: закрытое, пересобранное или
-    /// ушедшее тело закрывает его молча, припаркованное — с исходом «закрыт».
+    /// Sheet тела живёт, пока тело в показанной рабочей области или на показанном Home: закрытое,
+    /// пересобранное или ушедшее тело закрывает его молча, припаркованное — с исходом «закрыт».
+    /// Уход окна с Home закрывает вид Home, и его sheet закрывается молча.
     fn sync_sheet_owner(&mut self) {
         self.sync_workspace_form();
-        let Some(SheetOwner::Panel(body)) = self.sheet.owner() else {
-            return;
+        let layout = self.layout.as_ref();
+        let holder = match self.sheet.owner() {
+            Some(SheetOwner::Panel(body)) => {
+                layout.map_or(Holder::Gone, |layout| layout.sheet_holder(body))
+            }
+            Some(SheetOwner::Home(body)) => {
+                layout.map_or(Holder::Gone, |layout| layout.home_sheet_holder(body))
+            }
+            Some(SheetOwner::Gallery | SheetOwner::Workspace(_)) | None => return,
         };
-        let holder = self
-            .layout
-            .as_ref()
-            .map_or(Holder::Gone, |layout| layout.sheet_holder(body));
         match holder {
             Holder::Shown => {}
             Holder::Parked => self.finish_sheet(Closing::Dismiss),
@@ -2343,6 +2347,9 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
                 home_request: Rc::new(send_home_request),
                 home_page: Rc::new(send_home_page),
                 home_focus: Rc::new(|part| defer(move |_| focus_home_part(part))),
+                home_sheet: Rc::new(|body, content| {
+                    defer(move |_| open_home_sheet(body, content));
+                }),
                 sheet: Rc::new(|body, content| defer(move |_| open_body_sheet(body, content))),
             },
             |panel, intent| defer(move |_| on_filter_row(panel, intent)),
@@ -4743,7 +4750,9 @@ fn run_sheet_action(app: &App, index: usize) {
             // Любое действие пробного sheet закрывает его.
             SheetOwner::Gallery => owner.close_sheet(),
             // Действие sheet тела закрывает его и уходит телу: что делать дальше, решает вид.
-            SheetOwner::Panel(_) => owner.finish_sheet(Closing::Action(index)),
+            SheetOwner::Panel(_) | SheetOwner::Home(_) => {
+                owner.finish_sheet(Closing::Action(index));
+            }
             SheetOwner::Workspace(form) => return Some((form, owner.sheet.form_name().to_owned())),
         }
         owner.bump();
@@ -4852,7 +4861,7 @@ fn open_workspace_form(form: Form, source: ReceiptSource) {
 fn on_form_intent(app: &App, intent: SheetFormIntent) {
     let form = with_window(|owner| match owner.sheet.owner() {
         Some(SheetOwner::Workspace(form)) => Some(form),
-        Some(SheetOwner::Gallery | SheetOwner::Panel(_)) | None => None,
+        Some(SheetOwner::Gallery | SheetOwner::Panel(_) | SheetOwner::Home(_)) | None => None,
     })
     .flatten();
     let Some(form) = form else {
@@ -4998,7 +5007,10 @@ fn tell_sheet(notice: Option<Notice>) {
     defer(move |_| {
         with_window(|owner| {
             if let Some(layout) = owner.layout.as_mut() {
-                layout.sheet_event(body, event);
+                match body {
+                    Teller::Panel(body) => layout.sheet_event(body, event),
+                    Teller::Home(body) => layout.home_sheet_event(body, event),
+                };
             }
         });
     });
@@ -5020,7 +5032,7 @@ fn open_body_sheet(body: SheetBody, content: SheetContent) {
         Some(Holder::Shown) => {}
         Some(Holder::Parked) => {
             return tell_sheet(Some(Notice {
-                body,
+                body: Teller::Panel(body),
                 event: SheetEvent::Dismissed,
             }));
         }
@@ -5033,6 +5045,41 @@ fn open_body_sheet(body: SheetBody, content: SheetContent) {
     with_window(|owner| {
         owner.open_sheet(SheetOpen {
             owner: SheetOwner::Panel(body),
+            content,
+        });
+        owner.bump();
+    });
+}
+
+/// Sheet, который открывает тело Home. Открывается, только если вид Home того же поколения с этой
+/// частью жив в видимом окне; скрытое окно даёт закрытие без действия, ушедший вид — ничего.
+/// Модальное наложение закрывается до открытия.
+fn open_home_sheet(body: HomeSheet, content: SheetContent) {
+    let holder = with_window(|owner| {
+        let holder = owner.layout.as_ref()?.home_sheet_holder(body);
+        Some(match holder {
+            Holder::Shown if !owner.window.is_visible() => Holder::Parked,
+            holder => holder,
+        })
+    })
+    .flatten();
+    match holder {
+        Some(Holder::Shown) => {}
+        Some(Holder::Parked) => {
+            return tell_sheet(Some(Notice {
+                body: Teller::Home(body),
+                event: SheetEvent::Dismissed,
+            }));
+        }
+        Some(Holder::Gone) | None => return,
+    }
+    let modal = with_router(|router| router.modal().map(|modal| modal.kind)).flatten();
+    if let Some(kind) = modal {
+        close_overlay(kind);
+    }
+    with_window(|owner| {
+        owner.open_sheet(SheetOpen {
+            owner: SheetOwner::Home(body),
             content,
         });
         owner.bump();

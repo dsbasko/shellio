@@ -241,6 +241,15 @@ impl HomeFrames {
                 .map(|frame| (frame.zone, frame.body, frame.geometry)),
         }
     }
+
+    /// Тело части Home меньше `min_size` её плагина: на его месте заглушка «Развернуть», тело
+    /// скрыто и живо, как у панели рабочей области. `false` — часть не показана или телу хватает.
+    pub fn stub(&self, part: HomePart) -> bool {
+        match part {
+            HomePart::Navigator => self.frames.navigator.as_ref().is_some_and(|nav| nav.stub),
+            HomePart::Catalog => self.plate().is_some_and(|frame| frame.stub),
+        }
+    }
 }
 
 impl Scene {
@@ -1709,6 +1718,40 @@ pub(crate) mod tests {
         assert_eq!(geometry.zone, Zone::Center);
         // Правая и нижняя зоны без панелей не показываются.
         assert_eq!(home.frames.parts.len(), 1);
+    }
+
+    /// Тело части Home ровно в `min_size` её плагина — не заглушка, на точку меньше — заглушка;
+    /// кадры тела при этом остаются.
+    #[test]
+    fn home_part_below_its_min_size_is_a_stub() {
+        let mut fixture = fixture();
+        fixture.state.window.route = Route::WorkspaceHome;
+        fixture.state.window.active_workspace = Some(id(1));
+        let registry = registry();
+        let home_at = |viewport: Viewport| {
+            Scene::of(&fixture.state, &registry, viewport, layout_metrics())
+                .home
+                .expect("Home активного воркспейса")
+        };
+        for part in HomePart::ALL {
+            let plugin = PluginId::new(part.plugin()).unwrap();
+            let min = min_size(&registry, &plugin);
+            let height = |viewport: Viewport| home_at(viewport).body(part).unwrap().1.height;
+            let edge = (100..1180)
+                .map(|height| Viewport { height, ..SMALL })
+                .find(|&viewport| height(viewport) == min.height)
+                .unwrap_or_else(|| panic!("высота тела {part:?} в min_size"));
+            let below = Viewport {
+                height: edge.height - 1,
+                ..edge
+            };
+            assert!(!home_at(edge).stub(part), "{part:?}: граница min_size");
+            let tight = home_at(below);
+            assert!(tight.stub(part), "{part:?}: на точку меньше — заглушка");
+            assert!(tight.body(part).is_some(), "{part:?}: место тела остаётся");
+        }
+        assert!(!home_at(SMALL).stub(HomePart::Navigator));
+        assert!(!home_at(SMALL).stub(HomePart::Catalog));
     }
 
     #[test]

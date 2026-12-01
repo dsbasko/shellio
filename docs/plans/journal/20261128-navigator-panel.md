@@ -2532,3 +2532,34 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl plugin-navigator plugin-projects"`: первый прогон упал на `cargo fmt` (`check-fast.log`), после форматирования — код 0 (`check-fast-2.log`). Пакеты плагинов добавлены: задача правит оба.
+
+## Task 30.1.3: Home (этап 8): заглушка, строка фильтра и sheet тела Home
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-30.1.3/`.
+
+### Деление
+
+- Перед строкой фильтра проверены два факта. `/` → `panel.filter` стоит в контексте плагина `panel.<plugin>` (`FILTER` в `crates/shellio-keymap/src/defaults.rs` идёт вместе с `LIST_KEYS` в контекст панели), а не в `global`. На Home `LayoutUi::key_focus` даёт `None`: панель он берёт из `scene.bench`, у Home его нет. Получатель клавиш `ModeReceiver` — `Panel(PanelId)` или `GalleryInput`, варианта для части Home нет, и он уходит в провод (`ui.modes`, журнал ввода).
+- Поле с вводом на Home маршрутизатор не ломает: `Responder::Field` даёт режим `Input`, набор текста идёт полю (`native`, `effective` в `key_router.rs`). Но открыть строку клавишей на Home нечем, а клавиши списка Home тоже не действуют — это та же передача «клавиши keymap контекста плагина на Home» задач 30.1–30.1.2.
+- Разрез: заглушка и sheet сделаны здесь, получатель клавиш Home и строка фильтра — задача 30.1.3.1 ➕. Строке фильтра нужен тот же получатель: её поле ключуется панелью (`FilterRow` в `LayoutUi::filters`, `typing`, `field_owner`, `OnFilter`).
+
+### Sheet
+
+- `home::sink` открывает sheet через `with_sheet` с `HomeSheet { owner: HomeKey, part }`: новый вид Home — новый владелец.
+- `SheetOwner::Home(HomeSheet)`, провод `SheetOwnerView::Home` (`home`) — в `crates/shellio-control/src/ui.rs`, а не в `wire.rs` списка файлов задачи. Исход уходит телу через `Teller` (`Panel(SheetBody)` или `Home(HomeSheet)`): `Notice.body` раньше знал только тело панели.
+- `open_home_sheet` повторяет `open_body_sheet`: живой вид в видимом окне открывает sheet, скрытое окно даёт `Dismissed`, ушедший вид — ничего. Признак sheet в акторе ставится, как у sheet тела (`marks` — всё, кроме галереи).
+- `sync_sheet_owner`: вид Home живёт, пока окно на Home, поэтому припаркованного тела у Home нет. Уход с Home закрывает вид, `home_sheet_holder` даёт `Gone`, sheet закрывается `Closing::Gone`, признак в акторе снимается.
+- Массовое действие каталога после подтверждения уходит `PanelRequest::Intent` (`From<Ask>` в `plugins/projects/src/bulk.rs`), а `home::request` его принимает: отказ `no_panel` действует только для `Command`. Прежняя оговорка задачи 28 («массовое действие каталога на Home бросается») снята: отправитель Home sheet принимает.
+
+### Заглушка
+
+- `HomeFrames::stub(part)` читает признак `stub` кадра колонки и плитки части центра, геометрия считает его по `min_size` плагинов `navigator` и `projects`.
+- В `HomeHost` у каждой части — своя `ExpandStub`, созданная вместе с телом и переиспользуемая. Под заглушкой контейнер тела скрыт, тело живо и неактивно (`set_active(false)`), `focus_preferred` ему не идёт. Каталог под заглушкой оставляет плитку со строкой вкладок, заглушка встаёт в плитку на место тела. Колонка навигатора ставит её в контейнер окна по кадру тела.
+- Кнопка «Развернуть»: у прототипа на Home настоящая панель `projects` (`S.land`), и заглушка без развёрнутой панели показывает кнопку (`stub` в `shell.js`). У продукта панели нет, развернуть нечего. Убрать кнопку — исключение вида, которого исполнитель не добавляет. Прецедент задачи 30.1.1 — только видимость контрола: кнопка «Развернуть панель» строки вкладок Home остаётся и ничего не делает (`strip_focus` даёт `None` для `TabIntent::Zoom`). Кнопка заглушки и щелчок в неё отдают фокус части, как щелчок мимо кнопки у заглушки панели. Перечней владельцев sheet вне Rust (`docs`, `scripts/e2e`, справка `shellioctl`) нет: дописывать `home` некуда.
+- Узлы `ui.inspect`: каталог — плитка и зона, как прежде, производное тело `home.catalog` класса `PartBody` (`zone.center.part.1.body`) и заглушка `home.catalog.stub` с ключами `zone.center.part.1.body.stub`, `.label`, `.expand`. Колонка — производные `home.navigator` (`ColumnPart`, `zone.left.part.1`) и `home.navigator.column` (`ColumnBody`), затем `home.navigator.stub`. Состав ключей — `stub_ck` раскладки, скрытый узел ключа не несёт.
+- Клавиша кнопки — клавиша `layout.zoom` действующего keymap, как у заглушек раскладки.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` — код 0 с первого прогона (`check-fast.log`). Новые тесты прошли: `home_part_below_its_min_size_is_a_stub`, `home_sink_opens_the_sheet_on_behalf_of_its_view_and_part`, `home_sheet_tells_its_own_view_and_is_replaced_by_a_new_one`, `stub_nodes_hang_under_the_body_with_stub_keys`, `stub_card_names_the_part_and_keeps_the_button`, провод `ui.overlay` и вывод CLI владельца `home`.
+- Не наблюдалось (`not_run`, передача задаче 30.1.3.1): заглушка и sheet Home в окне, нажатие кнопок пустых состояний навигатора. Бандл в итерации не собирался.

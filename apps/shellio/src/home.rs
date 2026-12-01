@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use serde_json::Value;
+use shellio_appkit::SheetContent;
 use shellio_core::{Command, Query, State, TreeScope, WorkspaceId};
 use shellio_plugin_api::{Intent, PageRequest, Refusal};
 use shellio_plugin_view::{Done, PageDone, PageReader, PanelRequest, PanelSink};
@@ -81,14 +82,24 @@ pub type HomeRequest = Ticket<HomePart>;
 /// Исходы запросов тел Home окна: исход получает только последний запрос живого тела.
 pub type HomeRequests = Rc<RefCell<Requests<Done, HomePart>>>;
 
+/// Тело Home, от имени которого открыт sheet окна: вид Home и его часть. Новый вид Home — новый
+/// владелец: исход sheet прежнего вида телу нового не уходит.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HomeSheet {
+    pub owner: HomeKey,
+    pub part: HomePart,
+}
+
 /// Отправитель запросов тела части `part` вида Home `owner`: запрос получает номер и уходит в
 /// `on_request` вместе с воркспейсом Home, исход ждёт в `requests`. Запрос тела, которого уже нет,
-/// не уходит. Sheet окна такой отправитель не открывает: владельца sheet без панели у окна нет.
+/// не уходит. Sheet окна тело открывает через `on_sheet` со своим видом и частью: живо ли тело к
+/// открытию, проверяет окно.
 pub fn sink(
     owner: HomeKey,
     part: HomePart,
     requests: HomeRequests,
     on_request: impl Fn(HomeRequest, WorkspaceId, PanelRequest) + 'static,
+    on_sheet: impl Fn(HomeSheet, SheetContent) + 'static,
 ) -> PanelSink {
     let (workspace, generation) = owner;
     PanelSink::new(move |request, done| {
@@ -96,6 +107,7 @@ pub fn sink(
             on_request(ticket, workspace, request);
         }
     })
+    .with_sheet(move |content| on_sheet(HomeSheet { owner, part }, content))
 }
 
 /// Путь запроса тела Home воркспейса `workspace` по зеркалу `state`. Намерение — тот же выбор
@@ -433,6 +445,7 @@ mod tests {
                 move |ticket, workspace, _| {
                     sent.borrow_mut().push((ticket, workspace));
                 },
+                |_, _| {},
             )
         };
         let answered: Rc<RefCell<Vec<&'static str>>> = Rc::default();
@@ -476,6 +489,45 @@ mod tests {
         catalog.send(ask(), done("old"));
         assert!(sent.borrow().is_empty());
         assert_eq!(answered.borrow().len(), 2);
+    }
+
+    /// Sheet тела Home уходит окну с видом Home и частью тела: исход sheet окно отдаёт только
+    /// телу того же вида.
+    #[test]
+    fn home_sink_opens_the_sheet_on_behalf_of_its_view_and_part() {
+        let owner: HomeKey = (id(OTHER), 3);
+        let opened: Rc<RefCell<Vec<(HomeSheet, String)>>> = Rc::default();
+        let sink = {
+            let opened = Rc::clone(&opened);
+            sink(
+                owner,
+                HomePart::Catalog,
+                HomeRequests::default(),
+                |_, _, _| {},
+                move |sheet, content| opened.borrow_mut().push((sheet, content.ck)),
+            )
+        };
+        let content = SheetContent {
+            ck: "projects.remove".into(),
+            icon: None,
+            title: "Убрать".into(),
+            sub: None,
+            note: None,
+            width: None,
+            body: shellio_appkit::SheetBodyContent::Blank(0.0),
+            buttons: Vec::new(),
+        };
+        assert!(sink.open_sheet(content), "хост Home sheet принимает");
+        assert_eq!(
+            *opened.borrow(),
+            [(
+                HomeSheet {
+                    owner,
+                    part: HomePart::Catalog
+                },
+                "projects.remove".to_owned()
+            )]
+        );
     }
 
     /// Тела Home строят фабрики плагинов их панелей.

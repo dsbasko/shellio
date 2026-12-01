@@ -19,20 +19,28 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use serde_json::Value;
-use shellio::home::{self, HomeKey, HomePages, HomePart, HomeRequest, HomeRequests, HomeTicket};
+use shellio::bodies::Holder;
+use shellio::home::{
+    self, HomeKey, HomePages, HomePart, HomeRequest, HomeRequests, HomeSheet, HomeTicket,
+};
 use shellio::plugins::Factories;
 use shellio::scene::{self, HomeFrames};
 use shellio_appkit::{
-    App, ButtonKeys, InspectNode, Pane, PanelView, Plate, Presentation as StripPresentation, Tab,
-    TabIntent, TabStatus, TabStripState,
+    App, ButtonKeys, ExpandStub, InspectNode, Pane, PanelView, Plate,
+    Presentation as StripPresentation, SheetContent, StubCard, Tab, TabIntent, TabStatus,
+    TabStripState,
 };
 use shellio_core::WorkspaceId;
 use shellio_layout::{Geometry, Rect, Zone};
 use shellio_plugin_api::{PageRequest, PluginId, Presentation, Projections, Registry};
-use shellio_plugin_view::{Body, Done, Handled, PageDone, PanelRequest, PluginView, ViewIntent};
+use shellio_plugin_view::{
+    Body, Done, Handled, PageDone, PanelRequest, PluginView, SheetEvent, ViewIntent,
+};
 use shellio_theme::{AppTheme, Motion};
 
-use crate::layout_ui::{derived, frame, icon, keyed, side, strip_label, to_insets, zone_ck};
+use crate::layout_ui::{
+    COLUMN_PART, derived, frame, icon, keyed, side, strip_label, stub_ck, to_insets, zone_ck,
+};
 
 /// Запрос тела Home окну: номер запроса, воркспейс Home и сам запрос.
 pub type OnHomeRequest = Rc<dyn Fn(HomeRequest, WorkspaceId, PanelRequest)>;
@@ -40,6 +48,8 @@ pub type OnHomeRequest = Rc<dyn Fn(HomeRequest, WorkspaceId, PanelRequest)>;
 pub type OnHomePage = Rc<dyn Fn(HomeTicket, PageRequest)>;
 /// Щелчок в тело или по вкладке части Home: окно отдаёт фокус части позже, вне вызова AppKit.
 pub type OnHomeFocus = Rc<dyn Fn(HomePart)>;
+/// Sheet окна, который открывает тело Home: тело-владелец и состав.
+pub type OnHomeSheet = Rc<dyn Fn(HomeSheet, SheetContent)>;
 
 /// Ключ сверки колонки навигатора Home: первая часть левой зоны, как у колонки рабочей области.
 const NAVIGATOR_CK: &str = "zone.left.part.1";
@@ -51,6 +61,10 @@ const CATALOG_TAB: &str = "home.catalog";
 /// Тело части Home в своём контейнере.
 struct HomeBody {
     part: HomePart,
+    /// Заглушка «Развернуть» на месте тела меньше `min_size`: тело под ней скрыто и живо.
+    stub: ExpandStub,
+    /// Тело стоит под заглушкой.
+    stubbed: bool,
     body: Body,
     view: PanelView,
     /// Геометрия и представление, которые тело уже получило.
@@ -99,6 +113,7 @@ pub struct HomeBuild<'a> {
     pub on_request: &'a OnHomeRequest,
     pub on_page: &'a OnHomePage,
     pub on_focus: &'a OnHomeFocus,
+    pub on_sheet: &'a OnHomeSheet,
 }
 
 /// Строка вкладок плитки каталога Home: одна вкладка «Все проекты» со значком плагина, выбрана,
@@ -122,6 +137,40 @@ pub fn catalog_strip(registry: &Registry, focused: bool, keys: ButtonKeys) -> Ta
     state.focused = focused;
     state.keys = keys;
     state
+}
+
+/// Карточка заглушки части Home: подпись «<название>: здесь тесно» и кнопка «Развернуть», как у
+/// заглушки части рабочей области без развёрнутой панели (`stub` в `shell.js`).
+fn stub_card(part: HomePart) -> StubCard {
+    StubCard {
+        title: part.title().to_owned(),
+        expandable: true,
+        status: None,
+    }
+}
+
+/// Вид, который встаёт на место тела части Home: контейнер тела или его заглушка.
+trait PlaceIn {
+    fn in_plate(&self, plate: &Plate, frame: shellio_appkit::Frame);
+    fn in_pane(&self, pane: &Pane, insets: shellio_appkit::Insets);
+}
+
+impl PlaceIn for PanelView {
+    fn in_plate(&self, plate: &Plate, frame: shellio_appkit::Frame) {
+        plate.place_body(self, frame);
+    }
+    fn in_pane(&self, pane: &Pane, insets: shellio_appkit::Insets) {
+        pane.place(self, insets);
+    }
+}
+
+impl PlaceIn for ExpandStub {
+    fn in_plate(&self, plate: &Plate, frame: shellio_appkit::Frame) {
+        plate.place_body(self, frame);
+    }
+    fn in_pane(&self, pane: &Pane, insets: shellio_appkit::Insets) {
+        pane.place(self, insets);
+    }
 }
 
 /// Часть Home, которой намерение строки вкладок отдаёт фокус: выбор вкладки каталога. Закрытие,
@@ -191,6 +240,7 @@ impl HomeHost {
             };
             self.requests.borrow_mut().open(part, owner.1);
             let on_request = Rc::clone(build.on_request);
+            let on_sheet = Rc::clone(build.on_sheet);
             let sink = home::sink(
                 owner,
                 part,
@@ -198,6 +248,7 @@ impl HomeHost {
                 move |ticket, to, asked| {
                     on_request(ticket, to, asked);
                 },
+                move |body, content| on_sheet(body, content),
             );
             let on_page = Rc::clone(build.on_page);
             let pages = home::page_reader(owner, Rc::clone(&self.pages), move |ticket, request| {
@@ -222,8 +273,11 @@ impl HomeHost {
             view.set_flat(part == HomePart::Navigator);
             view.set_body(body.view().body());
             view.set_hidden(true);
+            let stub = self.build_stub(build, part, &focus);
             parts.push(HomeBody {
                 part,
+                stub,
+                stubbed: false,
                 body,
                 view,
                 adapted: None,
@@ -245,6 +299,26 @@ impl HomeHost {
             focus,
             unfocused: true,
         });
+    }
+
+    /// Заглушка части `part`: щелчок в неё и кнопка «Развернуть» отдают фокус части. Развернуть на
+    /// Home нечего — панелей ядра у Home нет (ADR-0025), как у кнопки «Развернуть» строки вкладок.
+    fn build_stub(
+        &self,
+        build: &HomeBuild<'_>,
+        part: HomePart,
+        focus: &Rc<Cell<HomePart>>,
+    ) -> ExpandStub {
+        let pressed = Rc::clone(focus);
+        let on_focus = Rc::clone(build.on_focus);
+        let stub = ExpandStub::new(build.app, build.theme, stub_card(part), move |_| {
+            pressed.set(part);
+            on_focus(part);
+        });
+        stub.set_key(self.keys.zoom.as_deref());
+        stub.set_flat(part == HomePart::Navigator);
+        stub.set_hidden(true);
+        stub
     }
 
     fn build_plate(&self, build: &HomeBuild<'_>, focused: bool) -> Option<Plate> {
@@ -301,17 +375,24 @@ impl HomeHost {
         for part in &mut view.parts {
             let Some((_, rect, geometry)) = home.body(part.part) else {
                 part.view.set_hidden(true);
+                part.stub.set_hidden(true);
+                part.stubbed = false;
                 continue;
             };
+            // Тело меньше `min_size` скрыто под заглушкой и неактивно, как тело панели под ней.
+            let stubbed = home.stub(part.part);
+            let shown: &dyn PlaceIn = if stubbed { &part.stub } else { &part.view };
             match (part.part, plate) {
                 (HomePart::Catalog, Some((plate, frames))) => {
-                    plate.place_body(&part.view, frame(scene::relative(rect, frames.frame)));
+                    shown.in_plate(plate, frame(scene::relative(rect, frames.frame)));
                 }
                 (HomePart::Catalog, None) | (HomePart::Navigator, _) => {
-                    container.place(&part.view, to_insets(scene::insets(rect, area)));
+                    shown.in_pane(container, to_insets(scene::insets(rect, area)));
                 }
             }
-            part.view.set_hidden(false);
+            part.view.set_hidden(stubbed);
+            part.stub.set_hidden(!stubbed);
+            part.stubbed = stubbed;
             let model = PluginId::new(part.part.plugin())
                 .ok()
                 .and_then(|plugin| registry.get(&plugin))
@@ -322,9 +403,10 @@ impl HomeHost {
                 part.body.view_mut().adapt(&geometry, &presentation);
                 part.adapted = Some((geometry, presentation));
             }
-            if part.active != visible {
-                part.active = visible;
-                part.body.view_mut().set_active(visible);
+            let active = visible && !stubbed;
+            if part.active != active {
+                part.active = active;
+                part.body.view_mut().set_active(active);
             }
             let focused = part.part == focus;
             if part.focused != focused {
@@ -334,7 +416,11 @@ impl HomeHost {
         }
         if visible && view.unfocused {
             view.unfocused = false;
-            if let Some(part) = view.parts.iter().find(|part| part.part == focus) {
+            if let Some(part) = view
+                .parts
+                .iter()
+                .find(|part| part.part == focus && !part.stubbed)
+            {
                 part.body.view().focus_preferred();
             }
         }
@@ -347,7 +433,7 @@ impl HomeHost {
         if let Some(part) = self.view.as_ref().and_then(|view| {
             view.parts
                 .iter()
-                .find(|part| part.part == HomePart::Catalog)
+                .find(|part| part.part == HomePart::Catalog && !part.stubbed)
         }) {
             part.body.view().focus_preferred();
         }
@@ -379,6 +465,9 @@ impl HomeHost {
         if self.keys != keys {
             self.keys = keys;
             self.restrip(registry);
+            for part in self.view.iter().flat_map(|view| &view.parts) {
+                part.stub.set_key(self.keys.zoom.as_deref());
+            }
         }
     }
 
@@ -421,18 +510,37 @@ impl HomeHost {
     /// колонка навигатора `home.navigator` — `zone.left.part.1` с производным телом
     /// `home.navigator.column`; каталог — производный контейнер зоны `home.zone.center`, плитка
     /// `home.catalog.part` (`zone.center.part.1` со строкой вкладок) и контейнер тела
-    /// `home.catalog`. Тела — `home.<часть>.body…` с ключами от ключа тела части.
+    /// `home.catalog`. Тела — `home.<часть>.body…` с ключами от ключа тела части. Под заглушкой
+    /// контейнер тела скрыт: его место — производные узлы с кадром заглушки, а сама она —
+    /// `home.<часть>.stub` с ключами `<ключ тела>.stub…`, как у заглушки части рабочей области.
     pub fn inspect(&self, parent: &str) -> Vec<InspectNode> {
         let Some(view) = self.view.as_ref() else {
             return Vec::new();
         };
         let mut nodes = Vec::new();
         for part in &view.parts {
-            if part.view.is_hidden() {
+            if part.view.is_hidden() && !part.stubbed {
                 continue;
             }
             let id = format!("home.{}", part.part.name());
             match part.part {
+                HomePart::Navigator if part.stubbed => {
+                    let ck = format!("{NAVIGATOR_CK}.body");
+                    let list = part.stub.inspect(&format!("{id}.stub"), None);
+                    let Some(root) = list.first() else {
+                        continue;
+                    };
+                    let mut column =
+                        derived(root, id.clone(), COLUMN_PART, NAVIGATOR_CK.into(), None);
+                    column.parent = Some(parent.to_owned());
+                    let mut body =
+                        derived(root, format!("{id}.column"), "ColumnBody", ck.clone(), None);
+                    body.parent = Some(id.clone());
+                    let under = body.id.clone();
+                    nodes.push(column);
+                    nodes.push(body);
+                    nodes.extend(stub_nodes(list, &under, &ck));
+                }
                 HomePart::Navigator => {
                     let node = part.view.inspect(&id, Some(parent));
                     let ck = format!("{NAVIGATOR_CK}.body");
@@ -473,6 +581,16 @@ impl HomeHost {
                         None => parent.to_owned(),
                     };
                     let ck = format!("{CATALOG_CK}.body");
+                    if part.stubbed {
+                        let list = part.stub.inspect(&format!("{id}.stub"), None);
+                        if let Some(root) = list.first() {
+                            let mut body = derived(root, id.clone(), "PartBody", ck.clone(), None);
+                            body.parent = Some(holder);
+                            nodes.push(body);
+                            nodes.extend(stub_nodes(list, &id, &ck));
+                        }
+                        continue;
+                    }
                     nodes.push(part.view.inspect(&id, Some(&holder)).with_ck(ck.clone()));
                     nodes.extend(body_nodes(&id, part.body.view(), &ck, None));
                 }
@@ -493,12 +611,38 @@ impl HomeHost {
         drop(self.pages.borrow_mut().close(view.owner));
         for part in view.parts {
             part.view.set_hidden(true);
+            part.stub.set_hidden(true);
             part.body.close();
         }
         // Контейнеры тел уже освобождены: плитка уходит последней.
         if let Some(plate) = view.plate {
             plate.set_hidden(true);
         }
+    }
+
+    /// Где тело Home `sheet` — владелец sheet окна. Вид Home живёт, пока окно на Home, поэтому
+    /// припаркованного тела у Home нет: вид того же поколения с этой частью — `Shown`.
+    pub fn sheet_holder(&self, sheet: HomeSheet) -> Holder {
+        let live = self.view.as_ref().is_some_and(|view| {
+            view.owner == sheet.owner && view.parts.iter().any(|part| part.part == sheet.part)
+        });
+        if live { Holder::Shown } else { Holder::Gone }
+    }
+
+    /// Исход sheet окна телу Home `sheet`, если оно живо. `false` — тела этого вида нет: поздний
+    /// исход отброшен.
+    pub fn sheet_event(&mut self, sheet: HomeSheet, event: SheetEvent) -> bool {
+        let part = self
+            .view
+            .as_mut()
+            .filter(|view| view.owner == sheet.owner)
+            .and_then(|view| view.parts.iter_mut().find(|part| part.part == sheet.part));
+        let Some(part) = part else {
+            shellio_appkit::late_callback(shellio::bodies::LATE_DONE);
+            return false;
+        };
+        part.body.view_mut().sheet(event);
+        true
     }
 
     /// Обратный вызов исхода запроса `ticket`, если тело Home его ещё ждёт.
@@ -522,9 +666,32 @@ impl HomeHost {
         }
         for part in &mut view.parts {
             part.view.set_theme(theme);
+            part.stub.set_theme(theme);
             part.body.view_mut().set_theme(theme);
         }
     }
+}
+
+/// Узлы заглушки части под производным телом `under` с ключами от ключа тела `ck`: корень —
+/// `<ck>.stub`, подпись и кнопка — `<ck>.stub.label`, `<ck>.stub.expand`.
+fn stub_nodes(list: Vec<InspectNode>, under: &str, ck: &str) -> Vec<InspectNode> {
+    let Some(id) = list.first().map(|root| root.id.clone()) else {
+        return Vec::new();
+    };
+    let base = format!("{ck}.stub");
+    list.into_iter()
+        .map(|mut node| {
+            if node.id == id {
+                node.parent = Some(under.to_owned());
+            }
+            node.ck = node
+                .facts
+                .visible
+                .then(|| stub_ck(&base, &node.id[id.len()..]))
+                .flatten();
+            node
+        })
+        .collect()
 }
 
 /// Узлы тела части `holder` с ключами от ключа тела `ck`: префикс с точкой, как у тел панелей
@@ -674,6 +841,63 @@ mod tests {
                 ("home.navigator.list.row.1", Some("home.navigator.column")),
             ]
         );
+    }
+
+    /// Заглушка части Home встаёт под производное тело и получает ключи заглушки от ключа тела;
+    /// скрытый узел ключа не несёт.
+    #[test]
+    fn stub_nodes_hang_under_the_body_with_stub_keys() {
+        let mut hidden = node(
+            "home.catalog.stub.expand.label",
+            Some("home.catalog.stub.expand"),
+        );
+        hidden.facts.visible = false;
+        let list = vec![
+            node("home.catalog.stub", None),
+            node("home.catalog.stub.label", Some("home.catalog.stub")),
+            node("home.catalog.stub.expand", Some("home.catalog.stub")),
+            hidden,
+        ];
+        let nodes = stub_nodes(list, "home.catalog", "zone.center.part.1.body");
+        let got: Vec<_> = nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node.parent.as_deref(), node.ck.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "home.catalog.stub",
+                    Some("home.catalog"),
+                    Some("zone.center.part.1.body.stub")
+                ),
+                (
+                    "home.catalog.stub.label",
+                    Some("home.catalog.stub"),
+                    Some("zone.center.part.1.body.stub.label")
+                ),
+                (
+                    "home.catalog.stub.expand",
+                    Some("home.catalog.stub"),
+                    Some("zone.center.part.1.body.stub.expand")
+                ),
+                (
+                    "home.catalog.stub.expand.label",
+                    Some("home.catalog.stub.expand"),
+                    None
+                ),
+            ]
+        );
+    }
+
+    /// Заглушка части Home — подпись с названием части и кнопка «Развернуть» без причины статуса.
+    #[test]
+    fn stub_card_names_the_part_and_keeps_the_button() {
+        for part in HomePart::ALL {
+            let card = stub_card(part);
+            assert_eq!(card.title, part.title());
+            assert!(card.expandable && card.status.is_none(), "{part:?}");
+        }
     }
 
     #[test]

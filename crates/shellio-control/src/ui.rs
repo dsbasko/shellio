@@ -1193,6 +1193,8 @@ pub enum SheetOwnerView {
     Panel,
     /// Форма воркспейса окна: «Новый воркспейс» или «Воркспейс».
     Workspace,
+    /// Sheet тела вида Home: у Home нет панели, ключа `panel` нет.
+    Home,
 }
 
 impl SheetOwnerView {
@@ -1201,6 +1203,7 @@ impl SheetOwnerView {
             Self::Gallery => "gallery",
             Self::Panel => "panel",
             Self::Workspace => "workspace",
+            Self::Home => "home",
         }
     }
 }
@@ -3436,6 +3439,19 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
             UiReply::Overlay(Box::new(form))
+        );
+        // Sheet тела Home: владелец `home` без ключа `panel`.
+        let mut home = sheet.clone();
+        if let Some(open) = home.sheet.as_mut() {
+            open.owner = SheetOwnerView::Home;
+        }
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(home.clone()))).unwrap();
+        assert_eq!(json["overlay"]["sheet"]["owner"], "home");
+        assert!(json["overlay"]["sheet"].get("panel").is_none());
+        assert_eq!(SheetOwnerView::Home.as_str(), "home");
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(home))
         );
         let panel: PanelId =
             serde_json::from_value(json!("00000000-0000-0000-0000-000000000003")).unwrap();

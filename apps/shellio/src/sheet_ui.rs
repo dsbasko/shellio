@@ -2,10 +2,11 @@
 //! маршрутизатор клавиш (`key_router`): окно открывает и закрывает их вместе. Чей sheet открыт,
 //! решает, что делает его действие.
 //!
-//! Sheet тела панели закрывает любое его действие и любой другой путь; исход закрытия тело
-//! получает методом вида ([`Notice`]), а не исходом запроса.
+//! Sheet тела панели и тела Home закрывает любое его действие и любой другой путь; исход закрытия
+//! тело получает методом вида ([`Notice`]), а не исходом запроса.
 
 use shellio::bodies::SheetBody;
+use shellio::home::HomeSheet;
 use shellio::workspace_form::Form;
 use shellio_appkit::{
     App, ButtonKind, InspectNode, MainWindow, Sheet, SheetAction, SheetContent, SheetFormIntent,
@@ -23,6 +24,15 @@ pub enum SheetOwner {
     Panel(SheetBody),
     /// Форма воркспейса окна: что делает действие, решает окно.
     Workspace(Form),
+    /// Sheet тела вида Home своего поколения: любое действие закрывает его и уходит телу.
+    Home(HomeSheet),
+}
+
+/// Тело-владелец sheet, которому уходит исход: тело панели или тело Home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Teller {
+    Panel(SheetBody),
+    Home(HomeSheet),
 }
 
 impl SheetOwner {
@@ -31,13 +41,23 @@ impl SheetOwner {
             Self::Gallery => SheetOwnerView::Gallery,
             Self::Panel(_) => SheetOwnerView::Panel,
             Self::Workspace(_) => SheetOwnerView::Workspace,
+            Self::Home(_) => SheetOwnerView::Home,
         }
     }
 
     fn panel(self) -> Option<SheetBody> {
         match self {
-            Self::Gallery | Self::Workspace(_) => None,
+            Self::Gallery | Self::Workspace(_) | Self::Home(_) => None,
             Self::Panel(body) => Some(body),
+        }
+    }
+
+    /// Тело, которому уходит исход sheet; у пробного sheet и формы воркспейса его нет.
+    fn teller(self) -> Option<Teller> {
+        match self {
+            Self::Gallery | Self::Workspace(_) => None,
+            Self::Panel(body) => Some(Teller::Panel(body)),
+            Self::Home(body) => Some(Teller::Home(body)),
         }
     }
 }
@@ -57,7 +77,7 @@ pub enum Closing {
 /// Исход sheet для тела-владельца.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Notice {
-    pub body: SheetBody,
+    pub body: Teller,
     pub event: SheetEvent,
 }
 
@@ -72,7 +92,7 @@ impl Owners {
     /// действия для него; тот же владелец показывает новый состав, и его действие не бросается.
     pub fn open(&mut self, owner: SheetOwner) -> Option<Notice> {
         let previous = self.open.replace(owner)?;
-        let body = previous.panel().filter(|_| previous != owner)?;
+        let body = previous.teller().filter(|_| previous != owner)?;
         Some(Notice {
             body,
             event: SheetEvent::Dismissed,
@@ -81,7 +101,7 @@ impl Owners {
 
     /// Sheet закрыт по причине `closing`. Исход получает только тело-владелец, которое ещё живо.
     pub fn close(&mut self, closing: Closing) -> Option<Notice> {
-        let body = self.open.take()?.panel()?;
+        let body = self.open.take()?.teller()?;
         let event = match closing {
             Closing::Action(index) => SheetEvent::Action(index),
             Closing::Dismiss => SheetEvent::Dismissed,
@@ -262,7 +282,10 @@ mod tests {
     }
 
     fn notice(body: SheetBody, event: SheetEvent) -> Option<Notice> {
-        Some(Notice { body, event })
+        Some(Notice {
+            body: Teller::Panel(body),
+            event,
+        })
     }
 
     #[test]
@@ -333,5 +356,52 @@ mod tests {
         let owner = body(3, 1);
         assert_eq!(SheetOwner::Panel(owner).view(), SheetOwnerView::Panel);
         assert_eq!(SheetOwner::Panel(owner).panel(), Some(owner));
+    }
+
+    /// Sheet тела Home: исход получает тело того же вида и части; sheet нового вида Home — другой
+    /// владелец, прежний получает закрытие без действия; ушедшему виду сообщать некому.
+    #[test]
+    fn home_sheet_tells_its_own_view_and_is_replaced_by_a_new_one() {
+        let workspace: shellio_core::WorkspaceId =
+            serde_json::from_value(serde_json::json!("00000000-0000-0000-0000-0000000000aa"))
+                .unwrap();
+        let catalog = |generation| HomeSheet {
+            owner: (workspace, generation),
+            part: shellio::home::HomePart::Catalog,
+        };
+        let told = |sheet, event| {
+            Some(Notice {
+                body: Teller::Home(sheet),
+                event,
+            })
+        };
+        let owner = SheetOwner::Home(catalog(1));
+        assert_eq!(owner.view(), SheetOwnerView::Home);
+        assert_eq!(owner.panel(), None, "у sheet Home нет панели");
+        for (closing, event) in [
+            (Closing::Action(1), Some(SheetEvent::Action(1))),
+            (Closing::Dismiss, Some(SheetEvent::Dismissed)),
+            (Closing::Gone, None),
+        ] {
+            let mut owners = Owners::default();
+            assert_eq!(owners.open(owner), None);
+            assert_eq!(
+                owners.close(closing),
+                event.and_then(|event| told(catalog(1), event)),
+                "{closing:?}"
+            );
+        }
+        let mut owners = Owners::default();
+        owners.open(owner);
+        assert_eq!(owners.open(owner), None, "новый состав того же тела");
+        assert_eq!(
+            owners.open(SheetOwner::Home(catalog(2))),
+            told(catalog(1), SheetEvent::Dismissed),
+            "вид Home пересобран"
+        );
+        assert_eq!(
+            owners.open(SheetOwner::Panel(body(1, 7))),
+            told(catalog(2), SheetEvent::Dismissed)
+        );
     }
 }
