@@ -21,6 +21,9 @@ pub enum PopoverOwner {
     /// Поповер воркспейса `workspace.popover`, открытый в этом воркспейсе: строка поповера,
     /// открытого в другом воркспейсе, ничего не меняет.
     Workspace(WorkspaceId),
+    /// Выбор «Проекты в списке» `project.picker`: строка переключает галочку и поповер не
+    /// закрывает. Воркспейс выбора и его выдачу держит окно.
+    Picker,
 }
 
 impl PopoverOwner {
@@ -29,6 +32,7 @@ impl PopoverOwner {
             Self::Gallery => PopoverOwnerView::Gallery,
             Self::Notifications => PopoverOwnerView::Notifications,
             Self::Workspace(_) => PopoverOwnerView::Workspace,
+            Self::Picker => PopoverOwnerView::Picker,
         }
     }
 }
@@ -234,6 +238,7 @@ impl PopoverUi {
                 })
                 .collect(),
             focused: self.view.holds_focus(),
+            picker: None,
         })
     }
 }

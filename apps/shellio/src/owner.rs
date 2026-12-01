@@ -601,6 +601,7 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         | UiRequest::InputJournal
         | UiRequest::Command(_)
         | UiRequest::Filter { .. }
+        | UiRequest::Picker { .. }
         | UiRequest::Gallery(_)
         | UiRequest::Overlay
         | UiRequest::PaletteOpen { .. }
@@ -984,6 +985,10 @@ mod tests {
             UiRequest::Command(UiCommand::NotificationsOpen),
             UiRequest::Command(UiCommand::ProjectsManage),
             UiRequest::Command(UiCommand::WorkspacePopover),
+            UiRequest::Command(UiCommand::ProjectPicker),
+            UiRequest::Picker {
+                query: "api".into(),
+            },
             UiRequest::Notifications,
             UiRequest::NotificationRun { id: 1 },
             UiRequest::Filter {

@@ -284,12 +284,15 @@ pub enum UiCommand {
     /// Поповер воркспейса у кнопки заголовка: воркспейсы и действия воркспейса. Повтор при
     /// открытом поповере закрывает его.
     WorkspacePopover,
+    /// Выбор «Проекты в списке» активного воркспейса: галочки показывают и скрывают проекты
+    /// списка сразу. Повтор при открытом выборе закрывает его.
+    ProjectPicker,
 }
 
 impl UiCommand {
     /// Все действия: по одному на каждое значение выбора оформления, каждую цель скрытия, каждое
     /// движение списка, каждое действие режима, каждый шаг истории и каждое наложение.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::WindowClose,
         Self::AppQuit,
         Self::AppearanceSet(AppearanceChoice::Light),
@@ -322,6 +325,7 @@ impl UiCommand {
         Self::NotificationsOpen,
         Self::ProjectsManage,
         Self::WorkspacePopover,
+        Self::ProjectPicker,
     ];
 
     /// Имя команды в управляющем API.
@@ -339,7 +343,8 @@ impl UiCommand {
             | Self::OverlayOpen(_)
             | Self::NotificationsOpen
             | Self::ProjectsManage
-            | Self::WorkspacePopover => self.keymap_name(),
+            | Self::WorkspacePopover
+            | Self::ProjectPicker => self.keymap_name(),
         }
     }
 
@@ -365,6 +370,7 @@ impl UiCommand {
             Self::NotificationsOpen => "notifications.open",
             Self::ProjectsManage => "projects.manage",
             Self::WorkspacePopover => "workspace.popover",
+            Self::ProjectPicker => "project.picker",
         }
     }
 
@@ -417,6 +423,7 @@ mod tests {
             ("notifications.open", "notifications.open"),
             ("projects.manage", "projects.manage"),
             ("workspace.popover", "workspace.popover"),
+            ("project.picker", "project.picker"),
         ];
         assert_eq!(UiCommand::ALL.len(), expected.len());
         for (command, (name, keymap)) in UiCommand::ALL.into_iter().zip(expected) {

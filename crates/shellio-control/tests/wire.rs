@@ -300,6 +300,9 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Ui(UiRequest::Command(UiCommand::WorkspacePopover)) => {
             "request.ui.workspace_popover"
         }
+        RequestBody::Ui(
+            UiRequest::Command(UiCommand::ProjectPicker) | UiRequest::Picker { .. },
+        ) => "request.ui.project_picker",
         RequestBody::Ui(UiRequest::NotificationsHold { .. }) => "request.ui.notifications_hold",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
@@ -507,6 +510,13 @@ fn requests() -> Vec<Request> {
         request(
             73,
             RequestBody::Ui(UiRequest::Command(UiCommand::WorkspacePopover)),
+        ),
+        // `navigator-panel`, задача 33: выбор «Проекты в списке» с запросом.
+        request(
+            74,
+            RequestBody::Ui(UiRequest::Picker {
+                query: "shell".into(),
+            }),
         ),
         // `navigator-panel`, задача 17.2: часы потока на время съёмки сверки.
         request(
@@ -1681,6 +1691,7 @@ fn overlay_popover_view() -> OverlayView {
             ],
             cursor: Some("r1".into()),
             focused: true,
+            picker: None,
         }),
         sheet: None,
     }
@@ -2821,6 +2832,13 @@ fn ui_replies_answer_only_their_request() {
         (UiRequest::Command(UiCommand::NotificationsOpen), "accepted"),
         (UiRequest::Command(UiCommand::ProjectsManage), "accepted"),
         (UiRequest::Command(UiCommand::WorkspacePopover), "accepted"),
+        (UiRequest::Command(UiCommand::ProjectPicker), "accepted"),
+        (
+            UiRequest::Picker {
+                query: "shell".into(),
+            },
+            "accepted",
+        ),
         (
             UiRequest::CmdlineRun {
                 text: "zoom".into(),

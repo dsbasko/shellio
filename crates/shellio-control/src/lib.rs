@@ -43,12 +43,12 @@ pub use ui::{
     NotificationsView, OverlaySourceView, OverlayView, OverlayViewKind, OwnedWindowRole,
     OwnedWindowView, PaletteCategory, PaletteChange, PaletteGroupView, PaletteLatencyView,
     PaletteRowView, PaletteSampleView, PaletteStateView, PanelMode, PanelNodeView, PartNodeView,
-    PopoverOwnerView, PopoverRowView, PopoverStateView, ReceiptSource, ReceiptView, ReceiptsView,
-    Rect, Rgba, RowViewsView, RunLoopView, ScreenView, ShadowView, SheetActionView, SheetOwnerView,
-    SheetStateView, SheetView, Size, StartupView, StatsView, StripButtonView, StyleView, TabAxis,
-    TabItemView, TabRegime, TabStatusView, TabStripView, TabZone, TextFieldView, TreeListView,
-    TreeMutation, TreeRowView, UI_TIMEOUT, UiGate, UiRefusal, UiReply, UiRequest, VirtualListView,
-    WhichItemView, WhichKeyView, WindowMode, WindowView,
+    PickerView, PopoverOwnerView, PopoverRowView, PopoverStateView, ReceiptSource, ReceiptView,
+    ReceiptsView, Rect, Rgba, RowViewsView, RunLoopView, ScreenView, ShadowView, SheetActionView,
+    SheetOwnerView, SheetStateView, SheetView, Size, StartupView, StatsView, StripButtonView,
+    StyleView, TabAxis, TabItemView, TabRegime, TabStatusView, TabStripView, TabZone,
+    TextFieldView, TreeListView, TreeMutation, TreeRowView, UI_TIMEOUT, UiGate, UiRefusal, UiReply,
+    UiRequest, VirtualListView, WhichItemView, WhichKeyView, WindowMode, WindowView,
 };
 pub use wire::{
     Activation, CatalogRequest, CausesRequest, Hello, HelloReply, Launch, LaunchReceipt, OkValue,

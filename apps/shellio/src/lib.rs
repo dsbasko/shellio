@@ -30,6 +30,7 @@ pub mod owner;
 pub mod palette_latency;
 pub mod palette_source;
 pub mod plugins;
+pub mod project_picker;
 pub mod projections;
 pub mod receipts;
 pub mod scene;

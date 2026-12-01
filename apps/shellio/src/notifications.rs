@@ -514,6 +514,17 @@ impl Notifications {
         }
     }
 
+    /// Скрытие проектов галочкой выбора «Проекты в списке»: его отклик уведомления не даёт, как
+    /// `projHide(id, {silent: true})` прототипа. Исход команды окно отдаёт в [`Self::settle`].
+    pub fn quiet_hide(&mut self, workspace: WorkspaceId, projects: Vec<ProjectId>) -> Run {
+        let echo = self.expect(ListEdit::Hide, workspace, &projects);
+        Run {
+            command: Command::ProjectHide { projects },
+            scope: TreeScope::Workspace(workspace),
+            echo: Some(echo),
+        }
+    }
+
     fn expect(
         &mut self,
         edit: ListEdit,
@@ -1401,6 +1412,40 @@ mod tests {
             titles(&stream, ws(1)),
             ["Скрыто из списка: 1 проект", "Забыто 2 проекта"]
         );
+    }
+
+    #[test]
+    fn a_picker_hide_is_quiet_and_the_next_hide_is_not() {
+        let (mut stream, mut state) = (Notifications::default(), world());
+        let run = stream.quiet_hide(ws(1), vec![pr(2)]);
+        assert_eq!(
+            run.command,
+            Command::ProjectHide {
+                projects: vec![pr(2)]
+            }
+        );
+        assert_eq!(run.scope, TreeScope::Workspace(ws(1)));
+        stream.settle(run.echo.unwrap(), Some(Revision(1)), Revision(0));
+        feed(
+            &mut stream,
+            &mut state,
+            1,
+            Some(Origin::Interface),
+            vec![hide(2, 1)],
+        );
+        assert_eq!(
+            stream.list(ws(1)).count(),
+            0,
+            "галочка выбора уведомления не даёт"
+        );
+        feed(
+            &mut stream,
+            &mut state,
+            2,
+            Some(Origin::Interface),
+            vec![hide(1, 0)],
+        );
+        assert_eq!(titles(&stream, ws(1)), ["Проект «orbit» скрыт из списка"]);
     }
 
     #[test]

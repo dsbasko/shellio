@@ -2521,6 +2521,85 @@ async fn ui_workspace_popover_reaches_the_owner() -> TestResult {
     owner.stop().await
 }
 
+/// Порт UI, который записывает поданные `project.picker`: `None` — действие без запроса.
+#[derive(Clone)]
+struct PickerUi {
+    opened: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl UiHandler for PickerUi {
+    fn ui(
+        &self,
+        request: UiRequest,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send {
+        let query = match &request {
+            UiRequest::Command(UiCommand::ProjectPicker) => Some(None),
+            UiRequest::Picker { query } => Some(Some(query.clone())),
+            _ => None,
+        };
+        let reply = match query {
+            Some(query) if gate.begin() => {
+                self.opened
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .push(query);
+                Ok(UiReply::Accepted(Accepted {
+                    command: request.name().to_owned(),
+                    pid: std::process::id(),
+                    generation: 1,
+                }))
+            }
+            _ => Err(UiRefusal::NoUi),
+        };
+        ready(reply)
+    }
+}
+
+/// `ui picker open` и `ui picker open --query` отдельным процессом доходят до порта UI под
+/// именем keymap `project.picker` и получают квитанцию; лишний операнд и чужой глагол — код 2 без
+/// вызова; ревизия ядра прежняя.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ui_picker_reaches_the_owner() -> TestResult {
+    let dir = Dir::new()?;
+    let ui = PickerUi {
+        opened: Arc::new(Mutex::new(Vec::new())),
+    };
+    let owner = Owner::start_with(&dir, ui.clone()).await?;
+    let before = revision(&dir).await?;
+    match dir
+        .run(&["ui", "picker", "open", "--json"])
+        .await?
+        .expect(0)?
+        .frame()?
+    {
+        Response::Ok {
+            value: OkValue::Ui(UiReply::Accepted(accepted)),
+            ..
+        } => assert_eq!(accepted.command, "project.picker"),
+        other => {
+            return Err(format!("ui picker open: ожидалась квитанция, получено {other:?}").into());
+        }
+    }
+    dir.run(&["ui", "picker", "open", "--query", "api"])
+        .await?
+        .expect(0)?;
+    dir.run(&["ui", "picker", "open", "now"]).await?.expect(2)?;
+    dir.run(&["ui", "picker", "close"]).await?.expect(2)?;
+    assert_eq!(
+        *ui.opened
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()),
+        [None, Some("api".to_owned())]
+    );
+    assert_eq!(
+        revision(&dir).await?,
+        before,
+        "открытие выбора ревизию не меняет"
+    );
+    owner.stop().await
+}
+
 /// Порт UI с историей из трёх точек: `history.*` двигает курсор, `ui.history` его читает.
 #[derive(Clone)]
 struct HistoryUi {

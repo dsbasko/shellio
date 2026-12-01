@@ -52,6 +52,10 @@ pub enum UiRequest {
     /// `panel.filter` с полем `text`: текст фильтра панели с фокусом, пустой снимает фильтр. Тот
     /// же запрос без `text` — действие [`UiCommand::PanelFilter`].
     Filter { text: String },
+    /// `project.picker` с полем `query`: выбор «Проекты в списке» с этим запросом, открытый выбор
+    /// получает запрос вместо прежнего. Тот же запрос без `query` — действие
+    /// [`UiCommand::ProjectPicker`].
+    Picker { query: String },
     /// Служебная команда галереи.
     Gallery(GalleryCommand),
     /// `ui.cell`: переопределение контраста и движения в окне владельца с явным
@@ -355,6 +359,7 @@ impl UiRequest {
             Self::InputJournal => "gallery.input.journal",
             Self::Command(command) => command.name(),
             Self::Filter { .. } => UiCommand::PanelFilter.name(),
+            Self::Picker { .. } => UiCommand::ProjectPicker.name(),
             Self::Gallery(command) => command.name(),
             Self::Cell { .. } => "ui.cell",
             Self::WindowSize { .. } => "ui.window.size",
@@ -387,6 +392,7 @@ impl UiRequest {
             | Self::InputJournal => false,
             Self::Command(_)
             | Self::Filter { .. }
+            | Self::Picker { .. }
             | Self::Gallery(_)
             | Self::Cell { .. }
             | Self::WindowSize { .. }
@@ -419,6 +425,7 @@ impl UiRequest {
                 | (
                     Self::Command(_)
                         | Self::Filter { .. }
+                        | Self::Picker { .. }
                         | Self::Gallery(_)
                         | Self::WindowSize { .. }
                         | Self::Latency { .. }
@@ -457,6 +464,13 @@ struct AppearanceArgs {
 struct FilterArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PickerArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    query: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -661,6 +675,8 @@ enum WireUiRequest {
     ProjectsManage(NoArgs),
     #[serde(rename = "workspace.popover")]
     WorkspacePopover(NoArgs),
+    #[serde(rename = "project.picker")]
+    ProjectPicker(PickerArgs),
     #[serde(rename = "ui.notifications.hold")]
     NotificationsHold(NotificationsHoldArgs),
     #[serde(rename = "ui.overlay")]
@@ -804,6 +820,12 @@ impl From<WireUiRequest> for UiRequest {
             WireUiRequest::WorkspacePopover(NoArgs {}) => {
                 Self::Command(UiCommand::WorkspacePopover)
             }
+            WireUiRequest::ProjectPicker(PickerArgs { query: None }) => {
+                Self::Command(UiCommand::ProjectPicker)
+            }
+            WireUiRequest::ProjectPicker(PickerArgs { query: Some(query) }) => {
+                Self::Picker { query }
+            }
             WireUiRequest::NotificationRun(NotificationRunArgs { id }) => {
                 Self::NotificationRun { id }
             }
@@ -937,6 +959,10 @@ impl From<UiRequest> for WireUiRequest {
             UiRequest::NotificationRun { id } => Self::NotificationRun(NotificationRunArgs { id }),
             UiRequest::Command(UiCommand::ProjectsManage) => Self::ProjectsManage(NoArgs {}),
             UiRequest::Command(UiCommand::WorkspacePopover) => Self::WorkspacePopover(NoArgs {}),
+            UiRequest::Command(UiCommand::ProjectPicker) => {
+                Self::ProjectPicker(PickerArgs { query: None })
+            }
+            UiRequest::Picker { query } => Self::ProjectPicker(PickerArgs { query: Some(query) }),
             UiRequest::NotificationsHold { on } => {
                 Self::NotificationsHold(NotificationsHoldArgs { on })
             }
@@ -1143,6 +1169,8 @@ pub enum PopoverOwnerView {
     Notifications,
     /// Поповер воркспейса `workspace.popover`.
     Workspace,
+    /// Выбор «Проекты в списке» `project.picker`.
+    Picker,
 }
 
 impl PopoverOwnerView {
@@ -1151,6 +1179,7 @@ impl PopoverOwnerView {
             Self::Gallery => "gallery",
             Self::Notifications => "notifications",
             Self::Workspace => "workspace",
+            Self::Picker => "picker",
         }
     }
 }
@@ -1167,7 +1196,8 @@ pub struct PopoverRowView {
     pub trail: Option<String>,
     /// У строки есть действие: её ведёт курсор и нажимает щелчок.
     pub action: bool,
-    /// Строка отмечена галочкой: активный воркспейс поповера воркспейса.
+    /// Строка отмечена галочкой: активный воркспейс поповера воркспейса, проект в списке у
+    /// выбора проектов.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub current: bool,
     /// Клавиша строки, показанная плашкой справа.
@@ -1187,6 +1217,20 @@ pub struct PopoverStateView {
     pub cursor: Option<String>,
     /// Ввод окна у поповера.
     pub focused: bool,
+    /// Запрос и итоги выдачи выбора проектов; у прочих поповеров нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picker: Option<PickerView>,
+}
+
+/// Запрос и итоги выдачи выбора «Проекты в списке».
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PickerView {
+    pub query: String,
+    /// Показано строк проектов: не больше 100.
+    pub shown: u32,
+    /// Совпало проектов: за пределом 100 — строка «Показано 100 из N».
+    pub found: u32,
 }
 
 /// Чей открытый sheet.
@@ -2744,6 +2788,18 @@ mod tests {
                 true,
             ),
             (
+                UiRequest::Command(UiCommand::ProjectPicker),
+                "project.picker",
+                true,
+            ),
+            (
+                UiRequest::Picker {
+                    query: "shell".into(),
+                },
+                "project.picker",
+                true,
+            ),
+            (
                 UiRequest::Gallery(GalleryCommand::InputReset),
                 "gallery.input.reset",
                 true,
@@ -3420,6 +3476,7 @@ mod tests {
                 }],
                 cursor: Some("r1".into()),
                 focused: true,
+                picker: None,
             }),
             ..closed.clone()
         };
@@ -3445,7 +3502,27 @@ mod tests {
         assert_eq!(json["overlay"]["popover"]["rows"][0]["key"], "⌘1");
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
-            UiReply::Overlay(Box::new(marked))
+            UiReply::Overlay(Box::new(marked.clone()))
+        );
+        // Выбор проектов несёт запрос и итоги выдачи.
+        let mut picker = marked;
+        if let Some(popover) = picker.popover.as_mut() {
+            popover.owner = PopoverOwnerView::Picker;
+            popover.picker = Some(PickerView {
+                query: "shell".into(),
+                shown: 100,
+                found: 151,
+            });
+        }
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(picker.clone()))).unwrap();
+        assert_eq!(json["overlay"]["popover"]["owner"], "picker");
+        assert_eq!(
+            json["overlay"]["popover"]["picker"],
+            json!({"query": "shell", "shown": 100, "found": 151})
+        );
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(picker))
         );
         // Sheet — свой модальный слой: `kind` при нём `null`, клавиша действия без привязки — `null`.
         let sheet = OverlayView {
@@ -3586,6 +3663,30 @@ mod tests {
             serde_json::to_value(UiReply::Cmdline(Box::new(run))).unwrap()["cmdline"]["outcome"],
             "unknown"
         );
+    }
+
+    #[test]
+    fn project_picker_keeps_its_wire_shape() {
+        let open = UiRequest::Command(UiCommand::ProjectPicker);
+        let frame = json!({"project.picker": {}});
+        assert_eq!(serde_json::to_value(&open).unwrap(), frame);
+        assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), open);
+        let query = UiRequest::Picker {
+            query: "shell".into(),
+        };
+        let frame = json!({"project.picker": {"query": "shell"}});
+        assert_eq!(serde_json::to_value(&query).unwrap(), frame);
+        assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), query);
+        assert!(
+            serde_json::from_value::<UiRequest>(json!({"project.picker": {"text": "x"}})).is_err()
+        );
+        for request in [open, query] {
+            assert!(request.answered_by(&UiReply::Accepted(Accepted {
+                command: "project.picker".into(),
+                pid: 42,
+                generation: 1,
+            })));
+        }
     }
 
     #[test]

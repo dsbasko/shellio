@@ -889,6 +889,12 @@ fn overlay_text(view: &OverlayView) -> String {
             popover.ck,
             popover.owner.as_str()
         ));
+        if let Some(picker) = &popover.picker {
+            out.push_str(&format!(
+                "запрос «{}»: показано {} из {}\n",
+                picker.query, picker.shown, picker.found
+            ));
+        }
         for row in &popover.rows {
             let mark = if popover.cursor.as_deref() == Some(row.id.as_str()) {
                 '*'
@@ -1566,6 +1572,7 @@ mod tests {
                 ],
                 cursor: Some("r1".to_owned()),
                 focused: true,
+                picker: None,
             }),
             ..closed
         };
@@ -1574,6 +1581,24 @@ mod tests {
             "наложение: нет, PID 7\nпоповер gallery.popover (gallery) Уведомления, ввод у него\n\
              * ✓ Проект скрыт [Показать] <⌘1> (r1)\n  \
              Проект забыт — Папки на диске не затронуты. (r2, без действия)\n"
+        );
+        let mut picker = popover.clone();
+        if let Some(popover) = picker.popover.as_mut() {
+            popover.owner = shellio_control::PopoverOwnerView::Picker;
+            popover.ck = "chrome.picker".to_owned();
+            popover.title = Some("Проекты в списке".to_owned());
+            popover.rows.truncate(1);
+            popover.picker = Some(shellio_control::PickerView {
+                query: "api".to_owned(),
+                shown: 100,
+                found: 151,
+            });
+        }
+        assert_eq!(
+            overlay_text(&picker),
+            "наложение: нет, PID 7\nпоповер chrome.picker (picker) Проекты в списке, ввод у него\n\
+             запрос «api»: показано 100 из 151\n\
+             * ✓ Проект скрыт [Показать] <⌘1> (r1)\n"
         );
         let action = |title: &str, kind: &str, enabled, key: Option<&str>| {
             shellio_control::SheetActionView {

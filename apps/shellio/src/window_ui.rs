@@ -43,6 +43,7 @@ use shellio::owner;
 use shellio::palette_latency::{self, Change, PaletteLatency, Sample, Shown};
 use shellio::palette_source::{self, Facts};
 use shellio::plugins;
+use shellio::project_picker::{self, Picker};
 use shellio::projections;
 use shellio::receipts::{Ending, Ring, Sent};
 use shellio::scene::{self, SplitId, ViewportGate};
@@ -72,16 +73,16 @@ use shellio_control::{
     ListRowView, MaterialView, MenuItemView, MenuView, ModeReceiver, ModeView, OverlaySourceView,
     OverlayView, OverlayViewKind, OwnedWindowRole, OwnedWindowView, PaletteCategory, PaletteChange,
     PaletteGroupView, PaletteLatencyView, PaletteRowView, PaletteSampleView, PaletteStateView,
-    PanelMode, ReceiptSource, Rect, RunLoopView, ScreenView, SheetView, Size, StartupView,
-    StatsView, StripButtonView, TabAxis, TabItemView, TabRegime, TabStatusView, TabStripView,
-    TabZone, TextFieldView, TreeListView, TreeRowView, UiRefusal, UiReply, UiRequest,
-    VirtualListView, WhichItemView, WhichKeyView, WindowView,
+    PanelMode, PickerView, PopoverOwnerView, ReceiptSource, Rect, RunLoopView, ScreenView,
+    SheetView, Size, StartupView, StatsView, StripButtonView, TabAxis, TabItemView, TabRegime,
+    TabStatusView, TabStripView, TabZone, TextFieldView, TreeListView, TreeRowView, UiRefusal,
+    UiReply, UiRequest, VirtualListView, WhichItemView, WhichKeyView, WindowView,
 };
 use shellio_core::{
-    AppearanceChoice, Command, CommandValue, CoreError, CoreHandle, Delivery, HistoryStep,
-    ListAction, Mirror, MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId, Query, Reply,
-    ReplyValue, SheetMarker, State, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
-    open_workbench,
+    AppearanceChoice, CatalogView, Command, CommandValue, CoreError, CoreHandle, Delivery,
+    HistoryStep, ListAction, Mirror, MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId,
+    Query, Reply, ReplyValue, SheetMarker, SnapshotId, SnapshotOwner, State, ToggleTarget,
+    TreeScope, UiCommand, WorkbenchId, WorkspaceId, open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
@@ -155,6 +156,8 @@ thread_local! {
     /// Серия измерителя задержки палитры: ячейка своя, такты `CADisplayLink` пишут в неё вне
     /// заимствования окна.
     static LATENCY: RefCell<LatencySeries> = RefCell::new(LatencySeries::default());
+    /// Выбор «Проекты в списке» (`project.picker`): открытый или ждущий первой выдачи.
+    static PICKER: RefCell<Option<PickerSlot>> = const { RefCell::new(None) };
 }
 
 /// Серия измерителя задержки палитры обычного окна. Строки пишутся только после `ui.latency`:
@@ -868,6 +871,7 @@ impl OwnerWindow {
         self.sync_sheet_view();
         self.sync_notifications();
         self.sync_workspace_popover();
+        self.sync_project_picker();
         self.sync_workspace_form();
         self.sync_which_view();
         self.sync_hint_view();
@@ -893,7 +897,11 @@ impl OwnerWindow {
         let layer = with_router(|router| router.close_popover())
             .flatten()
             .is_some();
-        self.popover.close().is_some() || layer
+        let closed = self.popover.close();
+        if closed == Some(PopoverOwner::Picker) {
+            drop_picker();
+        }
+        closed.is_some() || layer
     }
 
     /// Открывает sheet окна вместо открытого: вид получает ввод окна, слой маршрутизатора — его
@@ -1067,6 +1075,38 @@ impl OwnerWindow {
                     with_router(|router| router.set_sheet_actions(actions));
                 }
             }
+        }
+    }
+
+    /// Выбор «Проекты в списке» следует за поповером и зеркалом. Поповер выбора, закрытый любым
+    /// путём, освобождает выбор и его снимок порядка; смена активного воркспейса закрывает выбор;
+    /// иначе галочки строк обновляются по зеркалу на месте, порядок строк — прежней выдачи.
+    fn sync_project_picker(&mut self) {
+        let opened = self.popover.owner() == Some(PopoverOwner::Picker);
+        let shown = PICKER.with(|slot| {
+            let slot = slot.try_borrow().ok()?;
+            let slot = slot.as_ref()?;
+            Some(slot.picker.has_page())
+        });
+        match shown {
+            // Выдача ещё не пришла: поповера ещё нет.
+            Some(false) => {}
+            Some(true) if !opened => drop_picker(),
+            None if opened => {
+                self.close_popover();
+            }
+            None => {}
+            Some(true) => match picker_lines() {
+                None => {}
+                Some(None) => {
+                    self.close_popover();
+                }
+                Some(Some(lines)) => {
+                    if let Some(actions) = self.popover.set_rows(&self.window, picker_rows(lines)) {
+                        with_router(|router| router.set_popover_rows(actions));
+                    }
+                }
+            },
         }
     }
 
@@ -4231,6 +4271,13 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
                 with_window(|owner| owner.accepted(UiCommand::PanelFilter))
             })
         }
+        UiRequest::Picker { query } => {
+            let owner = with_window(|_| ());
+            owner.and_then(|()| {
+                on_project_picker(Some(query), None);
+                with_window(|owner| owner.accepted(UiCommand::ProjectPicker))
+            })
+        }
         UiRequest::Cell { contrast, motion } => {
             with_window(|owner| owner.set_cell(contrast, motion))
         }
@@ -4352,6 +4399,7 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
         UiCommand::NotificationsOpen => on_notifications_open(source),
         UiCommand::ProjectsManage => on_projects_manage(app, source),
         UiCommand::WorkspacePopover => on_workspace_popover(source),
+        UiCommand::ProjectPicker => on_project_picker(None, source),
     }
 }
 
@@ -4400,6 +4448,323 @@ fn on_workspace_popover(source: Option<ReceiptSource>) {
         owner.bump();
     });
     note_receipt(tag, Ending::Done);
+}
+
+/// Выбор «Проекты в списке» окна: модель, свой владелец снимков порядка и квитанция открытия.
+struct PickerSlot {
+    picker: Picker,
+    /// Владелец снимков этого выбора: освобождение выбора снимает только его снимки.
+    owner: SnapshotOwner,
+    /// Квитанция действия, открывшего выбор: пишется, когда первая выдача показана или открытие
+    /// не удалось.
+    tag: Option<Sent>,
+}
+
+/// Действие `project.picker` (`S.projPick` прототипа): выбор «Проекты в списке» активного
+/// воркспейса. Открытие берёт снимок порядка, поповер показывается с первой выдачей. Повтор при
+/// открытом выборе закрывает его, запрос `query` при открытом выборе — новая выдача на том же
+/// снимке. Скрытое окно, галерея, открытое модальное наложение, окно без воркспейса и воркспейс
+/// без проектов — показывать нечего (добавление папки — задача 34).
+fn on_project_picker(query: Option<String>, source: Option<ReceiptSource>) {
+    let tag = source.map(|source| Sent::action(UiCommand::ProjectPicker.keymap_name(), source));
+    let open = with_window(|owner| owner.popover.owner() == Some(PopoverOwner::Picker));
+    if open == Some(true) {
+        match query {
+            None => {
+                with_window(|owner| {
+                    owner.close_popover();
+                    owner.bump();
+                });
+            }
+            Some(query) => {
+                let next = PICKER.with(|slot| {
+                    let mut slot = slot.borrow_mut();
+                    let slot = slot.as_mut()?;
+                    let read = slot.picker.set_query(query);
+                    Some((read, slot.picker.snapshot()?))
+                });
+                if let Some((read, snapshot)) = next {
+                    read_picker(read, Some(snapshot));
+                }
+            }
+        }
+        return note_receipt(tag, Ending::Done);
+    }
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    let workspace = with_mirror_state(|state| {
+        let state = state?;
+        let workspace = state.window.active_workspace?;
+        state
+            .projects
+            .values()
+            .any(|project| project.workspace == workspace && !project.is_removed())
+            .then_some(workspace)
+    });
+    let owner = CORE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|link| link.core.snapshot_owner())
+    });
+    let (Some(workspace), Some(owner)) = (workspace, owner) else {
+        return note_receipt(tag, Ending::NotApplicable);
+    };
+    if modal || shown != Some(true) {
+        return note_receipt(tag, Ending::NotApplicable);
+    }
+    let mut picker = Picker::new(workspace, query);
+    let read = picker.issue();
+    let replaced = PICKER.with(|slot| slot.borrow_mut().replace(PickerSlot { picker, owner, tag }));
+    if let Some(replaced) = replaced {
+        forget_picker(replaced);
+    }
+    read_picker(read, None);
+}
+
+/// Выдача номер `read` открытого выбора вне главного потока: без снимка `snapshot` сначала
+/// открывается снимок порядка, затем `query.catalog` с ним. Исход — в очередь главного потока.
+fn read_picker(read: u64, snapshot: Option<SnapshotId>) {
+    let Some((picker, owner)) = PICKER.with(|slot| {
+        let slot = slot.borrow();
+        let slot = slot.as_ref()?;
+        Some((slot.picker.clone(), slot.owner))
+    }) else {
+        return;
+    };
+    let link = CORE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|link| (link.core.clone(), link.runtime.clone()))
+    });
+    let Some((core, runtime)) = link else {
+        return defer(move |app| picker_page(app, owner, read, Err(Failure::NoCore)));
+    };
+    let workspace = picker.workspace();
+    runtime.spawn(async move {
+        let snapshot = match snapshot {
+            Some(snapshot) => Ok(snapshot),
+            None => match core
+                .snapshot_open(owner, TreeScope::Workspace(workspace), workspace)
+                .await
+            {
+                Ok(Reply {
+                    value: ReplyValue::Command(CommandValue::Snapshot { snapshot }),
+                    ..
+                }) => Ok(snapshot),
+                Ok(_) => Err(Failure::NoReply),
+                Err(error) => Err(Failure::Core(error)),
+            },
+        };
+        let outcome = match snapshot {
+            Ok(snapshot) => match core.query(picker.read(snapshot)).await {
+                Ok(Reply {
+                    value: ReplyValue::Catalog(view),
+                    ..
+                }) => Ok((snapshot, view)),
+                // Снимок открыт, но выдачи нет: снимок принадлежит выбору и освобождается с ним.
+                Ok(_) => Err(Failure::NoReply),
+                Err(error) => Err(Failure::Core(error)),
+            },
+            Err(failure) => Err(failure),
+        };
+        defer(move |app| picker_page(app, owner, read, outcome));
+    });
+}
+
+/// Исход выдачи номер `read` выбора с владельцем снимков `owner`. Ответ освобождённому выбору
+/// снимает его снимок: открытие могло прийти после освобождения. Первая выдача показывает
+/// поповер и пишет квитанцию открытия, следующие меняют строки на месте; отказ первой выдачи
+/// закрывает выбор.
+fn picker_page(
+    app: &App,
+    owner: SnapshotOwner,
+    read: u64,
+    outcome: Result<(SnapshotId, Box<CatalogView>), Failure>,
+) {
+    let current = PICKER.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|slot| slot.owner == owner && slot.picker.last_read() == read)
+            .map(|slot| slot.picker.has_page())
+    });
+    let Some(had_page) = current else {
+        let gone = PICKER.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_none_or(|slot| slot.owner != owner)
+        });
+        if gone {
+            release_snapshots(owner);
+        }
+        return;
+    };
+    let (snapshot, view) = match outcome {
+        Ok(page) => page,
+        Err(failure) => {
+            let message = match &failure {
+                Failure::Core(error) => error.to_string(),
+                Failure::NoReply | Failure::NoCore => "ядро не ответило".to_owned(),
+            };
+            owner::say_err(format_args!("shellio: project.picker отклонено: {message}"));
+            if !had_page {
+                with_window(|owner| owner.show_status(Some("Выбор проектов не открылся")));
+                if let Some(slot) = PICKER.with(|slot| slot.borrow_mut().take()) {
+                    forget_picker(slot);
+                }
+            }
+            return;
+        }
+    };
+    PICKER.with(|slot| {
+        if let Some(slot) = slot.borrow_mut().as_mut() {
+            slot.picker.accept(read, snapshot, &view);
+        }
+    });
+    if had_page {
+        return with_window(|owner| owner.bump()).unwrap_or_default();
+    }
+    open_picker(app);
+}
+
+/// Поповер выбора с первой выдачей. Окно, которое с открытия стало скрытым, ушло в галерею или
+/// открыло модальное наложение, и сменившийся воркспейс выбор не показывают.
+fn open_picker(_app: &App) {
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    let lines = picker_lines().flatten();
+    let (Some(lines), false, Some(true)) = (lines, modal, shown) else {
+        if let Some(slot) = PICKER.with(|slot| slot.borrow_mut().take()) {
+            forget_picker(slot);
+        }
+        return;
+    };
+    let tag = PICKER.with(|slot| slot.borrow_mut().as_mut().and_then(|slot| slot.tag.take()));
+    with_window(|owner| {
+        let open = PopoverOpen {
+            owner: PopoverOwner::Picker,
+            content: PopoverContent {
+                ck: project_picker::CK.to_owned(),
+                title: Some(project_picker::TITLE.to_owned()),
+                width: Some(project_picker::WIDTH),
+                body: 0.0,
+            },
+            keys: Vec::new(),
+            rows: picker_rows(lines),
+            anchor: owner.window.chrome().workspace_anchor(),
+        };
+        owner.open_popover(open);
+        owner.bump();
+    });
+    note_receipt(tag, Ending::Done);
+}
+
+/// Строки открытого выбора по зеркалу. `None` — выбора или зеркала нет; `Some(None)` — активный
+/// воркспейс уже не воркспейс выбора.
+fn picker_lines() -> Option<Option<Vec<project_picker::Line>>> {
+    with_mirror_state(|state| {
+        let state = state?;
+        PICKER.with(|slot| {
+            let slot = slot.try_borrow().ok()?;
+            let picker = &slot.as_ref()?.picker;
+            Some(
+                (state.window.active_workspace == Some(picker.workspace()))
+                    .then(|| picker.lines(state)),
+            )
+        })
+    })
+}
+
+/// Строки выбора в строках поповера: у строки проекта — место галочки.
+fn picker_rows(lines: Vec<project_picker::Line>) -> Vec<PopoverRow> {
+    lines
+        .into_iter()
+        .map(|line| PopoverRow {
+            id: line.id,
+            title: line.title,
+            sub: line.sub,
+            trail: None,
+            action: line.action,
+            lead: line.checked.map(PopoverLead::Check),
+            key: None,
+            separated: line.separated,
+        })
+        .collect()
+}
+
+/// Выбор закрыт: его снимки освобождаются, неписаная квитанция открытия — «неприменимо».
+fn drop_picker() {
+    if let Some(slot) = PICKER.with(|slot| slot.borrow_mut().take()) {
+        forget_picker(slot);
+    }
+}
+
+fn forget_picker(slot: PickerSlot) {
+    note_receipt(slot.tag, Ending::NotApplicable);
+    release_snapshots(slot.owner);
+}
+
+/// Освобождает снимки порядка владельца `owner` вне главного потока.
+fn release_snapshots(owner: SnapshotOwner) {
+    let link = CORE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|link| (link.core.clone(), link.runtime.clone()))
+    });
+    if let Some((core, runtime)) = link {
+        runtime.spawn(async move {
+            if let Err(error) = core.snapshot_release(owner).await {
+                owner::say_err(format_args!(
+                    "shellio: снимок выбора проектов не освобождён: {error}"
+                ));
+            }
+        });
+    }
+}
+
+/// Строка `row` открытого выбора: галочка переключается по зеркалу в момент нажатия, поповер
+/// остаётся открытым. Показ — `project.show`, скрытие — `project.hide` без уведомления, обе в
+/// области воркспейса выбора; «Показано 100 из N» — каталог тем же обработчиком, что меню и CLI.
+/// Отказ — сообщение строки статуса без команды.
+fn run_picker_row(app: &App, row: &str, source: ReceiptSource) {
+    let name = UiCommand::ProjectPicker.keymap_name();
+    let picked = with_mirror_state(|state| {
+        let state = state?;
+        PICKER.with(|slot| {
+            let slot = slot.borrow();
+            let picker = &slot.as_ref()?.picker;
+            Some((picker.workspace(), project_picker::pick(state, picker, row)))
+        })
+    });
+    match picked {
+        Some((workspace, Ok(project_picker::Pick::Show(project)))) => {
+            let run = notifications::Run {
+                command: Command::ProjectShow {
+                    projects: vec![project],
+                    restore: None,
+                },
+                scope: TreeScope::Workspace(workspace),
+                echo: None,
+            };
+            send_run(name, run, Some(source));
+        }
+        Some((workspace, Ok(project_picker::Pick::Hide(project)))) => {
+            let run = NOTIFICATIONS
+                .with(|stream| stream.borrow_mut().quiet_hide(workspace, vec![project]));
+            send_run(name, run, Some(source));
+        }
+        Some((_, Ok(project_picker::Pick::Catalog))) => {
+            with_window(|owner| {
+                owner.close_popover();
+                owner.bump();
+            });
+            handle(app, UiCommand::ProjectsManage, Some(source));
+        }
+        Some((_, Err(refused))) => {
+            with_window(|owner| owner.show_status(Some(refused.message())));
+            note_receipt(Some(Sent::action(name, source)), Ending::NotApplicable);
+        }
+        None => note_receipt(Some(Sent::action(name, source)), Ending::NotApplicable),
+    }
 }
 
 /// Строки поповера воркспейса в строках поповера: у воркспейса — место отметки, у действия —
@@ -4637,20 +5002,20 @@ fn notification_run(
                 owner.show_status(None);
                 owner.bump();
             });
-            send_notification_run(run, source);
+            send_run(NOTIFICATION_RUN, run, source);
         }
     }
     view
 }
 
-/// Команда действия уведомления: исход приходит в очередь главного потока.
-fn send_notification_run(run: notifications::Run, source: Option<ReceiptSource>) {
+/// Команда потока уведомлений действия `name`: исход приходит в очередь главного потока.
+fn send_run(name: &'static str, run: notifications::Run, source: Option<ReceiptSource>) {
     let notifications::Run {
         command,
         scope,
         echo,
     } = run;
-    let tag = source.map(|source| Sent::command(NOTIFICATION_RUN, &command, source));
+    let tag = source.map(|source| Sent::command(name, &command, source));
     let sent = command.clone();
     let done = move |outcome: Result<Reply, Failure>| {
         defer(move |app| finish_notification_run(app, &sent, echo, tag, outcome));
@@ -4799,15 +5164,21 @@ fn run_popover_key(at: usize) {
 fn run_popover_pick(row: impl FnOnce(&PopoverUi) -> Option<String>, source: ReceiptSource) {
     let picked = with_window(|owner| {
         let kind = owner.popover.owner()?;
-        // Строка закрывает поповер до своего действия, как строка уведомления прототипа.
         let row = row(&owner.popover);
-        owner.close_popover();
-        owner.bump();
+        // Строка закрывает поповер до своего действия, как строка уведомления прототипа; галочка
+        // выбора проектов поповер оставляет открытым (`flip` прототипа).
+        if kind != PopoverOwner::Picker {
+            owner.close_popover();
+            owner.bump();
+        }
         Some((kind, row?))
     })
     .flatten();
     match picked {
         None | Some((PopoverOwner::Gallery, _)) => {}
+        Some((PopoverOwner::Picker, row)) => {
+            defer(move |app| run_picker_row(app, &row, source));
+        }
         // Строка ведёт к уведомлению по своему id: поток мог измениться с открытия.
         Some((PopoverOwner::Notifications, row)) => {
             if let Some(id) = NotificationId::of_row(&row) {
@@ -5452,8 +5823,23 @@ fn palette_row_spec(row: &PaletteRow) -> PaletteRowSpec {
 /// Чтение `ui.overlay`. `None` — окна нет.
 fn overlay_view() -> Option<OverlayView> {
     let cursor = with_router(|router| router.popover().and_then(|layer| layer.cursor)).flatten();
-    let (popover, sheet) =
+    let (mut popover, sheet) =
         with_window(|owner| (owner.popover.view_state(cursor), owner.sheet.view_state()))?;
+    if let Some(view) = popover
+        .as_mut()
+        .filter(|view| view.owner == PopoverOwnerView::Picker)
+    {
+        view.picker = PICKER.with(|slot| {
+            let slot = slot.borrow();
+            let picker = &slot.as_ref()?.picker;
+            let totals = picker.totals()?;
+            Some(PickerView {
+                query: picker.query().to_owned(),
+                shown: totals.shown,
+                found: totals.found,
+            })
+        });
+    }
     let modal = with_router(|router| router.modal().cloned()).flatten();
     Some(OVERLAY.with(|state| {
         let state = state.borrow();
