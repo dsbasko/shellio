@@ -22,7 +22,7 @@ use objc2_foundation::{NSRect, NSSize, NSString};
 use shellio_theme::{AppTheme, Srgb8};
 
 use crate::app::App;
-use crate::check_box::{CHECK_SIDE, CheckBox, CheckState};
+use crate::check_box::{CheckBox, CheckState};
 use crate::chrome_bar::Frame;
 use crate::components::virtual_list::model::{ListIntent, ListState, Row};
 use crate::components::virtual_list::{RowViews, VirtualList};
@@ -35,7 +35,8 @@ use crate::style;
 use crate::table_model::{
     CellPart, TABLE_ACTION, TABLE_ACTION_ICON, TABLE_HEAD_HEIGHT, TABLE_LINE, TABLE_ROW_HEIGHT,
     TableAction, TableCell, TableColumn, TableHead, TableKeys, TableRow, cell_parts,
-    table_action_frames, table_columns_layout, table_middle, table_row_text,
+    table_action_frames, table_check_top, table_columns_layout, table_height, table_middle,
+    table_row_text,
 };
 
 counter!(TABLE_BOX, Class, "ShellioTableBox");
@@ -155,10 +156,8 @@ impl TableShared {
             match (&column.head, label) {
                 (TableHead::Check(_), _) => {
                     check = true;
-                    self.head_check.place(
-                        content.x,
-                        table_middle(TABLE_HEAD_HEIGHT - TABLE_LINE, CHECK_SIDE).round(),
-                    );
+                    self.head_check
+                        .place(content.x, table_check_top(TABLE_HEAD_HEIGHT));
                 }
                 (TableHead::Label(_), Some(field)) => {
                     place_text(
@@ -174,6 +173,35 @@ impl TableShared {
             }
         }
         self.head_check.view().setHidden(!check);
+    }
+
+    /// Свойства ячейки заголовка: фон полосы и её линия снизу — внутренней тенью `0 -1` каждой
+    /// ячейки (`.tbl th { box-shadow: inset 0 -1px 0 var(--line) }`).
+    fn head_cell_style(&self) -> Option<style::Style> {
+        let fill = self
+            .head
+            .layer()
+            .and_then(|head| style::layer_style(&head).fill);
+        let line = self
+            .head_line
+            .layer()
+            .and_then(|line| style::layer_style(&line).fill);
+        let head = style::Style {
+            fill,
+            shadow: line
+                .map(|color| style::ShadowFacts {
+                    color,
+                    x: 0.0,
+                    y: -TABLE_LINE,
+                    blur: 0.0,
+                    spread: 0.0,
+                    inset: true,
+                })
+                .into_iter()
+                .collect(),
+            ..style::Style::default()
+        };
+        (!head.is_empty()).then_some(head)
     }
 
     /// Подписи заголовка заводятся заново при смене колонок, краски и тексты — по теме.
@@ -211,6 +239,11 @@ impl TableShared {
             .set_state(check.unwrap_or(CheckState::Off), &theme.colors);
         if let Some(line) = self.head_line.layer() {
             without_actions(|| layer::set_fill(&line, theme.colors.line));
+        }
+        // Закреплённый `th` — фон `surface`, в плитке это `panel` (`.panel { --surface: var(--panel) }`):
+        // строки под ним при прокрутке не просвечивают.
+        if let Some(head) = self.head.layer() {
+            without_actions(|| layer::set_fill(&head, theme.colors.panel));
         }
         drop(columns);
         self.place_head(self.head.frame().size.width);
@@ -272,14 +305,15 @@ fn label(mtm: MainThreadMarker) -> Retained<NSTextField> {
     field
 }
 
+// Цифры таблицы — табличные (`.tbl { font-variant-numeric: tabular-nums }`).
 fn regular(size: f64) -> Retained<NSFont> {
     // SAFETY: вес шрифта — неизменяемая константа AppKit.
-    NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightRegular })
+    NSFont::monospacedDigitSystemFontOfSize_weight(size, unsafe { NSFontWeightRegular })
 }
 
 fn medium(size: f64) -> Retained<NSFont> {
     // SAFETY: вес шрифта — неизменяемая константа AppKit.
-    NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightMedium })
+    NSFont::monospacedDigitSystemFontOfSize_weight(size, unsafe { NSFontWeightMedium })
 }
 
 /// Текст подписи шрифтом `font` цветом `color`, набранный как в браузере.
@@ -600,7 +634,7 @@ impl TableRowView {
                 let content = span.content();
                 match part {
                     CellView::Check(check) => {
-                        check.place(content.x, table_middle(height, CHECK_SIDE).round());
+                        check.place(content.x, table_check_top(height));
                     }
                     CellView::Title { label, mark } => {
                         let room = if mark.isHidden() {
@@ -662,10 +696,8 @@ impl TableRowView {
         let Some(row_view) = (unsafe { self.superview() }) else {
             return Vec::new();
         };
-        let mut node = inspect::node(id, "ListRow", Some(parent), &row_view, None, None)
-            .with_line(&ivars.line, style::Side::Bottom);
-        let visible = row_view.visibleRect();
-        node.facts.frame = inspect::frame_of(row_view.convertRect_toView(visible, None));
+        // Кадр строки — весь, а не видимая часть: строку у края прокрутки прототип мерит целиком.
+        let mut node = inspect::node(id, "ListRow", Some(parent), &row_view, None, None);
         node.facts.role = Some("AXRow".to_owned());
         node.facts.label = Some(table_row_text(row));
         let selected = row_view
@@ -693,7 +725,9 @@ impl TableRowView {
             let cell_id = format!("{id}.{}", column.key);
             let rect = Frame::new(span.x, 0.0, span.width, self.bounds().size.height);
             let frame = inspect::frame_of(self.convertRect_toView(rect.rect(), None));
-            let mut cell_node = inspect::rect_node(&cell_id, "TableCell", id, object, frame);
+            // Линия строки — `border-bottom` каждой ячейки (`.tbl td`).
+            let mut cell_node = inspect::rect_node(&cell_id, "TableCell", id, object, frame)
+                .with_line(&ivars.line, style::Side::Bottom);
             if let Some(keys) = keys {
                 cell_node = cell_node.with_ck(keys.cell(index, &column.key));
             }
@@ -719,15 +753,31 @@ impl TableRowView {
                         let tint = button
                             .contentTintColor()
                             .and_then(|color| style::rgba(&color));
-                        inspect::node(
-                            &format!("{id}.action.{}", action.id),
+                        let action_id = format!("{id}.action.{}", action.id);
+                        let mut button_node = inspect::node(
+                            &action_id,
                             "IconButton",
                             Some(&cell_id),
                             button,
                             Some(button.isEnabled()),
                             None,
                         )
-                        .with_icon(&action.icon, TABLE_ACTION_ICON, tint)
+                        .with_icon(&action.icon, TABLE_ACTION_ICON, tint);
+                        let key = keys.map(|keys| keys.part(index, &column.key, &piece));
+                        if let Some(key) = &key {
+                            button_node = button_node.with_ck(key.clone());
+                        }
+                        nodes.push(button_node);
+                        // Значок кнопки — свой узел `<кнопка>.icon`, как `K.iconBtn` прототипа.
+                        if let Some(icon) = inspect::button_image(
+                            &format!("{action_id}.icon"),
+                            &action_id,
+                            button,
+                            &action.icon,
+                        ) {
+                            nodes.push(icon.with_ck_opt(key.map(|key| format!("{key}.icon"))));
+                        }
+                        continue;
                     }
                     _ => continue,
                 };
@@ -932,8 +982,15 @@ impl DataTable {
             .next()
             .unwrap_or_else(|| inspect::node(id, "DataTable", parent, &self.root, None, None));
         table.class = "DataTable";
-        table.facts.frame =
-            inspect::frame_of(self.root.convertRect_toView(self.root.bounds(), None));
+        // Кадр таблицы — вся таблица (`table.tbl` в прокрутке), а не видимая часть.
+        let bounds = self.root.bounds();
+        let whole = Frame::new(
+            0.0,
+            0.0,
+            bounds.size.width,
+            table_height(self.shared.rows.borrow().len()),
+        );
+        table.facts.frame = inspect::frame_of(self.root.convertRect_toView(whole.rect(), None));
         if let Some(keys) = &keys {
             table = table.with_ck(keys.ck.clone());
         }
@@ -947,12 +1004,14 @@ impl DataTable {
         let columns = self.shared.columns.borrow();
         let spans = table_columns_layout(head.bounds().size.width, &columns);
         let object = inspect::object_id(&**head);
+        let head_style = self.shared.head_cell_style();
         let labels = self.shared.head_labels.borrow();
         for ((column, span), label) in columns.iter().zip(&spans).zip(labels.iter()) {
             let cell_id = format!("{head_id}.{}", column.key);
             let rect = Frame::new(span.x, 0.0, span.width, TABLE_HEAD_HEIGHT);
             let frame = inspect::frame_of(head.convertRect_toView(rect.rect(), None));
             let mut cell = inspect::rect_node(&cell_id, "TableHeadCell", &head_id, object, frame);
+            cell.style = head_style.clone();
             if let Some(keys) = &keys {
                 cell = cell.with_ck(keys.head(&column.key));
             }

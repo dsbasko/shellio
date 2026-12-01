@@ -15,7 +15,7 @@ use objc2::runtime::NSObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSControl, NSEvent, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImageView,
-    NSLineBreakMode, NSResponder, NSText, NSTextAlignment, NSTextField, NSView,
+    NSResponder, NSText, NSTextAlignment, NSTextField, NSView,
 };
 use objc2_foundation::{NSAlignmentOptions, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
@@ -30,7 +30,7 @@ use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::icon;
 use crate::inspect::{self, InspectNode};
-use crate::key_badge::{KEY_SIZE, KeyBadge};
+use crate::key_badge::KeyMark;
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, Detach, bind_target};
 use crate::panel_stub::lined_text;
@@ -205,78 +205,6 @@ impl SheetBox {
     }
 }
 
-/// Клавиша кнопки подвала: у обычной кнопки — плашка `kbd`, у главной — набор шрифтом и цветом
-/// подписи весом 400 без плашки (`.btn.primary kbd`).
-enum KeyMark {
-    Badge(KeyBadge),
-    Bare(Retained<NSTextField>),
-}
-
-impl KeyMark {
-    fn new(mtm: MainThreadMarker, text: &str, kind: ButtonKind) -> KeyMark {
-        match kind {
-            ButtonKind::Primary => {
-                let field = NSTextField::labelWithString(&NSString::from_str(text), mtm);
-                field.setLineBreakMode(NSLineBreakMode::ByClipping);
-                KeyMark::Bare(field)
-            }
-            ButtonKind::Plain | ButtonKind::Danger | ButtonKind::Flat => {
-                KeyMark::Badge(KeyBadge::new(mtm, text))
-            }
-        }
-    }
-
-    fn view(&self) -> &NSView {
-        match self {
-            KeyMark::Badge(badge) => badge.view(),
-            KeyMark::Bare(field) => field,
-        }
-    }
-
-    fn width(&self) -> f64 {
-        match self {
-            KeyMark::Badge(badge) => badge.width(),
-            KeyMark::Bare(field) => field.font().map_or(0.0, |font| {
-                style::typeset_width(&field.stringValue().to_string(), &font)
-            }),
-        }
-    }
-
-    fn apply_theme(&self, theme: &AppTheme, ink: shellio_theme::Srgb8) {
-        match self {
-            KeyMark::Badge(badge) => badge.apply_theme(&theme.colors),
-            KeyMark::Bare(field) => {
-                // SAFETY: вес шрифта — неизменяемая константа AppKit.
-                let regular = unsafe { NSFontWeightRegular };
-                field.setFont(Some(&NSFont::systemFontOfSize_weight(
-                    theme.metrics.font.tab,
-                    regular,
-                )));
-                field.setTextColor(Some(&layer::ns_color(ink)));
-            }
-        }
-    }
-
-    /// Ставит клавишу в кнопку с левого края `x` по середине высоты кнопки.
-    fn place(&self, button: &PushButton, x: f64) {
-        match self {
-            KeyMark::Badge(badge) => badge.place(x, (BUTTON_HEIGHT - KEY_SIZE) / 2.0),
-            KeyMark::Bare(field) => {
-                let height = field.intrinsicContentSize().height;
-                let typeset = Frame::new(x, (BUTTON_HEIGHT - height) / 2.0, self.width(), height);
-                field.setFrame(style::label_field_rect(button, typeset));
-            }
-        }
-    }
-
-    fn node(&self, id: &str, parent: &str) -> InspectNode {
-        match self {
-            KeyMark::Badge(badge) => badge.node(id, parent),
-            KeyMark::Bare(field) => inspect::typeset_node(id, "ButtonKey", parent, field),
-        }
-    }
-}
-
 /// Подпись и клавиши внутри поставленной кнопки: без клавиш подпись по середине, с клавишами —
 /// от поля кнопки, клавиши за ней через промежуток `.btn` (у главной ещё поле клавиши).
 fn place_button(button: &PushButton, kind: ButtonKind, title: NSSize, marks: &[KeyMark]) {
@@ -300,7 +228,7 @@ fn place_button(button: &PushButton, kind: ButtonKind, title: NSSize, marks: &[K
     };
     let mut x = start + title.width + KEY_GAP + margin;
     for mark in marks {
-        mark.place(button, x);
+        mark.place(button, x, BUTTON_HEIGHT);
         x += mark.width() + KEYS_GAP;
     }
 }
@@ -812,7 +740,12 @@ impl Sheet {
             )
             .text;
             for mark in marks {
-                mark.apply_theme(&theme, ink);
+                mark.apply_theme(
+                    &theme.colors,
+                    ink,
+                    theme.metrics.font.tab,
+                    theme.metrics.line_height.body,
+                );
             }
         }
     }

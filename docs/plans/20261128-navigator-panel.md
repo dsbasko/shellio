@@ -1340,11 +1340,27 @@
 
 Передача задачи 24.6: запись `light-normal` трёх состояний против паспортов — `fail`, разбор по образцам ключей — журнал, раздел «Task 24.6», «Расхождения»; стенд — `target/runs/20261128-navigator-panel/task-24.6/` (`p17.sh` с `STATE=center|compact|bulk`, `judge.sh`). Таблица: линия снизу у каждой ячейки (`td`), заливка и тень ячеек заголовка, узел таблицы — вся таблица (1286,5), последняя строка — полный кадр, а не видимая часть, значки кнопок строки `action.<n>.icon`, шаг строки 28,25 и середина флажка, папка без обрезки шире колонки, «Открыт» прототипа — «только что» у любого открывавшегося. Строка действий: линия снизу, линии слева у сегментов 2 и 3, счётчик текущего сегмента весом 500, клавиша главной кнопки без плашки (ширина «Добавить» 111,16, отсюда сдвиг кнопок на 10,3), высота подписей кнопок 18.
 
-**Files:**
-- Modify: `crates/shellio-appkit/src/table_view.rs`, `crates/shellio-appkit/src/context_bar.rs`, `plugins/projects/src/view.rs`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 24.6.1».
 
-- [ ] правки продукта по расхождениям записи окна `projects-center`, `projects-center-compact`, `projects-bulk`; повторная запись против паспортов: расхождений вне `status.*` нет, неустранённое — `fail` с передачей
-- [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
+⚠️ Решение исполнителя: «Открыт» («только что» у любого открывавшегося, `whenOpened`) и «Папка» (ключ на строчном `span` за обрезкой `td`) — расхождения эталона, а не продукта: продукт не меняется, `fail` с передачей задаче 26 и бэклогом (`prototype-when-opened-ignores-scene-offsets`, `prototype-folder-span-measured-past-cell-clip`), ➕ на них не заводится — правка прототипа за владельцем; журнал, раздел «Task 24.6.1», «Эталон».
+
+⚠️ Правка вне списка файлов: клавиша главной малой кнопки без плашки — общий `KeyMark` перенесён из `sheet_view.rs` в `key_badge.rs`, малые кнопки (`crumb_bar.rs`, `overview.rs`, `context_bar.rs`) получили его же; там же, «Клавиша».
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/table_view.rs`, `crates/shellio-appkit/src/table_model.rs`, `crates/shellio-appkit/src/context_bar.rs`, `crates/shellio-appkit/src/key_badge.rs`, `crates/shellio-appkit/src/crumb_bar.rs`, `crates/shellio-appkit/src/overview.rs`, `crates/shellio-appkit/src/sheet_view.rs`
+
+- [x] правки продукта по расхождениям записи окна `projects-center`, `projects-center-compact`, `projects-bulk`; повторная запись против паспортов: расхождений вне `status.*` нет, неустранённое — `fail` с передачей (`light-normal`: компактный — 0, широкий и выбор — по 36: «Папка» 26 и «Открыт» 8 — эталон, `fail` с передачей задаче 26; маски значков строки 20 у края прокрутки — 2, задача 24.6.2 ➕)
+- [x] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"` (код 0)
+
+### Task 24.6.2: ➕ Каталог `projects` (этап 7): значки строки у края прокрутки
+
+Передача задачи 24.6.1: в `projects-center` и `projects-bulk` строка 20 видна наполовину (673…687 из 673…701), маски `row.20.action.{1,2}.icon` покрывают 0,30 и 0,28 при пороге 0,98; маска паспорта — верх «+» и линия края плитки на 687…688. Сверить край обрезки прокрутки и линию плитки продукта (`live/projects-center.png` стенда `target/runs/20261128-navigator-panel/task-24.6.1/`) и то, как съёмщик и оракул берут маску обрезанного значка; кадры узлов уже полные (24.6.1). Стенд — `p17.sh` (`STATE=center|compact|bulk`), `judge.sh`. Проверить заодно клавишу главной кнопки пустого каталога («Добавить папку», `a`): `EmptyPlate` ставит плашку, прототип — набор без плашки (`.btn.primary kbd`).
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/table_view.rs`, `crates/shellio-e2e/src/`
+
+- [ ] маски значков строки у края прокрутки совпадают с паспортом или расхождение объяснено и закрыто `fail` с передачей; повторная запись `projects-center` и `projects-bulk`
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio-e2e"`
 
 
 ### Task 24.7: ➕ Каталог `projects` (этап 7): боковые зоны и низ по паспорту, назначения пар
@@ -1380,6 +1396,8 @@
 ### Task 26: Рубеж этапа 7
 
 Передача задачи 19: рубежи этапов 4–6 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): формальные `conform-*` и пункты этапов 4–6 судит этот рубеж. Копия `conformance.sh` задачи 19 судила все четыре ячейки: вне `status.*` коммита владельца `412016b7` — только расхождения задач 19.1 и 19.2. `make check` наследует два отказа коммита `412016b7` до плана `status-line-v2`.
+
+Передача задачи 24.6.1: `conform-projects-center` и `conform-projects-bulk` несут по 34 расхождения эталона — «Папка» (`row.N.folder.label` `frame`, `truncated`) и «Открыт» (`row.N.opened.label` `text`, `frame`): `fail` до правки прототипа владельцем (бэклог `prototype-folder-span-measured-past-cell-clip`, `prototype-when-opened-ignores-scene-offsets`).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–7 `pass`

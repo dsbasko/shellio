@@ -26,7 +26,7 @@ use crate::crumb_bar::{
 };
 use crate::icon;
 use crate::inspect::{self, InspectNode};
-use crate::key_badge::KeyBadge;
+use crate::key_badge::KeyMark;
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::panel_stub::layered;
@@ -197,7 +197,7 @@ enum Part {
         button: Retained<PushButton>,
         /// Значок перед подписью; у кнопки без значка его нет.
         icon: Option<Retained<NSImageView>>,
-        keys: Vec<KeyBadge>,
+        keys: Vec<KeyMark>,
     },
 }
 
@@ -320,7 +320,8 @@ impl ContextBar {
             }),
             None => node,
         };
-        let mut root = inspect::node(id, "ContextBar", parent, view, None, None);
+        let mut root = inspect::node(id, "ContextBar", parent, view, None, None)
+            .with_line(&view.ivars().line, style::Side::Bottom);
         root.facts.label = Some(state.label.clone());
         let mut nodes = vec![keyed(root, None)];
         let parts = view.ivars().parts.borrow();
@@ -332,7 +333,7 @@ impl ContextBar {
                     Part::Segments {
                         group,
                         items: views,
-                        ..
+                        separators,
                     },
                 ) => {
                     let group_id = format!("{id}.{key}");
@@ -346,6 +347,12 @@ impl ContextBar {
                         let mut node =
                             inspect::node(&node_id, "Segment", Some(&group_id), button, None, None);
                         node.facts.selected = Some(segment.on);
+                        // Линия между сегментами — `border-left` следующего: она входит в его кадр.
+                        if let Some(line) = index.checked_sub(1).and_then(|at| separators.get(at)) {
+                            node.facts.frame.x -= SEGMENT_BORDER;
+                            node.facts.frame.width += SEGMENT_BORDER;
+                            node = node.with_line(line, style::Side::Left);
+                        }
                         nodes.push(keyed(node, Some(format!("{key}.{n}"))));
                         nodes.push(keyed(
                             inspect::typeset_node(
@@ -413,8 +420,8 @@ impl ContextBar {
                             Some(format!("button.{button_count}.icon")),
                         ));
                     }
-                    for (place, badge) in keys.iter().enumerate() {
-                        let node = badge.node(&format!("{node_id}.key.{}", place + 1), &node_id);
+                    for (place, mark) in keys.iter().enumerate() {
+                        let node = mark.node(&format!("{node_id}.key.{}", place + 1), &node_id);
                         nodes.push(if keys.len() == 1 {
                             keyed(node, Some(format!("button.{button_count}.key")))
                         } else {
@@ -544,6 +551,7 @@ impl ContextBar {
         let small = NSFont::systemFontOfSize_weight(theme.metrics.font.small, regular);
         let small_on = NSFont::systemFontOfSize_weight(theme.metrics.font.small, medium);
         let caption = NSFont::systemFontOfSize_weight(theme.metrics.font.caption, regular);
+        let caption_on = NSFont::systemFontOfSize_weight(theme.metrics.font.caption, medium);
         let strong = NSFont::systemFontOfSize_weight(theme.metrics.font.body, medium);
         let parts = ivars.parts.borrow();
         for (item, part) in state.items().zip(parts.iter()) {
@@ -564,15 +572,16 @@ impl ContextBar {
                         });
                     }
                     for (segment, (button, count)) in items.iter().zip(views) {
-                        // `.seg-i.on`: фон `chrome-hi`, подпись `text` весом 500; иначе `text-3`.
-                        let (font, color) = if segment.on {
-                            (&small_on, theme.colors.text)
+                        // `.seg-i.on`: фон `chrome-hi`, подпись `text` весом 500, счётчик наследует
+                        // вес; иначе `text-3`.
+                        let (font, count_font, color) = if segment.on {
+                            (&small_on, &caption_on, theme.colors.text)
                         } else {
-                            (&small, theme.colors.text_3)
+                            (&small, &caption, theme.colors.text_3)
                         };
                         set(button.label(), font, color);
                         if let Some(count) = count {
-                            set(count, &caption, theme.colors.text_3);
+                            set(count, count_font, theme.colors.text_3);
                         }
                         if let Some(fill) = button.layer() {
                             without_actions(|| {

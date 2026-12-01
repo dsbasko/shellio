@@ -2,12 +2,18 @@
 //! радиус 4, моноширинный кегль 10,5. Один вид на поле поиска заголовка и подсказки строки
 //! статуса.
 
+use std::cell::Cell;
+
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSTextField, NSView, NSViewLayerContentsRedrawPolicy};
+use objc2_app_kit::{
+    NSFont, NSFontWeightRegular, NSLineBreakMode, NSTextField, NSView,
+    NSViewLayerContentsRedrawPolicy,
+};
 use objc2_foundation::{NSRect, NSString};
-use shellio_theme::Colors;
+use shellio_theme::{Colors, Srgb8};
 
+use crate::button::ButtonKind;
 use crate::chrome_bar::Frame;
 use crate::font;
 use crate::inspect::{self, InspectNode};
@@ -100,5 +106,84 @@ impl KeyBadge {
     pub(crate) fn node(&self, id: &str, parent: &str) -> InspectNode {
         inspect::node(id, "KeyBadge", Some(parent), &self.plate, None, None)
             .with_text_of(&self.label)
+    }
+}
+
+/// Клавиша кнопки: у обычной кнопки — плашка `kbd`, у главной — набор шрифтом и цветом подписи
+/// весом 400 без плашки (`.btn.primary kbd`). У набора без плашки — высота строки подписи: `kbd`
+/// наследует её (`line-height: inherit`), это его кадр.
+pub(crate) enum KeyMark {
+    Badge(KeyBadge),
+    Bare(Retained<NSTextField>, Cell<f64>),
+}
+
+impl KeyMark {
+    pub(crate) fn new(mtm: MainThreadMarker, text: &str, kind: ButtonKind) -> KeyMark {
+        match kind {
+            ButtonKind::Primary => {
+                let field = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+                field.setLineBreakMode(NSLineBreakMode::ByClipping);
+                KeyMark::Bare(field, Cell::new(0.0))
+            }
+            ButtonKind::Plain | ButtonKind::Danger | ButtonKind::Flat => {
+                KeyMark::Badge(KeyBadge::new(mtm, text))
+            }
+        }
+    }
+
+    pub(crate) fn view(&self) -> &NSView {
+        match self {
+            KeyMark::Badge(badge) => badge.view(),
+            KeyMark::Bare(field, _) => field,
+        }
+    }
+
+    pub(crate) fn width(&self) -> f64 {
+        match self {
+            KeyMark::Badge(badge) => badge.width(),
+            KeyMark::Bare(field, _) => field.font().map_or(0.0, |font| {
+                style::typeset_width(&field.stringValue().to_string(), &font)
+            }),
+        }
+    }
+
+    /// Плашка — по теме, набор без плашки — кеглем подписи `size` со строкой `line` цветом подписи
+    /// `ink`.
+    pub(crate) fn apply_theme(&self, colors: &Colors, ink: Srgb8, size: f64, line: f64) {
+        match self {
+            KeyMark::Badge(badge) => badge.apply_theme(colors),
+            KeyMark::Bare(field, height) => {
+                height.set(line);
+                // SAFETY: вес шрифта — неизменяемая константа AppKit.
+                let regular = unsafe { NSFontWeightRegular };
+                field.setFont(Some(&NSFont::systemFontOfSize_weight(size, regular)));
+                field.setTextColor(Some(&layer::ns_color(ink)));
+            }
+        }
+    }
+
+    /// Ставит клавишу в кнопку `button` высотой `height` с левого края `x` по середине высоты.
+    pub(crate) fn place(&self, button: &NSView, x: f64, height: f64) {
+        match self {
+            KeyMark::Badge(badge) => badge.place(x, (height - KEY_SIZE) / 2.0),
+            KeyMark::Bare(field, _) => {
+                let line = field.intrinsicContentSize().height;
+                let typeset = Frame::new(x, (height - line) / 2.0, self.width(), line);
+                field.setFrame(style::label_field_rect(button, typeset));
+            }
+        }
+    }
+
+    pub(crate) fn node(&self, id: &str, parent: &str) -> InspectNode {
+        match self {
+            KeyMark::Badge(badge) => badge.node(id, parent),
+            KeyMark::Bare(field, line) => {
+                let mut node = inspect::typeset_node(id, "ButtonKey", parent, field);
+                let frame = &mut node.facts.frame;
+                frame.y += (frame.height - line.get()) / 2.0;
+                frame.height = line.get();
+                node
+            }
+        }
     }
 }

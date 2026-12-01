@@ -26,7 +26,7 @@ use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::icon_button::IconButton;
 use crate::inspect::{self, InspectNode};
-use crate::key_badge::{KEY_SIZE, KeyBadge};
+use crate::key_badge::KeyMark;
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::panel_stub::{label, layered};
@@ -771,7 +771,7 @@ pub(crate) fn place_chip(plate: &NSView, field: &NSTextField, width: f64) {
 }
 
 /// Малая кнопка `.btn.small` по описанию: подпись, AX-имя, подсказка и плашки клавиш за подписью.
-pub(crate) fn dress_small(button: &PushButton, spec: &BarButton) -> Vec<KeyBadge> {
+pub(crate) fn dress_small(button: &PushButton, spec: &BarButton) -> Vec<KeyMark> {
     let title = NSString::from_str(&spec.title);
     button.label().setStringValue(&title);
     button.setAccessibilityLabel(Some(&title));
@@ -781,9 +781,9 @@ pub(crate) fn dress_small(button: &PushButton, spec: &BarButton) -> Vec<KeyBadge
         spec.keys.join(" ")
     };
     button.set_hint(&spec.tip, &help);
-    let badges: Vec<KeyBadge> = key_badges(&spec.keys)
+    let badges: Vec<KeyMark> = key_badges(&spec.keys)
         .iter()
-        .map(|text| KeyBadge::new(button.mtm(), text))
+        .map(|text| KeyMark::new(button.mtm(), text, spec.kind))
         .collect();
     for badge in &badges {
         button.addSubview(badge.view());
@@ -795,33 +795,35 @@ pub(crate) fn dress_small(button: &PushButton, spec: &BarButton) -> Vec<KeyBadge
 pub(crate) fn paint_small(
     button: &PushButton,
     kind: ButtonKind,
-    keys: &[KeyBadge],
+    keys: &[KeyMark],
     theme: &AppTheme,
 ) {
-    button.apply_sized(
-        &button_paint(
-            kind,
-            ButtonPress::Rest,
-            true,
-            theme.colors.panel,
-            &theme.colors,
-        ),
-        theme,
-        ButtonSize::Small,
+    let paint = button_paint(
+        kind,
+        ButtonPress::Rest,
+        true,
+        theme.colors.panel,
+        &theme.colors,
     );
-    for badge in keys {
-        badge.apply_theme(&theme.colors);
+    button.apply_sized(&paint, theme, ButtonSize::Small);
+    for mark in keys {
+        mark.apply_theme(
+            &theme.colors,
+            paint.text,
+            theme.metrics.font.small,
+            theme.metrics.line_height.body,
+        );
     }
 }
 
 /// Ширина малой кнопки с подписью шириной `title` и плашками клавиш `keys`.
-pub(crate) fn small_width(kind: ButtonKind, title: f64, keys: &[KeyBadge]) -> f64 {
-    let badges: Vec<f64> = keys.iter().map(KeyBadge::width).collect();
+pub(crate) fn small_width(kind: ButtonKind, title: f64, keys: &[KeyMark]) -> f64 {
+    let badges: Vec<f64> = keys.iter().map(KeyMark::width).collect();
     sized_button_width(ButtonSize::Small, kind, title, keys_width(&badges))
 }
 
 /// Подпись и плашки клавиш внутри поставленной малой кнопки.
-pub(crate) fn place_small(button: &PushButton, kind: ButtonKind, title: NSSize, keys: &[KeyBadge]) {
+pub(crate) fn place_small(button: &PushButton, kind: ButtonKind, title: NSSize, keys: &[KeyMark]) {
     let height = ButtonSize::Small.height();
     let start = ButtonSize::Small.pad() + BUTTON_BORDER;
     let typeset = Frame::new(
@@ -839,7 +841,7 @@ pub(crate) fn place_small(button: &PushButton, kind: ButtonKind, title: NSSize, 
     };
     let mut x = start + title.width + KEY_GAP + margin;
     for badge in keys {
-        badge.place(x, (height - KEY_SIZE) / 2.0);
+        badge.place(button, x, height);
         x += badge.width() + KEYS_GAP;
     }
 }
@@ -873,7 +875,7 @@ struct BarIvars {
     buttons: RefCell<Vec<Retained<PushButton>>>,
     icons: RefCell<Vec<Retained<IconButton>>>,
     /// Плашки клавиш кнопок с подписью по их месту в запасе.
-    keys: RefCell<Vec<Vec<KeyBadge>>>,
+    keys: RefCell<Vec<Vec<KeyMark>>>,
     /// Вид каждой части по порядку состояния.
     slots: RefCell<Vec<Slot>>,
     /// Линия курсора кнопки.

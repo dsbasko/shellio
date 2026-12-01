@@ -31,7 +31,7 @@ use crate::crumb_bar::{
 };
 use crate::icon;
 use crate::inspect::{self, InspectNode};
-use crate::key_badge::KeyBadge;
+use crate::key_badge::KeyMark;
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::panel_stub::layered;
@@ -1194,7 +1194,7 @@ struct DocIvars {
     title: Retained<NSTextField>,
     chip: (Retained<NSView>, Retained<NSTextField>),
     button: Retained<PushButton>,
-    keys: RefCell<Vec<KeyBadge>>,
+    keys: RefCell<Vec<KeyMark>>,
     sub: Retained<NSTextField>,
     sections: RefCell<Vec<SectionViews>>,
     notes: RefCell<Vec<Retained<NSTextField>>>,

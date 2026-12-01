@@ -133,6 +133,27 @@ pub fn table_middle(extent: f64, size: f64) -> f64 {
     ((extent - size) / 2.0).max(0.0)
 }
 
+/// Строка текста ячейки (`.tbl`: кегль 12, `line-height` 18).
+const TABLE_TEXT_LINE: f64 = 18.0;
+/// Флажок `vertical-align: middle` стоит серединой на половине x-высоты над базовой линией
+/// строки текста: его верх ниже начала строки на 3,33 (заголовок и строки паспорта
+/// `projects-center`).
+const TABLE_CHECK_DROP: f64 = 3.33;
+
+/// Верх флажка в полосе высотой `extent`: строка текста по середине полосы, флажок — от её
+/// базовой линии, до пикселя экрана с масштабом 2.
+#[must_use]
+pub fn table_check_top(extent: f64) -> f64 {
+    ((table_middle(extent, TABLE_TEXT_LINE) + TABLE_CHECK_DROP) * 2.0).round() / 2.0
+}
+
+/// Высота всей таблицы с `rows` строками: заголовок, строки и половина последней линии, которая
+/// при `border-collapse` выходит за строку.
+#[must_use]
+pub fn table_height(rows: usize) -> f64 {
+    TABLE_HEAD_HEIGHT + rows as f64 * TABLE_ROW_HEIGHT + TABLE_LINE / 2.0
+}
+
 /// Кадры кнопок-значков ячейки `span` строки высотой `height`: подряд от начала содержимого
 /// (`text-align: left`, кнопки `inline-flex` без промежутка), по середине высоты.
 #[must_use]
@@ -272,6 +293,16 @@ impl TableKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Флажок заголовка 26 — на 7,5, строки 28 — на 8,5 (паспорт: 7,32 и 8,34); таблица из 45
+    /// строк — 1286,5.
+    #[test]
+    fn check_sits_below_the_text_line_and_the_table_counts_every_row() {
+        assert_eq!(table_check_top(TABLE_HEAD_HEIGHT), 7.5);
+        assert_eq!(table_check_top(TABLE_ROW_HEIGHT), 8.5);
+        assert_eq!(table_height(45), 1286.5);
+        assert_eq!(table_height(0), 26.5);
+    }
 
     fn column(key: &str, width: Option<f64>) -> TableColumn {
         TableColumn {
