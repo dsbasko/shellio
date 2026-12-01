@@ -253,7 +253,7 @@ test-scripts:
 	scripts/clean/test-clean.sh
 
 # Уборка target/ (ADR-0042) вне блокировки набора: AGE обязателен, <число>h или <число>d; DRY_RUN=1 только
-# считает. clean-build отказывает кодом 3, пока идут cargo, rustc или ralphex.
+# считает. clean-build удаляет под блокировками cargo (ADR-0044) и при занятых дольше CLEAN_LOCK_WAIT отказывает кодом 3.
 # clean — обе уборки с одним AGE: сначала clean-runs, она работает и при идущей сборке.
 clean: clean-runs clean-build
 

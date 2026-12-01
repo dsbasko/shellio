@@ -2,7 +2,8 @@
 # Тест clean-build.sh и clean-runs.sh на временном репозитории со своим target/.
 #
 # Старые файлы получают время 2020-01-01 через touch -t, свежие — текущее. Карту отладки даёт настоящий Mach-O,
-# собранный cc -g из объектного файла в deps/. Занятость проверяется собственным процессом с особым именем.
+# собранный cc -g из объектного файла в deps/. Занятость — блокировка cargo, которую держит /usr/bin/lockf, и процесс,
+# запущенный из deps/.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -11,9 +12,15 @@ runs="$here/clean-runs.sh"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/shellio-test-clean.XXXXXX")"
 tmp="$(cd "$tmp" && pwd -P)"
+holder_pid=""
 busy_pid=""
+run_pid=""
 cleanup() {
-  [[ -z "$busy_pid" ]] || kill "$busy_pid" 2>/dev/null || true
+  [[ ! -s "$tmp/held.pid" ]] || kill "$(cat "$tmp/held.pid")" 2>/dev/null || true
+  local p
+  for p in "$holder_pid" "$busy_pid" "$run_pid"; do
+    [[ -z "$p" ]] || kill "$p" 2>/dev/null || true
+  done
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -26,6 +33,30 @@ fail() {
   echo "FAIL: $*" >&2
   [[ ! -s "$out" ]] || sed 's/^/  | /' "$out" >&2
   exit 1
+}
+
+# Ждёт условия без sleep: до 10 секунд.
+await() {
+  local desc="$1" deadline=$(($(date +%s) + 10))
+  shift
+  until "$@"; do
+    [[ $(date +%s) -lt $deadline ]] || fail "не дождался: $desc"
+  done
+}
+
+# lockf держит блокировку, пока жив его потомок; pid потомка — в held.pid.
+hold_lock() {
+  rm -f "$tmp/held.pid"
+  /usr/bin/lockf -k -t 0 "$1" sh -c 'echo $$ >"$0"; exec "$1"' "$tmp/held.pid" "$tmp/clean-pause" &
+  holder_pid=$!
+  await "блокировка $1" test -s "$tmp/held.pid"
+}
+
+release_lock() {
+  kill "$(cat "$tmp/held.pid")"
+  wait "$holder_pid" 2>/dev/null || true
+  holder_pid=""
+  rm -f "$tmp/held.pid"
 }
 
 ok() {
@@ -69,8 +100,9 @@ OLDH=1111111111111111
 NEWH=2222222222222222
 DEPH=3333333333333333
 DEP2H=4444444444444444
+REVH=5555555555555555
 mkdir -p "$P/.fingerprint/old-$OLDH" "$P/.fingerprint/new-$NEWH" "$P/.fingerprint/dep-$DEPH" \
-  "$P/.fingerprint/dep2-$DEP2H" "$P/build/old-$OLDH/out" "$P/deps" "$P/incremental/old-aaaa/s-1" "$P/incremental/new-bbbb/s-2" \
+  "$P/.fingerprint/dep2-$DEP2H" "$P/.fingerprint/revive-$REVH" "$P/build/old-$OLDH/out" "$P/deps" "$P/incremental/old-aaaa/s-1" "$P/incremental/new-bbbb/s-2" \
   "$P/incremental/mixed-cccc/s-3"
 touch "$P/.fingerprint/old-$OLDH/lib-old" "$P/.fingerprint/new-$NEWH/lib-new" \
   "$P/build/old-$OLDH/out/gen.rs" "$P/deps/libold-$OLDH.rlib" \
@@ -102,6 +134,11 @@ printf '0300000000000000\n' >"$P/.fingerprint/old-$OLDH/lib-old"
 printf '{"rustc":1,"deps":[[9,"dep2",false,2]],"local":[]}\n' >"$P/.fingerprint/old-$OLDH/lib-old.json"
 old "$P/.fingerprint/dep-$DEPH" "$P/.fingerprint/dep2-$DEP2H" "$P/deps/libdep-$DEPH.rlib"
 old "$P/.fingerprint/old-$OLDH"
+# revive устарела к подсчёту, но собирается заново, пока clean-build ждёт блокировку.
+printf '0500000000000000\n' >"$P/.fingerprint/revive-$REVH/lib-revive"
+printf '{"rustc":1,"deps":[],"local":[]}\n' >"$P/.fingerprint/revive-$REVH/lib-revive.json"
+touch "$P/deps/librevive-$REVH.rlib"
+old "$P/.fingerprint/revive-$REVH" "$P/deps/librevive-$REVH.rlib"
 
 expect_code 2 "clean-build без AGE" "$build"
 grep -q 'AGE обязателен' "$out" || fail "нет сообщения об AGE"
@@ -111,36 +148,78 @@ expect_code 2 "clean-build с нулевым AGE" "$build" 0d
 expect_code 2 "clean-build с неизвестным флагом" "$build" --force 1d
 
 printf '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n' >"$tmp/busy.c"
-cc "$tmp/busy.c" -o "$tmp/clean-busy-test"
-"$tmp/clean-busy-test" &
+cc "$tmp/busy.c" -o "$tmp/clean-pause"
+
+hold_lock "$P/.cargo-build-lock"
+CLEAN_LOCK_WAIT=1 expect_code 3 "clean-build при занятой блокировке cargo" "$build" 1d
+grep -q 'блокировки не получены' "$out" || fail "нет сообщения о блокировках"
+present "$P/.fingerprint/old-$OLDH" "$P/deps/libold-$OLDH.rlib" "$P/incremental/old-aaaa"
+expect_code 0 "clean-build --dry-run при занятой блокировке cargo" "$build" --dry-run 1d
+release_lock
+
+# Тестовый бинарь: cargo test отпускает блокировки на время прогона.
+cp "$tmp/clean-pause" "$P/deps/clean-pause"
+"$P/deps/clean-pause" &
 busy_pid=$!
-deadline=$(($(date +%s) + 10))
-until pgrep -x clean-busy-test >/dev/null; do
-  [[ $(date +%s) -lt $deadline ]] || fail "процесс clean-busy-test не появился"
-done
-CLEAN_BUSY_PROCS=clean-busy-test expect_code 3 "clean-build при идущей сборке" "$build" 1d
+await "процесс из deps/" pgrep -q -x clean-pause
+CLEAN_LOCK_WAIT=1 expect_code 3 "clean-build при процессе из deps/" "$build" 1d
+grep -q 'идут тесты cargo' "$out" || fail "нет сообщения о тестах"
 present "$P/.fingerprint/old-$OLDH" "$P/deps/libold-$OLDH.rlib"
-CLEAN_BUSY_PROCS=clean-busy-test expect_code 0 "clean-build --dry-run при идущей сборке" "$build" --dry-run 1d
+kill "$busy_pid"
+wait "$busy_pid" 2>/dev/null || true
+busy_pid=""
+rm "$P/deps/clean-pause"
+
+# cargo test между бинарями: процесса из deps/ нет, но cargo с рабочим каталогом в дереве ещё жив.
+mkdir "$tmp/bin"
+cp "$tmp/clean-pause" "$tmp/bin/cargo"
+(cd "$repo" && exec "$tmp/bin/cargo") &
+busy_pid=$!
+cargo_started() { [[ "$(ps -p "$busy_pid" -o comm= 2>/dev/null)" == "$tmp/bin/cargo" ]]; }
+await "cargo в дереве" cargo_started
+CLEAN_LOCK_WAIT=1 expect_code 3 "clean-build при cargo в дереве" "$build" 1d
+grep -q 'идут тесты cargo' "$out" || fail "нет сообщения о тестах"
+present "$P/.fingerprint/old-$OLDH" "$P/deps/libold-$OLDH.rlib"
 kill "$busy_pid"
 wait "$busy_pid" 2>/dev/null || true
 busy_pid=""
 
-export CLEAN_BUSY_PROCS=""
 expect_code 0 "clean-build --dry-run" "$build" --dry-run 1d
 present "$P/.fingerprint/old-$OLDH" "$P/deps/libold-$OLDH.rlib" "$P/incremental/old-aaaa" \
   "$P/deps/new-$NEWH.drop.rcgu.o"
-grep -q 'устаревших единиц cargo: 1$' "$out" || fail "dry-run: ожидалась одна устаревшая единица"
+grep -q 'устаревших единиц cargo: 2$' "$out" || fail "dry-run: ожидались две устаревшие единицы"
 grep -q 'каталогов incremental: 1$' "$out" || fail "dry-run: ожидался один каталог incremental"
 grep -q 'защищено картами отладки: 1$' "$out" || fail "dry-run: ожидался один защищённый путь"
 ok "clean-build --dry-run ничего не удаляет и считает"
 
-expect_code 0 "clean-build 1d" "$build" 1d
+hold_lock "$P/.cargo-build-lock"
+(cd "$repo" && CLEAN_LOCK_WAIT=60 CLEAN_LOCK_CHUNK=2 "$build" 1d) >"$out" 2>&1 &
+run_pid=$!
+await "ожидание блокировки" grep -q 'блокировки cargo заняты' "$out"
+touch "$P/.fingerprint/revive-$REVH/lib-revive.json"
+release_lock
+code=0
+wait "$run_pid" || code=$?
+run_pid=""
+[[ "$code" -eq 0 ]] || fail "clean-build 1d после ожидания: код $code"
+grep -q 'подсчёт повторён' "$out" || fail "нет повторного подсчёта после сборки"
+grep -q 'порций [2-9]' "$out" || fail "перенос не разбит на порции"
+ok "clean-build ждёт блокировку cargo, пересчитывает после сборки и переносит порциями"
 absent "$P/.fingerprint/old-$OLDH" "$P/build/old-$OLDH" "$P/deps/libold-$OLDH.rlib" "$P/deps/old-$OLDH.d" \
   "$P/incremental/old-aaaa" "$P/deps/new-$NEWH.drop.rcgu.o"
 present "$P/.fingerprint/new-$NEWH" "$P/.fingerprint/dep-$DEPH" "$P/.fingerprint/dep2-$DEP2H" "$P/deps/libdep-$DEPH.rlib" \
   "$P/deps/libnew-$NEWH.rlib" "$P/deps/new-$NEWH" "$P/deps/new-$NEWH.keep.rcgu.o" \
-  "$P/deps/new-$NEWH.fresh.rcgu.o" "$P/incremental/new-bbbb" "$P/incremental/mixed-cccc/s-3/stale.o"
+  "$P/deps/new-$NEWH.fresh.rcgu.o" "$P/incremental/new-bbbb" "$P/incremental/mixed-cccc/s-3/stale.o" \
+  "$P/.fingerprint/revive-$REVH" "$P/deps/librevive-$REVH.rlib" "$P/.cargo-lock" "$P/.cargo-build-lock" \
+  "$P/.cargo-artifact-lock"
+absent "$repo/target/.clean-trash"
+for l in .cargo-lock .cargo-build-lock .cargo-artifact-lock; do
+  /usr/bin/lockf -k -t 0 "$P/$l" true || fail "блокировка $l осталась взятой"
+done
 ok "clean-build удаляет старое и оставляет свежее, зависимости свежего и нужное карте отладки"
+
+expect_code 0 "clean-build, когда удалять нечего" "$build" 1d
+grep -q 'удалено имён: 0,' "$out" || fail "повторный вызов что-то удалил"
 
 expect_code 0 "clean-build без target/" env CARGO_TARGET_DIR="$tmp/none" "$build" 1d
 

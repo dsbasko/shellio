@@ -93,5 +93,6 @@
 | [0039](0039-project-license.md) | Лицензия проекта: MIT | Accepted | нет |
 | [0040](0040-linux-platform.md) | Linux как вторая нативная платформа | Accepted, путь отрисовки терминала выбирает проба PL.0, платформенный слой дополнен ADR-0043 | PL.0-PL.6 |
 | [0041](0041-execution-pace.md) | Задача плана помещается в одну итерацию, рубеж итерации `make check-fast`, тесты проб в `make check-spikes`, журнал исполнителя вне плана | Accepted, место сырых выводов уточнено ADR-0042 | нет |
-| [0042](0042-target-cleanup.md) | Уборка `target/` командами `make clean-build` и `make clean-runs` с обязательным возрастом, выводы исполнителя в `target/runs/` | Accepted | нет |
+| [0042](0042-target-cleanup.md) | Уборка `target/` командами `make clean-build` и `make clean-runs` с обязательным возрастом, выводы исполнителя в `target/runs/` | Accepted, условие удаления изменено ADR-0044 | нет |
 | [0043](0043-status-line-v2.md) | Строка статуса без подсказок клавиш, с короткой плашкой режима, лимитами агентов, блоком «Статусы» и удержанием от сна | Accepted | `status-line-v2`, P2.5, P2.8, P4.2, P4.4, PL.5 |
+| [0044](0044-clean-build-cargo-locks.md) | `make clean-build` удаляет под блокировками cargo и работает при идущем исполнителе | Accepted | нет |

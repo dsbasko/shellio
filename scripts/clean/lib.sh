@@ -44,14 +44,3 @@ clean_gib() {
   awk -v b="$1" 'BEGIN { printf "%.1f ГиБ", b / 1073741824 }'
 }
 
-# Процессы, при которых удалять нельзя: блокировки cargo от удаления каталогов не защищают.
-clean_busy() {
-  local p
-  busy_names=""
-  for p in ${CLEAN_BUSY_PROCS-cargo rustc ralphex}; do
-    if pgrep -x "$p" >/dev/null 2>&1; then
-      busy_names="${busy_names:+$busy_names, }$p"
-    fi
-  done
-  [[ -n "$busy_names" ]]
-}
