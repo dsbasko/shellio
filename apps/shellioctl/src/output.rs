@@ -14,8 +14,8 @@ use shellio_control::{
     WindowView, encode_line,
 };
 use shellio_control::{
-    CmdlineRunView, HistoryView, InputJournalView, ModeReceiver, ModeView, OverlayView,
-    OverlayViewKind,
+    CmdlineRunView, HistoryView, HomeReceiver, InputJournalView, ModeReceiver, ModeView,
+    OverlayView, OverlayViewKind,
 };
 use shellio_core::{
     CatalogView, CausesView, Change, CommandValue, Event, EventsSince, FolderAdded, FolderRefusal,
@@ -766,6 +766,7 @@ fn mode_text(view: &ModeView) -> String {
     let receiver = match view.receiver {
         Some(ModeReceiver::Panel(_)) => "панель",
         Some(ModeReceiver::GalleryInput(_)) => "приёмник галереи",
+        Some(ModeReceiver::Home(_)) => "часть Home",
         None => "нет",
     };
     let exit = match view.exit_receiver {
@@ -773,6 +774,7 @@ fn mode_text(view: &ModeView) -> String {
         Some(ModeReceiver::GalleryInput(generation)) => {
             format!("{}, приёмник галереи {generation}", view.exit.as_str())
         }
+        Some(ModeReceiver::Home(home)) => format!("{}, {}", view.exit.as_str(), home_text(home)),
         None => view.exit.as_str().to_owned(),
     };
     format!(
@@ -782,11 +784,17 @@ fn mode_text(view: &ModeView) -> String {
     )
 }
 
+/// Часть вида Home как получатель: `Home navigator, вид 3`.
+fn home_text(home: HomeReceiver) -> String {
+    format!("Home {}, вид {}", home.part.as_str(), home.view)
+}
+
 /// Журнал приёмника ввода галереи: итог и по строке на событие.
 fn input_journal_text(view: &InputJournalView) -> String {
     let receiver = match view.receiver {
         ModeReceiver::Panel(panel) => format!("панель {panel}"),
         ModeReceiver::GalleryInput(generation) => format!("приёмник {generation}"),
+        ModeReceiver::Home(home) => home_text(home),
     };
     let mut out = format!(
         "журнал ввода: событий {}, {receiver}, режим {}, PID {}\n",
@@ -2160,7 +2168,7 @@ mod tests {
 
     #[test]
     fn ui_mode_has_text() {
-        use shellio_control::{ExitChordState, PanelMode};
+        use shellio_control::{ExitChordState, HomePartView, PanelMode};
 
         let idle = ModeView {
             pid: 42,
@@ -2190,6 +2198,23 @@ mod tests {
                 "режим: input, панель {id}, получатель ввода: панель, аккорд выхода: armed, \
                  панель {id}, PID 42\n"
             )
+        );
+        let home = ModeReceiver::Home(HomeReceiver {
+            part: HomePartView::Navigator,
+            view: 3,
+        });
+        let on_home = ModeView {
+            panel: None,
+            mode: PanelMode::Navigation,
+            receiver: Some(home),
+            exit: ExitChordState::Armed,
+            exit_receiver: Some(home),
+            ..idle
+        };
+        assert_eq!(
+            ui_text(&UiReply::Mode(on_home)),
+            "режим: navigation, панель нет, получатель ввода: часть Home, аккорд выхода: armed, \
+             Home navigator, вид 3, PID 42\n"
         );
     }
 

@@ -38,7 +38,10 @@ use shellio_appkit::{
     SplitView, StubCard, StubIntent, Tab, TabDrag, TabIntent, TabStatus, TabStripState, TextField,
     TextFieldIntent, TextFieldState, ZoneSide, filter_size,
 };
-use shellio_control::{ComponentState, ComponentView, ModeReceiver, PanelNodeView, PartNodeView};
+use shellio_control::{
+    ComponentState, ComponentView, HomePartView, HomeReceiver, ModeReceiver, PanelNodeView,
+    PartNodeView,
+};
 use shellio_core::{CausesView, Command, PanelId, PluginId, Revision, State, layout_metrics};
 use shellio_layout::{Point, Rect, Viewport, Zone, ZoneMap};
 use shellio_plugin_api::{PageRequest, Registry};
@@ -140,6 +143,17 @@ enum FilterStep {
 /// строка всё ещё открыта: ввод из поля тела в открытую строку не уходит.
 fn resumes_in_row(in_filter: bool, row_open: bool) -> bool {
     in_filter && row_open
+}
+
+/// Получатель клавиш части `part` вида Home поколения `view`.
+pub fn home_receiver(view: u64, part: HomePart) -> ModeReceiver {
+    ModeReceiver::Home(HomeReceiver {
+        part: match part {
+            HomePart::Navigator => HomePartView::Navigator,
+            HomePart::Catalog => HomePartView::Catalog,
+        },
+        view,
+    })
 }
 
 /// `Enter` закрывает строку и оставляет фильтр, `Esc` закрывает её и снимает фильтр.
@@ -509,6 +523,15 @@ impl LayoutUi {
     /// keymap и признак получателя ввода. `None` — вид панели не показан.
     pub fn key_focus(&self) -> Option<PanelFocus<ModeReceiver>> {
         let scene = self.scene.as_ref()?;
+        if let Some(home) = &scene.home {
+            let (view, focus) = self.home.key_part()?;
+            let (part, input) = scene::home_target(home, &self.registry, focus)?;
+            return Some(PanelFocus {
+                receiver: home_receiver(view, part),
+                plugin: part.plugin().to_owned(),
+                input,
+            });
+        }
         let (panel, input) = self.mode_target()?;
         let plugin = scene.bench.as_ref()?.views.get(&panel)?.plugin.to_string();
         Some(PanelFocus {
@@ -516,6 +539,15 @@ impl LayoutUi {
             plugin,
             input,
         })
+    }
+
+    /// Получатель `receiver` жив: панель — по `alive`, часть Home — пока стоит вид Home того же
+    /// поколения.
+    pub fn home_alive(&self, receiver: HomeReceiver) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.home.is_some())
+            && self.home.generation() == Some(receiver.view)
     }
 
     /// Последний ввод окна — клавиатура или мышь: тела панелей рисуют курсор строки только после

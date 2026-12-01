@@ -169,6 +169,24 @@ pub fn panel_target(scene: &Scene, registry: &Registry, panel: PanelId) -> Optio
     Some((panel, input))
 }
 
+/// Часть Home `focus` для решения о клавише, если её тело показано, а не стоит под заглушкой, и
+/// признак получателя режима `Input` у её плагина — как [`panel_target`] у панели.
+pub fn home_target(
+    home: &HomeFrames,
+    registry: &Registry,
+    focus: HomePart,
+) -> Option<(HomePart, bool)> {
+    home.body(focus)?;
+    if home.stub(focus) {
+        return None;
+    }
+    let input = PluginId::new(focus.plugin())
+        .ok()
+        .and_then(|plugin| registry.get(&plugin))
+        .is_some_and(|entry| entry.manifest().input);
+    Some((focus, input))
+}
+
 /// Что показывает обычное окно.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -1752,6 +1770,28 @@ pub(crate) mod tests {
         }
         assert!(!home_at(SMALL).stub(HomePart::Navigator));
         assert!(!home_at(SMALL).stub(HomePart::Catalog));
+    }
+
+    /// Клавиши получает часть Home с фокусом, пока её тело показано: под заглушкой получателя нет,
+    /// ввода у тел навигатора и каталога нет.
+    #[test]
+    fn keys_go_to_the_focused_home_part_unless_it_is_a_stub() {
+        let mut fixture = fixture();
+        fixture.state.window.route = Route::WorkspaceHome;
+        fixture.state.window.active_workspace = Some(id(1));
+        let registry = registry();
+        let home = scene(&fixture).home.expect("Home активного воркспейса");
+        for part in HomePart::ALL {
+            assert_eq!(home_target(&home, &registry, part), Some((part, false)));
+        }
+        let tight = (100..1180)
+            .map(|height| Viewport { height, ..SMALL })
+            .filter_map(|viewport| {
+                Scene::of(&fixture.state, &registry, viewport, layout_metrics()).home
+            })
+            .find(|home| home.stub(HomePart::Catalog))
+            .expect("Home с каталогом под заглушкой");
+        assert_eq!(home_target(&tight, &registry, HomePart::Catalog), None);
     }
 
     #[test]

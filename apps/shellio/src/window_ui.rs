@@ -67,10 +67,10 @@ use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
     CellMotion, CellView, ChromeView, CmdlineOutcome, CmdlineRunView, CmdlineStateView,
     ColorSpaceView, ComponentState, ComponentView, ExitChordState, GalleryCommand, GalleryView,
-    HintLabelView, HintsStateView, HistoryPoint, HistoryView, InputEventKind, InputEventView,
-    InputJournalView, InspectView, InstanceKind, InstanceView, LateCallbackView, ListRowView,
-    MaterialView, MenuItemView, MenuView, ModeReceiver, ModeView, OverlaySourceView, OverlayView,
-    OverlayViewKind, OwnedWindowRole, OwnedWindowView, PaletteCategory, PaletteChange,
+    HintLabelView, HintsStateView, HistoryPoint, HistoryView, HomeReceiver, InputEventKind,
+    InputEventView, InputJournalView, InspectView, InstanceKind, InstanceView, LateCallbackView,
+    ListRowView, MaterialView, MenuItemView, MenuView, ModeReceiver, ModeView, OverlaySourceView,
+    OverlayView, OverlayViewKind, OwnedWindowRole, OwnedWindowView, PaletteCategory, PaletteChange,
     PaletteGroupView, PaletteLatencyView, PaletteRowView, PaletteSampleView, PaletteStateView,
     PanelMode, ReceiptSource, Rect, RunLoopView, ScreenView, SheetView, Size, StartupView,
     StatsView, StripButtonView, TabAxis, TabItemView, TabRegime, TabStatusView, TabStripView,
@@ -541,7 +541,7 @@ fn run_host(
                 Ok(())
             }
             Manage::FocusCatalog(_) => {
-                if focus_home_catalog() {
+                if focus_home_catalog(app) {
                     Ok(())
                 } else {
                     Err(intents::unavailable(intent))
@@ -572,7 +572,7 @@ fn on_projects_manage(app: &App, source: Option<ReceiptSource>) {
             let sent = source.map(|source| Sent::command(name, &command, source));
             send_ui(app, command, sent);
         }
-        Ok(Manage::FocusCatalog(_)) if focus_home_catalog() => note_receipt(
+        Ok(Manage::FocusCatalog(_)) if focus_home_catalog(app) => note_receipt(
             source.map(|source| Sent::action(name, source)),
             Ending::Done,
         ),
@@ -583,22 +583,32 @@ fn on_projects_manage(app: &App, source: Option<ReceiptSource>) {
     }
 }
 
-/// Фокус тела каталога Home окна. `false` — окно не на Home или тела каталога нет.
-fn focus_home_catalog() -> bool {
+/// Фокус тела каталога Home окна. `false` — окно не на Home или тела каталога нет. Получатель
+/// клавиш следует за фокусом той же раскладкой.
+fn focus_home_catalog(app: &App) -> bool {
     with_window(|owner| {
-        owner
+        let focused = owner
             .layout
             .as_mut()
-            .is_some_and(LayoutUi::focus_home_catalog)
+            .is_some_and(LayoutUi::focus_home_catalog);
+        if focused {
+            owner.render_layout(app);
+        }
+        focused
     })
     .unwrap_or(false)
 }
 
 /// Фокус части Home после щелчка в её тело или по вкладке: вне вызова AppKit, который его дал.
-fn focus_home_part(part: shellio::home::HomePart) {
+/// Получатель клавиш следует за фокусом той же раскладкой.
+fn focus_home_part(app: &App, part: shellio::home::HomePart) {
     with_window(|owner| {
-        if let Some(layout) = owner.layout.as_mut() {
-            layout.focus_home_part(part);
+        if owner
+            .layout
+            .as_mut()
+            .is_some_and(|layout| layout.focus_home_part(part))
+        {
+            owner.render_layout(app);
         }
     });
 }
@@ -1375,6 +1385,7 @@ impl OwnerWindow {
                 focus,
                 typing,
                 |panel| state.is_none_or(|state| state.panels.contains_key(&panel)),
+                |home| layout.home_alive(home),
                 shown_in(state),
             );
             if let Some(panels) = input_panels() {
@@ -2346,7 +2357,7 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
                 page: Rc::new(send_page),
                 home_request: Rc::new(send_home_request),
                 home_page: Rc::new(send_home_page),
-                home_focus: Rc::new(|part| defer(move |_| focus_home_part(part))),
+                home_focus: Rc::new(|part| defer(move |app| focus_home_part(app, part))),
                 home_sheet: Rc::new(|body, content| {
                     defer(move |_| open_home_sheet(body, content));
                 }),
@@ -2492,11 +2503,12 @@ fn with_router<T>(work: impl FnOnce(&mut KeyRouter<ModeReceiver, Pressed>) -> T)
 }
 
 /// Маршрутизатор после отрисовки раскладки: панель с фокусом для решения о клавише, закрытые
-/// панели, смена панели с фокусом и режим вслед за полем.
+/// панели и ушедшие виды Home, смена получателя с фокусом и режим вслед за полем.
 fn sync_keys(
     focus: Option<PanelFocus<ModeReceiver>>,
     typing: Option<ModeReceiver>,
     alive: impl Fn(PanelId) -> bool,
+    home_alive: impl Fn(HomeReceiver) -> bool,
     shown: impl Fn(&ModeReceiver) -> bool,
 ) {
     let moved = KEY_PANEL.with(|slot| {
@@ -2510,6 +2522,7 @@ fn sync_keys(
         router.retain(|receiver| match receiver {
             ModeReceiver::Panel(panel) => alive(*panel),
             ModeReceiver::GalleryInput(generation) => *generation == sink_generation(),
+            ModeReceiver::Home(home) => home_alive(*home),
         });
         if moved {
             router.cancel(Cancel::Focus);
@@ -2526,7 +2539,8 @@ fn shown_in(state: Option<&State>) -> impl Fn(&ModeReceiver) -> bool + '_ {
         ModeReceiver::Panel(panel) => state
             .and_then(|state| state.panels.get(panel))
             .is_none_or(|panel| Some(panel.workbench) == open),
-        ModeReceiver::GalleryInput(_) => true,
+        // Часть Home ушедшего вида снята из маршрутизатора раньше: живая показана.
+        ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => true,
     }
 }
 
@@ -2587,7 +2601,7 @@ fn field_owner() -> Option<(PanelFocus<ModeReceiver>, bool)> {
         let focus = layout.key_focus()?;
         let in_filter = match focus.receiver {
             ModeReceiver::Panel(panel) => layout.filter_typing() == Some(panel),
-            ModeReceiver::GalleryInput(_) => false,
+            ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => false,
         };
         Some((focus, in_filter))
     })
@@ -2601,7 +2615,7 @@ fn input_panels() -> Option<BTreeSet<PanelId>> {
             .inputs()
             .filter_map(|receiver| match receiver {
                 ModeReceiver::Panel(panel) => Some(*panel),
-                ModeReceiver::GalleryInput(_) => None,
+                ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => None,
             })
             .collect()
     })
@@ -2949,6 +2963,12 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
                             .is_some_and(|focus| focus.receiver == receiver)
                     });
                     if focused && generation == sink_generation() {
+                        event.stroke.replay(app);
+                    }
+                }
+                // Тела Home поля не держат: пара идёт полю, только если ввод держит оно.
+                ModeReceiver::Home(_) => {
+                    if app.key_focus().responder == KeyResponder::Field {
                         event.stroke.replay(app);
                     }
                 }
@@ -3711,7 +3731,8 @@ fn on_filter(app: &App, text: Option<&str>, source: Option<ReceiptSource>) {
 }
 
 /// Получатель с фокусом видимого окна для действий `mode.*` и признак того, что он принимает
-/// ввод: панель с фокусом и её плагин, в галерее — приёмник ввода, пока он первый ответчик.
+/// ввод: панель с фокусом или часть Home с фокусом, в галерее — приёмник ввода, пока он первый
+/// ответчик.
 /// Внешнее `None` — окна нет.
 fn mode_target() -> Option<Option<(ModeReceiver, bool)>> {
     with_window(|owner| {
@@ -3725,8 +3746,8 @@ fn mode_target() -> Option<Option<(ModeReceiver, bool)>> {
                     .map(|focus| (focus.receiver, focus.input))
             });
         }
-        let (panel, input) = owner.layout.as_ref()?.mode_target()?;
-        Some((ModeReceiver::Panel(panel), input))
+        let focus = owner.layout.as_ref()?.key_focus()?;
+        Some((focus.receiver, focus.input))
     })
 }
 
@@ -3787,7 +3808,8 @@ fn set_receiver_mode(receiver: ModeReceiver, mode: Mode) {
             });
             follow_field();
         }
-        ModeReceiver::GalleryInput(_) => show_modes(),
+        // Тела Home поля ввода не держат: первый ответчик не меняется.
+        ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => show_modes(),
     }
 }
 
@@ -3802,7 +3824,7 @@ fn mode_view() -> Option<ModeView> {
             pid: std::process::id(),
             panel: receiver.and_then(|receiver| match receiver {
                 ModeReceiver::Panel(panel) => Some(panel),
-                ModeReceiver::GalleryInput(_) => None,
+                ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => None,
             }),
             mode: match mode {
                 Mode::Navigation => PanelMode::Navigation,
@@ -5355,7 +5377,7 @@ fn overlay_view() -> Option<OverlayView> {
             source: modal.as_ref().map(|modal| OverlaySourceView {
                 panel: match modal.source.receiver {
                     Some(ModeReceiver::Panel(panel)) => Some(panel),
-                    Some(ModeReceiver::GalleryInput(_)) | None => None,
+                    Some(ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_)) | None => None,
                 },
                 receiver: modal.source.receiver,
                 mode: wire_panel_mode(modal.source.mode),
@@ -5485,7 +5507,7 @@ fn modal_source() -> Option<(Option<PanelId>, Mode)> {
         router.modal().map(|modal| {
             let panel = match modal.source.receiver {
                 Some(ModeReceiver::Panel(panel)) => Some(panel),
-                Some(ModeReceiver::GalleryInput(_)) | None => None,
+                Some(ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_)) | None => None,
             };
             (panel, modal.source.mode)
         })
@@ -5618,7 +5640,7 @@ fn cmdline_run(app: &App, text: String) -> Option<CmdlineRunView> {
     let source = modal_source().unwrap_or_else(|| {
         let panel = KEY_PANEL.with(|slot| match slot.borrow().as_ref()?.receiver {
             ModeReceiver::Panel(panel) => Some(panel),
-            ModeReceiver::GalleryInput(_) => None,
+            ModeReceiver::GalleryInput(_) | ModeReceiver::Home(_) => None,
         });
         (panel, Mode::Navigation)
     });

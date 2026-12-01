@@ -2563,3 +2563,34 @@
 
 - `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` — код 0 с первого прогона (`check-fast.log`). Новые тесты прошли: `home_part_below_its_min_size_is_a_stub`, `home_sink_opens_the_sheet_on_behalf_of_its_view_and_part`, `home_sheet_tells_its_own_view_and_is_replaced_by_a_new_one`, `stub_nodes_hang_under_the_body_with_stub_keys`, `stub_card_names_the_part_and_keeps_the_button`, провод `ui.overlay` и вывод CLI владельца `home`.
 - Не наблюдалось (`not_run`, передача задаче 30.1.3.1): заглушка и sheet Home в окне, нажатие кнопок пустых состояний навигатора. Бандл в итерации не собирался.
+
+## Task 30.1.3.1: Home (этап 8): клавиши контекста плагина и строка фильтра на Home
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-30.1.3.1/`.
+
+### Деление
+
+- Строка фильтра на Home требует второго прохода по тем же местам, что получатель: `FilterRow` в `LayoutUi::filters`, `typing`, `filter_typing`, `place_filters`, `field_owner` и узлы `ui.inspect` ключуются `PanelId`. В итерацию с дымовым прогоном и рубежом она не помещалась.
+- Дымовой прогон показал второй разрыв: действия плагинов (`projects.select`, `projects.remove` и другие клавиши контекста плагина) на Home отказывают. `LayoutUi::key_request` берёт панель через `mode_target`, а тело Home отвечает на запросы через `home::sink` с билетом `HomeRequest`. Без этого выбор строк каталога и «Убрать» на Home клавишами не вызвать, а значит не наблюдать и sheet тела Home. Оба остатка — задача 30.1.3.2 ➕.
+
+### Получатель
+
+- Провод: `ModeReceiver::Home(HomeReceiver { part, view })`, `{"home": {"part": "catalog", "view": 3}}`; `HomePartView` — `navigator` или `catalog`. Тип части свой: `HomePart` живёт в `apps/shellio`, провод от приложения не зависит.
+- `view` — поколение вида Home (`HomeKey.1`). Режим хранится по получателю, поэтому режим части не переживает свой вид: `sync_keys` снимает получатель, если `LayoutUi::home_alive` не видит вида Home того же поколения, как снимает закрытую панель и прежнее поколение приёмника галереи. `shown_in` для части Home — `true`: ушедший вид снят раньше.
+- Решение о части — чистая `scene::home_target`: часть с фокусом, если у неё есть кадр тела и она не под заглушкой; признак `input` — из манифеста плагина, у `navigator` и `projects` его нет. `LayoutUi::key_focus` на Home отдаёт `PanelFocus` с плагином части, поэтому маршрутизатор решает клавишу в контексте `panel.navigator` или `panel.projects`, а действия списка идут прежним `LayoutUi::intent` → `HomeHost::intent`.
+- Фокус части Home — состояние окна (`Cell` вида Home), а не команда ядра: раньше щелчок и «Управление проектами…» меняли его без перерисовки, и запись `KEY_PANEL` оставалась прежней. Теперь `focus_home_part` и `focus_home_catalog` после смены фокуса зовут `render_layout`, и получатель следует за фокусом.
+- Ветки `Home(_)`: `mode_target` окна берёт `key_focus`, поэтому `ui.mode` и `mode.*` видят часть Home; `ModeView.panel`, источник наложения и `cmdline_run` дают `panel: null`; `set_receiver_mode` только показывает режимы — поля у тел Home нет; `Replay` отдаёт пару, только если ввод держит поле; `field_owner` и `input_panels` части Home не считают — до строки фильтра задачи 30.1.3.2.
+- CLI: «получатель ввода: часть Home», аккорд выхода и журнал — «Home navigator, вид 3».
+- Перечней получателей вне Rust нет: `gallery_input` упоминается только в коде и тестах провода и CLI.
+
+### Дымовой прогон
+
+- `make bundle` (`bundle.log`, код 0), `smoke.sh` с временным профилем; первый прогон (`smoke.log`) читал `ui.overlay` старым отладочным `shellioctl`, который не знал варианта `home`, — разбор кадра падал. После `cargo build -p shellioctl` — `smoke-2.log`.
+- Свежий профиль: щелчок по «Добавить проект» навигатора Home переводит фокус в колонку навигатора; действие `a` — выбор проектов задачи 33, его ещё нет: наложения и квитанции нет.
+- После `project add` трёх папок: источник палитры, открытой CLI, — `{"home": {"part": "navigator", "view": 1}}`; клавиша `j` (код 38, `CGEventPostToPid`) — квитанция `list.down` с источником `key`, выбор навигатора alpha → beta. Щелчок в колонку навигатора и `j` — beta → gamma. `ui mode get` — «получатель ввода: нет»: у навигатора нет получателя `Input`, `receiver` в `ui.mode` показывается только при нём.
+- `not_run`, заглушка: `ui window size 700 300` принят, окно осталось 1180×720 — минимум окна; тело каталога с `min_size` 90 точек ниже него не сжимается. Заглушку судит тест сцены `home_part_below_its_min_size_is_a_stub`.
+- `not_run`, sheet тела Home: выбор строк и «Убрать» — клавиши плагина `projects`, на Home они не доходят до тела (раздел «Деление»).
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"` — код 0 с первого прогона (`check-fast.log`), новый тест сцены и тесты провода и CLI прошли.

@@ -1435,6 +1435,37 @@ pub enum ModeReceiver {
     /// Приёмник ввода галереи: `{"gallery_input": <поколение>}`. Поколение растёт с каждым новым
     /// видом приёмника.
     GalleryInput(u64),
+    /// Часть вида Home: `{"home": {"part": "catalog", "view": <поколение>}}`. Поколение вида Home
+    /// растёт с каждым новым видом: режим части уходит вместе с видом.
+    Home(HomeReceiver),
+}
+
+/// Часть вида Home — получатель клавиш: у Home нет панелей, поэтому получатель называет часть и
+/// поколение вида.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeReceiver {
+    pub part: HomePartView,
+    pub view: u64,
+}
+
+/// Часть вида Home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomePartView {
+    /// Колонка навигатора.
+    Navigator,
+    /// Тело каталога.
+    Catalog,
+}
+
+impl HomePartView {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Navigator => "navigator",
+            Self::Catalog => "catalog",
+        }
+    }
 }
 
 /// Автомат аккорда выхода.
@@ -3115,6 +3146,28 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<ModeView>(json).unwrap(), armed);
+        // Часть вида Home держит режим без панели.
+        let home = ModeReceiver::Home(HomeReceiver {
+            part: HomePartView::Catalog,
+            view: 4,
+        });
+        let on_home = ModeView {
+            panel: None,
+            receiver: Some(home),
+            exit_receiver: Some(home),
+            ..armed.clone()
+        };
+        let json = serde_json::to_value(&on_home).unwrap();
+        assert_eq!(
+            json,
+            json!({
+                "pid": 7, "panel": null, "mode": "navigation",
+                "receiver": {"home": {"part": "catalog", "view": 4}},
+                "exit": "armed", "exit_receiver": {"home": {"part": "catalog", "view": 4}}
+            })
+        );
+        assert_eq!(serde_json::from_value::<ModeView>(json).unwrap(), on_home);
+        assert_eq!(HomePartView::Navigator.as_str(), "navigator");
         assert!(UiRequest::Mode.answered_by(&UiReply::Mode(armed.clone())));
         assert!(!UiRequest::Window.answered_by(&UiReply::Mode(armed)));
     }

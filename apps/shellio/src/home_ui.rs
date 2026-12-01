@@ -460,6 +460,21 @@ impl HomeHost {
         found
     }
 
+    /// Поколение вида Home и его часть с фокусом, если у неё есть тело. `None` — вида Home нет.
+    pub fn key_part(&self) -> Option<(u64, HomePart)> {
+        let view = self.view.as_ref()?;
+        let focus = view.focus.get();
+        view.parts
+            .iter()
+            .any(|part| part.part == focus)
+            .then_some((view.owner.1, focus))
+    }
+
+    /// Поколение нынешнего вида Home; `None` — вида Home нет.
+    pub fn generation(&self) -> Option<u64> {
+        self.view.as_ref().map(|view| view.owner.1)
+    }
+
     /// Новые клавиши кнопок строки вкладок центра.
     pub fn set_keys(&mut self, registry: &Registry, keys: ButtonKeys) {
         if self.keys != keys {
