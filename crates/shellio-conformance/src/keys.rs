@@ -7,7 +7,8 @@
 //!
 //! Подстановки шаблона: `{zone}` — `left|right|center|bottom`, `{n}` — номер с единицы без
 //! ведущего нуля, `{button}` — кнопка окна `close|minimize|zoom`, `{tool}` — контрол строки
-//! вкладок `split|zoom|restore|menu`.
+//! вкладок `split|zoom|restore|menu`, `{column}` — колонка таблицы каталога
+//! `check|title|folder|workbenches|sessions|opened|actions`.
 //!
 //! Шаблон ключа в исключении реестра ([`glob_matches`]) — другое: `*` в нём заменяет один или
 //! несколько сегментов, например `*.menu.item.*`.
@@ -87,6 +88,35 @@ pub const TEMPLATES: &[&str] = &[
     "zone.{zone}.part.{n}.body.empty.hint",
     "zone.{zone}.part.{n}.body.empty.action.{n}",
     "zone.{zone}.part.{n}.body.empty.action.{n}.label",
+    "zone.{zone}.part.{n}.body.empty.action.{n}.key",
+    // Каталог в центре: строка действий с сегментами разделов и кнопками, строка выбора, таблица
+    // с заголовками колонок и строками по порядку выдачи; кнопки строки — по порядку в строке.
+    "zone.{zone}.part.{n}.body.toolbar",
+    "zone.{zone}.part.{n}.body.toolbar.sections",
+    "zone.{zone}.part.{n}.body.toolbar.sections.{n}",
+    "zone.{zone}.part.{n}.body.toolbar.sections.{n}.label",
+    "zone.{zone}.part.{n}.body.toolbar.sections.{n}.count",
+    "zone.{zone}.part.{n}.body.toolbar.button.{n}",
+    "zone.{zone}.part.{n}.body.toolbar.button.{n}.label",
+    "zone.{zone}.part.{n}.body.toolbar.button.{n}.icon",
+    "zone.{zone}.part.{n}.body.toolbar.button.{n}.key",
+    "zone.{zone}.part.{n}.body.bulk",
+    "zone.{zone}.part.{n}.body.bulk.count",
+    "zone.{zone}.part.{n}.body.bulk.button.{n}",
+    "zone.{zone}.part.{n}.body.bulk.button.{n}.label",
+    "zone.{zone}.part.{n}.body.bulk.button.{n}.key",
+    "zone.{zone}.part.{n}.body.table",
+    "zone.{zone}.part.{n}.body.table.head.{column}",
+    "zone.{zone}.part.{n}.body.table.head.{column}.label",
+    "zone.{zone}.part.{n}.body.table.head.{column}.box",
+    "zone.{zone}.part.{n}.body.table.row.{n}",
+    "zone.{zone}.part.{n}.body.table.row.{n}.{column}",
+    "zone.{zone}.part.{n}.body.table.row.{n}.{column}.box",
+    "zone.{zone}.part.{n}.body.table.row.{n}.{column}.label",
+    "zone.{zone}.part.{n}.body.table.row.{n}.{column}.mark",
+    "zone.{zone}.part.{n}.body.table.row.{n}.{column}.input",
+    "zone.{zone}.part.{n}.body.table.row.{n}.action.{n}",
+    "zone.{zone}.part.{n}.body.table.row.{n}.action.{n}.icon",
     // Список тела панели: разделы и строки по порядку списка сверху вниз, каждые со своим счётом
     // (прокрутка номера не меняет); кнопки — по порядку в строке; оставленный запрос фильтра.
     "zone.{zone}.part.{n}.body.query",
@@ -198,6 +228,10 @@ fn placeholder_matches(placeholder: &str, segment: &str) -> bool {
         }
         "{button}" => matches!(segment, "close" | "minimize" | "zoom"),
         "{tool}" => matches!(segment, "split" | "zoom" | "restore" | "menu"),
+        "{column}" => matches!(
+            segment,
+            "check" | "title" | "folder" | "workbenches" | "sessions" | "opened" | "actions"
+        ),
         literal => literal == segment,
     }
 }

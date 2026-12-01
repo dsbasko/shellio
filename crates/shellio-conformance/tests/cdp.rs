@@ -534,6 +534,19 @@ fn kinds_of_layout_keys() {
     assert_eq!(kind_of("em", "status.hint.2.label"), ElementKind::Text);
     assert_eq!(kind_of("kbd", "status.hint.2.key.1"), ElementKind::Badge);
     assert_eq!(kind_of("span", "status.message"), ElementKind::Text);
+    // Сегменты и флажки каталога — плитки, подпись сегмента — текст.
+    for ck in [
+        "zone.center.part.1.body.toolbar.sections",
+        "zone.center.part.1.body.table.head.check.box",
+        "zone.center.part.1.body.table.row.2.check.box",
+        "zone.left.part.2.body.list.row.1.check",
+    ] {
+        assert_eq!(kind_of("span", ck), ElementKind::Plate, "{ck}");
+    }
+    assert_eq!(
+        kind_of("span", "zone.center.part.1.body.toolbar.sections.1.label"),
+        ElementKind::Text
+    );
     assert_eq!(
         kind_of("span", "zone.center.part.1.tabs.tab.1.close"),
         ElementKind::Control

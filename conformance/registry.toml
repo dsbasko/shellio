@@ -280,10 +280,31 @@ surface = "layout"
 scene = "p17"
 recipe = "notification-list"
 
+[[state]]
+id = "projects-center"
+step = "P1.7"
+surface = "layout"
+scene = "p17"
+recipe = "projects-center"
+
+[[state]]
+id = "projects-center-compact"
+step = "P1.7"
+surface = "layout"
+scene = "p17"
+recipe = "projects-center-compact"
+
+[[state]]
+id = "projects-bulk"
+step = "P1.7"
+surface = "layout"
+scene = "p17"
+recipe = "projects-bulk"
+
 # Исключения: таблицы «Исключения этого плана» планов prototype-conformance, conformance-closure, navigation-keymap и command-overlays.
 
 [[exception]]
-states = ["chrome-titlebar", "layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list"]
+states = ["chrome-titlebar", "layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk"]
 fields = ["frame", "radius", "fill"]
 adr = "ADR-0023"
 reason = "Кнопки окна системные: кадр, диаметр и заливку задаёт macOS"
@@ -291,7 +312,7 @@ reason = "Кнопки окна системные: кадр, диаметр и 
 keys = ["chrome.window.*"]
 
 [[exception]]
-states = ["chrome-titlebar", "layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list"]
+states = ["chrome-titlebar", "layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk"]
 fields = ["frame_x"]
 adr = "ADR-0023"
 reason = "Начало кнопки воркспейса следует за системными кнопками окна: 81 против 84"
@@ -338,7 +359,7 @@ reason = "Галерея компонентов P1.3: состояний гал�
 mode = "gallery"
 
 [[exception]]
-states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list"]
+states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk"]
 fields = ["all"]
 adr = "ADR-0037"
 reason = "Тела демо-плагинов P1.5 в прототипе пустые: сверяются плитка, строка вкладок, вуаль и заглушка"
@@ -347,7 +368,7 @@ plugin = "demo-*"
 body = "ready"
 
 [[exception]]
-states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list"]
+states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk"]
 fields = ["icon_name", "icon_mask"]
 adr = "ADR-0037"
 reason = "Значки вкладок демо-плагинов: имя и силуэт не сверяются, размер и место значка сверяются; с P1.6 демо-плагины рисуют значки набора P list и field"
@@ -356,7 +377,7 @@ plugin = "demo-*"
 keys = ["*.tabs.tab.*.icon"]
 
 [[exception]]
-states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list"]
+states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk"]
 fields = ["all"]
 adr = "ADR-0037"
 reason = "Нейтральная карточка терминала P1.4: тело строит P2.2"

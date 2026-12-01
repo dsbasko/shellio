@@ -85,6 +85,11 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "span" if ck.contains(".body.") && matches!(last, "crumbs" | "status") => {
             ElementKind::Container
         }
+        // Сегменты и флажок тела (`.seg`, `.check`) — плитки с рамкой и радиусом без своего
+        // текста: подписи сегментов — дети-тексты, знак флажка — без ключа.
+        "span" if ck.contains(".body.") && matches!(last, "sections" | "box" | "check") => {
+            ElementKind::Plate
+        }
         // Разделитель крошек прототип рисует элементом `i`.
         "span" | "em" | "strong" | "b" | "i" | "label" => ElementKind::Text,
         // Строка фильтра панели — контрол с подложкой, её поле — текст: значение или placeholder.

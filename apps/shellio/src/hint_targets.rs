@@ -118,7 +118,7 @@ fn place(
     index: usize,
     by_id: &HashMap<&str, &ComponentView>,
 ) -> Option<Place> {
-    if node.class == "ListRow" {
+    if body_control(node, by_id) {
         let (zone, part) = owning_part(node, by_id)?;
         return Some(Place::Part(zone, part, InPart::Body(index)));
     }
@@ -142,6 +142,27 @@ fn place(
         _ => return None,
     };
     Some(Place::Part(zone, part, in_part))
+}
+
+/// Элемент тела с действием, как `[data-do]` прототипа: строка списка или таблицы, сегмент и
+/// кнопка строки действий (`K.seg`, `K.btn` в `K.ctx`), флажок и кнопка ячейки таблицы. Кнопки
+/// внутри строки дерева и списка (`.row[data-do]`) прототип целями не считает, а `tr` таблицы —
+/// не `.row`: строка таблицы и её флажок и кнопки — отдельные цели. Порядок узлов тела во входе —
+/// порядок документа: строка действий, заголовок таблицы, строки сверху вниз, в строке — сама
+/// строка, затем её части слева направо.
+fn body_control(node: &ComponentView, by_id: &HashMap<&str, &ComponentView>) -> bool {
+    let parent = || {
+        node.parent
+            .as_deref()
+            .and_then(|id| by_id.get(id))
+            .map(|parent| parent.class.as_str())
+    };
+    match node.class.as_str() {
+        "ListRow" | "Segment" | "CheckBox" => true,
+        "BarButton" => parent() == Some("ContextBar"),
+        "IconButton" => parent() == Some("TableCell"),
+        _ => false,
+    }
 }
 
 /// Зона и часть ближайшего предка с ключом `zone.<зона>.part.<n>`.
@@ -393,6 +414,163 @@ mod tests {
                 "status.mode",
             ]
         );
+    }
+
+    fn classed(id: &str, class: &str, parent: &str, frame: [f64; 4]) -> ComponentView {
+        let mut node = node(id, None, Some(parent), frame);
+        node.class = class.to_owned();
+        node
+    }
+
+    /// Каталог в центре: строка действий, общий флажок, строки таблицы с флажками и кнопками.
+    /// Узлы идут в порядке `ui.inspect` вида каталога — порядке документа прототипа.
+    fn catalog() -> Vec<ComponentView> {
+        let mut nodes = vec![
+            node(
+                "c",
+                Some("zone.center.part.1"),
+                None,
+                [240.0, 270.0, 560.0, 400.0],
+            ),
+            node(
+                "c.body",
+                Some("zone.center.part.1.body"),
+                Some("c"),
+                [241.0, 271.0, 558.0, 364.0],
+            ),
+            classed("c.bar", "ContextBar", "c.body", [241.0, 601.0, 558.0, 34.0]),
+            classed(
+                "c.bar.sections",
+                "Segments",
+                "c.bar",
+                [253.0, 606.0, 224.0, 24.0],
+            ),
+        ];
+        for (n, x) in [(1, 254.0), (2, 310.0), (3, 400.0)] {
+            nodes.push(classed(
+                &format!("c.bar.sections.{n}"),
+                "Segment",
+                "c.bar.sections",
+                [x, 607.0, 50.0, 22.0],
+            ));
+        }
+        nodes.push(classed(
+            "c.bar.count",
+            "Label",
+            "c.bar",
+            [490.0, 610.0, 60.0, 16.0],
+        ));
+        for (n, x) in [(1, 600.0), (2, 680.0), (3, 740.0)] {
+            nodes.push(classed(
+                &format!("c.bar.button.{n}"),
+                "BarButton",
+                "c.bar",
+                [x, 607.0, 50.0, 22.0],
+            ));
+        }
+        nodes.extend([
+            classed(
+                "c.list",
+                "DataTable",
+                "c.body",
+                [241.0, 271.0, 558.0, 330.0],
+            ),
+            classed(
+                "c.list.head",
+                "TableHead",
+                "c.list",
+                [241.0, 575.0, 558.0, 26.0],
+            ),
+            classed(
+                "c.list.head.check",
+                "TableHeadCell",
+                "c.list.head",
+                [241.0, 575.0, 34.0, 26.0],
+            ),
+            classed(
+                "c.list.head.check.box",
+                "CheckBox",
+                "c.list.head.check",
+                [251.0, 581.0, 14.0, 14.0],
+            ),
+        ]);
+        for (row, y) in [("p1", 547.0), ("p2", 519.0)] {
+            let id = format!("c.list.row.{row}");
+            nodes.push(classed(&id, "ListRow", "c.list", [241.0, y, 558.0, 28.0]));
+            let check = format!("{id}.check");
+            nodes.push(classed(&check, "TableCell", &id, [241.0, y, 34.0, 28.0]));
+            nodes.push(classed(
+                &format!("{check}.box"),
+                "CheckBox",
+                &check,
+                [251.0, y + 7.0, 14.0, 14.0],
+            ));
+            let actions = format!("{id}.actions");
+            nodes.push(classed(&actions, "TableCell", &id, [723.0, y, 76.0, 28.0]));
+            for (action, x) in [("plus", 733.0), ("more", 755.0)] {
+                nodes.push(classed(
+                    &format!("{id}.action.{action}"),
+                    "IconButton",
+                    &actions,
+                    [x, y + 3.0, 22.0, 22.0],
+                ));
+            }
+        }
+        nodes
+    }
+
+    #[test]
+    fn catalog_body_targets_follow_the_document_order_of_the_prototype() {
+        let mut nodes = catalog();
+        // Отключённая кнопка строки действий — не цель, как и раньше.
+        if let Some(node) = nodes.iter_mut().find(|node| node.id == "c.bar.button.2") {
+            node.enabled = Some(false);
+        }
+        assert_eq!(
+            keys(&nodes),
+            [
+                "c.bar.sections.1",
+                "c.bar.sections.2",
+                "c.bar.sections.3",
+                "c.bar.button.1",
+                "c.bar.button.3",
+                "c.list.head.check.box",
+                "c.list.row.p1",
+                "c.list.row.p1.check.box",
+                "c.list.row.p1.action.plus",
+                "c.list.row.p1.action.more",
+                "c.list.row.p2",
+                "c.list.row.p2.check.box",
+                "c.list.row.p2.action.plus",
+                "c.list.row.p2.action.more",
+            ]
+        );
+    }
+
+    #[test]
+    fn crumb_and_tree_row_buttons_stay_out_of_the_targets() {
+        let mut nodes = window();
+        // Кнопка строки крошек (`CrumbBar`) и кнопка-значок вне ячейки таблицы — не цели:
+        // правило прототипа для них не задано, сцена `hints-f-label` держит 29 целей.
+        nodes.push(classed(
+            "right.crumbs",
+            "CrumbBar",
+            "right.body",
+            [803.0, 600.0, 370.0, 34.0],
+        ));
+        nodes.push(classed(
+            "right.crumbs.button.1",
+            "BarButton",
+            "right.crumbs",
+            [1100.0, 606.0, 60.0, 22.0],
+        ));
+        nodes.push(classed(
+            "right.list.row.a.action.more",
+            "IconButton",
+            "right.list.row.a",
+            [1140.0, 615.0, 22.0, 22.0],
+        ));
+        assert_eq!(keys(&nodes), keys(&window()));
     }
 
     #[test]

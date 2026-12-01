@@ -487,6 +487,11 @@ fn key_templates_accept_semantic_paths() {
         "status.toast.more",
         "status.toast.list.title",
         "status.toast.list.row.2.trail",
+        "zone.center.part.1.body.toolbar.sections.2.count",
+        "zone.center.part.1.body.bulk.button.3.key",
+        "zone.center.part.1.body.table.head.check.box",
+        "zone.center.part.1.body.table.row.12.title.mark",
+        "zone.center.part.1.body.table.row.1.action.2.icon",
     ] {
         assert!(check_key(key).is_ok(), "{key}");
     }
@@ -514,6 +519,8 @@ fn key_templates_reject_names_ids_and_unknown_paths() {
         "picker.item.4.icon",
         "status.toast.list.row.toast3",
         "status.toast.list.rows.row.1",
+        "zone.center.part.1.body.table.row.1.name",
+        "zone.center.part.1.body.table.head.check.icon",
     ] {
         assert!(check_key(key).is_err(), "{key}");
     }
