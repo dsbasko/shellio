@@ -46,6 +46,7 @@ mod counters;
 mod crumb_bar;
 mod display_ticks;
 mod empty_state;
+mod fact_sheet;
 mod font;
 mod hint_overlay;
 mod icon;
@@ -68,6 +69,7 @@ mod popover;
 mod popover_rows;
 mod popover_view;
 mod press;
+mod rule;
 mod runloop;
 mod sheet;
 mod sheet_rows;
@@ -164,6 +166,9 @@ pub use empty_state::{
     EmptyAction, EmptyCard, EmptyFrames, EmptyPlate, EmptyState, empty_action_width,
     empty_hint_limit, empty_layout,
 };
+pub use fact_sheet::{
+    FACT_PAD, Fact, FactSheet, FactSheetFrames, FactSheetIntent, FactSheetState, fact_sheet_layout,
+};
 pub use hint_overlay::{HintItem, HintOverlay, HintOverlayState};
 pub use inspect::{
     InspectNode, Inspection, MaterialFact, NodeState, OwnedWindowFacts, ScreenFacts, Transition,
@@ -201,6 +206,7 @@ pub use popover_rows::{
 };
 pub use popover_view::{Popover, PopoverContent};
 pub use press::Pressable;
+pub use rule::Rule;
 pub use runloop::{
     DrawMark, ITERATION_BUDGET_MS, IterationStats, LoopMonitor, LoopStats, MonitorError, now,
 };

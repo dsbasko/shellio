@@ -17,6 +17,7 @@ use crate::components::virtual_list::VirtualList;
 use crate::context_bar::ContextBar;
 use crate::crumb_bar::CrumbBar;
 use crate::empty_state::EmptyState;
+use crate::fact_sheet::FactSheet;
 use crate::item_list::ItemList;
 use crate::key_sink::KeySink;
 use crate::marker::GenerationMarker;
@@ -24,6 +25,7 @@ use crate::overview::ProjectOverview;
 use crate::panel_stub::{EmptyNote, ExpandStub, NeutralCard, PanelView};
 use crate::plate::Plate;
 use crate::popover_rows::PopoverRows;
+use crate::rule::Rule;
 use crate::split_view::{Pane, SplitView};
 use crate::status_line::StatusLine;
 use crate::surface::Surface;
@@ -50,6 +52,8 @@ pub enum Piece<'a> {
     Empty(&'a EmptyState),
     Table(&'a DataTable),
     Items(&'a ItemList),
+    Facts(&'a FactSheet),
+    Rule(&'a Rule),
     Crumbs(&'a CrumbBar),
     Context(&'a ContextBar),
     Overview(&'a ProjectOverview),
@@ -80,6 +84,8 @@ impl Piece<'_> {
             Piece::Empty(empty) => empty.ns_view(),
             Piece::Table(table) => table.ns_view(),
             Piece::Items(list) => list.ns_view(),
+            Piece::Facts(sheet) => sheet.ns_view(),
+            Piece::Rule(rule) => rule.ns_view(),
             Piece::Crumbs(bar) => bar.ns_view(),
             Piece::Context(bar) => bar.ns_view(),
             Piece::Overview(overview) => overview.ns_view(),
@@ -219,6 +225,18 @@ impl<'a> From<&'a PopoverRows> for Piece<'a> {
 impl<'a> From<&'a ItemList> for Piece<'a> {
     fn from(list: &'a ItemList) -> Self {
         Piece::Items(list)
+    }
+}
+
+impl<'a> From<&'a FactSheet> for Piece<'a> {
+    fn from(sheet: &'a FactSheet) -> Self {
+        Piece::Facts(sheet)
+    }
+}
+
+impl<'a> From<&'a Rule> for Piece<'a> {
+    fn from(rule: &'a Rule) -> Self {
+        Piece::Rule(rule)
     }
 }
 

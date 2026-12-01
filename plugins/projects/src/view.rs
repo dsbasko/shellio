@@ -1,5 +1,5 @@
 //! Фабрика вида каталога. Тело собрано из безопасных компонентов `shellio-appkit`: строка действий
-//! и таблица центра, список строк сбоку и внизу, список деталей и пустое состояние. Что показывать,
+//! и таблица центра, список строк сбоку и внизу, детали, линия колонок низа и пустое состояние. Что показывать,
 //! решает [`crate::face`] по зоне и ширине тела; вид только раскладывает части. Строки читаются
 //! страницами `query.catalog` через читатель хоста, действия уходят хосту намерениями.
 
@@ -11,10 +11,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use shellio_appkit::{
     BarButton, ButtonKind, CheckState, ContextBar, ContextBarIntent, ContextBarState, ContextItem,
-    DataTable, EmptyAction, EmptyCard, EmptyState, FocusLayer, Frame, InspectNode, ItemIntent,
-    ItemList, ItemListState, ItemRow, ListIntent, ListState, Piece, Row, Segment, Surface,
-    SurfaceFill, SurfaceRadius, SurfaceSpec, TABLE_HEAD_HEIGHT, TABLE_ROW_HEIGHT, TableAction,
-    TableCell, TableColumn, TableHead, TableIntent, TableRow, TableState, VirtualList,
+    DataTable, EmptyAction, EmptyCard, EmptyState, Fact, FactSheet, FactSheetIntent,
+    FactSheetState, FocusLayer, Frame, InspectNode, ItemIntent, ItemList, ItemListState, ItemRow,
+    ListIntent, Piece, Rule, Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
+    TABLE_HEAD_HEIGHT, TABLE_ROW_HEIGHT, TableAction, TableCell, TableColumn, TableHead,
+    TableIntent, TableRow, TableState,
 };
 use shellio_layout::Geometry;
 use shellio_plugin_api::{
@@ -30,7 +31,7 @@ use crate::browse::{Area, Browse, Check, Empty};
 use crate::bulk::Ask;
 use crate::face::{
     Blank, Body, BulkButton, BulkKind, Column, Detail, Face, Head, Line, ListButton, Pane,
-    blank_card, section_title,
+    ProjectAction, blank_card, section_title,
 };
 use crate::model::MANIFEST;
 use crate::screen::{Acted, Screen};
@@ -454,23 +455,55 @@ pub fn table_state(face: &Face) -> Option<TableState> {
     })
 }
 
-/// Строки деталей: пары по порядку. Сбоку «К списку» и название — строка действий, внизу
-/// заголовка у деталей нет (`detail(p, pr, false)` прототипа).
-#[must_use]
-pub fn detail_rows(face: &Face) -> Vec<Row> {
-    let detail: &Detail = match &face.body {
+/// Детали на экране: сбоку вглубь или внизу рядом со списком.
+fn shown_detail(face: &Face) -> Option<&Detail> {
+    match &face.body {
         Body::Detail(detail)
         | Body::Split {
             detail: Some(detail),
             ..
-        } => detail,
-        _ => return Vec::new(),
+        } => Some(detail),
+        _ => None,
+    }
+}
+
+/// Кнопка действия проекта (`K.btn` в `.cat-actions`): «Открыть» и «Вернуть проект» — главные,
+/// «Забыть проект…» — опасная, клавиша — плашкой.
+#[must_use]
+pub fn action_button(action: ProjectAction) -> BarButton {
+    let (title, key) = action.title();
+    let kind = match action {
+        ProjectAction::Open | ProjectAction::Restore => ButtonKind::Primary,
+        ProjectAction::Forget => ButtonKind::Danger,
+        ProjectAction::Rename
+        | ProjectAction::List(_)
+        | ProjectAction::Move
+        | ProjectAction::Remove => ButtonKind::Plain,
     };
-    detail
-        .facts
-        .iter()
-        .map(|(key, value)| Row::header(&format!("fact.{key}"), &format!("{key}: {value}")))
-        .collect()
+    bar_button(action.id(), title, kind, Some(key), "")
+}
+
+/// Тело деталей: пары `K.kv` по порядку и кнопки действий проекта. Сбоку «К списку» и название —
+/// строка действий, внизу заголовка у деталей нет (`detail(p, pr, false)` прототипа). Раздела
+/// «Сессии» до P2.1 нет: прототип не рисует его без сессий.
+#[must_use]
+pub fn detail_state(face: &Face) -> FactSheetState {
+    let Some(detail) = shown_detail(face) else {
+        return FactSheetState::default();
+    };
+    FactSheetState {
+        label: format!("Детали проекта {}", detail.title),
+        facts: detail
+            .facts
+            .iter()
+            .map(|fact| Fact {
+                key: fact.key.to_owned(),
+                value: fact.value.clone(),
+                mono: fact.mono,
+            })
+            .collect(),
+        actions: detail.actions.iter().copied().map(action_button).collect(),
+    }
 }
 
 /// Карточка пустого состояния.
@@ -569,7 +602,9 @@ struct Shared {
     bar_key: Cell<BarKey>,
     table: DataTable,
     list: ItemList,
-    detail: VirtualList,
+    detail: FactSheet,
+    /// Линия колонок нижней зоны.
+    divider: Rule,
     /// Пустое состояние на каждый вид: число действий карточки задаёт создание `EmptyState`.
     empties: Vec<(Empty, EmptyState)>,
     size: Cell<(f64, f64)>,
@@ -605,11 +640,7 @@ impl Shared {
             rows: list_items(&face),
             selected: cursor,
         });
-        let _ = self.detail.set_state(ListState {
-            label: "Детали проекта".to_owned(),
-            rows: Rc::from(detail_rows(&face)),
-            selected: None,
-        });
+        self.detail.set_state(detail_state(&face));
         if let Some(table) = table_state(&face) {
             self.table.set_state(&table);
         }
@@ -645,6 +676,9 @@ impl Shared {
         self.detail.set_hidden(placed.detail.is_none());
         self.root.place(&self.list, placed.list.unwrap_or(none));
         self.root.place(&self.detail, placed.detail.unwrap_or(none));
+        self.divider.set_hidden(placed.divider.is_none());
+        self.root
+            .place(&self.divider, placed.divider.unwrap_or(none));
         for (_, empty) in &self.empties {
             self.root.place(empty, placed.empty.unwrap_or(none));
         }
@@ -765,6 +799,24 @@ impl Shared {
         }
     }
 
+    /// Кнопка действия в деталях: действие показанного проекта тем же обработчиком, что клавиша.
+    fn detail_press(&self, id: &str) {
+        let (width, _) = self.size.get();
+        let face = self.screen.borrow().face(width, now());
+        let pressed = shown_detail(&face).and_then(|detail| {
+            detail
+                .actions
+                .iter()
+                .find(|action| action.id() == id)
+                .map(|action| (detail.id.clone(), *action))
+        });
+        let acted = match pressed {
+            Some((project, action)) => self.screen.borrow_mut().project_action(&project, action),
+            None => Acted::NotApplicable,
+        };
+        self.run(acted);
+    }
+
     /// Намерение списка сбоку и внизу: строка — как строка таблицы, флажок строки — её отметка,
     /// кнопки строки — как в таблице.
     fn item_intent(&self, intent: ItemIntent) {
@@ -873,22 +925,19 @@ impl CatalogView {
         let shared = Rc::new_cyclic(|weak: &Weak<Shared>| {
             // Компоненты зовут обработчик изнутри AppKit и менять себя синхронно не дают: нажатие
             // исполняется следующим блоком цикла главного потока.
-            let on_list = || {
-                let pressed = weak.clone();
-                move |intent: ListIntent| {
+            let pressed = weak.clone();
+            let detail =
+                FactSheet::new(ctx.app, ctx.theme, move |FactSheetIntent::Press { id }| {
                     let pressed = pressed.clone();
                     app.perform_in_loop(move |_| {
                         if let Some(shared) = pressed.upgrade() {
-                            shared.list_intent(&intent);
+                            shared.detail_press(&id);
                         }
                     });
-                }
-            };
-            let detail = VirtualList::new(ctx.app, ctx.theme, ListState::default(), on_list())
-                .unwrap_or_else(|error| {
-                    // Пустое состояние списка годно всегда.
-                    unreachable!("список «{}» не построен: {error}", MANIFEST.id)
                 });
+            detail.set_hidden(true);
+            let divider = Rule::new(ctx.app, ctx.theme);
+            divider.set_hidden(true);
             let pressed = weak.clone();
             let list = ItemList::new(ctx.app, ctx.theme, move |intent| {
                 let pressed = pressed.clone();
@@ -957,6 +1006,7 @@ impl CatalogView {
                 table,
                 list,
                 detail,
+                divider,
                 empties,
                 size: Cell::new((0.0, 0.0)),
                 placed: Cell::new(None),
@@ -1005,7 +1055,8 @@ impl PluginView for CatalogView {
         self.shared.bar.set_theme(theme);
         self.shared.table.set_theme(theme);
         self.shared.list.set_theme(theme);
-        let _ = self.shared.detail.set_theme(theme);
+        self.shared.detail.set_theme(theme);
+        self.shared.divider.set_theme(theme);
         for (_, empty) in &self.shared.empties {
             empty.set_theme(theme);
         }
@@ -1066,11 +1117,20 @@ impl PluginView for CatalogView {
             ));
         }
         if placed.detail.is_some() {
-            nodes.extend(
-                self.shared
-                    .detail
-                    .inspect(&format!("{prefix}detail"), Some(&body)),
-            );
+            let key = ck.map(|ck| format!("{ck}.detail"));
+            nodes.extend(self.shared.detail.inspect_keyed(
+                &format!("{prefix}detail"),
+                Some(&body),
+                key.as_deref(),
+            ));
+        }
+        if placed.divider.is_some() {
+            let key = ck.map(|ck| format!("{ck}.divider.1"));
+            nodes.push(self.shared.divider.inspect_keyed(
+                &format!("{prefix}divider"),
+                Some(&body),
+                key.as_deref(),
+            ));
         }
         let blank = self.shared.blank.get();
         if placed.empty.is_some()
@@ -1155,7 +1215,7 @@ mod tests {
     use shellio_plugin_api::{CatalogLine, PageSection, PageTotals, PanelModel};
 
     use super::*;
-    use crate::face::ListButton;
+    use crate::face::{DetailFact, ListButton};
     use crate::model::Model;
 
     fn line(id: &str, checked: bool) -> Line {
@@ -1274,7 +1334,7 @@ mod tests {
         assert_eq!(ids, ["a", "b"]);
         assert_eq!(table.rows[0].cells[0], TableCell::Check(true));
         assert_eq!(table.selected.as_deref(), Some("b"));
-        assert!(detail_rows(&face).is_empty());
+        assert_eq!(detail_state(&face), FactSheetState::default());
         let side = Face {
             pane: Pane::Side,
             body: Body::List(vec![line("a", false)]),
@@ -1289,8 +1349,88 @@ mod tests {
         Detail {
             id: "a".into(),
             title: "A".into(),
-            facts: vec![("Статус", "В списке слева".into())],
+            facts: vec![
+                DetailFact {
+                    key: "Статус",
+                    value: "В списке слева".into(),
+                    mono: false,
+                },
+                DetailFact {
+                    key: "Папка",
+                    value: "/src/a".into(),
+                    mono: true,
+                },
+            ],
+            actions: vec![
+                ProjectAction::Open,
+                ProjectAction::List(ListButton::Hide),
+                ProjectAction::Remove,
+            ],
         }
+    }
+
+    /// Тело деталей — пары `K.kv` и кнопки `S.projActions` с клавишами: «Открыть» главная,
+    /// «Забыть проект…» опасная; папка — моноширинным.
+    #[test]
+    fn detail_body_carries_the_pairs_and_the_project_buttons() {
+        let side = Face {
+            pane: Pane::Side,
+            head: Head::Back { title: "A".into() },
+            body: Body::Detail(detail()),
+        };
+        let state = detail_state(&side);
+        assert_eq!(state.label, "Детали проекта A");
+        assert_eq!(
+            state.facts[1],
+            Fact {
+                key: "Папка".into(),
+                value: "/src/a".into(),
+                mono: true
+            }
+        );
+        let buttons: Vec<(&str, &str, ButtonKind, &[String])> = state
+            .actions
+            .iter()
+            .map(|button| {
+                (
+                    button.id.as_str(),
+                    button.title.as_str(),
+                    button.kind,
+                    button.keys.as_slice(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            buttons,
+            [
+                (
+                    "open",
+                    "Открыть",
+                    ButtonKind::Primary,
+                    &["Enter".to_owned()][..]
+                ),
+                (
+                    "list",
+                    "Скрыть из списка",
+                    ButtonKind::Plain,
+                    &["x".to_owned()][..]
+                ),
+                (
+                    "remove",
+                    "Убрать из каталога",
+                    ButtonKind::Plain,
+                    &["D".to_owned()][..]
+                ),
+            ]
+        );
+        assert_eq!(
+            action_button(ProjectAction::Forget).kind,
+            ButtonKind::Danger
+        );
+        assert_eq!(
+            action_button(ProjectAction::Restore).kind,
+            ButtonKind::Primary
+        );
     }
 
     #[test]
@@ -1301,8 +1441,7 @@ mod tests {
             body: Body::Detail(detail()),
         };
         assert!(list_items(&side).is_empty());
-        let texts: Vec<String> = detail_rows(&side).into_iter().map(|row| row.text).collect();
-        assert_eq!(texts, ["Статус: В списке слева"]);
+        assert_eq!(detail_state(&side).facts.len(), 2);
         let side_frames = frames(&side.body, side.pane, 300.0, 400.0);
         assert_eq!(side_frames.list, None);
         assert_eq!(side_frames.bar, Some(Frame::new(0.0, 0.0, 300.0, HEAD)));
@@ -1324,7 +1463,7 @@ mod tests {
             },
         };
         assert_eq!(list_items(&bar).len(), 1);
-        assert_eq!(detail_rows(&bar)[0].text, "Статус: В списке слева");
+        assert_eq!(detail_state(&bar).facts[0].value, "В списке слева");
         // `K.cols`: левая колонка `flex: 0 0 50%` со строкой действий и списком, линия 1, детали.
         let bar_frames = frames(&bar.body, bar.pane, 900.0, 200.0);
         assert_eq!(bar_frames.bar, Some(Frame::new(0.0, 0.0, 450.0, HEAD)));

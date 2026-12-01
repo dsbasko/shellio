@@ -9,7 +9,7 @@ use shellio_plugin_view::{Answer, ListMove, SheetEvent, ViewIntent};
 
 use crate::browse::{Browse, Catalog, Step};
 use crate::bulk::{Action, Ask, Flow, Stage};
-use crate::face::{BulkButton, BulkKind, Face, ListButton, Pane, face};
+use crate::face::{BulkButton, BulkKind, Face, ListButton, Pane, ProjectAction, face};
 use crate::sheet;
 
 /// Исход действия или намерения.
@@ -180,6 +180,24 @@ impl Screen {
             intent,
             args: json!({ "projects": [id] }),
         })
+    }
+
+    /// Кнопка действия в деталях проекта `id`: обработчик тот же, что у клавиши действия, но цель —
+    /// только этот проект, а не выбор (`applyOne` прототипа). Переименование и перенос — формы
+    /// этапов 9 и 10, как у их клавиш.
+    pub fn project_action(&mut self, id: &str, action: ProjectAction) -> Acted {
+        let bulk = match action {
+            ProjectAction::Open => return self.activate_row(id),
+            ProjectAction::List(button) => return self.list_row(id, button),
+            ProjectAction::Rename | ProjectAction::Move => return Acted::NotApplicable,
+            ProjectAction::Remove => Action::Remove,
+            ProjectAction::Restore => Action::Restore,
+            ProjectAction::Forget => Action::Forget,
+        };
+        if !bulk.offered_in(self.catalog.browse().section) || !self.catalog.set_cursor(id) {
+            return Acted::NotApplicable;
+        }
+        self.start(bulk, vec![id.to_owned()])
     }
 
     /// Щелчок сегмента раздела.
@@ -491,6 +509,51 @@ mod tests {
         assert_eq!(ask.args, json!({"projects": ["r"], "preview": true}));
         removed.drop_flow();
         assert_eq!(removed.flow(), None);
+    }
+
+    /// Кнопки деталей действуют только на свой проект, даже при выборе: «Убрать» просит состав
+    /// одного проекта и ставит на него курсор; «Открыть» и показ — как у строки; формы — позже.
+    #[test]
+    fn detail_buttons_act_on_their_project_and_not_on_the_selection() {
+        let mut all = screen(PageSection::All);
+        all.catalog.toggle(Some("a"));
+        all.catalog.toggle(Some("b"));
+        let Acted::Bulk(ask) = all.project_action("b", ProjectAction::Remove) else {
+            panic!();
+        };
+        assert_eq!(ask.args, json!({"projects": ["b"], "preview": true}));
+        assert_eq!(
+            all.catalog.cursor_row().map(|line| line.id.as_str()),
+            Some("b")
+        );
+        all.drop_flow();
+        let Acted::Ask(open) = all.project_action("a", ProjectAction::Open) else {
+            panic!();
+        };
+        assert_eq!(open.intent, Intent::ProjectOpen);
+        assert_eq!(open.args, json!({"project": "a"}));
+        let Acted::Ask(show) = all.project_action("b", ProjectAction::List(ListButton::Show))
+        else {
+            panic!();
+        };
+        assert_eq!(show.args, json!({"projects": ["b"]}));
+        for action in [
+            ProjectAction::Rename,
+            ProjectAction::Move,
+            ProjectAction::Restore,
+        ] {
+            assert_eq!(all.project_action("a", action), Acted::NotApplicable);
+        }
+        assert_eq!(
+            all.project_action("missing", ProjectAction::Remove),
+            Acted::NotApplicable
+        );
+
+        let mut removed = screen(PageSection::Removed);
+        let Acted::Bulk(ask) = removed.project_action("r", ProjectAction::Forget) else {
+            panic!();
+        };
+        assert_eq!(ask.intent, Intent::ProjectForget);
     }
 
     fn refusal(reason: &str) -> Refusal {

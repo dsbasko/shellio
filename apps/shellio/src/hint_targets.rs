@@ -145,8 +145,8 @@ fn place(
 }
 
 /// Элемент тела с действием, как `[data-do]` прототипа: строка списка или таблицы, сегмент и
-/// кнопка строки действий (`K.seg`, `K.btn` в `K.ctx`), флажок заголовка и ячейки таблицы, кнопка
-/// ячейки таблицы. Флажок и кнопки внутри строки дерева и списка (`.row[data-do]`) прототип
+/// кнопка строки действий (`K.seg`, `K.btn` в `K.ctx`), кнопка деталей (`.cat-actions`), флажок
+/// заголовка и ячейки таблицы, кнопка ячейки таблицы. Флажок и кнопки внутри строки дерева и списка (`.row[data-do]`) прототип
 /// целями не считает, а `tr` таблицы — не `.row`: строка таблицы и её флажок и кнопки — отдельные
 /// цели. Порядок узлов тела во входе —
 /// порядок документа: строка действий, заголовок таблицы, строки сверху вниз, в строке — сама
@@ -161,7 +161,7 @@ fn body_control(node: &ComponentView, by_id: &HashMap<&str, &ComponentView>) -> 
     match node.class.as_str() {
         "ListRow" | "Segment" => true,
         "CheckBox" => matches!(parent(), Some("TableCell" | "TableHeadCell")),
-        "BarButton" => parent() == Some("ContextBar"),
+        "BarButton" => matches!(parent(), Some("ContextBar" | "FactSheet")),
         "IconButton" => parent() == Some("TableCell"),
         _ => false,
     }
@@ -601,6 +601,31 @@ mod tests {
             ));
         }
         assert_eq!(keys(&nodes), keys(&window()));
+    }
+
+    /// Кнопки деталей каталога (`.cat-actions`, `K.btn` с `data-do`) — цели меток, как кнопки
+    /// строки действий.
+    #[test]
+    fn catalog_detail_buttons_are_targets() {
+        let mut nodes = window();
+        nodes.push(classed(
+            "right.detail",
+            "FactSheet",
+            "right.body",
+            [803.0, 33.0, 370.0, 400.0],
+        ));
+        nodes.push(classed(
+            "right.detail.action.open",
+            "BarButton",
+            "right.detail",
+            [815.0, 300.0, 80.0, 22.0],
+        ));
+        let mut want = keys(&window());
+        want.push("right.detail.action.open".to_owned());
+        let mut got = keys(&nodes);
+        want.sort();
+        got.sort();
+        assert_eq!(got, want);
     }
 
     #[test]

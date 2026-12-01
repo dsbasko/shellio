@@ -285,13 +285,83 @@ pub struct Line {
     pub dim: bool,
 }
 
+/// Пара «название — значение» деталей (`K.kv`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetailFact {
+    pub key: &'static str,
+    pub value: String,
+    /// Значение моноширинным (`.mono`): папка.
+    pub mono: bool,
+}
+
+/// Действие проекта в деталях (прототип `S.projActions`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProjectAction {
+    Open,
+    Rename,
+    /// Показать в списке или скрыть: подпись — по кнопке списка строки.
+    List(ListButton),
+    Move,
+    Remove,
+    Restore,
+    Forget,
+}
+
+impl ProjectAction {
+    /// Id кнопки: им же нажатие возвращается в вид.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Rename => "rename",
+            Self::List(_) => "list",
+            Self::Move => "move",
+            Self::Remove => "remove",
+            Self::Restore => "restore",
+            Self::Forget => "forget",
+        }
+    }
+
+    /// Подпись и клавиша кнопки.
+    #[must_use]
+    pub const fn title(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Open => ("Открыть", "Enter"),
+            Self::Rename => ("Переименовать", "r"),
+            Self::List(ListButton::Show) => ("Показать в списке", "x"),
+            Self::List(ListButton::Hide) => ("Скрыть из списка", "x"),
+            Self::Move => ("Перенести в воркспейс…", "m"),
+            Self::Remove => ("Убрать из каталога", "D"),
+            Self::Restore => ("Вернуть проект", "u"),
+            Self::Forget => ("Забыть проект…", "F"),
+        }
+    }
+}
+
+/// Действия проекта строки по порядку прототипа: у убранного — «Вернуть проект» и «Забыть
+/// проект…», у остальных — открыть, переименовать, показ в списке, перенос и «Убрать из каталога».
+#[must_use]
+pub fn project_actions(line: &CatalogLine) -> Vec<ProjectAction> {
+    match list_button(line) {
+        None => vec![ProjectAction::Restore, ProjectAction::Forget],
+        Some(button) => vec![
+            ProjectAction::Open,
+            ProjectAction::Rename,
+            ProjectAction::List(button),
+            ProjectAction::Move,
+            ProjectAction::Remove,
+        ],
+    }
+}
+
 /// Детали проекта (прототип `detail`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detail {
     pub id: String,
     pub title: String,
-    /// Пары «ключ — значение» по порядку прототипа.
-    pub facts: Vec<(&'static str, String)>,
+    /// Пары по порядку прототипа.
+    pub facts: Vec<DetailFact>,
+    pub actions: Vec<ProjectAction>,
 }
 
 /// Тело под верхом.
@@ -332,7 +402,8 @@ fn status(line: &CatalogLine) -> &'static str {
     }
 }
 
-/// Детали строки каталога. Репозитории и сессии — после их источников (P2.1, P3.x).
+/// Детали строки каталога. Репозиториев как записей в P1.7 нет: их число — число корней проекта;
+/// сессий проекта до P2.1 нет — их число 0, как в мире сцены без сессий.
 #[must_use]
 pub fn detail(line: &CatalogLine) -> Detail {
     let roots: Vec<String> = line
@@ -340,14 +411,18 @@ pub fn detail(line: &CatalogLine) -> Detail {
         .iter()
         .map(|root| root.display().to_string())
         .collect();
+    let fact = |key, value: String, mono| DetailFact { key, value, mono };
     Detail {
         id: line.id.clone(),
         title: line.title.clone(),
         facts: vec![
-            ("Статус", status(line).to_owned()),
-            ("Папка", roots.join(", ")),
-            ("Рабочие области", line.workbenches.to_string()),
+            fact("Статус", status(line).to_owned(), false),
+            fact("Папка", roots.join(", "), true),
+            fact("Репозитории", roots.len().to_string(), false),
+            fact("Рабочие области", line.workbenches.to_string(), false),
+            fact("Сессии", "0".to_owned(), false),
         ],
+        actions: project_actions(line),
     }
 }
 
@@ -722,12 +797,29 @@ mod tests {
             panic!("{deep:?}");
         };
         assert_eq!(detail.id, "b");
+        let facts: Vec<(&str, &str, bool)> = detail
+            .facts
+            .iter()
+            .map(|fact| (fact.key, fact.value.as_str(), fact.mono))
+            .collect();
         assert_eq!(
-            detail.facts,
+            facts,
             [
-                ("Статус", "Вне списка".to_owned()),
-                ("Папка", "/src/b".to_owned()),
-                ("Рабочие области", "2".to_owned()),
+                ("Статус", "Вне списка", false),
+                ("Папка", "/src/b", true),
+                ("Репозитории", "1", false),
+                ("Рабочие области", "2", false),
+                ("Сессии", "0", false),
+            ]
+        );
+        assert_eq!(
+            detail.actions,
+            [
+                ProjectAction::Open,
+                ProjectAction::Rename,
+                ProjectAction::List(ListButton::Show),
+                ProjectAction::Move,
+                ProjectAction::Remove,
             ]
         );
         // Центр и низ деталей вглубь не показывают.
@@ -740,6 +832,23 @@ mod tests {
             face(&catalog, Pane::Side, 300.0, 0).body,
             Body::List(_)
         ));
+    }
+
+    /// Действия проекта по `S.projActions`: подпись показа — по строке, у убранного только
+    /// «Вернуть проект» и «Забыть проект…».
+    #[test]
+    fn project_actions_follow_the_state_of_the_line() {
+        let listed = project_actions(&line("a", true, false));
+        assert_eq!(listed[2], ProjectAction::List(ListButton::Hide));
+        assert_eq!(listed[2].title(), ("Скрыть из списка", "x"));
+        assert_eq!(listed[0].title(), ("Открыть", "Enter"));
+        assert_eq!(
+            listed.iter().map(|action| action.id()).collect::<Vec<_>>(),
+            ["open", "rename", "list", "move", "remove"]
+        );
+        let removed = project_actions(&line("r", false, true));
+        assert_eq!(removed, [ProjectAction::Restore, ProjectAction::Forget]);
+        assert_eq!(removed[1].title(), ("Забыть проект…", "F"));
     }
 
     #[test]
