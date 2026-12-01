@@ -691,6 +691,78 @@ mod tests {
         assert_eq!(screen.bulk(&BulkButton::Show), Acted::NotApplicable);
     }
 
+    /// Контракт намерений вида (ADR-0008, «Уточнено в P1.6 (планирование)»): в каждой зоне экран
+    /// с представлением этой зоны принимает каждое намерение объявленных признаков манифеста с
+    /// исходом в своём состоянии. Вид отдаёт намерения экрану как есть и отвечает `Handled::Yes`.
+    #[test]
+    fn screen_accepts_every_declared_intent_in_every_zone() {
+        use std::collections::BTreeSet;
+
+        use shellio_layout::{Geometry, Zone};
+        use shellio_plugin_api::PanelModel;
+        use shellio_plugin_view::{Handled, check_intents};
+
+        use crate::model::{BAR, MANIFEST, Model, SIDE, TABLE};
+
+        let intents = ViewIntent::declared(MANIFEST.list_keys, MANIFEST.filter);
+        assert_eq!(
+            intents.len(),
+            ListMove::ALL.len() + 2,
+            "плагин объявил оба признака"
+        );
+        let mut cases = Vec::new();
+        for zone in Zone::ALL {
+            for (width, height) in [(300.0, 400.0), (900.0, 500.0), (900.0, 200.0)] {
+                cases.push((format!("{zone:?} {width}×{height}"), (zone, width, height)));
+            }
+        }
+        let mut variants = BTreeSet::new();
+        let mut moved = 0;
+        let refusals = check_intents(cases, &intents, |&(zone, width, height), intent| {
+            let presentation = Model.adapt(&Geometry::of(zone, width, height), &());
+            variants.insert(presentation.variant);
+            let mut screen = screen(PageSection::All);
+            screen.set_pane(Pane::of(presentation.variant));
+            let before = screen.catalog().cursor_row().map(|line| line.id.clone());
+            let acted = screen.intent(intent, 10);
+            let taken = match intent {
+                ViewIntent::List(ListMove::Activate) => {
+                    matches!(
+                        acted,
+                        Acted::Ask(Ask {
+                            intent: Intent::ProjectOpen,
+                            ..
+                        })
+                    )
+                }
+                ViewIntent::List(_) => {
+                    let after = screen.catalog().cursor_row().map(|line| line.id.clone());
+                    if after != before {
+                        moved += 1;
+                    }
+                    after.is_some() && matches!(acted, Acted::Local | Acted::Read(_))
+                }
+                // Тот же текст выборку не меняет: исход — только вид.
+                ViewIntent::Filter { text } => {
+                    screen.catalog().browse().filter == *text
+                        && match &acted {
+                            Acted::Read(request) => request.query.as_deref() == Some(text.as_str()),
+                            Acted::Local => true,
+                            _ => false,
+                        }
+                }
+            };
+            if taken { Handled::Yes } else { Handled::No }
+        });
+        assert_eq!(refusals, []);
+        assert_eq!(
+            variants.into_iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from([BAR, SIDE, TABLE]),
+            "намерения проверены в каждом представлении"
+        );
+        assert!(moved > 0, "движения списка меняют курсор");
+    }
+
     #[test]
     fn expand_goes_into_details_only_at_the_side() {
         let expand = ViewIntent::List(ListMove::Expand);

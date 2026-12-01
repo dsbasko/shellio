@@ -61,6 +61,27 @@
       }
     },
     {
+      "id": "projects",
+      "title": "Все проекты",
+      "icon": "folder",
+      "cardinality": "per_workspace",
+      "placements": [
+        "left",
+        "right",
+        "center",
+        "bottom"
+      ],
+      "default_zone": "center",
+      "min_size": {
+        "width": 220,
+        "height": 90
+      },
+      "capabilities": {
+        "list_keys": true,
+        "filter": true
+      }
+    },
+    {
       "id": "demo-list",
       "title": "Демо: список",
       "icon": "list",

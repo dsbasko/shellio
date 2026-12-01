@@ -95,6 +95,10 @@
           "enabled": false
         },
         {
+          "title": "Все проекты",
+          "enabled": true
+        },
+        {
           "title": "Демо: список (уже открыт)",
           "enabled": false
         },

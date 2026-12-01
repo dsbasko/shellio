@@ -32,6 +32,10 @@ pub fn registrations() -> Vec<Registration> {
             factory: plugin_navigator::view::factory(),
         },
         Registration {
+            entry: plugin_projects::entry(),
+            factory: plugin_projects::view::factory(),
+        },
+        Registration {
             entry: plugin_demo_list::entry(),
             factory: plugin_demo_list::view::factory(),
         },
@@ -222,6 +226,7 @@ mod tests {
             [
                 TERMINAL_PLUGIN,
                 NAVIGATOR_PLUGIN,
+                "projects",
                 "demo-list",
                 "demo-native"
             ]
@@ -360,21 +365,33 @@ mod tests {
         let build = |plugins: &[&'static str]| Factories::build(&registry, fakes(plugins));
 
         assert_eq!(
-            build(&["navigator", "demo-native", "demo-list", "terminal"])
-                .unwrap()
-                .len(),
-            4
+            build(&[
+                "navigator",
+                "demo-native",
+                "projects",
+                "demo-list",
+                "terminal"
+            ])
+            .unwrap()
+            .len(),
+            5
         );
         assert_eq!(
-            build(&["navigator", "terminal", "demo-list"]).unwrap_err(),
+            build(&["navigator", "terminal", "projects", "demo-list"]).unwrap_err(),
             PluginsError::FactoryMissing {
                 plugin: "demo-native".into()
             }
         );
         assert_eq!(
-            build(&["navigator", "terminal"]).unwrap_err(),
+            build(&["navigator", "terminal", "projects"]).unwrap_err(),
             PluginsError::FactoryMissing {
                 plugin: "demo-list".into()
+            }
+        );
+        assert_eq!(
+            build(&["navigator", "terminal"]).unwrap_err(),
+            PluginsError::FactoryMissing {
+                plugin: "projects".into()
             }
         );
         assert_eq!(

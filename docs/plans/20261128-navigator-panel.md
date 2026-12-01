@@ -1181,7 +1181,28 @@
 - [x] тесты раскладки строк и состава тела (3 теста `sheet_rows`, тесты `sheet` каталога сверяют состав тела)
 - [x] рубеж `make check-fast PKGS="shellio-appkit plugin-projects shellio"` (итоговый — с `shellio-plugin-view`, потребителем `SheetContent`, код 0)
 
-### Task 24: Каталог `projects` (этап 7): видимый срез
+### Task 24: Каталог `projects` (этап 7): регистрация плагина
+
+Передача задачи 20: регистрация снимает `UNREGISTERED` в `apps/shellio/tests/model_imports.rs` (тест падает, пока `projects` в нём и зарегистрирован); зависимость `plugin-projects` у `apps/shellio` уже есть.
+
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 24».
+
+⚠️ Задача разделена по правилу деления: сделана регистрация одной сменой штампа (каталог плагинов сцен `p15` и `p17`, меню `picker-new-part`, `plugins.sh`, полный `make passports`), прототип не правился; правка «`data-ck` каталога», ключи фабрики sheet, состояния `projects-*`, назначения пар и рисунок вида по прототипу — задача 24.1 ➕; основание — видимый срез с передачами задач 23–23.3 и шестью состояниями в итерацию не помещается, а регистрация без правки прототипа держит продукт и паспорта в одном штампе; журнал, раздел «Task 24», «Деление».
+
+⚠️ Решение исполнителя: `projects` стоит третьим — за навигатором, перед демо-плагинами — в `registrations()`, каталогах сцен, меню `picker-new-part` и `CATALOG` `plugins.sh`; основание — порядок загрузки плагинов прототипа (`prototype/index.html`: `navigator.js`, затем `projects.js`), `terminal` остаётся первым (тест и пункт `menu-list`); там же.
+
+⚠️ Правка вне списка файлов: регистрация вводит каталог в тест `only_the_demo_list_the_navigator_and_the_catalog_declare_panel_intents` (`apps/shellio/tests/plugin_contract.rs`) — признаки `list_keys` и `filter` требуют собственного прогона `check_intents`, его даёт новый тест `screen_accepts_every_declared_intent_in_every_zone` (`plugins/projects/src/screen.rs`); там же, «Контракт намерений».
+
+**Files:**
+- Modify: `apps/shellio/src/plugins.rs`, `apps/shellio/tests/model_imports.rs`, `apps/shellio/tests/plugin_contract.rs`, `plugins/projects/src/screen.rs`, `conformance/scenes/p15.json`, `conformance/scenes/p17.json`, `conformance/recipes/picker-new-part.json`, `conformance/passports/`, `scripts/e2e/plugins.sh`
+
+- [x] регистрация плагина и обновление каталога плагинов сцены, меню `picker-new-part`, строк «Открыть: Все проекты» в `palette-*`, списка плагинов `plugins.sh` (`UNREGISTERED` снят, контракт намерений каталога — тест экрана во всех зонах; строки палитры даёт каталог сцены — изменилась только высота группы «Панели» в `palette-groups`, у `palette-no-results` и `palette-tab-narrowed` выдача по запросу прежняя; `plugins.sh` правлен, не исполнялся — пункт `plugin-catalog` судит задача 26)
+- [x] полный `make passports` (код 0, 9 минут; поэлементно против прежнего набора: меню `picker-new-part` — пункт «Все проекты» третьим и сдвиг кадров, `palette-groups` — кадр `palette.group.2`, у остальных 148 ячеек изменился только штамп)
+- [x] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"` (код 0; ➕ `cargo test -p shellio-e2e --no-fail-fast` — единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, бэклог `status-line-v2-breaks-recorded-window-coverage`; дымовой прогон бандла с изолированным профилем — панель `projects` открылась в центре, вариант `table`, статус `ready`, строки двух проектов)
+
+### Task 24.1: ➕ Каталог `projects` (этап 7): видимый срез
+
+Передача задачи 24: плагин зарегистрирован, но вид за фабрикой — строки текста `VirtualList` задачи 23 (верх, таблица или список, детали), не рисунок прототипа; каталог сцен и паспорта уже знают `projects`, состояний `projects-*` и назначений пар `projects` × зона ещё нет. Дымовой прогон бандла: `panel open projects` — панель в центре, вариант `table`, строки `list.row.<ProjectId>`; рисунок и ключи сверки не сверялись.
 
 Передача задачи 23.3: строки тела — узлы `<ck>.body.content.section.<n>.title|detail` и `<ck>.body.content.row.<id>` с `.icon|.title|.sub|.trail` без ключей сверки (`Sheet::inspect`, `sheet_rows.rs`); ключи `K.sec`/`K.row` тела sheet в прототипе нет, их вводит правка «`data-ck` каталога».
 
@@ -1189,12 +1210,9 @@
 
 Передача задачи 23: `r` каталога — поле имени в строке таблицы и списка (`Screen::act` отвечает `NotApplicable`), вид — `plugins/projects/src/view.rs` поверх `face::Face`.
 
-Передача задачи 20: регистрация снимает `UNREGISTERED` в `apps/shellio/tests/model_imports.rs` (тест падает, пока `projects` в нём и зарегистрирован); зависимость `plugin-projects` у `apps/shellio` уже есть.
-
 **Files:**
-- Modify: `apps/shellio/src/plugins.rs`, `prototype/js/plugins/projects.js`, `prototype/js/core/kit.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/picker-new-part.json`, `scripts/e2e/plugins.sh`
+- Modify: `plugins/projects/`, `prototype/js/plugins/projects.js`, `prototype/js/core/kit.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
 
-- [ ] регистрация плагина и обновление каталога плагинов сцены, меню `picker-new-part`, строк «Открыть: Все проекты» в `palette-*`, списка плагинов `plugins.sh`
 - [ ] правка прототипа «`data-ck` каталога» вместе с ключами `data-ck` фабрики sheet (имена частей `.dim`, `.title`, `.footer`, `.action.<n>` заменяются ключами), состояния `projects-*`, назначения пар `projects` × зона, полный `make passports`
 - [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
 

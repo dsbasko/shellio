@@ -14,6 +14,10 @@
         "title": "Навигатор (уже открыт)"
       },
       {
+        "enabled": true,
+        "title": "Все проекты"
+      },
+      {
         "enabled": false,
         "title": "Демо: список (уже открыт)"
       },
@@ -2677,10 +2681,10 @@
         "r": 250
       },
       "frame": {
-        "h": 148.000000,
+        "h": 174.000000,
         "w": 260.000000,
         "x": 719.000000,
-        "y": 304.500000
+        "y": 278.500000
       },
       "kind": "plate",
       "line_color": {
@@ -2751,7 +2755,7 @@
         "h": 18.000000,
         "w": 151.687500,
         "x": 732.000000,
-        "y": 315.500000
+        "y": 289.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2766,7 +2770,7 @@
         "h": 26.000000,
         "w": 250.000000,
         "x": 724.000000,
-        "y": 339.500000
+        "y": 313.500000
       },
       "kind": "container",
       "parent": "picker",
@@ -2796,7 +2800,7 @@
         "h": 18.000000,
         "w": 234.000000,
         "x": 732.000000,
-        "y": 343.500000
+        "y": 317.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2811,7 +2815,7 @@
         "h": 26.000000,
         "w": 250.000000,
         "x": 724.000000,
-        "y": 365.500000
+        "y": 339.500000
       },
       "kind": "container",
       "parent": "picker",
@@ -2841,7 +2845,7 @@
         "h": 18.000000,
         "w": 234.000000,
         "x": 732.000000,
-        "y": 369.500000
+        "y": 343.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2856,7 +2860,7 @@
         "h": 26.000000,
         "w": 250.000000,
         "x": 724.000000,
-        "y": 391.500000
+        "y": 365.500000
       },
       "kind": "container",
       "parent": "picker",
@@ -2864,6 +2868,51 @@
     },
     {
       "ck": "picker.item.3.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 11
+          }
+        ],
+        "family": "-apple-system",
+        "size": 13.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 234.000000,
+        "x": 732.000000,
+        "y": 369.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "picker.item.3",
+      "text": "Все проекты",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "picker.item.4",
+      "frame": {
+        "h": 26.000000,
+        "w": 250.000000,
+        "x": 724.000000,
+        "y": 391.500000
+      },
+      "kind": "container",
+      "parent": "picker",
+      "visible": true
+    },
+    {
+      "ck": "picker.item.4.label",
       "color": {
         "a": 1.000000,
         "b": 68,
@@ -2890,13 +2939,13 @@
       },
       "kind": "text",
       "line_height": 18.000000,
-      "parent": "picker.item.3",
+      "parent": "picker.item.4",
       "text": "Демо: список (уже открыт)",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "picker.item.4",
+      "ck": "picker.item.5",
       "frame": {
         "h": 26.000000,
         "w": 250.000000,
@@ -2908,7 +2957,7 @@
       "visible": true
     },
     {
-      "ck": "picker.item.4.label",
+      "ck": "picker.item.5.label",
       "color": {
         "a": 1.000000,
         "b": 68,
@@ -2935,7 +2984,7 @@
       },
       "kind": "text",
       "line_height": 18.000000,
-      "parent": "picker.item.4",
+      "parent": "picker.item.5",
       "text": "Демо: поле (уже открыт)",
       "truncated": false,
       "visible": true
@@ -2945,8 +2994,8 @@
     "cell": "light-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
     "prototype": "680e49ca2eff13d5c1f80c0120c0341cc7140bf59ab1223559dbe390efa042c4",
-    "recipe": "89353462a7daf386ffb318063b15727cead8bedefd8960761d245722d1ccad04",
-    "scene": "0753f3265b7f7b24a963b5ec434296c4528cedc67c4b6a7de22a49f4cb0df117",
+    "recipe": "b4286baa9daaf1ea8d8eb36199d161352380307da78a776305e91ca582220fcb",
+    "scene": "d57fc59640fc2e7357035dc0a61ba54bdd3c66bd9e42968d309c530a63d89080",
     "schema": 8
   },
   "window": {
