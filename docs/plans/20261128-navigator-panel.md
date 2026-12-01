@@ -1646,9 +1646,38 @@
 **Files:**
 - Modify: `apps/shellio/src/window_ui.rs`, `crates/shellio-appkit/src/components/tree_list/`, `prototype/js/core/projects.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`
 
-- [ ] Home в окне, кнопка и поповер воркспейса, формы; кнопка и ссылка пустых состояний навигатора
-- [ ] правка прототипа «`data-ck` поповера воркспейса и форм воркспейса», состояния `ws-empty`, `workspace-popover`, `workspace-edit`, `navigator-list-empty`, полный `make passports`
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30».
+
+⚠️ Деление задачи: в итерацию вошёл только «Home в окне» без правки прототипа и реестра. Пустые состояния навигатора, главная кнопка `EmptyPlate`, строка вкладок части Home, `ws-empty` и `navigator-list-empty` — задача 30.1 ➕. Поповер, формы, `workspace-popover` и `workspace-edit` — задача 30.2 ➕. Журнал, «Деление».
+
+- [x] Home в окне: тела `HomeHost` в контейнерах панелей по кадрам общей геометрии раскладки (`HomeFrames`: колонка навигатора и часть центра, правая и нижняя зоны без панелей скрыты), `adapt`, активность, фокус каталога при открытии Home, намерения списка и фильтра телу с фокусом, узлы `home.<часть>` в `ui.inspect`; `projects.manage` на Home фокусирует тело каталога (квитанция `done`). В окне не наблюдалось: прочитано из кода и тестов сцены, дымовой прогон — первый пункт задачи 30.1. Кнопка, поповер, формы и пустые состояния — задачи 30.1 и 30.2 ➕
+- [x] тест сцены `home_takes_the_navigator_column_and_the_center_part_of_the_layout` и `without_open_workbench_and_workspace_the_area_shows_its_note`; прототип, реестр и паспорта не менялись
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (код 0 со второго прогона, первый — `cargo fmt`; дымовой прогон бандла — `not_run`, Home в окне судят задача 30.1 и пункт `home` задачи 31)
+
+### Task 30.1: ➕ Home (этап 8): строка вкладок Home, пустые состояния и пересъём
+
+Передача задачи 30: вид Home стоит в окне (`apps/shellio/src/home_ui.rs`, `HomeHost::place`), кадры — `scene::HomeFrames` (часть центра с местом строки вкладок `tab_strip`, которую Home ещё не рисует: у прототипа там вкладка «Все проекты», `S.land`, `shell.js` `groupHtml`). Узлы — `home.navigator`, `home.catalog` с телами `….body…` без `ck`; ключи сверки по прототипу (`zone.left.nav…`, `zone.center.part.1…`) дать здесь. Клавиши keymap контекста плагина на Home (`key_focus` идёт только через `scene.bench`) и щелчок в тело Home (фокус части ставится, `set_focused` — при следующем размещении) проверить в окне.
+
+Передачи задачи 30 из задач 4, 24.6.2 и 28 — в начале задачи 30: кнопка и ссылка пустых состояний навигатора в `TreeList` стиля `Nav`; главная кнопка `EmptyPlate` с `KeyMark`; sheet тела Home — `SheetOwner` для Home, `with_sheet` в `home::sink` (рубеж расширяется `shellio-control shellioctl`).
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/`, `conformance/registry.toml`, `conformance/recipes/`
+
+- [ ] дымовой прогон Home задачи 30 (`make bundle`, изолированный `SHELLIO_STATE_DIR`): на свежем профиле узлы `home.navigator` и `home.catalog` с кадрами и телами, `layout.note` нет; `ui projects manage` — квитанция `done`, first responder под `home.catalog` и после `project add`; в галерее под `home.*` first responder нет; `project open` и возврат на Home снимают и возвращают узлы `home.*`, процесс жив
+- [ ] плитка части центра Home (`Plate`: поверхность, строка вкладок, тон фокуса) и заглушка «Развернуть» по `stub` кадров Home, ключи `ck` тел Home; строка фильтра `/` на Home (сейчас она по `PanelId` и `open_filter` идёт через `bench`); кнопка и ссылка пустых состояний навигатора; главная кнопка `EmptyPlate`; sheet тела Home
+- [ ] состояния `ws-empty`, `navigator-list-empty` с рецептами и правкой прототипа, если её требуют ключи, полный `make passports`; сцена `hints-f-label` — ровно 29 целей
+- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-control shellioctl"`
+
+### Task 30.2: ➕ Поповер воркспейса (этап 8): видимый срез поповера и форм
+
+Передачи задач 29 и 29.1 — в начале задачи 30: ключ `chrome.workspace.popover` и части формы `sheet.body.content.form.*` против `data-ck` правки прототипа, отметка активного воркспейса (`Line::current`) в строке и в `ui.overlay`, буквенные клавиши поповера (`1`–`9`, `s`, `n`, `e`, `c`), название which-key `<leader>W` «Переключить воркспейс» (меняет `whichkey-leader`), закрытие поповера повторным щелчком по кнопке, дробные ширины «Выше» и «Ниже».
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`
+
+- [ ] поповер и формы воркспейса по прототипу: отметка активного, буквенные клавиши, повторный щелчок, название which-key
+- [ ] правка прототипа «`data-ck` поповера воркспейса и форм воркспейса», состояния `workspace-popover`, `workspace-edit`, полный `make passports` (из перенятых меняется только `whichkey-leader`)
+- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-keymap"`
 
 ### Task 31: Home и воркспейс (этап 8): пункты
 

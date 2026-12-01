@@ -9,18 +9,21 @@
 //! другого воркспейса — новый вид с новым поколением: проекции чужого воркспейса прежнему не
 //! отдаются, его чтения и запросы в пути исходов не получат.
 //!
-//! Окно вид ещё не показывает: тела живут вне иерархии окна, на месте Home стоит прежняя заметка
-//! раскладки.
+//! Тела стоят в контейнерах панелей над областью зон по кадрам [`HomeFrames`] сцены: колонка
+//! навигатора слева и тело каталога в части центра. Строку вкладок части центра Home ещё не рисует.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use serde_json::Value;
 use shellio::home::{self, HomeKey, HomePages, HomePart, HomeRequest, HomeRequests, HomeTicket};
 use shellio::plugins::Factories;
-use shellio_appkit::App;
+use shellio::scene::{self, HomeFrames};
+use shellio_appkit::{App, Insets, InspectNode, Pane, PanelView};
 use shellio_core::WorkspaceId;
-use shellio_plugin_api::{PageRequest, PluginId, Projections};
-use shellio_plugin_view::{Body, Done, PageDone, PanelRequest};
+use shellio_layout::{Geometry, Rect};
+use shellio_plugin_api::{PageRequest, PluginId, Presentation, Projections, Registry};
+use shellio_plugin_view::{Body, Done, Handled, PageDone, PanelRequest, ViewIntent};
 use shellio_theme::AppTheme;
 
 /// Запрос тела Home окну: номер запроса, воркспейс Home и сам запрос.
@@ -28,13 +31,29 @@ pub type OnHomeRequest = Rc<dyn Fn(HomeRequest, WorkspaceId, PanelRequest)>;
 /// Чтение страницы каталога видом Home.
 pub type OnHomePage = Rc<dyn Fn(HomeTicket, PageRequest)>;
 
+/// Тело части Home в своём контейнере.
+struct HomeBody {
+    part: HomePart,
+    body: Body,
+    view: PanelView,
+    /// Геометрия и представление, которые тело уже получило.
+    adapted: Option<(Geometry, Presentation)>,
+    active: bool,
+    focused: bool,
+}
+
 /// Построенный вид Home одного воркспейса.
 struct HomeView {
     owner: HomeKey,
     /// Тела частей; часть без фабрики не строится.
-    parts: Vec<(HomePart, Body)>,
+    parts: Vec<HomeBody>,
     /// Проекции воркспейса Home, которые тела уже получили.
     projections: Rc<Projections>,
+    /// Часть с фокусом: щелчок в тело ставит её изнутри AppKit, тело узнаёт об этом при
+    /// следующем размещении.
+    focus: Rc<Cell<HomePart>>,
+    /// Ввод ещё не передан виду Home: передаётся при первом размещении в видимом окне.
+    unfocused: bool,
 }
 
 /// Вид Home окна и исходы его запросов и чтений.
@@ -76,8 +95,8 @@ impl HomeHost {
                     let changed = !view.projections.same_data(&projections);
                     view.projections = projections;
                     if changed {
-                        for (_, body) in &mut view.parts {
-                            body.view_mut().project(&view.projections);
+                        for part in &mut view.parts {
+                            part.body.view_mut().project(&view.projections);
                         }
                     }
                 }
@@ -97,6 +116,8 @@ impl HomeHost {
         // Тело может прочитать страницу и прислать запрос уже из фабрики.
         self.pages.borrow_mut().open(owner);
         let mut parts = Vec::new();
+        // Home открывается с фокусом в каталоге, как `S.land` прототипа.
+        let focus = Rc::new(Cell::new(HomePart::Catalog));
         for part in HomePart::ALL {
             let factory = PluginId::new(part.plugin())
                 .ok()
@@ -127,13 +148,149 @@ impl HomeHost {
                 &projections,
                 &Value::Null,
             );
-            parts.push((part, body));
+            let pressed = Rc::clone(&focus);
+            let view = PanelView::new(build.app, build.theme, part.title(), move || {
+                pressed.set(part);
+            });
+            // Колонка навигатора плоская, без плитки, как у панели навигатора.
+            view.set_flat(part == HomePart::Navigator);
+            view.set_body(body.view().body());
+            view.set_hidden(true);
+            parts.push(HomeBody {
+                part,
+                body,
+                view,
+                adapted: None,
+                active: false,
+                focused: false,
+            });
         }
         self.view = Some(HomeView {
             owner,
             parts,
             projections,
+            focus,
+            unfocused: true,
         });
+    }
+
+    /// Ставит тела Home в `container` над областью зон `area` по кадрам `home`: размер, геометрия
+    /// и представление модели, активность и фокус. Первое размещение в видимом окне передаёт ввод
+    /// телу с фокусом, как фокус панели в открытой рабочей области.
+    pub fn place(
+        &mut self,
+        container: &Pane,
+        area: Rect,
+        home: &HomeFrames,
+        registry: &Registry,
+        visible: bool,
+    ) {
+        let Some(view) = self.view.as_mut() else {
+            return;
+        };
+        let focus = view.focus.get();
+        for part in &mut view.parts {
+            let Some((_, rect, geometry)) = home.body(part.part) else {
+                part.view.set_hidden(true);
+                continue;
+            };
+            container.place(&part.view, to_insets(scene::insets(rect, area)));
+            part.view.set_hidden(false);
+            let model = PluginId::new(part.part.plugin())
+                .ok()
+                .and_then(|plugin| registry.get(&plugin))
+                .map(|plugin| plugin.model());
+            if let Some(Ok(presentation)) = model.map(|model| model.adapt(&geometry, "null"))
+                && part.adapted.as_ref() != Some(&(geometry, presentation.clone()))
+            {
+                part.body.view_mut().adapt(&geometry, &presentation);
+                part.adapted = Some((geometry, presentation));
+            }
+            if part.active != visible {
+                part.active = visible;
+                part.body.view_mut().set_active(visible);
+            }
+            let focused = part.part == focus;
+            if part.focused != focused {
+                part.focused = focused;
+                part.body.view_mut().set_focused(focused);
+            }
+        }
+        if visible && view.unfocused {
+            view.unfocused = false;
+            if let Some(part) = view.parts.iter().find(|part| part.part == focus) {
+                part.body.view().focus_preferred();
+            }
+        }
+    }
+
+    /// Фокус тела каталога Home: «Управление проектами…» на Home. `false` — вида Home или тела
+    /// каталога нет.
+    pub fn focus_catalog(&mut self) -> bool {
+        let Some(view) = self.view.as_mut() else {
+            return false;
+        };
+        view.focus.set(HomePart::Catalog);
+        let mut found = false;
+        for part in &mut view.parts {
+            let focused = part.part == HomePart::Catalog;
+            if part.focused != focused {
+                part.focused = focused;
+                part.body.view_mut().set_focused(focused);
+            }
+            if focused {
+                found = true;
+                part.body.view().focus_preferred();
+            }
+        }
+        found
+    }
+
+    /// Намерение телу Home с фокусом, если его плагин объявил признак намерения в манифесте.
+    pub fn intent(&mut self, registry: &Registry, intent: &ViewIntent) -> Option<Handled> {
+        let view = self.view.as_mut()?;
+        let focus = view.focus.get();
+        let part = view.parts.iter_mut().find(|part| part.part == focus)?;
+        if part.view.is_hidden() {
+            return None;
+        }
+        let manifest = PluginId::new(focus.plugin())
+            .ok()
+            .and_then(|plugin| registry.get(&plugin))?
+            .manifest();
+        let declared = match intent {
+            ViewIntent::List(_) => manifest.list_keys,
+            ViewIntent::Filter { .. } => manifest.filter,
+        };
+        declared.then(|| part.body.view_mut().intent(intent))
+    }
+
+    /// Узлы `ui.inspect` вида Home под `parent`: контейнер части `home.<часть>` и узлы её тела.
+    pub fn inspect(&self, parent: &str) -> Vec<InspectNode> {
+        let Some(view) = self.view.as_ref() else {
+            return Vec::new();
+        };
+        let mut nodes = Vec::new();
+        for part in &view.parts {
+            if part.view.is_hidden() {
+                continue;
+            }
+            let id = format!("home.{}", part.part.name());
+            nodes.push(part.view.inspect(&id, Some(parent)));
+            nodes.extend(
+                part.body
+                    .view()
+                    .inspect(&format!("{id}.body"))
+                    .into_iter()
+                    .map(|mut node| {
+                        if node.parent.is_none() {
+                            node.parent = Some(id.clone());
+                        }
+                        node
+                    }),
+            );
+        }
+        nodes
     }
 
     /// Закрывает вид Home: запросы и чтения в пути исходов не получат, работа тел отменена.
@@ -142,12 +299,13 @@ impl HomeHost {
             return;
         };
         // Запрос и чтение, которые тело шлёт из `close_view`, исхода уже не получат.
-        for (part, _) in &view.parts {
-            drop(self.requests.borrow_mut().close(*part));
+        for part in &view.parts {
+            drop(self.requests.borrow_mut().close(part.part));
         }
         drop(self.pages.borrow_mut().close(view.owner));
-        for (_, body) in view.parts {
-            body.close();
+        for part in view.parts {
+            part.view.set_hidden(true);
+            part.body.close();
         }
     }
 
@@ -163,8 +321,18 @@ impl HomeHost {
 
     /// Новая ячейка темы телам Home.
     pub fn set_theme(&mut self, theme: &AppTheme) {
-        for (_, body) in self.view.iter_mut().flat_map(|view| view.parts.iter_mut()) {
-            body.view_mut().set_theme(theme);
+        for part in self.view.iter_mut().flat_map(|view| view.parts.iter_mut()) {
+            part.view.set_theme(theme);
+            part.body.view_mut().set_theme(theme);
         }
+    }
+}
+
+fn to_insets([left, top, right, bottom]: [f64; 4]) -> Insets {
+    Insets {
+        left,
+        top,
+        right,
+        bottom,
     }
 }

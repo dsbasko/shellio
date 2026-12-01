@@ -56,6 +56,24 @@ impl HomePart {
             HomePart::Catalog => PROJECTS_PLUGIN,
         }
     }
+
+    /// Имя части в узлах `ui.inspect`: `home.<имя>`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            HomePart::Navigator => "navigator",
+            HomePart::Catalog => "catalog",
+        }
+    }
+
+    /// AX-имя контейнера части: название панели её плагина.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            HomePart::Navigator => "Навигатор",
+            HomePart::Catalog => "Все проекты",
+        }
+    }
 }
 
 /// Запрос тела Home в пути: часть, поколение вида Home и номер запроса.

@@ -540,8 +540,13 @@ fn run_host(
                 send_ui(app, command, None);
                 Ok(())
             }
-            // Вид Home окно ещё не показывает (задача 30 плана `navigator-panel`): фокусировать нечего.
-            Manage::FocusCatalog(_) => Err(intents::unavailable(intent)),
+            Manage::FocusCatalog(_) => {
+                if focus_home_catalog() {
+                    Ok(())
+                } else {
+                    Err(intents::unavailable(intent))
+                }
+            }
         },
     }
 }
@@ -567,12 +572,26 @@ fn on_projects_manage(app: &App, source: Option<ReceiptSource>) {
             let sent = source.map(|source| Sent::command(name, &command, source));
             send_ui(app, command, sent);
         }
-        // Вид Home окно ещё не показывает (задача 30 плана `navigator-panel`): фокусировать нечего.
+        Ok(Manage::FocusCatalog(_)) if focus_home_catalog() => note_receipt(
+            source.map(|source| Sent::action(name, source)),
+            Ending::Done,
+        ),
         Ok(Manage::FocusCatalog(_)) | Err(_) => note_receipt(
             source.map(|source| Sent::action(name, source)),
             Ending::NotApplicable,
         ),
     }
+}
+
+/// Фокус тела каталога Home окна. `false` — окно не на Home или тела каталога нет.
+fn focus_home_catalog() -> bool {
+    with_window(|owner| {
+        owner
+            .layout
+            .as_mut()
+            .is_some_and(LayoutUi::focus_home_catalog)
+    })
+    .unwrap_or(false)
 }
 
 /// Читатель страницы, которому окно отдаёт её исход: тело панели или вид Home.

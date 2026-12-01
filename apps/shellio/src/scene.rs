@@ -23,12 +23,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shellio_core::{
     Command, CoreError, Entity, ErrorCode, PanelId, PanelStatus, PluginId, SplitOpen, State,
-    ToggleTarget, WorkbenchId, min_size, open_workbench, split_open,
+    ToggleTarget, WorkbenchId, WorkspaceId, min_size, open_workbench, split_open,
 };
 use shellio_layout::{
-    Axis, DropTarget, Edge, Frames, Geometry, Hideable, Layout, LayoutMetrics, Location, PartFrame,
-    Point, Rect, Viewport, Zone, ZoneMap, drop_target, geometry,
+    Axis, DropTarget, Edge, Frames, Geometry, Hideable, Layout, LayoutMetrics, Location, Part,
+    PartFrame, Point, Rect, Viewport, Zone, ZoneMap, drop_target, geometry,
 };
+
+use crate::home::HomePart;
 use shellio_plugin_api::Registry;
 use shellio_plugin_view::ViewIntent;
 
@@ -176,6 +178,61 @@ pub struct Scene {
     pub metrics: LayoutMetrics,
     /// `None` — рабочая область не открыта.
     pub bench: Option<Bench>,
+    /// Home активного воркспейса: окно без показанной рабочей области.
+    pub home: Option<HomeFrames>,
+}
+
+/// Кадры вида Home (ADR-0025, «Home без рабочей области»): та же геометрия, что у рабочей области
+/// с колонкой навигатора и одной частью центра (`prototype/js/main.js`, `S.land`). Правая и нижняя
+/// зоны без панелей не показываются.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HomeFrames {
+    pub workspace: WorkspaceId,
+    pub frames: Frames<HomePart>,
+}
+
+impl HomeFrames {
+    fn of(
+        workspace: WorkspaceId,
+        registry: &Registry,
+        viewport: Viewport,
+        metrics: &LayoutMetrics,
+    ) -> HomeFrames {
+        let mut zones = ZoneMap::<shellio_layout::ZoneState<HomePart>>::default();
+        zones.center.parts.push(Part::single(HomePart::Catalog, 1));
+        let layout = Layout {
+            navigator: Some(HomePart::Navigator),
+            zones,
+            sizes: shellio_layout::ZoneSizes::DEFAULT,
+            hidden: shellio_layout::Hidden::default(),
+            only: None,
+            zoomed: None,
+            focus: Vec::new(),
+        };
+        let frames = geometry(&layout, viewport, metrics, |part| {
+            PluginId::new(part.plugin()).map_or(shellio_layout::MinSize::DEFAULT, |plugin| {
+                min_size(registry, &plugin)
+            })
+        });
+        HomeFrames { workspace, frames }
+    }
+
+    /// Тело части Home и его геометрия; `None` — часть не показана.
+    pub fn body(&self, part: HomePart) -> Option<(Zone, Rect, Geometry)> {
+        match part {
+            HomePart::Navigator => self
+                .frames
+                .navigator
+                .as_ref()
+                .map(|nav| (Zone::Left, nav.body, nav.geometry)),
+            HomePart::Catalog => self
+                .frames
+                .parts
+                .iter()
+                .find(|frame| frame.active == HomePart::Catalog)
+                .map(|frame| (frame.zone, frame.body, frame.geometry)),
+        }
+    }
 }
 
 impl Scene {
@@ -206,19 +263,26 @@ impl Scene {
                 state, registry, workbench, layout, viewport, &metrics,
             ))
         });
+        let home = state
+            .window
+            .active_workspace
+            .and_then(|workspace| state.live_workspace(workspace))
+            .filter(|_| bench.is_none())
+            .map(|workspace| HomeFrames::of(workspace.id, registry, viewport, &metrics));
         Scene {
             viewport,
             area,
             metrics,
             bench,
+            home,
         }
     }
 
-    /// Сообщение на месте области зон и его кадр; `None` — рабочая область открыта.
+    /// Сообщение на месте области зон и его кадр; `None` — рабочая область или Home открыты.
     pub fn note(&self) -> Option<(&'static str, Rect)> {
-        match &self.bench {
-            None => Some((NO_WORKBENCH, self.area)),
-            Some(_) => None,
+        match (&self.bench, &self.home) {
+            (None, None) => Some((NO_WORKBENCH, self.area)),
+            (Some(_), _) | (None, Some(_)) => None,
         }
     }
 
@@ -1609,11 +1673,44 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn without_open_workbench_the_area_shows_its_note() {
+    fn home_takes_the_navigator_column_and_the_center_part_of_the_layout() {
         let mut fixture = fixture();
+        // Колонка навигатора открытой рабочей области той же сцены — эталон колонки Home.
+        let column = scene(&fixture)
+            .bench
+            .and_then(|bench| bench.frames.navigator)
+            .expect("колонка навигатора рабочей области");
         fixture.state.window.route = Route::WorkspaceHome;
+        fixture.state.window.active_workspace = Some(id(1));
         let scene = scene(&fixture);
         assert!(scene.bench.is_none());
+        assert_eq!(scene.note(), None);
+        let home = scene.home.as_ref().expect("Home активного воркспейса");
+        assert_eq!(home.workspace, id(1));
+        let (zone, navigator, _) = home.body(HomePart::Navigator).expect("колонка навигатора");
+        assert_eq!(zone, Zone::Left);
+        assert_eq!(navigator, column.body);
+        let (zone, catalog, geometry) = home.body(HomePart::Catalog).expect("тело каталога");
+        assert_eq!(zone, Zone::Center);
+        assert!(catalog.x > navigator.x + navigator.width);
+        assert!(
+            catalog.y > scene.area.y,
+            "над телом каталога — строка вкладок части"
+        );
+        assert!(catalog.x + catalog.width > scene.area.x + scene.area.width - 10.0);
+        assert_eq!(geometry.zone, Zone::Center);
+        // Правая и нижняя зоны без панелей не показываются.
+        assert_eq!(home.frames.parts.len(), 1);
+    }
+
+    #[test]
+    fn without_open_workbench_and_workspace_the_area_shows_its_note() {
+        let mut fixture = fixture();
+        fixture.state.window.route = Route::WorkspaceHome;
+        fixture.state.window.active_workspace = None;
+        let scene = scene(&fixture);
+        assert!(scene.bench.is_none());
+        assert!(scene.home.is_none());
         assert_eq!(scene.note(), Some((NO_WORKBENCH, scene.area)));
         assert_eq!(
             scene.area,

@@ -229,7 +229,7 @@ pub struct LayoutUi {
     filters: BTreeMap<PanelId, FilterRow>,
     /// Заглушки по месту тела: создаются при первой нужде и переиспользуются.
     stubs: BTreeMap<Host, ExpandStub>,
-    /// Тела вида Home: окно их ещё не показывает.
+    /// Тела вида Home: стоят над областью зон, пока окно на Home.
     home: HomeHost,
     /// Тела плагинов в контейнерах панелей.
     bodies: Bodies,
@@ -457,8 +457,19 @@ impl LayoutUi {
     /// открыта, вид панели не показан или её плагин признак намерения не объявил.
     pub fn intent(&mut self, intent: &ViewIntent) -> Option<Handled> {
         let scene = self.scene.as_ref()?;
+        if scene.home.is_some() {
+            return self.home.intent(&self.registry, intent);
+        }
         let panel = scene::intent_target(scene, &self.registry, intent)?;
         self.bodies.intent(panel, intent)
+    }
+
+    /// Фокус тела каталога Home: «Управление проектами…» на Home. `false` — окно не на Home.
+    pub fn focus_home_catalog(&mut self) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.home.is_some())
+            && self.home.focus_catalog()
     }
 
     /// Панель для действий `mode.*` и клавиш и признак получателя ввода её плагина: панель, чьё
@@ -923,10 +934,9 @@ impl LayoutUi {
         self.bodies.sync(&frame, &mut hosts);
         // Окно без показанной рабочей области — Home активного воркспейса.
         let home = next
-            .bench
-            .is_none()
-            .then_some(state.window.active_workspace)
-            .flatten()
+            .home
+            .as_ref()
+            .map(|home| home.workspace)
             .and_then(|workspace| {
                 let projections = self.bodies.projections_of(&frame, workspace)?;
                 Some((workspace, projections))
@@ -941,6 +951,10 @@ impl LayoutUi {
             },
             home,
         );
+        if let Some(home) = &next.home {
+            self.home
+                .place(&self.container, next.area, home, &self.registry, visible);
+        }
         for op in ops {
             if let Op::RemovePlate(key) = op {
                 self.stubs.remove(&Host::Part(key));
@@ -1242,6 +1256,12 @@ impl LayoutUi {
                 }
             }
         }
+        nodes.extend(
+            self.home
+                .inspect(ROOT_ID)
+                .into_iter()
+                .map(window_ui::component),
+        );
         if self.scene.as_ref().and_then(Scene::note).is_some() {
             // Сообщение стоит над областью зон, а не в части зоны: ключ `workbench.empty`.
             nodes.push(window_ui::component(
