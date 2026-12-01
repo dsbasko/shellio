@@ -15,6 +15,10 @@ pub const CANCEL: usize = 0;
 /// Номер кнопки действия.
 pub const CONFIRM: usize = 1;
 
+/// Ключ сверки sheet каталога: наложение этого типа одно, как `palette` (ключ фабрики sheet
+/// прототипа).
+pub const CK: &str = "sheet";
+
 /// Ширина плашки (`width: 480`).
 const WIDTH: f64 = 480.0;
 
@@ -65,13 +69,13 @@ pub fn content(
     match (action, composition) {
         (Action::Remove | Action::Restore, Composition::Set { .. }) => {
             let remove = matches!(action, Action::Remove);
-            let (head, verb, ck) = if remove {
-                ("Убрать из каталога", "Убрать", "projects.remove")
+            let (head, verb) = if remove {
+                ("Убрать из каталога", "Убрать")
             } else {
-                ("Вернуть", "Вернуть", "projects.restore")
+                ("Вернуть", "Вернуть")
             };
             Some(SheetContent {
-                ck: ck.to_owned(),
+                ck: CK.to_owned(),
                 icon: Some("folder".to_owned()),
                 title: format!("{head}: {}", projects(set.len())),
                 sub: remove.then(|| REMOVE_SUB.to_owned()),
@@ -90,7 +94,7 @@ pub fn content(
                 _ => format!("Забыть {}?", projects(set.len())),
             };
             Some(SheetContent {
-                ck: "projects.forget".to_owned(),
+                ck: CK.to_owned(),
                 icon: Some("close".to_owned()),
                 title: head,
                 sub: Some(FORGET_SUB.to_owned()),
@@ -275,7 +279,7 @@ mod tests {
         };
         let all = set(&["a", "b"]);
         let remove = content(&Action::Remove, &all, &composition, titled).unwrap();
-        assert_eq!(remove.ck, "projects.remove");
+        assert_eq!(remove.ck, CK);
         assert_eq!(remove.icon.as_deref(), Some("folder"));
         assert_eq!(remove.title, "Убрать из каталога: 2 проекта");
         assert_eq!(remove.sub.as_deref(), Some(REMOVE_SUB));
@@ -298,7 +302,7 @@ mod tests {
         );
 
         let restore = content(&Action::Restore, &all[..1], &composition, titled).unwrap();
-        assert_eq!(restore.ck, "projects.restore");
+        assert_eq!(restore.ck, CK);
         assert_eq!(restore.title, "Вернуть: 1 проект");
         assert_eq!(restore.sub, None);
         assert_eq!(restore.buttons[CONFIRM].title, "Вернуть");
@@ -329,7 +333,7 @@ mod tests {
             refused: Vec::new(),
         };
         let single = content(&Action::Forget, &set(&["a"]), &one, titled).unwrap();
-        assert_eq!(single.ck, "projects.forget");
+        assert_eq!(single.ck, CK);
         assert_eq!(single.icon.as_deref(), Some("close"));
         assert_eq!(single.title, "Забыть проект «A»?");
         assert_eq!(single.sub.as_deref(), Some(FORGET_SUB));

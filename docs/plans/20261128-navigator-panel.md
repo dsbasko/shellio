@@ -1232,14 +1232,48 @@
 Продукт сводит ключи sheet к прототипу: ключ `sheet` вместо `projects.remove|restore|forget`, строки тела `<ck>.body.content.row.<n>` по порядку с подписью `.label` (сейчас `row.<id>` и `.title`), примечание тела `<ck>.body.content.note`.
 Колонки таблицы: `check`, `title`, `folder`, `workbenches`, `sessions`, `opened`, `actions`; ячейка пустых «Сессии» ключ несёт, текста нет. Ширина тела центра по умолчанию в `p17` — 558, с `zoom` — 1166. Новых шагов рецепта не нужно: `split` открывает `projects` новой частью, `move` переносит в зону, `zoom` даёт таблицу ≥ 720, `key` — `v`, `j`, `l`.
 
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 24.2».
+
+⚠️ Задача разделена по правилу деления, как задачи 7.3–7.5 навигатора: сделаны невидимые части — ключи sheet продукта по прототипу и флажок `CheckBox` в `shellio-appkit`; рисунок центра с тремя состояниями — задача 24.3 ➕, боковые зоны и низ с тремя состояниями и назначения пар — задача 24.4 ➕; основание — рисунок вида без готовых сегментов, таблицы с колонками и флажков вместе с шестью состояниями в итерацию не помещается, а ни одно состояние реестра не показывает sheet и панель `projects`: паспорта и продукт не расходятся; журнал, раздел «Task 24.2», «Деление».
+
+⚠️ Решение исполнителя: строки тела sheet сохраняют имя узла `<ck>.body.content.row.<id>` (`ProjectId`, у причины — `<проект>:<причина>`), а ключ сверки получают по порядку тела — `row.<n>` с `.icon`, `.label`, `.sub`, `.trail`, как `TreeList` с `TreeKeys`; основание — правило «Семантика отдельно от паспорта»: состав читается по id, паспорт — по ключу; там же, «Ключи sheet».
+
+⚠️ Решение исполнителя: примечание тела `<ck>.body.content.note` (`S.projBulk`: «N сессий завершат работу.») не строится — прототип рисует его только при живых сессиях, сессий до P2.1 нет; там же.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/sheet_rows.rs`, `crates/shellio-appkit/src/lib.rs`, `plugins/projects/src/sheet.rs`
+- Create: `crates/shellio-appkit/src/check_box.rs`
+
+- [x] ключи sheet продукта сведены к прототипу: ключ `sheet` вместо `projects.remove|restore|forget`, ключи разделов `section.<n>.title|detail` и строк `row.<n>` с `.icon|.label|.sub|.trail` по порядку тела (имена узлов прежние)
+- [x] флажок `CheckBox` (`.check` прототипа: выключен, включён, частичный) в `shellio-appkit` с узлом `ui.inspect`; рисунок вида каталога по паспорту, ключи сверки продукта и состояния `projects-*` — задачи 24.3 ➕ и 24.4 ➕
+- [x] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
+
+### Task 24.3: ➕ Каталог `projects` (этап 7): центр по паспорту
+
+Передача задачи 24.2: ключи sheet продукта сведены (`sheet`, строки `row.<n>` по порядку); флажок `CheckBox` (`crates/shellio-appkit/src/check_box.rs`) готов, но нигде не стоит. Пути нажатия у флажка нет (простой `NSView` без щелчка и `AXPress`): щелчок и нажатие по метке `f` подключаются здесь. Сегментов (`K.seg`, `app.css:279`) и таблицы с заголовками колонок (`K.table`, `.tbl`) в `shellio-appkit` нет; верх, таблица и детали сейчас — строки текста `VirtualList` (`plugins/projects/src/view.rs`).
+Передача задачи 24.1 (ключи центра): `toolbar` (`sections.<n>.label|count`, `button.1..3` с `.label|.key`), `bulk` (`.count`, `button.<n>`), `table` (`head.<колонка>.label`, `head.check.box`, `row.<n>.<колонка>` с `check.box`, `title.label|mark|input`, `<колонка>.label`, `action.<n>`), `empty` (`.action.<n>`). Ширина тела центра в `p17` — 558, с `zoom` — 1166.
+
 **Files:**
 - Modify: `plugins/projects/`, `crates/shellio-appkit/src/`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
 
-- [ ] рисунок вида каталога по паспорту (сегменты, панель массовых действий, колонки и флажки таблицы, кнопки строки, боковые список и детали, низ), ключи сверки продукта по передаче задачи 24.1, ключи sheet продукта сведены к прототипу
-- [ ] состояния `projects-center`, `projects-center-compact`, `projects-bulk`, `projects-left`, `projects-right`, `projects-bottom` с рецептами и назначения пар `projects` × зона; `make passports STATES="…"`
+- [ ] сегменты разделов со счётчиками, кнопки верха, панель массовых действий, таблица с заголовками колонок, флажками (общий — с состоянием «частично») и кнопками строки по паспорту центра; ключи сверки центра по передаче задачи 24.1; пустые состояния
+- [ ] состояния `projects-center`, `projects-center-compact`, `projects-bulk` с рецептами; `make passports STATES="…"`
+- [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
+
+### Task 24.4: ➕ Каталог `projects` (этап 7): боковые зоны и низ по паспорту, назначения пар
+
+Передача задачи 24.1 (ключи боковых зон и низа): `toolbar.section` (компактная кнопка раздела с `.key`), `toolbar.button.1` («+»), `list.row.<n>` (`.check`, `.icon`, `.label`, `.sub`, `.trail`, `.sessions`, `action.<n>`), `detail` (`toolbar`, `back`, `crumbs`, `fact.<n>.key|value`, `action.<n>`, `section.1`, `row.<n>`), `divider.1` внизу. Шаги рецепта: `split`, `move`, `key` (`v`, `j`, `l`).
+
+**Files:**
+- Modify: `plugins/projects/`, `crates/shellio-appkit/src/`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
+
+- [ ] список и детали вглубь в боковых зонах, список и детали рядом внизу по паспорту; ключи сверки по передаче задачи 24.1
+- [ ] состояния `projects-left`, `projects-right`, `projects-bottom` с рецептами и назначения пар `projects` × зона; `make passports STATES="…"`
 - [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
 
 ### Task 25: Каталог `projects` (этап 7): пункты
+
+Передача задачи 24.2 пункту `bulk-remove`: ключ sheet каталога — `sheet`; строки тела читаются по имени узла `sheet.body.content.row.<ProjectId>`, ключ сверки `row.<n>` — только для паспорта.
 
 Передача задачи 23.3 пункту `bulk-remove`: строки тела sheet (`Sheet` с `SheetBodyContent::Parts`) и их узлы `ui.inspect` под `<ck>.body.content` в живом окне не наблюдались — их код ни разу не исполнялся.
 

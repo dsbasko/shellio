@@ -401,37 +401,35 @@ impl SheetRows {
 
     /// Узлы частей для `ui.inspect` под узлом `parent`: заголовки `<parent>.section.<n>` с
     /// `.title` (имя узла — название как есть) и `.detail`, строки `<parent>.row.<id>` с `.icon`,
-    /// `.title`, `.sub` и `.trail`. Пустой текст справа узла не даёт. Ключей сверки нет.
+    /// `.title`, `.sub` и `.trail`. Пустой текст справа узла не даёт. Ключи сверки — как у
+    /// `bodyKeys` прототипа: заголовки и строки нумеруются по порядку тела, подпись строки —
+    /// `<ключ строки>.label`.
     pub(crate) fn inspect(&self, parent: &str) -> Vec<InspectNode> {
         let ink = style::rgba(&layer::ns_color(self.theme.get().colors.text_2));
         let parts = self.parts.borrow();
         let sections = self.sections.borrow();
         let rows = self.rows.borrow();
         let mut nodes = Vec::new();
-        let mut section_n = 0;
-        for (part, slot) in parts.iter().zip(self.slots.borrow().iter()) {
+        let keys = part_keys(parent, &parts);
+        for ((part, slot), key) in parts.iter().zip(self.slots.borrow().iter()).zip(keys) {
             match (part, slot) {
                 (SheetPart::Section { title, count }, Slot::Section(at)) => {
                     let Some(views) = sections.get(*at) else {
                         continue;
                     };
-                    section_n += 1;
-                    let id = format!("{parent}.section.{section_n}");
-                    let mut node = inspect::typeset_node(
-                        &format!("{id}.title"),
-                        "SectionTitle",
-                        parent,
-                        &views.title,
-                    );
+                    let id = key;
+                    let title_id = format!("{id}.title");
+                    let mut node =
+                        inspect::typeset_node(&title_id, "SectionTitle", parent, &views.title)
+                            .with_ck(title_id.clone());
                     node.facts.label = Some(title.clone());
                     nodes.push(node);
                     if count.is_some() {
-                        nodes.push(inspect::typeset_node(
-                            &format!("{id}.detail"),
-                            "SectionDetail",
-                            parent,
-                            &views.count,
-                        ));
+                        let detail = format!("{id}.detail");
+                        nodes.push(
+                            inspect::typeset_node(&detail, "SectionDetail", parent, &views.count)
+                                .with_ck(detail.clone()),
+                        );
                     }
                 }
                 (SheetPart::Row(row), Slot::Row(at)) => {
@@ -439,8 +437,10 @@ impl SheetRows {
                         continue;
                     };
                     let id = format!("{parent}.row.{}", row.id);
+                    let ck = key;
                     let mut node =
-                        inspect::node(&id, "SheetRow", Some(parent), &views.fill, None, None);
+                        inspect::node(&id, "SheetRow", Some(parent), &views.fill, None, None)
+                            .with_ck(ck.clone());
                     node.facts.label = Some(row.title.clone());
                     nodes.push(node);
                     if let Some(name) = row.icon.as_deref() {
@@ -453,30 +453,30 @@ impl SheetRows {
                                 None,
                                 None,
                             )
-                            .with_icon(name, ROW_ICON, ink),
+                            .with_icon(name, ROW_ICON, ink)
+                            .with_ck(format!("{ck}.icon")),
                         );
                     }
-                    nodes.push(inspect::typeset_node(
-                        &format!("{id}.title"),
-                        "Label",
-                        &id,
-                        &views.title,
-                    ));
+                    nodes.push(
+                        inspect::typeset_node(&format!("{id}.title"), "Label", &id, &views.title)
+                            .with_ck(format!("{ck}.label")),
+                    );
                     if row.sub.is_some() {
-                        nodes.push(inspect::typeset_node(
-                            &format!("{id}.sub"),
-                            "Label",
-                            &id,
-                            &views.sub,
-                        ));
+                        nodes.push(
+                            inspect::typeset_node(&format!("{id}.sub"), "Label", &id, &views.sub)
+                                .with_ck(format!("{ck}.sub")),
+                        );
                     }
                     if row.trail.as_deref().is_some_and(|trail| !trail.is_empty()) {
-                        nodes.push(inspect::typeset_node(
-                            &format!("{id}.trail"),
-                            "Label",
-                            &id,
-                            &views.trail,
-                        ));
+                        nodes.push(
+                            inspect::typeset_node(
+                                &format!("{id}.trail"),
+                                "Label",
+                                &id,
+                                &views.trail,
+                            )
+                            .with_ck(format!("{ck}.trail")),
+                        );
                     }
                 }
                 _ => {}
@@ -484,6 +484,26 @@ impl SheetRows {
         }
         nodes
     }
+}
+
+/// Ключи сверки частей тела под узлом `parent` по `bodyKeys` прототипа: заголовки —
+/// `<parent>.section.<n>`, строки — `<parent>.row.<n>`, каждый ряд нумеруется по порядку тела.
+#[must_use]
+pub(crate) fn part_keys(parent: &str, parts: &[SheetPart]) -> Vec<String> {
+    let (mut sections, mut rows) = (0, 0);
+    parts
+        .iter()
+        .map(|part| match part {
+            SheetPart::Section { .. } => {
+                sections += 1;
+                format!("{parent}.section.{sections}")
+            }
+            SheetPart::Row(_) => {
+                rows += 1;
+                format!("{parent}.row.{rows}")
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -558,5 +578,30 @@ mod tests {
         let (frames, height) = sheet_rows_layout(100.0, &[row("a", None)], lines);
         assert_eq!(frames, vec![Frame::new(4.0, 0.0, 92.0, 28.0)]);
         assert_eq!(height, 28.0);
+    }
+
+    /// Ключи — `bodyKeys` прототипа: заголовки и строки нумеруются каждый своим счётом по порядку
+    /// тела, а не по id строки.
+    #[test]
+    fn keys_number_sections_and_rows_in_body_order() {
+        let parts = [
+            section("Сначала завершите работу", None),
+            section("alpha", None),
+            row("alpha:c1", Some("Поручение")),
+            section("Будут забыты", Some("2")),
+            row("beta", None),
+            row("gamma", None),
+        ];
+        assert_eq!(
+            part_keys("sheet.body.content", &parts),
+            [
+                "sheet.body.content.section.1",
+                "sheet.body.content.section.2",
+                "sheet.body.content.row.1",
+                "sheet.body.content.section.3",
+                "sheet.body.content.row.2",
+                "sheet.body.content.row.3",
+            ]
+        );
     }
 }

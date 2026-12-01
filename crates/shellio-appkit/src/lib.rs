@@ -36,6 +36,7 @@
 mod app;
 mod button;
 mod calibration;
+mod check_box;
 mod chrome_bar;
 mod command_line;
 mod command_palette;
@@ -85,6 +86,9 @@ pub use button::{
 pub use calibration::{
     CalibrationFigure, CalibrationIcon, CalibrationOp, CalibrationShape, CalibrationSheet,
     CalibrationSpec, CalibrationText,
+};
+pub use check_box::{
+    CHECK_SIDE, CheckBox, CheckGlyph, CheckPaint, CheckState, check_glyph_frames, check_paint,
 };
 pub use chrome_bar::{
     ChromeBar, ChromeIntent, ChromeLayout, ChromeState, Frame, NO_WORKSPACE, ZoneButton, shorten,
