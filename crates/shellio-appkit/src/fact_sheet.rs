@@ -12,7 +12,7 @@ use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityGroupRole, NSControl, NSFont, NSFontWeightRegular, NSResponder,
-    NSScrollView, NSTextField, NSView,
+    NSScrollView, NSScrollerStyle, NSTextField, NSView,
 };
 use objc2_foundation::{NSAlignmentOptions, NSObject, NSPoint, NSRect, NSSize, NSString};
 use shellio_theme::{AppTheme, Srgb8};
@@ -388,7 +388,7 @@ impl FactSheet {
             paint_small(button, spec.kind, keys, &theme);
         }
         drop(state);
-        self.view.view().doc().place();
+        self.view.view().place();
     }
 }
 
@@ -575,9 +575,8 @@ define_class!(
         fn resize_subviews_with_old_size(&self, old_size: NSSize) {
             // SAFETY: `resizeSubviewsWithOldSize:` у NSView с тем же размером.
             let _: () = unsafe { msg_send![super(self), resizeSubviewsWithOldSize: old_size] };
-            let parts = self.ivars();
-            parts.scroll.setFrame(self.bounds());
-            parts.doc.place();
+            self.ivars().scroll.setFrame(self.bounds());
+            self.place();
         }
     }
 );
@@ -591,6 +590,7 @@ impl FactSheetView {
         scroll.setHasVerticalScroller(true);
         scroll.setHasHorizontalScroller(false);
         scroll.setAutohidesScrollers(true);
+        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
         scroll.contentView().setDrawsBackground(false);
         scroll.setDocumentView(Some(&doc));
         let this = FactSheetView::alloc(mtm).set_ivars(ViewIvars {
@@ -611,6 +611,18 @@ impl FactSheetView {
 
     fn doc(&self) -> &FactSheetDoc {
         &self.ivars().doc
+    }
+
+    /// Раскладывает документ по ширине клипа. Полоса прокрутки накладная при любой настройке
+    /// системы: постоянная полоса при подключённой мыши отнимала бы у пар и кнопок её ширину, а
+    /// стиль AppKit возвращает из настройки при её пересчёте, поэтому он ставится перед каждой
+    /// раскладкой, как у `VirtualList`.
+    fn place(&self) {
+        let scroll = &self.ivars().scroll;
+        if scroll.scrollerStyle() != NSScrollerStyle::Overlay {
+            scroll.setScrollerStyle(NSScrollerStyle::Overlay);
+        }
+        self.doc().place();
     }
 }
 

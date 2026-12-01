@@ -2054,6 +2054,10 @@ appearance_focused() {
   [[ "$(comp "$1" chrome.appearance first_responder)" == true ]]
 }
 
+workspace_focused() {
+  [[ "$(comp "$1" chrome.workspace first_responder)" == true ]]
+}
+
 lightness_dark() {
   [[ "$(jv "$1" ok.ui.window.lightness.value)" == dark && "$(jv "$1" ok.ui.window.appearance_choice)" == dark ]]
 }
@@ -2083,24 +2087,29 @@ item_ax() {
   ax_title="$(jv "$dir/system-events.json" title || echo ?)"
   [[ "$ax_title" == "$(jv "$dir/window.stdout" ok.ui.window.title)" ]] ||
     failures+=("системный заголовок у System Events «${ax_title}», в ui.window «$(jv "$dir/window.stdout" ok.ui.window.title)»")
-  # Клавиатура ChromeBar: Tab от окна — кнопка оформления, Space — следующий выбор (светлое → тёмное).
+  # Клавиатура ChromeBar: Tab от окна — кнопка воркспейса (фокусируемая при активном воркспейсе, docs/ux.md),
+  # второй Tab — кнопка оформления, Space — следующий выбор (светлое → тёмное).
   if input_ready "$pid"; then
     se_key "$dir" 48 || failures+=("Tab не отправлен: $(oneline "$dir/keys.log")")
-    if poll_inspect "$profile_g" "$dir/tab" "$STATE_MS" appearance_focused; then
-      if input_ready "$pid"; then
-        se_key "$dir" 49 || failures+=("Space не отправлен: $(oneline "$dir/keys.log")")
-        poll_window "$profile_g" "$dir/space" "$STATE_MS" lightness_dark ||
-          failures+=("Space на кнопке оформления: ячейка $(cell_line "$dir/space.stdout"), выбор $(jv "$dir/space.stdout" ok.ui.window.appearance_choice || echo ?), ожидалось тёмное")
-      else
-        failures+=("$WHY")
-      fi
+    if ! poll_inspect "$profile_g" "$dir/tab" "$STATE_MS" workspace_focused; then
+      failures+=("Tab: first responder — $(responders "$dir/tab.stdout"), ожидалась кнопка воркспейса")
+    elif ! input_ready "$pid"; then
+      failures+=("$WHY")
+    elif ! se_key "$dir" 48; then
+      failures+=("второй Tab не отправлен: $(oneline "$dir/keys.log")")
+    elif ! poll_inspect "$profile_g" "$dir/tab-2" "$STATE_MS" appearance_focused; then
+      failures+=("второй Tab: first responder — $(responders "$dir/tab-2.stdout"), ожидалась кнопка оформления")
+    elif input_ready "$pid"; then
+      se_key "$dir" 49 || failures+=("Space не отправлен: $(oneline "$dir/keys.log")")
+      poll_window "$profile_g" "$dir/space" "$STATE_MS" lightness_dark ||
+        failures+=("Space на кнопке оформления: ячейка $(cell_line "$dir/space.stdout"), выбор $(jv "$dir/space.stdout" ok.ui.window.appearance_choice || echo ?), ожидалось тёмное")
     else
-      failures+=("Tab: first responder — $(responders "$dir/tab.stdout"), ожидалась кнопка оформления")
+      failures+=("$WHY")
     fi
   else
     failures+=("$WHY")
   fi
-  conclude "$item" "System Events от окна pid $pid дошёл до частей ChromeBar, поля, кнопки меню, полос вкладок (группы, вкладки с выбором, кнопки с accessibilityHelp), списка (таблица, строки с текстом и выбором) и дерева (AXOutline, строки с текстом, выбором, AXDisclosing и AXDisclosureLevel): роль, имя, выбор, раскрытие и уровень совпали с фикстурой и ui.inspect, заголовок окна «${ax_title}»; Tab — кнопка оформления, Space — тёмное"
+  conclude "$item" "System Events от окна pid $pid дошёл до частей ChromeBar, поля, кнопки меню, полос вкладок (группы, вкладки с выбором, кнопки с accessibilityHelp), списка (таблица, строки с текстом и выбором) и дерева (AXOutline, строки с текстом, выбором, AXDisclosing и AXDisclosureLevel): роль, имя, выбор, раскрытие и уровень совпали с фикстурой и ui.inspect, заголовок окна «${ax_title}»; Tab — кнопка воркспейса, второй Tab — кнопка оформления, Space — тёмное"
 }
 
 # --- полосы вкладок (задача 11) ---
