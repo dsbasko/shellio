@@ -67,6 +67,7 @@ mod popover_view;
 mod press;
 mod runloop;
 mod sheet;
+mod sheet_rows;
 mod sheet_view;
 mod split_view;
 mod status_line;
@@ -191,6 +192,7 @@ pub use sheet::{
     SHEET_WIDTH, SheetAction, SheetFocus, SheetIntent, SheetKey, SheetLayout, SheetSpec,
     focus_cycle as sheet_focus_cycle, key_intent as sheet_key_intent, layout as sheet_layout,
 };
+pub use sheet_rows::{SheetBodyContent, SheetPart, SheetRow, sheet_rows_layout};
 pub use sheet_view::{Sheet, SheetButton, SheetContent};
 pub use split_view::{
     Insets, Pane, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, drag_end,

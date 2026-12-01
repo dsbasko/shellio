@@ -170,7 +170,7 @@ mod tests {
             sub: None,
             note: None,
             width: None,
-            body: 0.0,
+            body: shellio_appkit::SheetBodyContent::Blank(0.0),
             buttons: Vec::new(),
         };
         let plain = PanelSink::new(|_, _| {});

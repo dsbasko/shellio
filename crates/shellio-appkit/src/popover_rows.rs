@@ -31,8 +31,8 @@ counter!(ROWS_OWNER, Owner, "PopoverRows");
 counter!(ROWS_VIEW, Class, "ShellioPopoverRows");
 
 /// Строка `.row`: поля по краям 4, внутри 2 сверху и снизу.
-const ROW_MARGIN: f64 = 4.0;
-const ROW_PAD_Y: f64 = 2.0;
+pub(crate) const ROW_MARGIN: f64 = 4.0;
+pub(crate) const ROW_PAD_Y: f64 = 2.0;
 
 /// Строка тела поповера.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -490,7 +490,7 @@ fn lines(theme: &AppTheme) -> OverviewLines {
 }
 
 /// Ширина набора поля.
-fn typeset(field: &NSTextField) -> f64 {
+pub(crate) fn typeset(field: &NSTextField) -> f64 {
     if field.stringValue().length() == 0 {
         return 0.0;
     }
@@ -498,7 +498,7 @@ fn typeset(field: &NSTextField) -> f64 {
 }
 
 /// Подпись в месте `slot` строки высотой `height`: строка — вид без переворота оси.
-fn put_in(field: &NSTextField, host: &NSView, slot: Frame, height: f64) {
+pub(crate) fn put_in(field: &NSTextField, host: &NSView, slot: Frame, height: f64) {
     let centered = centered(field, slot);
     let flipped = Frame::new(
         centered.x,

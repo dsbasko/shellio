@@ -16,10 +16,10 @@ use shellio_appkit::{
     App, ButtonKind, CalibrationSheet, FocusLayer, Frame, GenerationMarker, InspectNode, KeySink,
     KeySinkEvent, ListIntent, ListKey, ListState, LoopMonitor, MainWindow, MenuButton, MenuEntry,
     MenuIntent, MenuItem, MenuKey, Piece, PopoverAnchor, PopoverContent, PopoverRow, Presentation,
-    Row, SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, Tab,
-    TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent, TextFieldState,
-    Transition, TreeList, TreeListIntent, TreeListState, TreeNode, ViewWatch, VirtualList,
-    ZoneSide, text_field_height,
+    Row, SheetBodyContent, SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius,
+    SurfaceSpec, Tab, TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent,
+    TextFieldState, Transition, TreeList, TreeListIntent, TreeListState, TreeNode, ViewWatch,
+    VirtualList, ZoneSide, text_field_height,
 };
 use shellio_control::{
     ClassAliveView, GalleryFocus, GalleryStrip, GalleryTreeView, KeyLatencyView, KeyPressView,
@@ -824,7 +824,7 @@ pub fn sheet_open() -> SheetOpen {
         sub: Some("Папки на диске не затрагиваются.".to_owned()),
         note: Some("Перенос станет доступен, когда список будет пуст".to_owned()),
         width: None,
-        body: 900.0,
+        body: SheetBodyContent::Blank(900.0),
         buttons: vec![
             button("Убрать", ButtonKind::Danger, false, None),
             button("Отменить", ButtonKind::Plain, true, None),

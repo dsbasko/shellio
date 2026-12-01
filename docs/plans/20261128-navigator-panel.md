@@ -1170,12 +1170,20 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/` (строки тела sheet: заголовок раздела со счётчиком, строка со значком и подписью справа), `plugins/projects/src/sheet.rs`, `plugins/projects/src/view.rs`
 
-- [ ] строки тела по `S.projBulk` («Состав» со счётчиком, строка проекта со значком `folder`) и `S.projForget` («Сначала завершите работу», раздел проекта со строками причин, «Будут забыты» со счётчиком) из компонентов `shellio-appkit` на токенах темы; высота тела — из раскладки строк, а не из констант `sheet.rs`
-- [ ] узлы строк в `ui.inspect`; ключи `data-ck` сводит задача 24
-- [ ] тесты раскладки строк и состава тела
-- [ ] рубеж `make check-fast PKGS="shellio-appkit plugin-projects shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 23.3».
+
+⚠️ Решение исполнителя: тело sheet — данные состава `SheetBodyContent` (`Blank(высота)` под компонент владельца, как у пробного sheet галереи, или `Parts` — заголовки `.sec` и строки `.row.quiet`), строки рисует сам `Sheet` компонентом `SheetRows`; `view.rs` каталога не менялся; там же.
+
+⚠️ Решение исполнителя: подпись строки причины — вид препятствия словом прототипа («Поручение», «Публикация», «Сессия»; у причин внимания — «Агент ждёт ответа», «Запуск упал»): у `CauseView` нет второй части `kind. sub` прототипа; текст сверяет задача 39 с фикстурой причин `project-forget`; там же.
+
+- [x] строки тела по `S.projBulk` («Состав» со счётчиком, строка проекта со значком `folder`) и `S.projForget` («Сначала завершите работу», раздел проекта со строками причин, «Будут забыты» со счётчиком) из компонентов `shellio-appkit` на токенах темы; высота тела — из раскладки строк, а не из констант `sheet.rs` (`crates/shellio-appkit/src/sheet_rows.rs`; константы `SEC`/`ROW` из плагина убраны; живое окно — `not_run`: плагин не зарегистрирован до задачи 24, наблюдение — пункт `bulk-remove` задачи 25)
+- [x] узлы строк в `ui.inspect`; ключи `data-ck` сводит задача 24 (узлы под `<ck>.body.content` без ключей сверки)
+- [x] тесты раскладки строк и состава тела (3 теста `sheet_rows`, тесты `sheet` каталога сверяют состав тела)
+- [x] рубеж `make check-fast PKGS="shellio-appkit plugin-projects shellio"` (итоговый — с `shellio-plugin-view`, потребителем `SheetContent`, код 0)
 
 ### Task 24: Каталог `projects` (этап 7): видимый срез
+
+Передача задачи 23.3: строки тела — узлы `<ck>.body.content.section.<n>.title|detail` и `<ck>.body.content.row.<id>` с `.icon|.title|.sub|.trail` без ключей сверки (`Sheet::inspect`, `sheet_rows.rs`); ключи `K.sec`/`K.row` тела sheet в прототипе нет, их вводит правка «`data-ck` каталога».
 
 Передача задачи 23.2: ключи sheet `projects.remove`, `projects.restore`, `projects.forget` временные и сводятся с `data-ck` фабрики sheet вместе со строками тела задачи 23.3. Недоступная главная кнопка при пустом подтверждении эталона не имеет: добавить состояние в прототип или вернуть кнопку всегда доступной.
 
@@ -1191,6 +1199,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
 
 ### Task 25: Каталог `projects` (этап 7): пункты
+
+Передача задачи 23.3 пункту `bulk-remove`: строки тела sheet (`Sheet` с `SheetBodyContent::Parts`) и их узлы `ui.inspect` под `<ck>.body.content` в живом окне не наблюдались — их код ни разу не исполнялся.
 
 Передача задач 23.1 и 23.2 пункту `bulk-remove`: в живом окне не наблюдались путь клавиши (`KeyAnswer::Sent`, квитанция `KEY_RECEIPT`, отказ в строке статуса) и sheet тела панели (`ui.overlay.sheet` с владельцем `panel`).
 Там же наблюдаются отказ `sheet_open` у `Cmd-<n>` под sheet тела и закрытие sheet без действия при `workbench.open` в своём воркспейсе (парковка тела).
@@ -1323,6 +1333,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit"`
 
 ### Task 39: Перенос (этап 10): видимый срез
+
+Передача задачи 23.3: подпись строки причины в теле «Забыть» — только слово вида (`cause_kind` в `plugins/projects/src/sheet.rs`), у прототипа — «`kind`. `sub`» (`projects.js:320`); сверить в состоянии `project-forget` с фикстурой причин.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `plugins/navigator/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`

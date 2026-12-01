@@ -40,6 +40,7 @@ use crate::sheet::{
     SHEET_WIDTH, SheetAction, SheetFocus, SheetSpec, focus_cycle, layout, note_width, reveal,
     scroll_by, sub_width,
 };
+use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, lines};
 use crate::status_line::key_badges;
 use crate::style::{self, Side};
 use crate::window::MainWindow;
@@ -81,8 +82,8 @@ pub struct SheetContent {
     pub note: Option<String>,
     /// Ширина плашки вместе с линиями; `None` — [`SHEET_WIDTH`].
     pub width: Option<f64>,
-    /// Высота содержимого тела без полей.
-    pub body: f64,
+    /// Тело: место под компонент владельца или строки самого sheet.
+    pub body: SheetBodyContent,
     pub buttons: Vec<SheetButton>,
 }
 
@@ -336,6 +337,9 @@ pub struct Sheet {
     /// Содержимое тела во всю свою высоту.
     document: Retained<SheetBox>,
     body: RefCell<Option<Retained<NSView>>>,
+    /// Строки тела из состава ([`SheetBodyContent::Parts`]) в своём виде внутри содержимого.
+    rows_host: Retained<SheetBox>,
+    rows: SheetRows,
     footer: Retained<SheetBox>,
     footer_line: Retained<SheetBox>,
     note: Retained<NSTextField>,
@@ -386,6 +390,10 @@ impl Sheet {
         skin.addSubview(&clip);
         let document = SheetBox::document(mtm);
         clip.addSubview(&document);
+        let rows_host = SheetBox::document(mtm);
+        rows_host.setHidden(true);
+        document.addSubview(&rows_host);
+        let rows = SheetRows::new(Retained::into_super(rows_host.clone()), theme);
         let footer = SheetBox::new(mtm);
         skin.addSubview(&footer);
         let footer_line = SheetBox::new(mtm);
@@ -409,6 +417,8 @@ impl Sheet {
             clip,
             document,
             body: RefCell::new(None),
+            rows_host,
+            rows,
             footer,
             footer_line,
             note,
@@ -421,7 +431,7 @@ impl Sheet {
                 sub: None,
                 note: None,
                 width: None,
-                body: 0.0,
+                body: SheetBodyContent::Blank(0.0),
                 buttons: Vec::new(),
             }),
             theme: Cell::new(*theme),
@@ -448,6 +458,13 @@ impl Sheet {
         self.icon.setHidden(content.icon.is_none());
         self.sub.setHidden(content.sub.is_none());
         self.note.setHidden(content.note.is_none());
+        let parts: &[SheetPart] = match &content.body {
+            SheetBodyContent::Parts(parts) => parts,
+            SheetBodyContent::Blank(_) => &[],
+        };
+        self.rows_host
+            .setHidden(matches!(content.body, SheetBodyContent::Blank(_)));
+        self.rows.set_parts(parts);
         // Другой sheet открывается с начала тела; тот же, пересобранный по состоянию (галочка,
         // доступность кнопки, примечание), сдвиг держит, как `scrollTop` браузера.
         if self.content.borrow().ck != content.ck {
@@ -507,6 +524,7 @@ impl Sheet {
 
     pub fn set_theme(&self, theme: &AppTheme) {
         self.theme.set(*theme);
+        self.rows.set_theme(theme);
         self.apply_theme();
     }
 
@@ -829,7 +847,7 @@ impl Sheet {
             icon: content.icon.is_some(),
             title_line: self.title.intrinsicContentSize().height,
             sub,
-            body: content.body,
+            body: content.body.height(lines(&theme)),
             note,
             buttons: widths,
         };
@@ -887,9 +905,12 @@ impl Sheet {
             self.document.setFrame(document.rect());
             // Сдвиг остаётся в новом пределе: окно могло вырасти.
             self.clip.scroll_to(self.clip.ivars().offset.get());
+            let whole = Frame::new(0.0, 0.0, document.width, document.height).rect();
             if let Some(body) = self.body.borrow().as_deref() {
-                body.setFrame(Frame::new(0.0, 0.0, document.width, document.height).rect());
+                body.setFrame(whole);
             }
+            self.rows_host.setFrame(whole);
+            self.rows.place();
             let footer = local(frames.footer);
             self.footer.setFrame(footer.rect());
             self.footer_line
@@ -980,6 +1001,9 @@ impl Sheet {
             )
             .with_ck(document.clone()),
         );
+        if matches!(content.body, SheetBodyContent::Parts(_)) {
+            nodes.extend(self.rows.inspect(&document));
+        }
         let footer = format!("{ck}.footer");
         nodes.push(
             inspect::node(&footer, "SheetFooter", Some(ck), &self.footer, None, None)

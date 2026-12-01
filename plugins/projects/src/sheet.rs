@@ -1,8 +1,12 @@
 //! Sheet массового действия: состав `preview` становится составом sheet окна по `S.projBulk` и
 //! `S.projForget` прототипа (`prototype/js/core/projects.js`). Кнопки: «Отменить», затем действие;
-//! номер нажатой кнопки возвращает хост исходом sheet.
+//! номер нажатой кнопки возвращает хост исходом sheet. Тело — строки sheet: высоту им даёт
+//! раскладка `shellio-appkit` по метрикам темы.
 
-use shellio_appkit::{ButtonKind, SheetButton, SheetContent};
+use shellio_appkit::{
+    ButtonKind, SheetBodyContent, SheetButton, SheetContent, SheetPart, SheetRow,
+};
+use shellio_plugin_api::{Blocked, CauseKindView, CauseView};
 
 use crate::bulk::{Action, Composition, confirmed};
 
@@ -13,10 +17,6 @@ pub const CONFIRM: usize = 1;
 
 /// Ширина плашки (`width: 480`).
 const WIDTH: f64 = 480.0;
-/// Заголовок раздела тела: `.sec` высотой 30 с отступом 4 сверху.
-const SEC: f64 = 34.0;
-/// Строка тела (`--row`).
-const ROW: f64 = 26.0;
 
 const REMOVE_SUB: &str = "Папки на диске не затрагиваются, процессы не останавливаются.";
 const FORGET_SUB: &str = "Запись, раскладки и настройки shellio будут стёрты без возможности вернуть. Папки на диске останутся.";
@@ -63,13 +63,7 @@ pub fn content(
     let cancel = button("Отменить", ButtonKind::Plain, true, Some("Esc"));
     let ready = !confirmed(composition).is_empty();
     match (action, composition) {
-        (
-            Action::Remove | Action::Restore,
-            Composition::Set {
-                ready: pass,
-                refused,
-            },
-        ) => {
+        (Action::Remove | Action::Restore, Composition::Set { .. }) => {
             let remove = matches!(action, Action::Remove);
             let (head, verb, ck) = if remove {
                 ("Убрать из каталога", "Убрать", "projects.remove")
@@ -83,7 +77,7 @@ pub fn content(
                 sub: remove.then(|| REMOVE_SUB.to_owned()),
                 note: None,
                 width: Some(WIDTH),
-                body: rows_height(pass.len() + refused.len()),
+                body: SheetBodyContent::Parts(set_parts(set, &title)),
                 buttons: vec![
                     cancel,
                     button(verb, ButtonKind::Primary, ready, Some("Enter")),
@@ -91,31 +85,18 @@ pub fn content(
             })
         }
         (Action::Forget, Composition::Forget { free, blocked, .. }) => {
-            let title = match set {
+            let head = match set {
                 [one] => format!("Забыть проект «{}»?", title(one)),
                 _ => format!("Забыть {}?", projects(set.len())),
-            };
-            let busy = if blocked.is_empty() {
-                0.0
-            } else {
-                SEC + blocked
-                    .iter()
-                    .map(|project| rows_height(project.causes.len()))
-                    .sum::<f64>()
-            };
-            let free_rows = if free.len() > 1 {
-                rows_height(free.len())
-            } else {
-                0.0
             };
             Some(SheetContent {
                 ck: "projects.forget".to_owned(),
                 icon: Some("close".to_owned()),
-                title,
+                title: head,
                 sub: Some(FORGET_SUB.to_owned()),
                 note: None,
                 width: Some(WIDTH),
-                body: busy + free_rows,
+                body: SheetBodyContent::Parts(forget_parts(set, free, blocked, &title)),
                 buttons: vec![cancel, button("Забыть", ButtonKind::Danger, ready, None)],
             })
         }
@@ -123,17 +104,127 @@ pub fn content(
     }
 }
 
-/// Раздел с заголовком и `n` строками.
-fn rows_height(n: usize) -> f64 {
-    let rows = u32::try_from(n).map_or(f64::MAX, f64::from);
-    SEC + rows * ROW
+fn section(title: &str, count: Option<usize>) -> SheetPart {
+    SheetPart::Section {
+        title: title.to_owned(),
+        count: count.map(|n| n.to_string()),
+    }
+}
+
+/// Строка проекта: `K.row({k: id, title, quiet})`, у состава ещё значок `folder` и текст справа.
+fn project_row(id: &str, title: &impl Fn(&str) -> String, icon: bool) -> SheetPart {
+    SheetPart::Row(SheetRow {
+        id: id.to_owned(),
+        icon: icon.then(|| "folder".to_owned()),
+        title: title(id),
+        sub: None,
+        // Справа прототип пишет число сессий проекта; до сессий (P2.1) текст пуст и держит место.
+        trail: icon.then(String::new),
+    })
+}
+
+/// «Состав» со счётчиком и строка на каждый проект набора по его порядку (`S.projBulk`).
+fn set_parts(set: &[String], title: &impl Fn(&str) -> String) -> Vec<SheetPart> {
+    std::iter::once(section("Состав", Some(set.len())))
+        .chain(set.iter().map(|id| project_row(id, title, true)))
+        .collect()
+}
+
+/// Подпись строки причины — вид препятствия словом прототипа (`kind` у `S.projectWork`).
+fn cause_kind(kind: CauseKindView) -> &'static str {
+    match kind {
+        CauseKindView::Assignment => "Поручение",
+        CauseKindView::ExternalWrite => "Публикация",
+        CauseKindView::LiveSession => "Сессия",
+        CauseKindView::AgentWaiting => "Агент ждёт ответа",
+        CauseKindView::RunFailed => "Запуск упал",
+    }
+}
+
+/// Строка причины занятого проекта `project`. Поручение двух проектов набора стоит в разделе
+/// каждого из них: id строки включает проект.
+fn cause_row(project: &str, cause: &CauseView) -> SheetPart {
+    SheetPart::Row(SheetRow {
+        id: format!("{project}:{}", cause.id),
+        icon: None,
+        title: cause.title.clone(),
+        sub: Some(cause_kind(cause.kind).to_owned()),
+        trail: None,
+    })
+}
+
+/// Тело `S.projForget`: «Сначала завершите работу» и раздел каждого занятого проекта с его
+/// причинами, затем «Будут забыты» со счётчиком, если свободных больше одного. Проекты — по
+/// порядку набора.
+fn forget_parts(
+    set: &[String],
+    free: &[String],
+    blocked: &[Blocked],
+    title: &impl Fn(&str) -> String,
+) -> Vec<SheetPart> {
+    let place = |id: &str| {
+        set.iter()
+            .position(|member| member == id)
+            .unwrap_or(set.len())
+    };
+    let mut busy: Vec<&Blocked> = blocked.iter().collect();
+    busy.sort_by_key(|project| place(&project.project));
+    let mut free: Vec<&String> = free.iter().collect();
+    free.sort_by_key(|id| place(id));
+    let mut parts = Vec::new();
+    if !busy.is_empty() {
+        parts.push(section("Сначала завершите работу", None));
+        for project in busy {
+            parts.push(section(&title(&project.project), None));
+            parts.extend(
+                project
+                    .causes
+                    .iter()
+                    .map(|cause| cause_row(&project.project, cause)),
+            );
+        }
+    }
+    if free.len() > 1 {
+        parts.push(section("Будут забыты", Some(free.len())));
+        parts.extend(free.into_iter().map(|id| project_row(id, title, false)));
+    }
+    parts
 }
 
 #[cfg(test)]
 mod tests {
-    use shellio_plugin_api::{Blocked, CauseKindView, CauseView, MemberState, Refused};
+    use shellio_plugin_api::{MemberState, Refused};
 
     use super::*;
+
+    /// Части тела строками: `§ название [число]` — заголовок, `id: название | подпись | справа`
+    /// со значком `[folder]` — строка.
+    fn parts(content: &SheetContent) -> Vec<String> {
+        let SheetBodyContent::Parts(parts) = &content.body else {
+            panic!("тело sheet каталога — строки");
+        };
+        parts
+            .iter()
+            .map(|part| match part {
+                SheetPart::Section { title, count } => match count {
+                    Some(count) => format!("§ {title} [{count}]"),
+                    None => format!("§ {title}"),
+                },
+                SheetPart::Row(row) => format!(
+                    "{}{}: {} | {} | {}",
+                    row.icon
+                        .as_deref()
+                        .map_or(String::new(), |icon| format!("[{icon}] ")),
+                    row.id,
+                    row.title,
+                    row.sub.as_deref().unwrap_or("-"),
+                    row.trail
+                        .as_deref()
+                        .map_or("-", |trail| if trail.is_empty() { "''" } else { trail }),
+                ),
+            })
+            .collect()
+    }
 
     fn set(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| (*id).to_owned()).collect()
@@ -190,9 +281,13 @@ mod tests {
         assert_eq!(remove.sub.as_deref(), Some(REMOVE_SUB));
         assert_eq!(remove.width, Some(480.0));
         assert_eq!(
-            remove.body,
-            34.0 + 2.0 * 26.0,
-            "«Состав» и строка на проект"
+            parts(&remove),
+            [
+                "§ Состав [2]",
+                "[folder] a: A | - | ''",
+                "[folder] b: B | - | ''",
+            ],
+            "«Состав» со счётчиком и строка на проект набора, отказ ядра строку не убирает"
         );
         assert_eq!(
             keys(&remove),
@@ -207,6 +302,7 @@ mod tests {
         assert_eq!(restore.title, "Вернуть: 1 проект");
         assert_eq!(restore.sub, None);
         assert_eq!(restore.buttons[CONFIRM].title, "Вернуть");
+        assert_eq!(parts(&restore), ["§ Состав [1]", "[folder] a: A | - | ''"]);
 
         // Пройти некому: подтверждать нечего, кнопка действия недоступна.
         let none = Composition::Set {
@@ -237,7 +333,11 @@ mod tests {
         assert_eq!(single.icon.as_deref(), Some("close"));
         assert_eq!(single.title, "Забыть проект «A»?");
         assert_eq!(single.sub.as_deref(), Some(FORGET_SUB));
-        assert_eq!(single.body, 0.0, "один свободный проект — без тела");
+        assert_eq!(
+            parts(&single),
+            Vec::<String>::new(),
+            "один свободный проект — без тела"
+        );
         assert_eq!(
             keys(&single),
             [
@@ -246,18 +346,44 @@ mod tests {
             ]
         );
 
+        let write = CauseView {
+            id: "w".to_owned(),
+            kind: CauseKindView::ExternalWrite,
+            title: "MR !318: отправка ревью".to_owned(),
+            ..cause.clone()
+        };
+        // Ядро отдаёт свободных и занятых не по порядку набора: тело идёт по нему. Поручение `c`
+        // связывает `b` и `d` и стоит в разделе каждого.
         let mixed = Composition::Forget {
-            free: set(&["a", "c"]),
-            blocked: vec![Blocked {
-                project: "b".to_owned(),
-                causes: vec![cause.clone(), cause],
-            }],
+            free: set(&["e", "a"]),
+            blocked: vec![
+                Blocked {
+                    project: "d".to_owned(),
+                    causes: vec![write, cause.clone()],
+                },
+                Blocked {
+                    project: "b".to_owned(),
+                    causes: vec![cause],
+                },
+            ],
             refused: Vec::new(),
         };
-        let many = content(&Action::Forget, &set(&["a", "b", "c"]), &mixed, titled).unwrap();
-        assert_eq!(many.title, "Забыть 3 проекта?");
-        // «Сначала завершите работу», раздел проекта с двумя причинами, «Будут забыты» с двумя.
-        assert_eq!(many.body, 34.0 + (34.0 + 2.0 * 26.0) + (34.0 + 2.0 * 26.0));
+        let many = content(&Action::Forget, &set(&["a", "b", "d", "e"]), &mixed, titled).unwrap();
+        assert_eq!(many.title, "Забыть 4 проекта?");
+        assert_eq!(
+            parts(&many),
+            [
+                "§ Сначала завершите работу",
+                "§ B",
+                "b:c: поручение | Поручение | -",
+                "§ D",
+                "d:w: MR !318: отправка ревью | Публикация | -",
+                "d:c: поручение | Поручение | -",
+                "§ Будут забыты [2]",
+                "a: A | - | -",
+                "e: E | - | -",
+            ]
+        );
 
         let busy = Composition::Forget {
             free: Vec::new(),

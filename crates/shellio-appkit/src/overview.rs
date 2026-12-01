@@ -52,10 +52,10 @@ const HEAD_GAP: f64 = 8.0;
 /// Отступ под строкой воркспейса и чисел (`margin-bottom: 12px`).
 const SUB_GAP: f64 = 12.0;
 /// Заголовок `.sec`: высота 30, поля 12, отступ сверху 4, межбуквенный интервал 0,06 em.
-const SECTION_HEIGHT: f64 = 30.0;
-const SECTION_PAD: f64 = 12.0;
-const SECTION_MARGIN: f64 = 4.0;
-const SECTION_KERN: f64 = 0.06;
+pub(crate) const SECTION_HEIGHT: f64 = 30.0;
+pub(crate) const SECTION_PAD: f64 = 12.0;
+pub(crate) const SECTION_MARGIN: f64 = 4.0;
+pub(crate) const SECTION_KERN: f64 = 0.06;
 /// Заметка `.pad`.
 const NOTE_PAD: f64 = 12.0;
 /// Строка `.row.tall`: поля по краям 4, внутри 5 и 8, промежуток 8, место значка 16, значок 15,
@@ -63,9 +63,9 @@ const NOTE_PAD: f64 = 12.0;
 const ROW_MARGIN: f64 = 4.0;
 const ROW_PAD_X: f64 = 8.0;
 const ROW_PAD_Y: f64 = 5.0;
-const ROW_GAP: f64 = 8.0;
-const GLYPH: f64 = 16.0;
-const ROW_ICON: f64 = 15.0;
+pub(crate) const ROW_GAP: f64 = 8.0;
+pub(crate) const GLYPH: f64 = 16.0;
+pub(crate) const ROW_ICON: f64 = 15.0;
 const DOT: f64 = 7.0;
 /// Колонка без своей ширины уже этой встаёт под предыдущей: колонки идут одна под другой.
 const STACK_BELOW: f64 = 300.0;
