@@ -270,12 +270,13 @@ pub type PageTicket = Read<BodyKey>;
 /// Чтения страниц тел окна: общие для читателей тел и адаптера.
 pub type SharedPages = Rc<RefCell<Reads<BodyKey, PageDone>>>;
 
-/// Читатель страниц тела `owner`: чтение получает номер и уходит в `on_page`, исход ждёт в
-/// `pages`. Чтение тела, которого уже нет, не уходит: исход отброшен, поздний вызов посчитан.
-pub fn page_reader(
-    owner: BodyKey,
-    pages: SharedPages,
-    on_page: impl Fn(PageTicket, PageRequest) + 'static,
+/// Читатель страниц владельца `owner` — тела панели или Home ([`crate::home::HomeKey`]): чтение
+/// получает номер и уходит в `on_page`, исход ждёт в `pages`. Чтение владельца, которого уже нет,
+/// не уходит: исход отброшен, поздний вызов посчитан.
+pub fn page_reader<K: Ord + Copy + 'static>(
+    owner: K,
+    pages: Rc<RefCell<Reads<K, PageDone>>>,
+    on_page: impl Fn(Read<K>, PageRequest) + 'static,
 ) -> PageReader {
     PageReader::new(move |request, done| {
         let begun = pages.borrow_mut().begin(owner, done);
@@ -288,11 +289,11 @@ pub fn page_reader(
     })
 }
 
-/// Исход чтения `ticket`, если тело его ещё ждёт. Ответ закрытому телу — поздний вызов: он
-/// посчитан и отброшен.
-pub fn settle_page(
-    pages: &RefCell<Reads<BodyKey, PageDone>>,
-    ticket: PageTicket,
+/// Исход чтения `ticket`, если владелец его ещё ждёт. Ответ закрытому владельцу — поздний вызов:
+/// он посчитан и отброшен.
+pub fn settle_page<K: Ord + Copy>(
+    pages: &RefCell<Reads<K, PageDone>>,
+    ticket: Read<K>,
 ) -> Option<PageDone> {
     let done = pages.borrow_mut().settle(ticket);
     if done.is_none() {
@@ -316,6 +317,12 @@ pub fn page_route(
             "Панель не привязана к воркспейсу",
         ));
     };
+    catalog_query(workspace, request)
+}
+
+/// `query.catalog` воркспейса `workspace` по запросу вида: размер страницы вне `1..=PAGE_LIMIT`
+/// отвергается до ядра. Воркспейс выбирает хост: у тела — воркспейс панели, у Home — показанный.
+pub fn catalog_query(workspace: WorkspaceId, request: &PageRequest) -> Result<Query, Refusal> {
     if request.limit == 0 || request.limit > PAGE_LIMIT {
         return Err(Refusal::new(
             "limit",
@@ -552,23 +559,32 @@ impl Projected {
 
     /// Проекции воркспейса панели `panel`: того же, к которому хост привязывает её намерения.
     fn of(&mut self, frame: &Frame<'_>, panel: PanelId) -> Rc<Projections> {
-        let Some(workspace) = intents::source_of(Some(frame.state), panel) else {
-            return Rc::clone(&self.empty);
-        };
+        intents::source_of(Some(frame.state), panel)
+            .and_then(|workspace| self.of_workspace(frame, workspace))
+            .unwrap_or_else(|| Rc::clone(&self.empty))
+    }
+
+    /// Проекции воркспейса `workspace` с ревизией его каталога. `None` — воркспейса нет или он
+    /// удалён.
+    fn of_workspace(
+        &mut self,
+        frame: &Frame<'_>,
+        workspace: WorkspaceId,
+    ) -> Option<Rc<Projections>> {
+        self.refresh(frame);
         if let Some(built) = self.built.get(&workspace) {
-            return Rc::clone(built);
+            return Some(Rc::clone(built));
         }
         let catalog = self.catalogs.stamp(frame.state, frame.revision, workspace);
-        let built = projections::build(
+        let built = Rc::new(projections::build(
             frame.state,
             frame.revision,
             frame.causes,
             workspace,
             catalog,
-        )
-        .map_or_else(|| Rc::clone(&self.empty), Rc::new);
+        )?);
         self.built.insert(workspace, Rc::clone(&built));
-        built
+        Some(built)
     }
 }
 
@@ -610,6 +626,16 @@ impl Bodies {
     /// Чтения страниц тел: их делят читатели, которые хост даёт телам.
     pub fn pages(&self) -> SharedPages {
         Rc::clone(&self.pages)
+    }
+
+    /// Проекции воркспейса `workspace` по сцене `frame` для Home, у которого нет панели: тот же
+    /// кэш ревизии и те же ревизии каталогов, что у тел. `None` — воркспейса нет или он удалён.
+    pub fn projections_of(
+        &mut self,
+        frame: &Frame<'_>,
+        workspace: WorkspaceId,
+    ) -> Option<Rc<Projections>> {
+        self.projected.of_workspace(frame, workspace)
     }
 
     /// Приводит контейнеры и тела к сцене `frame`. Порядок вызовов тела: построение, новые данные,
@@ -2649,5 +2675,53 @@ mod tests {
         };
         assert_eq!(host.of(list), ["project r3 [переименован] causes 1"]);
         assert!(host.of(list).is_empty());
+    }
+
+    /// Home без панели получает проекции своего воркспейса из того же кэша, что тела: с ревизией
+    /// каталога, а у удалённого воркспейса — ничего.
+    #[test]
+    fn home_projections_share_the_cache_of_the_bodies() {
+        fn home(host: &mut Host, workspace: WorkspaceId) -> Option<Rc<Projections>> {
+            host.bodies.projections_of(
+                &Frame {
+                    state: &host.fixture.state,
+                    revision: host.revision,
+                    causes: &host.causes,
+                    registry: &host.registry,
+                    bench: None,
+                    visible: host.visible,
+                    held: None,
+                },
+                workspace,
+            )
+        }
+
+        let mut host = Host::new();
+        host.shell.projecting = true;
+        let list = host.open_list(json!({}));
+        host.of(list);
+        let workspace = intents::source_of(Some(&host.fixture.state), list).unwrap();
+        let held = home(&mut host, workspace).unwrap();
+        // Тело и Home одного воркспейса читают одну проекцию одной ревизии.
+        assert!(Rc::ptr_eq(&held, &home(&mut host, workspace).unwrap()));
+        assert_eq!(held.revision, 1);
+        assert_eq!(held.catalog, 1);
+
+        // Новая ревизия без изменения каталога: проекция новая, ревизия каталога прежняя.
+        host.revision = Revision(2);
+        let next = home(&mut host, workspace).unwrap();
+        assert!(!Rc::ptr_eq(&held, &next));
+        assert_eq!((next.revision, next.catalog), (2, 1));
+
+        // Удалённый и неизвестный воркспейс проекций Home не дают.
+        assert!(home(&mut host, id(0x7d)).is_none());
+        host.fixture
+            .state
+            .workspaces
+            .get_mut(&workspace)
+            .unwrap()
+            .deleted_at = Some(shellio_core::UnixMillis(1));
+        host.revision = Revision(3);
+        assert!(home(&mut host, workspace).is_none());
     }
 }

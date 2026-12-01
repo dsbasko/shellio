@@ -982,6 +982,7 @@ mod tests {
             UiRequest::Command(UiCommand::WindowClose),
             UiRequest::Command(UiCommand::PanelFilter),
             UiRequest::Command(UiCommand::NotificationsOpen),
+            UiRequest::Command(UiCommand::ProjectsManage),
             UiRequest::Notifications,
             UiRequest::NotificationRun { id: 1 },
             UiRequest::Filter {

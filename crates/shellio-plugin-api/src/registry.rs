@@ -40,6 +40,12 @@ pub const HOST_NAMESPACES: &[&str] = &[
     "workspace",
 ];
 
+/// Имена команд хоста внутри пространств имён плагинов (ADR-0008, «Уточнено в P1.7
+/// (планирование): навигатор», «Имена хоста»): пространство плагина остаётся открытым для его
+/// действий, а это точное имя плагин объявить не может. Тест ядра принимает имя хоста вне
+/// [`HOST_NAMESPACES`], только если оно есть в этом списке.
+pub const HOST_NAMES_IN_PLUGIN_NAMESPACES: &[&str] = &["projects.manage"];
+
 /// Наибольшая длина названия плагина в символах: правило названия панели в ядре.
 pub const TITLE_MAX_CHARS: usize = 200;
 
@@ -470,7 +476,7 @@ fn check_manifest(manifest: &Manifest) -> Result<(), RegistryError> {
                 action: action(),
             });
         }
-        if host {
+        if host || HOST_NAMES_IN_PLUGIN_NAMESPACES.contains(&spec.name) {
             return Err(RegistryError::HostCommand {
                 plugin: plugin(),
                 action: action(),
@@ -827,6 +833,29 @@ mod tests {
         accepted(|manifest| {
             manifest.id = "panel-notes";
             manifest.commands = commands(&["panel-notes.open"]);
+            manifest.keymap = &[];
+        });
+        // Имя хоста в пространстве плагина закрыто только само: остальные действия плагин объявляет.
+        for name in HOST_NAMES_IN_PLUGIN_NAMESPACES {
+            let (namespace, _) = name.split_once('.').unwrap();
+            assert!(!HOST_NAMESPACES.contains(&namespace), "{name}");
+            let id: &'static str = namespace;
+            assert_eq!(
+                refused(|manifest| {
+                    manifest.id = id;
+                    manifest.commands = commands(&[*name]);
+                    manifest.keymap = &[];
+                }),
+                RegistryError::HostCommand {
+                    plugin: id.to_owned(),
+                    action: (*name).to_owned(),
+                },
+                "{name}"
+            );
+        }
+        accepted(|manifest| {
+            manifest.id = "projects";
+            manifest.commands = commands(&["projects.sort", "projects.manager"]);
             manifest.keymap = &[];
         });
     }

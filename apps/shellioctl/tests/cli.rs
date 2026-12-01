@@ -2373,6 +2373,80 @@ async fn ui_notifications_reach_the_owner() -> TestResult {
     owner.stop().await
 }
 
+/// Порт UI, который считает поданные «Управление проектами…».
+#[derive(Clone)]
+struct ProjectsUi {
+    managed: Arc<Mutex<u32>>,
+}
+
+impl UiHandler for ProjectsUi {
+    fn ui(
+        &self,
+        request: UiRequest,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send {
+        let reply = match request {
+            UiRequest::Command(UiCommand::ProjectsManage) if gate.begin() => {
+                *self
+                    .managed
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) += 1;
+                Ok(UiReply::Accepted(Accepted {
+                    command: request.name().to_owned(),
+                    pid: std::process::id(),
+                    generation: 1,
+                }))
+            }
+            _ => Err(UiRefusal::NoUi),
+        };
+        ready(reply)
+    }
+}
+
+/// `ui projects manage` отдельным процессом доходит до порта UI под именем keymap и получает
+/// квитанцию; лишний операнд — код 2 без вызова; ревизия ядра прежняя.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ui_projects_manage_reaches_the_owner() -> TestResult {
+    let dir = Dir::new()?;
+    let ui = ProjectsUi {
+        managed: Arc::new(Mutex::new(0)),
+    };
+    let owner = Owner::start_with(&dir, ui.clone()).await?;
+    let before = revision(&dir).await?;
+    match dir
+        .run(&["ui", "projects", "manage", "--json"])
+        .await?
+        .expect(0)?
+        .frame()?
+    {
+        Response::Ok {
+            value: OkValue::Ui(UiReply::Accepted(accepted)),
+            ..
+        } => assert_eq!(accepted.command, "projects.manage"),
+        other => {
+            return Err(
+                format!("ui projects manage: ожидалась квитанция, получено {other:?}").into(),
+            );
+        }
+    }
+    dir.run(&["ui", "projects", "manage"]).await?.expect(0)?;
+    dir.run(&["ui", "projects", "manage", "now"])
+        .await?
+        .expect(2)?;
+    assert_eq!(
+        *ui.managed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()),
+        2
+    );
+    assert_eq!(
+        revision(&dir).await?,
+        before,
+        "«Управление проектами…» само ревизию не меняет"
+    );
+    owner.stop().await
+}
+
 /// Порт UI с историей из трёх точек: `history.*` двигает курсор, `ui.history` его читает.
 #[derive(Clone)]
 struct HistoryUi {

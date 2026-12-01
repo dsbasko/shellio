@@ -33,7 +33,10 @@ pub use projection::{
     CauseKindView, CauseView, ProjectNode, Projections, RouteView, WORKSPACE_NUMBERS,
     WorkbenchNode, WorkspaceBrief,
 };
-pub use registry::{Entry, HOST_NAMESPACES, Plugin, Registry, RegistryError, TITLE_MAX_CHARS};
+pub use registry::{
+    Entry, HOST_NAMES_IN_PLUGIN_NAMESPACES, HOST_NAMESPACES, Plugin, Registry, RegistryError,
+    TITLE_MAX_CHARS,
+};
 pub use search::{
     GroupSpec, HostSearch, KnownGroup, RejectReason, Rejected, SearchAction, SearchCtx,
     SearchGroup, SearchItem, SearchProvider, SearchResults, SearchRow, SearchSection,

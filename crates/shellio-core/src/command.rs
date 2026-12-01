@@ -1759,8 +1759,10 @@ mod tests {
             assert!(names.contains(&known), "{known}: {names:?}");
             for name in names {
                 let namespace = name.split('.').next().unwrap();
+                // Имя хоста в пространстве плагина допускается только точным именем из списка.
                 assert!(
-                    shellio_plugin_api::HOST_NAMESPACES.contains(&namespace),
+                    shellio_plugin_api::HOST_NAMESPACES.contains(&namespace)
+                        || shellio_plugin_api::HOST_NAMES_IN_PLUGIN_NAMESPACES.contains(&name),
                     "пространства имён «{namespace}» команды «{name}» нет в HOST_NAMESPACES: \
                      плагин с таким id мог бы объявить действие с именем команды хоста"
                 );

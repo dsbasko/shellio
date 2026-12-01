@@ -104,6 +104,7 @@ pub const USAGE: &str = "\
   ui notifications <list|open>
   ui notifications run <id>
   ui notifications hold <on|off>
+  ui projects manage
   window close
   app quit
   gallery cell <light|dark|auto> <normal|increased|auto>
@@ -1754,6 +1755,15 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 _ => Err(usage(format!(
                     "{call}: ожидается list, open, run <id> или hold <on|off>"
                 ))),
+            }
+        }
+        "ui projects" => {
+            given.only(call, &[])?;
+            match rest {
+                [verb] if verb == "manage" => {
+                    Ok(Action::Ui(UiRequest::Command(UiCommand::ProjectsManage)))
+                }
+                _ => Err(usage(format!("{call}: ожидается manage"))),
             }
         }
         "ui filter" => {
@@ -3898,6 +3908,10 @@ mod tests {
             Action::Ui(UiRequest::NotificationsHold { on: false })
         );
         assert_eq!(
+            action_of(&["ui", "projects", "manage"]),
+            Action::Ui(UiRequest::Command(UiCommand::ProjectsManage))
+        );
+        assert_eq!(
             action_of(&["ui", "latency", "reset"]),
             Action::Ui(UiRequest::Latency { ticks: false })
         );
@@ -3952,6 +3966,10 @@ mod tests {
             (&["ui", "notifications", "run", "1", "2"], "один id"),
             (&["ui", "notifications", "run", "toast1"], "число"),
             (&["ui", "notifications", "list", "--all"], "не применим"),
+            (&["ui", "projects"], "ожидается manage"),
+            (&["ui", "projects", "open"], "ожидается manage"),
+            (&["ui", "projects", "manage", "now"], "ожидается manage"),
+            (&["ui", "projects", "manage", "--all"], "не применим"),
         ] {
             let message = refused(args);
             assert!(message.contains(part), "{args:?}: {message}");

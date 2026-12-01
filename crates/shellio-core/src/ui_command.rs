@@ -278,12 +278,15 @@ pub enum UiCommand {
     /// Открыть поповер «Уведомления» со списком потока активного воркспейса. Исполнение действия
     /// уведомления — служебный запрос `notification.run` без имени keymap.
     NotificationsOpen,
+    /// «Управление проектами…»: на Home — фокус тела каталога, в открытой рабочей области — штатное
+    /// открытие панели каталога `projects`.
+    ProjectsManage,
 }
 
 impl UiCommand {
     /// Все действия: по одному на каждое значение выбора оформления, каждую цель скрытия, каждое
     /// движение списка, каждое действие режима, каждый шаг истории и каждое наложение.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::WindowClose,
         Self::AppQuit,
         Self::AppearanceSet(AppearanceChoice::Light),
@@ -314,6 +317,7 @@ impl UiCommand {
         Self::OverlayOpen(OverlayKind::Hints),
         Self::OverlayOpen(OverlayKind::Cmdline),
         Self::NotificationsOpen,
+        Self::ProjectsManage,
     ];
 
     /// Имя команды в управляющем API.
@@ -329,7 +333,8 @@ impl UiCommand {
             | Self::Mode(_)
             | Self::History(_)
             | Self::OverlayOpen(_)
-            | Self::NotificationsOpen => self.keymap_name(),
+            | Self::NotificationsOpen
+            | Self::ProjectsManage => self.keymap_name(),
         }
     }
 
@@ -353,6 +358,7 @@ impl UiCommand {
             Self::History(step) => step.keymap_name(),
             Self::OverlayOpen(kind) => kind.keymap_name(),
             Self::NotificationsOpen => "notifications.open",
+            Self::ProjectsManage => "projects.manage",
         }
     }
 
@@ -403,6 +409,7 @@ mod tests {
             ("hints.open", "hints.open"),
             ("cmdline.open", "cmdline.open"),
             ("notifications.open", "notifications.open"),
+            ("projects.manage", "projects.manage"),
         ];
         assert_eq!(UiCommand::ALL.len(), expected.len());
         for (command, (name, keymap)) in UiCommand::ALL.into_iter().zip(expected) {
@@ -423,6 +430,14 @@ mod tests {
         ] {
             assert_eq!(UiCommand::from_keymap_name(service), None, "{service}");
         }
+    }
+
+    /// «Управление проектами…» живёт в пространстве плагина `projects` только точным именем.
+    #[test]
+    fn projects_manage_is_a_host_name_in_the_plugin_namespace() {
+        let name = UiCommand::ProjectsManage.name();
+        assert!(shellio_plugin_api::HOST_NAMES_IN_PLUGIN_NAMESPACES.contains(&name));
+        assert!(!shellio_plugin_api::HOST_NAMESPACES.contains(&"projects"));
     }
 
     #[test]

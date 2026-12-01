@@ -128,6 +128,17 @@ pub fn route(
             "Панель не привязана к воркспейсу",
         ));
     };
+    route_in(state, source, intent, args)
+}
+
+/// Намерение `intent` с полями `args`, привязанное к воркспейсу-источнику `source`: панели или
+/// Home ([`crate::home::route`]).
+pub fn route_in(
+    state: &State,
+    source: WorkspaceId,
+    intent: Intent,
+    args: Value,
+) -> Result<Routed, Refusal> {
     let scope = match lane(intent) {
         Lane::Host(intent) => {
             return Ok(Routed::Host {

@@ -1,0 +1,378 @@
+//! Пути хоста `WorkspaceHome` (ADR-0025, «Home без рабочей области»): оконное действие
+//! «Управление проектами…», команды без цели, которые подаёт только окно, намерения и чтения
+//! страниц тела каталога Home, у которого нет панели.
+//!
+//! Ядро для Home панелей не создаёт, поэтому воркспейс намерения и чтения Home — воркспейс,
+//! который Home показывает, а не воркспейс панели. Проекции Home дают тела окна
+//! ([`crate::bodies::Bodies::projections_of`]): тот же кэш и те же ревизии каталогов.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use serde_json::Value;
+use shellio_core::{Command, Query, State, TreeScope, WorkspaceId};
+use shellio_plugin_api::{Intent, PageRequest, Refusal};
+use shellio_plugin_view::{PageDone, PageReader};
+
+use crate::bodies::{self, Read, Reads};
+use crate::intents::{self, Routed};
+use crate::scene;
+
+/// Владелец читателя страниц Home: воркспейс Home и поколение его вида. Новый вид Home того же
+/// воркспейса — новый владелец: чтения прежнего исхода не получат.
+pub type HomeKey = (WorkspaceId, u64);
+/// Чтение страницы Home в пути.
+pub type HomeTicket = Read<HomeKey>;
+/// Чтения страниц видов Home окна.
+pub type HomePages = Rc<RefCell<Reads<HomeKey, PageDone>>>;
+
+/// Читатель страниц вида Home `owner`: тот же [`PageReader`], что у тела панели, со своим
+/// владельцем.
+pub fn page_reader(
+    owner: HomeKey,
+    pages: HomePages,
+    on_page: impl Fn(HomeTicket, PageRequest) + 'static,
+) -> PageReader {
+    bodies::page_reader(owner, pages, on_page)
+}
+
+/// Чтение страницы каталога Home `owner` по зеркалу `state`: `query.catalog` воркспейса Home, а не
+/// активного. Воркспейс Home, которого больше нет, чтения не даёт.
+pub fn page_route(
+    state: Option<&State>,
+    owner: HomeKey,
+    request: &PageRequest,
+) -> Result<Query, Refusal> {
+    let (workspace, _) = owner;
+    let Some(workspace) = home_workspace(state, workspace) else {
+        return Err(no_home());
+    };
+    bodies::catalog_query(workspace, request)
+}
+
+/// Плагин каталога, который `projects.manage` открывает в рабочей области.
+pub const PROJECTS_PLUGIN: &str = plugin_projects::model::MANIFEST.id;
+
+/// Что делает «Управление проектами…» в момент вызова.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Manage {
+    /// Окно на Home воркспейса: фокус тела каталога Home.
+    FocusCatalog(WorkspaceId),
+    /// Окно в открытой рабочей области: штатное открытие панели каталога.
+    Open(Command),
+}
+
+/// Решение «Управления проектами…» по зеркалу `state`. `source` — воркспейс намерения панели:
+/// действие из воркспейса, который окно уже не показывает, не исполняется в новом активном.
+/// Рабочая область, недоступная командам, читается как Home, так же как у ядра
+/// (`open_workbench`): `panel.open` без неё ядро отвергает.
+pub fn manage(state: &State, source: Option<WorkspaceId>) -> Result<Manage, Refusal> {
+    let Some(active) = state
+        .window
+        .active_workspace
+        .and_then(|workspace| state.live_workspace(workspace))
+        .map(|workspace| workspace.id)
+    else {
+        return Err(Refusal::new("", "no_workspace", "Воркспейс не открыт"));
+    };
+    if source.is_some_and(|source| source != active) {
+        return Err(Refusal::new(
+            "",
+            "stale",
+            "Воркспейс уже сменился: действие не выполнено",
+        ));
+    }
+    // Маршрут в область чужого воркспейса окно показывает как Home активного, так же его разбирают
+    // заголовок окна и проекции: панель туда не открывается.
+    let shown = |command: &Command| match command {
+        Command::PanelOpen {
+            workbench: Some(workbench),
+            ..
+        } => state.workbench_workspace(*workbench) == Some(active),
+        _ => false,
+    };
+    Ok(match scene::open_panel_command(state, PROJECTS_PLUGIN) {
+        Some(command) if shown(&command) => Manage::Open(command),
+        Some(_) | None => Manage::FocusCatalog(active),
+    })
+}
+
+/// Команда без цели, которую подаёт только окно: формы «Новый воркспейс» и возврата воркспейса.
+/// Ядро принимает их только в области всех воркспейсов, а намерениям плагинов эта область не
+/// назначена (ADR-0008, «Намерения `PanelSink`»), поэтому в [`Intent`] их нет. Список закрыт.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostCommand {
+    WorkspaceCreate { title: String },
+    WorkspaceRestore { workspace: WorkspaceId },
+}
+
+impl HostCommand {
+    /// Команда ядра и её область: тот же разбор, что у CLI, в области всех воркспейсов.
+    pub fn routed(self) -> Routed {
+        let command = match self {
+            HostCommand::WorkspaceCreate { title } => Command::WorkspaceCreate { title },
+            HostCommand::WorkspaceRestore { workspace } => Command::WorkspaceRestore { workspace },
+        };
+        Routed::Core {
+            command,
+            scope: TreeScope::All,
+        }
+    }
+}
+
+/// Воркспейс Home: неудалённый воркспейс `workspace`. `None` — Home показывать нечего.
+pub fn home_workspace(state: Option<&State>, workspace: WorkspaceId) -> Option<WorkspaceId> {
+    state?
+        .live_workspace(workspace)
+        .map(|workspace| workspace.id)
+}
+
+/// Намерение тела каталога Home воркспейса `workspace`: тот же выбор пути и области, что у
+/// намерения панели, с воркспейсом Home вместо воркспейса панели.
+pub fn route(
+    state: Option<&State>,
+    workspace: WorkspaceId,
+    intent: Intent,
+    args: Value,
+) -> Result<Routed, Refusal> {
+    let Some((state, source)) = state.zip(home_workspace(state, workspace)) else {
+        return Err(no_home());
+    };
+    intents::route_in(state, source, intent, args)
+}
+
+/// Отказ чтения или намерения Home удалённого или неизвестного воркспейса.
+pub fn no_home() -> Refusal {
+    Refusal::new("", "no_source", "Воркспейса Home больше нет")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use shellio_core::{Route, Title, UnixMillis, Workspace};
+
+    use super::*;
+    use crate::intents::HostIntent;
+    use crate::scene::tests::{Fixture, fixture, id};
+
+    const OTHER: u8 = 0x51;
+
+    /// Фикстура со вторым воркспейсом без проектов.
+    fn world() -> Fixture {
+        let mut fixture = fixture();
+        let workspace: WorkspaceId = id(OTHER);
+        fixture.state.workspaces.insert(
+            workspace,
+            Workspace {
+                id: workspace,
+                title: Title::new("Личное").unwrap(),
+                position: 1,
+                last_workbench: None,
+                deleted_at: None,
+            },
+        );
+        fixture
+    }
+
+    fn refused(outcome: Result<Manage, Refusal>) -> String {
+        outcome.unwrap_err().reason
+    }
+
+    #[test]
+    fn manage_opens_the_catalog_panel_in_the_open_workbench() {
+        let world = world();
+        let expected = Manage::Open(Command::PanelOpen {
+            plugin: "projects".to_owned(),
+            workbench: Some(world.workbench),
+            zone: None,
+            args: None,
+        });
+        assert_eq!(manage(&world.state, None), Ok(expected.clone()));
+        // Намерение панели того же воркспейса — то же открытие.
+        assert_eq!(manage(&world.state, Some(id(1))), Ok(expected));
+    }
+
+    #[test]
+    fn manage_on_home_focuses_the_catalog_and_sends_nothing() {
+        let mut world = world();
+        world.state.window.route = Route::WorkspaceHome;
+        assert_eq!(manage(&world.state, None), Ok(Manage::FocusCatalog(id(1))));
+        // Пустой воркспейс без проектов — тоже Home.
+        world.state.window.active_workspace = Some(id(OTHER));
+        assert_eq!(
+            manage(&world.state, None),
+            Ok(Manage::FocusCatalog(id(OTHER)))
+        );
+    }
+
+    /// Маршрут в область, недоступную командам, — Home: `panel.open` ядро отвергло бы.
+    #[test]
+    fn unreachable_workbench_reads_as_home() {
+        let mut world = world();
+        world.state.window.route = Route::Workbench(id(0x7f));
+        assert_eq!(manage(&world.state, None), Ok(Manage::FocusCatalog(id(1))));
+        // Область чужого воркспейса окну недоступна.
+        world.state.window.route = Route::Workbench(world.workbench);
+        world.state.window.active_workspace = Some(id(OTHER));
+        assert_eq!(
+            manage(&world.state, None),
+            Ok(Manage::FocusCatalog(id(OTHER)))
+        );
+    }
+
+    #[test]
+    fn manage_from_a_workspace_no_longer_shown_is_refused() {
+        let mut world = world();
+        assert_eq!(refused(manage(&world.state, Some(id(OTHER)))), "stale");
+        world.state.workspaces.get_mut(&id(1)).unwrap().deleted_at = Some(UnixMillis(1));
+        assert_eq!(refused(manage(&world.state, None)), "no_workspace");
+        world.state.window.active_workspace = None;
+        assert_eq!(refused(manage(&world.state, None)), "no_workspace");
+    }
+
+    /// Команды окна — те же команды, что собирает сокет CLI, в области всех воркспейсов.
+    #[test]
+    fn host_commands_are_the_cli_commands_in_the_all_scope() {
+        let workspace: WorkspaceId = id(OTHER);
+        for (host, frame) in [
+            (
+                HostCommand::WorkspaceCreate {
+                    title: "Песочница".to_owned(),
+                },
+                json!({"cmd": "workspace.create", "title": "Песочница"}),
+            ),
+            (
+                HostCommand::WorkspaceRestore { workspace },
+                json!({"cmd": "workspace.restore", "workspace": workspace.to_string()}),
+            ),
+        ] {
+            let wire: Command = serde_json::from_value(frame).unwrap();
+            assert_eq!(
+                host.routed(),
+                Routed::Core {
+                    command: wire,
+                    scope: TreeScope::All,
+                }
+            );
+        }
+    }
+
+    /// Намерение Home привязано к воркспейсу Home, а не к активному и не к панели.
+    #[test]
+    fn home_intents_are_bound_to_the_home_workspace() {
+        let world = world();
+        let state = Some(&world.state);
+        let workspace: WorkspaceId = id(OTHER);
+        let args = json!({"workspace": workspace.to_string(), "roots": ["/tmp/repo"]});
+        let Ok(Routed::Core { command, scope }) =
+            route(state, workspace, Intent::ProjectAdd, args.clone())
+        else {
+            panic!("project.add Home");
+        };
+        assert_eq!(command.name(), "project.add");
+        assert_eq!(scope, TreeScope::Workspace(workspace));
+        assert_eq!(
+            route(state, workspace, Intent::ProjectsManage, json!({})),
+            Ok(Routed::Host {
+                intent: HostIntent::ProjectsManage,
+                source: workspace,
+                args: json!({}),
+            })
+        );
+        let gone = |state: Option<&State>, workspace| {
+            route(state, workspace, Intent::ProjectAdd, args.clone())
+                .map_err(|refusal| refusal.reason)
+        };
+        assert_eq!(gone(None, workspace), Err("no_source".to_owned()));
+        assert_eq!(gone(state, id(0x7f)), Err("no_source".to_owned()));
+        let mut deleted = world.state.clone();
+        deleted.workspaces.get_mut(&workspace).unwrap().deleted_at = Some(UnixMillis(1));
+        assert_eq!(gone(Some(&deleted), workspace), Err("no_source".to_owned()));
+    }
+
+    fn page_request(limit: u32) -> PageRequest {
+        PageRequest {
+            section: shellio_plugin_api::PageSection::All,
+            order: shellio_plugin_api::PageOrder::Opened,
+            query: None,
+            matching: shellio_plugin_api::PageMatch::Substring,
+            offset: 0,
+            limit,
+        }
+    }
+
+    /// Чтение Home — `query.catalog` воркспейса Home, а не активного и не панели.
+    #[test]
+    fn home_page_is_the_catalog_of_the_home_workspace() {
+        let world = world();
+        let state = Some(&world.state);
+        let workspace: WorkspaceId = id(OTHER);
+        let request = page_request(100);
+        assert_eq!(
+            page_route(state, (workspace, 1), &request),
+            Ok(crate::projections::page_query(workspace, &request))
+        );
+        let reason = |state: Option<&State>, workspace, request: &PageRequest| {
+            page_route(state, (workspace, 1), request).map_err(|refusal| refusal.reason)
+        };
+        let no_source = Err("no_source".to_owned());
+        assert_eq!(reason(None, workspace, &request), no_source);
+        assert_eq!(reason(state, id(0x7f), &request), no_source);
+        let mut deleted = world.state.clone();
+        deleted.workspaces.get_mut(&workspace).unwrap().deleted_at = Some(UnixMillis(1));
+        assert_eq!(reason(Some(&deleted), workspace, &request), no_source);
+        for limit in [0, shellio_plugin_api::PAGE_LIMIT + 1] {
+            assert_eq!(
+                reason(state, workspace, &page_request(limit)),
+                Err("invalid_args".to_owned())
+            );
+        }
+    }
+
+    /// Читатель Home отдаёт исход каждому чтению живого вида; новый вид Home того же воркспейса
+    /// чтений прежнего не получает, а чтение закрытого вида не уходит.
+    #[test]
+    fn home_reader_answers_only_its_live_view() {
+        use std::cell::Cell;
+
+        let workspace: WorkspaceId = id(OTHER);
+        let pages = HomePages::default();
+        let sent: Rc<RefCell<Vec<HomeTicket>>> = Rc::default();
+        let reader_of = |owner: HomeKey| {
+            let sent = Rc::clone(&sent);
+            page_reader(owner, Rc::clone(&pages), move |ticket, _| {
+                sent.borrow_mut().push(ticket);
+            })
+        };
+        let answered = Rc::new(Cell::new(0));
+        let done = || {
+            let answered = Rc::clone(&answered);
+            Box::new(move |_| answered.set(answered.get() + 1)) as PageDone
+        };
+
+        let first = (workspace, 1);
+        pages.borrow_mut().open(first);
+        let reader = reader_of(first);
+        reader.read(page_request(100), done());
+        reader.read(page_request(100), done());
+        let tickets: Vec<HomeTicket> = sent.borrow_mut().drain(..).collect();
+        assert_eq!(tickets.len(), 2);
+        assert!(tickets.iter().all(|ticket| ticket.owner == first));
+        for ticket in tickets {
+            let done = bodies::settle_page(&pages, ticket).unwrap();
+            done(Err(no_home()));
+        }
+        assert_eq!(answered.get(), 2);
+
+        // Вид пересобран: чтение прежнего в пути исхода не получит.
+        reader.read(page_request(100), done());
+        let stale = sent.borrow_mut().pop().unwrap();
+        drop(pages.borrow_mut().close(first));
+        pages.borrow_mut().open((workspace, 2));
+        assert!(bodies::settle_page(&pages, stale).is_none());
+        // Закрытый вид чтения не шлёт.
+        reader.read(page_request(100), done());
+        assert!(sent.borrow().is_empty());
+        assert_eq!(answered.get(), 2);
+    }
+}

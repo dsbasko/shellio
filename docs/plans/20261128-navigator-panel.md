@@ -1569,12 +1569,16 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`
 
-- [ ] действие `projects.manage`: команда, обработчик (на Home фокус тела каталога, в рабочей области `panel.open {plugin: "projects"}`), CLI `ui projects manage`, чтение, имя в keymap
-- [ ] `workspace.create` и `workspace.restore` путём хоста; `PageReader` и проекции Home с ревизией каталога
-- [ ] тесты через сокет
-- [ ] рубеж `make check-fast PKGS="shellio shellioctl shellio-control"`
+⚠️ Решение исполнителя: `FocusCatalog` («Управление проектами…» на Home) решается `home::manage`, но исполнить его нечем до вида Home — действие даёт квитанцию `not_applicable`, намерение тела — `unavailable`, чтение `ui.inspect` на Home передано задаче 30; маршрут в область чужого воркспейса — Home, как у заголовка окна; журнал, раздел «Task 27».
+
+- [x] действие `projects.manage`: команда, обработчик (на Home фокус тела каталога, в рабочей области `panel.open {plugin: "projects"}`), CLI `ui projects manage`, чтение, имя в keymap (`UiCommand::ProjectsManage`, провод `projects.manage`, `HOST_NAMES_IN_PLUGIN_NAMESPACES`, решение `home::manage`; в рабочей области — `panel.open` и чтение `query.panel`; ветка Home — ⚠️ выше, передача задаче 28)
+- [x] `workspace.create` и `workspace.restore` путём хоста; `PageReader` и проекции Home с ревизией каталога (`home::HostCommand` в области `all`, `home::route`, `home::page_route` и `home::page_reader` с владельцем `HomeKey`, `Bodies::projections_of` из общего кэша и `CatalogStamps`; оконная проводка — задача 28)
+- [x] тесты через сокет (`ui_projects_manage_reaches_the_owner` процессом `shellioctl`, эталон провода; команды и страницы Home — на ядре в памяти, `apps/shellio/tests/home.rs`)
+- [x] рубеж `make check-fast PKGS="shellio shellioctl shellio-control"` (расширен пакетами `shellio-core` и `shellio-plugin-api`, код 0 с шестого прогона; прежние отказы — тесты наблюдения FSEvents по сроку 300 с, бэклог `adr-0018-keymap-watcher-tests-depend-on-fsevents`; журнал, раздел «Task 27»)
 
 ### Task 28: Home (этап 8): вид за фабрикой
+
+Передача задачи 27: ветка `Manage::FocusCatalog` в `window_ui.rs` — `on_projects_manage` (квитанция `not_applicable`) и `run_host` (`unavailable`) — ждёт вида Home; чтения и намерения Home — `home::page_reader`, `home::page_route`, `home::route`, `home::HostCommand`, проекции — `Bodies::projections_of`; оконной проводки (`send_page` для `HomeTicket`) ещё нет.
 
 **Files:**
 - Modify: `apps/shellio/src/window_ui.rs`, `apps/shellio/src/layout_ui.rs`

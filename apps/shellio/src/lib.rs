@@ -6,7 +6,7 @@
 //! правило точек истории переходов — [`history`], поставщик причин из фикстуры профиля —
 //! [`causes_fixture`], причины окна — [`causes_cache`], проекции воркспейса для видов и провайдеров
 //! поиска — [`projections`], карточка и обработчики действий пустой рабочей области —
-//! [`empty_workbench`].
+//! [`empty_workbench`], пути хоста `WorkspaceHome` — [`home`].
 
 #![forbid(unsafe_code)]
 
@@ -18,6 +18,7 @@ pub mod empty_workbench;
 pub mod gallery;
 pub mod hint_targets;
 pub mod history;
+pub mod home;
 pub mod input_sink;
 pub mod intents;
 pub mod key_actions;

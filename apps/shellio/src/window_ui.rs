@@ -31,6 +31,7 @@ use shellio::empty_workbench;
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
 use shellio::hint_targets::{HintTarget, hint_targets, retarget};
 use shellio::history::{History, Jump};
+use shellio::home::{self, Manage};
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::intents::{self, HostIntent, Routed};
 use shellio::key_actions::{self, KeyAction};
@@ -399,8 +400,8 @@ fn send_request(ticket: Ticket, request: PanelRequest) {
             source,
             args,
         }) => {
-            return defer(move |_| {
-                let outcome = run_host(intent, source, &args);
+            return defer(move |app| {
+                let outcome = run_host(app, intent, source, &args);
                 note_keyed(keyed, outcome.as_ref().err());
                 deliver_request(ticket, intent.name(), outcome.map(|()| Answer::Done));
             });
@@ -464,8 +465,9 @@ fn note_keyed(keyed: Option<Option<Sent>>, refusal: Option<&Refusal>) {
     }
 }
 
-/// Оконное намерение панели воркспейса `source` с полями `args`.
+/// Оконное намерение панели воркспейса `source` с полями `args`. Квитанцию пишет вызывающий.
 fn run_host(
+    app: &App,
     intent: HostIntent,
     source: WorkspaceId,
     args: &serde_json::Value,
@@ -479,8 +481,43 @@ fn run_host(
             });
             Ok(())
         }
-        // Обработчика «Управление проектами…» ещё нет: команда не подаётся.
-        HostIntent::ProjectsManage => Err(intents::unavailable(intent)),
+        HostIntent::ProjectsManage => match projects_manage(Some(source))? {
+            Manage::Open(command) => {
+                send_ui(app, command, None);
+                Ok(())
+            }
+            // Вида Home ещё нет (задачи 28 и 30 плана `navigator-panel`): фокусировать нечего.
+            Manage::FocusCatalog(_) => Err(intents::unavailable(intent)),
+        },
+    }
+}
+
+/// Решение «Управления проектами…» по зеркалу: скрытое окно и окно без ядра ничего не делают.
+fn projects_manage(source: Option<WorkspaceId>) -> Result<Manage, Refusal> {
+    let visible = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    if visible != Some(true) {
+        return Err(Refusal::new("", "no_window", "Окно скрыто"));
+    }
+    MIRROR.with(|mirror| match mirror.borrow().as_ref() {
+        Some(mirror) => home::manage(mirror.state(), source),
+        None => Err(bodies::refusal(&Failure::NoCore)),
+    })
+}
+
+/// Действие `projects.manage`: в открытой рабочей области — `panel.open {plugin: "projects"}` тем
+/// же путём, что клавиша открытия панели; на Home — фокус тела каталога.
+fn on_projects_manage(app: &App, source: Option<ReceiptSource>) {
+    let name = UiCommand::ProjectsManage.keymap_name();
+    match projects_manage(None) {
+        Ok(Manage::Open(command)) => {
+            let sent = source.map(|source| Sent::command(name, &command, source));
+            send_ui(app, command, sent);
+        }
+        // Вида Home ещё нет (задачи 28 и 30 плана `navigator-panel`): фокусировать нечего.
+        Ok(Manage::FocusCatalog(_)) | Err(_) => note_receipt(
+            source.map(|source| Sent::action(name, source)),
+            Ending::NotApplicable,
+        ),
     }
 }
 
@@ -2949,7 +2986,7 @@ fn run_action_with(
                             intent,
                             source: workspace,
                             args,
-                        }) => match run_host(intent, workspace, &args) {
+                        }) => match run_host(app, intent, workspace, &args) {
                             Ok(()) => note_receipt(
                                 source.map(|source| Sent::action(name, source)),
                                 Ending::Done,
@@ -4046,6 +4083,7 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
         UiCommand::History(step) => on_history(step, source),
         UiCommand::OverlayOpen(kind) => on_overlay_open(app, kind, source),
         UiCommand::NotificationsOpen => on_notifications_open(source),
+        UiCommand::ProjectsManage => on_projects_manage(app, source),
     }
 }
 
