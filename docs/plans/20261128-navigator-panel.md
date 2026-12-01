@@ -1375,11 +1375,52 @@
 
 Передача задачи 24.1 (ключи боковых зон и низа): `toolbar.section` (компактная кнопка раздела с `.key`), `toolbar.button.1` («+»), `list.row.<n>` (`.check`, `.icon`, `.label`, `.sub`, `.trail`, `.sessions`, `action.<n>`), `detail` (`toolbar`, `back`, `crumbs`, `fact.<n>.key|value`, `action.<n>`, `section.1`, `row.<n>`), `divider.1` внизу. Шаги рецепта: `split`, `move`, `key` (`v`, `j`, `l`).
 
-**Files:**
-- Modify: `plugins/projects/`, `crates/shellio-appkit/src/`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 24.7».
 
-- [ ] список и детали вглубь в боковых зонах, список и детали рядом внизу по паспорту; ключи сверки по передаче задачи 24.1
-- [ ] состояния `projects-left`, `projects-right`, `projects-bottom` с рецептами и назначения пар `projects` × зона; `make passports STATES="…"`
+⚠️ Задача разделена по правилу деления, как задачи 24.1–24.6: сделан верх боковых зон и низа — строка действий `ContextBar` вместо строки текста списка (компактная кнопка раздела `toolbar.section` с `t`, «+» кнопкой-значком `toolbar.button.1`, «К списку» и крошка деталей `detail.toolbar|back|crumbs`, строка выбора `bulk` в любой зоне) и раскладка низа `K.cols` (верх и список в левой колонке 50 %, линия 1, детали справа во всю высоту); строки списка по прототипу — задача 24.7.1 ➕, тело деталей и линия колонок — задача 24.7.2 ➕, состояния, рецепты, назначения пар и пересъём — задача 24.7.3 ➕; основание — объём центра занял пять итераций (24.3–24.6.1), а ни одно состояние реестра каталог сбоку и внизу не показывает: паспорта и продукт не расходятся; журнал, раздел «Task 24.7», «Деление».
+
+⚠️ Правка вне пункта: строка действий, чья правая часть шире строки (выбор сбоку в 370), ставила её за левый край; теперь правая часть начинается за полем и промежутком и выходит вправо, как flex-строка прототипа; журнал, раздел «Task 24.7», «Выбор сбоку».
+
+⚠️ Решение исполнителя: ключи частей строки действий берутся от своей основы (`ContextBar::inspect_based`): строка деталей — `detail.toolbar`, а её кнопка и крошки — `detail.back` и `detail.crumbs`, как у прототипа; кнопка со своим ключом вне счёта `button.<n>` — новая часть `ContextItem::Named`; там же, «Ключи».
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/context_bar.rs`, `plugins/projects/src/view.rs`, `docs/ux.md`
+
+- [x] список и детали вглубь в боковых зонах, список и детали рядом внизу по паспорту; ключи сверки по передаче задачи 24.1 (сделан верх — строка действий боковых зон, деталей и низа с ключами `toolbar.section`, `toolbar.button.1`, `detail.toolbar|back|crumbs`, `bulk`, раскладка колонок низа; строки списка — задача 24.7.1 ➕, тело деталей и `divider.1` — задача 24.7.2 ➕)
+- [x] состояния `projects-left`, `projects-right`, `projects-bottom` с рецептами и назначения пар `projects` × зона; `make passports STATES="…"` — перенесено в задачу 24.7.3 ➕
+- [x] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"` (код 0)
+
+### Task 24.7.1: ➕ Каталог `projects` (этап 7): строки списка сбоку и внизу
+
+Передача задачи 24.7: верх сбоку и внизу — `ContextBar` (`bar_state` в `plugins/projects/src/view.rs`), строки списка — ещё строки текста `VirtualList` (`list_text`: «☐ название · отметка — папка»), узлы `<панель>.list.row.<ProjectId>` без ключей сверки. Образцы поставщика строк — `DataTable` (`table_view.rs`) и `PaletteRows`; части строки `K.row` уже раскладывают `overview_row_slots` (`overview.rs`) и `sheet_rows.rs`. Высоту строки с подписью (`.row-s`) сверить с `ROW` = 28 и `page()`.
+Цели меток `f`: правило задачи 24.6 делает целью каждый `CheckBox`, а фильтр `.row[data-do]` прототипа снимает части строк списка — сверить с `hintsOpen` (`overlays.js`) до того, как флажок и кнопки строки списка станут узлами.
+
+**Files:**
+- Modify: `plugins/projects/src/view.rs`, `crates/shellio-appkit/src/`
+
+- [ ] строки списка по прототипу (`K.row`: флажок `lead`, значок `folder`, название с отметкой, папка подписью, число сессий и кнопки строки справа) поставщиком строк `VirtualList`; щелчок флажка и кнопок строки — как в таблице центра; ключи `<тело>.list.row.<n>` с `.check`, `.icon`, `.label`, `.sub`, `.trail`, `.sessions`, `.action.<n>`
+- [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-appkit"`
+
+### Task 24.7.2: ➕ Каталог `projects` (этап 7): тело деталей и линия колонок низа
+
+Передача задачи 24.7: детали — ещё строки текста `VirtualList` (`detail_rows`: «ключ: значение»), верх деталей сбоку — строка действий (`detail.toolbar`); внизу у деталей верха нет, линия колонок — кадр `Frames::divider` без вида (нужна безопасная линия 1 цветом `line`, ключ `<тело>.divider.1`). Модель деталей (`face::Detail`) несёт только название и пары: кнопок действий проекта (`S.projActions`) и сессий в ней нет.
+
+**Files:**
+- Modify: `plugins/projects/src/face.rs`, `plugins/projects/src/view.rs`, `crates/shellio-appkit/src/`
+
+- [ ] тело деталей по прототипу: пары `K.kv` (`detail.fact.<n>.key|value`), кнопки действий проекта (`detail.action.<n>` с `.label|.key`), «Сессии» (`detail.section.1`, `detail.row.<n>`) — пусто до P2.1; линия колонок низа `divider.1`
+- [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-appkit"`
+
+### Task 24.7.3: ➕ Каталог `projects` (этап 7): состояния боковых зон и низа, назначения пар
+
+Передача задачи 24.6: таблица шаблонов ключей (`crates/shellio-conformance/src/keys.rs`) знает только ключи центра — шаблоны `toolbar.section`, `list.row.<n>.*`, `detail.*`, `divider.1` добавляются вместе с состояниями, иначе съёмщик откажет; `span` флажка списка `.check` уже плитка (`kind_of`). Каталог в зону ставится как в `projects-center-compact`: `split` части другой зоны с `projects` и `move` в нужную зону. Каждое нажатие — свой шаг `key` (задача 24.6); `projects-right` судит детали — шаг `l` с квитанцией. Назначение `projects × center` задача 24.6 не тронула.
+Стенд дымового прогона — `target/runs/20261128-navigator-panel/task-24.7/` (`p17.sh` с `STATE=right|detail|bottom|bulk`).
+
+**Files:**
+- Modify: `crates/shellio-conformance/src/keys.rs`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
+
+- [ ] состояния `projects-left`, `projects-right`, `projects-bottom` с рецептами и назначения пар `projects` × зона (вместе с `projects × center`); `make passports STATES="…"`
+- [ ] запись окна `p17` трёх состояний против паспортов оракулом: расхождения — правка продукта; неустранённое — `fail` с передачей
 - [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
 
 ### Task 25: Каталог `projects` (этап 7): пункты

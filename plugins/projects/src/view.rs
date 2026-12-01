@@ -40,8 +40,8 @@ pub const HEAD: f64 = 34.0;
 /// Высота строки списка: шаг `list.page_down` и `list.page_up`.
 pub const ROW: f64 = 28.0;
 
-/// Id строки верха в списке и в деталях.
-const HEAD_ROW: &str = "head";
+/// Линия между колонками нижней зоны (`.div-v { width: 1px }`).
+pub const DIVIDER: f64 = 1.0;
 
 /// Фабрика тела панели на главном потоке. Просмотр каталога по воркспейсам один на фабрику и
 /// переживает тело панели (правило «Положение списков при возврате»).
@@ -115,43 +115,6 @@ fn now() -> i64 {
         })
 }
 
-/// Текст строки верха.
-#[must_use]
-pub fn head_text(head: &Head) -> String {
-    match head {
-        Head::Sections {
-            current,
-            counts,
-            sort,
-        } => {
-            let sections = crate::browse::SECTIONS
-                .iter()
-                .map(|section| {
-                    let title = section_title(*section);
-                    let count = counts.map(|counts| format!(" {}", counts.of(*section)));
-                    let mark = if section == current { "●" } else { "○" };
-                    format!("{mark} {title}{}", count.unwrap_or_default())
-                })
-                .collect::<Vec<_>>()
-                .join("  ");
-            format!("{sections}   {sort}   Найти в папке   + Добавить")
-        }
-        Head::Compact { section, count } => {
-            let count = count.map(|count| format!(" {count}")).unwrap_or_default();
-            format!("{}{count}   +", section_title(*section))
-        }
-        Head::Back { title } => format!("‹ {title}"),
-        Head::Bulk { selected, buttons } => {
-            let buttons = buttons
-                .iter()
-                .map(|button| button.title().0)
-                .collect::<Vec<_>>()
-                .join("   ");
-            format!("Выбрано: {selected}   Снять выбор   {buttons}")
-        }
-    }
-}
-
 /// Id сегмента раздела.
 fn section_id(section: PageSection) -> &'static str {
     match section {
@@ -172,14 +135,29 @@ fn bar_button(id: &str, title: &str, kind: ButtonKind, key: Option<&str>, tip: &
     }
 }
 
-/// Строка действий центра (`.ctx` прототипа) и имя её ключа сверки от ключа тела: сегменты
-/// разделов, сортировка, «Найти в папке» и «Добавить» — `toolbar`; при выборе «Выбрано: N»,
-/// «Снять выбор» и действия раздела — `bulk`. Сбоку и внизу строки нет: верх там — строка списка.
-#[must_use]
-pub fn bar_state(face: &Face) -> Option<(ContextBarState, &'static str)> {
-    if face.pane != Pane::Table {
-        return None;
+/// Ключ сверки строки действий от ключа тела (`root`) и основа ключей её частей (`base`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarKey {
+    pub root: &'static str,
+    pub base: &'static str,
+}
+
+impl BarKey {
+    const fn same(key: &'static str) -> Self {
+        Self {
+            root: key,
+            base: key,
+        }
     }
+}
+
+/// Строка действий (`.ctx` прототипа) и её ключи сверки от ключа тела. Центр: сегменты разделов,
+/// сортировка, «Найти в папке» и «Добавить» — `toolbar`. Сбоку и внизу: кнопка текущего раздела
+/// `toolbar.section` (`t`) и «+» — `toolbar`; в деталях вглубь «К списку» и крошка с названием —
+/// `detail.toolbar` с частями `detail.back` и `detail.crumbs`. При выборе в любой зоне — «Выбрано:
+/// N», «Снять выбор» и действия раздела — `bulk`.
+#[must_use]
+pub fn bar_state(face: &Face) -> (ContextBarState, BarKey) {
     match &face.head {
         Head::Sections {
             current,
@@ -222,7 +200,57 @@ pub fn bar_state(face: &Face) -> Option<(ContextBarState, &'static str)> {
                     }),
                 ],
             };
-            Some((state, "toolbar"))
+            (state, BarKey::same("toolbar"))
+        }
+        Head::Compact { section, count } => {
+            let title = match count {
+                Some(count) => format!("{} {count}", section_title(*section)),
+                None => section_title(*section).to_owned(),
+            };
+            let state = ContextBarState {
+                label: "Раздел каталога".to_owned(),
+                left: vec![ContextItem::Named {
+                    key: "section".to_owned(),
+                    button: bar_button(
+                        "next_section",
+                        &title,
+                        ButtonKind::Plain,
+                        Some("t"),
+                        "Следующий раздел",
+                    ),
+                }],
+                right: vec![ContextItem::Button(BarButton {
+                    icon: Some("plus".to_owned()),
+                    ..bar_button("add", "", ButtonKind::Flat, None, "Добавить проект")
+                })],
+            };
+            (state, BarKey::same("toolbar"))
+        }
+        Head::Back { title } => {
+            let state = ContextBarState {
+                label: "Детали проекта".to_owned(),
+                left: vec![
+                    ContextItem::Named {
+                        key: "back".to_owned(),
+                        button: BarButton {
+                            icon: Some("chevL".to_owned()),
+                            ..bar_button("back", "", ButtonKind::Flat, None, "К списку")
+                        },
+                    },
+                    ContextItem::Crumbs {
+                        key: "crumbs".to_owned(),
+                        items: vec![title.clone()],
+                    },
+                ],
+                right: Vec::new(),
+            };
+            (
+                state,
+                BarKey {
+                    root: "detail.toolbar",
+                    base: "detail",
+                },
+            )
         }
         Head::Bulk { selected, buttons } => {
             let right = buttons
@@ -264,9 +292,8 @@ pub fn bar_state(face: &Face) -> Option<(ContextBarState, &'static str)> {
                 ],
                 right,
             };
-            Some((state, "bulk"))
+            (state, BarKey::same("bulk"))
         }
-        Head::Compact { .. } | Head::Back { .. } => None,
     }
 }
 
@@ -410,24 +437,17 @@ pub fn table_row(line: &Line, columns: &[Column]) -> TableRow {
     }
 }
 
-/// Строки списка сбоку и внизу: верх и строки проектов. Таблицу центра показывает свой вид.
+/// Строки проектов списка сбоку и внизу; верх — строка действий. Таблицу центра показывает свой
+/// вид.
 #[must_use]
 pub fn list_rows(face: &Face) -> Vec<Row> {
-    let mut rows = Vec::new();
-    if !matches!(face.body, Body::Detail(_)) && bar_state(face).is_none() {
-        rows.push(Row::header(HEAD_ROW, &head_text(&face.head)));
-    }
     match &face.body {
-        Body::List(lines) | Body::Split { rows: lines, .. } => {
-            rows.extend(
-                lines
-                    .iter()
-                    .map(|line| Row::new(&line.id, &list_text(line))),
-            );
-        }
-        Body::Table { .. } | Body::Loading | Body::Empty(_) | Body::Detail(_) => {}
+        Body::List(lines) | Body::Split { rows: lines, .. } => lines
+            .iter()
+            .map(|line| Row::new(&line.id, &list_text(line)))
+            .collect(),
+        Body::Table { .. } | Body::Loading | Body::Empty(_) | Body::Detail(_) => Vec::new(),
     }
-    rows
 }
 
 /// Таблица центра: колонки ширины тела с общим флажком и строки проектов, курсор — строка под
@@ -453,26 +473,23 @@ pub fn table_state(face: &Face) -> Option<TableState> {
     })
 }
 
-/// Строки деталей: сбоку — «К списку» с названием, внизу — название; затем пары.
+/// Строки деталей: пары по порядку. Сбоку «К списку» и название — строка действий, внизу
+/// заголовка у деталей нет (`detail(p, pr, false)` прототипа).
 #[must_use]
 pub fn detail_rows(face: &Face) -> Vec<Row> {
-    let (detail, head): (&Detail, Option<&Head>) = match &face.body {
-        Body::Detail(detail) => (detail, Some(&face.head)),
-        Body::Split {
+    let detail: &Detail = match &face.body {
+        Body::Detail(detail)
+        | Body::Split {
             detail: Some(detail),
             ..
-        } => (detail, None),
+        } => detail,
         _ => return Vec::new(),
     };
-    let title = head.map_or_else(|| detail.title.clone(), head_text);
-    let mut rows = vec![Row::header(HEAD_ROW, &title)];
-    rows.extend(
-        detail
-            .facts
-            .iter()
-            .map(|(key, value)| Row::header(&format!("fact.{key}"), &format!("{key}: {value}"))),
-    );
-    rows
+    detail
+        .facts
+        .iter()
+        .map(|(key, value)| Row::header(&format!("fact.{key}"), &format!("{key}: {value}")))
+        .collect()
 }
 
 /// Карточка пустого состояния.
@@ -494,89 +511,67 @@ fn empty_card(blank: &Blank) -> EmptyCard {
 }
 
 /// Кадры частей тела шириной `width` и высотой `height`: строка действий, таблица, список,
-/// детали и пустое состояние. `None` — часть скрыта.
+/// детали, пустое состояние и линия колонок. `None` — часть скрыта.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frames {
-    /// Строка действий центра.
+    /// Строка действий: верх тела, внизу — верх левой колонки.
     pub bar: Option<Frame>,
     /// Таблица центра с закреплённой строкой заголовков.
     pub table: Option<Frame>,
     pub list: Option<Frame>,
     pub detail: Option<Frame>,
     pub empty: Option<Frame>,
+    /// Линия между колонками нижней зоны (`<тело>.divider.1`).
+    pub divider: Option<Frame>,
 }
 
-/// Раскладка тела: таблица и список — всё тело; детали вглубь — всё тело; внизу список и детали
-/// делят ширину пополам; пустое состояние — под строкой верха. Со строкой действий (`bar`) верх
-/// — она, а таблица, список и пустое состояние стоят под ней.
+/// Раскладка тела: строка действий сверху, под ней таблица, список, детали вглубь или пустое
+/// состояние. Внизу (`K.cols`) левая колонка — половина ширины со строкой действий и списком или
+/// пустым состоянием под ней, линия 1 и правая колонка деталей во всю высоту.
 #[must_use]
-pub fn frames(body: &Body, bar: bool, width: f64, height: f64) -> Frames {
+pub fn frames(body: &Body, pane: Pane, width: f64, height: f64) -> Frames {
     let width = width.max(0.0);
     let height = height.max(0.0);
-    let whole = Frame::new(0.0, 0.0, width, height);
+    let column = match pane {
+        Pane::Bar => width / 2.0,
+        Pane::Side | Pane::Table => width,
+    };
     let head = HEAD.min(height);
-    let under = Frame::new(0.0, head, width, height - head);
-    let top = Frame::new(0.0, 0.0, width, head);
+    let under = Some(Frame::new(0.0, head, column, height - head));
     let none = Frames {
-        bar: None,
+        bar: Some(Frame::new(0.0, 0.0, column, head)),
         table: None,
         list: None,
         detail: None,
         empty: None,
+        divider: (pane == Pane::Bar).then(|| Frame::new(column, 0.0, DIVIDER, height)),
     };
-    if bar {
-        let bar = Some(top);
-        return match body {
-            Body::Loading => Frames { bar, ..none },
-            Body::Empty(_) => Frames {
-                bar,
-                empty: Some(under),
-                ..none
-            },
-            Body::Table { .. } => Frames {
-                bar,
-                table: Some(under),
-                ..none
-            },
-            Body::List(_) | Body::Detail(_) | Body::Split { .. } => Frames {
-                bar,
-                list: Some(under),
-                ..none
-            },
-        };
-    }
     match body {
-        Body::Loading => Frames {
-            list: Some(top),
-            ..none
-        },
+        Body::Loading => none,
         Body::Empty(_) => Frames {
-            list: Some(top),
-            empty: Some(under),
+            empty: under,
             ..none
         },
         Body::Table { .. } => Frames {
-            table: Some(whole),
+            table: under,
             ..none
         },
         Body::List(_) => Frames {
-            list: Some(whole),
+            list: under,
             ..none
         },
         Body::Detail(_) => Frames {
-            detail: Some(whole),
+            detail: under,
             ..none
         },
         Body::Split { detail, .. } => {
-            let half = (width / 2.0).floor();
+            let right = column + DIVIDER;
             Frames {
-                bar: None,
-                table: None,
-                list: Some(Frame::new(0.0, 0.0, half, height)),
+                list: under,
                 detail: detail
                     .is_some()
-                    .then(|| Frame::new(half, 0.0, width - half, height)),
-                empty: None,
+                    .then(|| Frame::new(right, 0.0, (width - right).max(0.0), height)),
+                ..none
             }
         }
     }
@@ -589,8 +584,8 @@ struct Shared {
     screen: RefCell<Screen>,
     root: Surface,
     bar: ContextBar,
-    /// Ключ сверки показанной строки действий от ключа тела.
-    bar_key: Cell<&'static str>,
+    /// Ключи сверки показанной строки действий от ключа тела.
+    bar_key: Cell<BarKey>,
     table: DataTable,
     list: VirtualList,
     detail: VirtualList,
@@ -634,17 +629,15 @@ impl Shared {
         if let Some(table) = table_state(&face) {
             self.table.set_state(&table);
         }
-        let bar = bar_state(&face);
-        if let Some((state, key)) = &bar {
-            self.bar.set_state(state.clone());
-            self.bar_key.set(key);
-        }
+        let (bar, key) = bar_state(&face);
+        self.bar.set_state(bar);
+        self.bar_key.set(key);
         let blank = match face.body {
             Body::Empty(empty) => Some(empty),
             _ => None,
         };
         self.blank.set(blank);
-        self.layout(frames(&face.body, bar.is_some(), width, height));
+        self.layout(frames(&face.body, face.pane, width, height));
         let browse = self.screen.borrow().catalog().browse().clone();
         self.store
             .borrow_mut()
@@ -750,9 +743,6 @@ impl Shared {
 
     fn list_intent(&self, intent: &ListIntent) {
         let acted = match intent {
-            ListIntent::Select { id } | ListIntent::Activate { id } if id == HEAD_ROW => {
-                Acted::NotApplicable
-            }
             ListIntent::Select { id } => self.screen.borrow_mut().press_row(id),
             ListIntent::Activate { id } => self.screen.borrow_mut().activate_row(id),
             ListIntent::Cancel => self.screen.borrow_mut().intent(
@@ -785,8 +775,8 @@ impl Shared {
         self.run(acted);
     }
 
-    /// Нажатие в строке действий: сегмент раздела, сортировка, «Снять выбор» и действия выбора;
-    /// «Добавить» и «Найти в папке» — формы каталога этапа 9.
+    /// Нажатие в строке действий: сегмент или кнопка раздела, сортировка, «Снять выбор», действия
+    /// выбора и «К списку»; «Добавить» и «Найти в папке» — формы каталога этапа 9.
     fn bar_press(&self, id: &str) {
         let section = crate::browse::SECTIONS
             .iter()
@@ -814,6 +804,15 @@ impl Shared {
                     .act("projects.sort")
                     .unwrap_or(Acted::NotApplicable),
                 "clear" => self.screen.borrow_mut().clear_selection(),
+                "next_section" => self
+                    .screen
+                    .borrow_mut()
+                    .act("projects.next_section")
+                    .unwrap_or(Acted::NotApplicable),
+                "back" => self.screen.borrow_mut().intent(
+                    &ViewIntent::List(shellio_plugin_view::ListMove::Collapse),
+                    1,
+                ),
                 _ => Acted::NotApplicable,
             }
         };
@@ -946,7 +945,7 @@ impl CatalogView {
                 screen: RefCell::new(screen),
                 root,
                 bar,
-                bar_key: Cell::new("toolbar"),
+                bar_key: Cell::new(BarKey::same("toolbar")),
                 table,
                 list,
                 detail,
@@ -1020,8 +1019,8 @@ impl PluginView for CatalogView {
         self.inspect_keyed(prefix, None)
     }
 
-    /// Строка действий центра `<панель>.bar` получает ключи от ключа тела: `<тело>.toolbar` или
-    /// `<тело>.bulk`; таблица центра `<панель>.list` — `<тело>.table`, её строки называются по
+    /// Строка действий `<панель>.bar` получает ключи от ключа тела: `<тело>.toolbar`,
+    /// `<тело>.bulk` или `<тело>.detail.toolbar` с частями от `<тело>.detail`; таблица центра `<панель>.list` — `<тело>.table`, её строки называются по
     /// `ProjectId`, как строки списка.
     fn inspect_keyed(&self, prefix: &str, ck: Option<&str>) -> Vec<InspectNode> {
         let parent = prefix.strip_suffix('.').unwrap_or(prefix);
@@ -1031,11 +1030,14 @@ impl PluginView for CatalogView {
             return nodes;
         };
         if placed.bar.is_some() {
-            let key = ck.map(|ck| format!("{ck}.{}", self.shared.bar_key.get()));
-            nodes.extend(self.shared.bar.inspect_keyed(
+            let key = self.shared.bar_key.get();
+            let root = ck.map(|ck| format!("{ck}.{}", key.root));
+            let base = ck.map(|ck| format!("{ck}.{}", key.base));
+            nodes.extend(self.shared.bar.inspect_based(
                 &format!("{prefix}bar"),
                 Some(&body),
-                key.as_deref(),
+                root.as_deref(),
+                base.as_deref(),
             ));
         }
         if placed.table.is_some() {
@@ -1143,7 +1145,7 @@ mod tests {
     use shellio_plugin_api::{CatalogLine, PageSection, PageTotals, PanelModel};
 
     use super::*;
-    use crate::face::{BulkButton, BulkKind, ListButton};
+    use crate::face::ListButton;
     use crate::model::Model;
 
     fn line(id: &str, checked: bool) -> Line {
@@ -1234,7 +1236,6 @@ mod tests {
         assert_eq!(ids, ["a", "b"]);
         assert_eq!(table.rows[0].cells[0], TableCell::Check(true));
         assert_eq!(table.selected.as_deref(), Some("b"));
-        assert!(head_text(&face.head).starts_with("● Все  ○ В списке  ○ Убранные   По имени"));
         assert!(detail_rows(&face).is_empty());
         let side = Face {
             pane: Pane::Side,
@@ -1242,30 +1243,8 @@ mod tests {
             ..face
         };
         assert!(table_state(&side).is_none());
-        let placed = frames(&side.body, false, 300.0, 400.0);
+        let placed = frames(&side.body, side.pane, 300.0, 400.0);
         assert_eq!(placed.table, None);
-    }
-
-    #[test]
-    fn head_text_names_every_kind_of_head() {
-        assert_eq!(
-            head_text(&Head::Compact {
-                section: PageSection::Listed,
-                count: Some(4)
-            }),
-            "В списке 4   +"
-        );
-        assert_eq!(head_text(&Head::Back { title: "A".into() }), "‹ A");
-        assert_eq!(
-            head_text(&Head::Bulk {
-                selected: 2,
-                buttons: vec![
-                    BulkButton::Sheet(BulkKind::Restore),
-                    BulkButton::Sheet(BulkKind::Forget)
-                ],
-            }),
-            "Выбрано: 2   Снять выбор   Вернуть   Забыть"
-        );
     }
 
     fn detail() -> Detail {
@@ -1285,10 +1264,15 @@ mod tests {
         };
         assert!(list_rows(&side).is_empty());
         let texts: Vec<String> = detail_rows(&side).into_iter().map(|row| row.text).collect();
-        assert_eq!(texts, ["‹ A", "Статус: В списке слева"]);
-        let side_frames = frames(&side.body, false, 300.0, 400.0);
+        assert_eq!(texts, ["Статус: В списке слева"]);
+        let side_frames = frames(&side.body, side.pane, 300.0, 400.0);
         assert_eq!(side_frames.list, None);
-        assert_eq!(side_frames.detail, Some(Frame::new(0.0, 0.0, 300.0, 400.0)));
+        assert_eq!(side_frames.bar, Some(Frame::new(0.0, 0.0, 300.0, HEAD)));
+        assert_eq!(
+            side_frames.detail,
+            Some(Frame::new(0.0, HEAD, 300.0, 400.0 - HEAD))
+        );
+        assert_eq!(side_frames.divider, None);
 
         let bar = Face {
             pane: Pane::Bar,
@@ -1301,37 +1285,53 @@ mod tests {
                 detail: Some(detail()),
             },
         };
-        assert_eq!(list_rows(&bar).len(), 2);
-        assert_eq!(detail_rows(&bar)[0].text, "A");
-        let bar_frames = frames(&bar.body, false, 901.0, 200.0);
-        assert_eq!(bar_frames.list, Some(Frame::new(0.0, 0.0, 450.0, 200.0)));
+        assert_eq!(list_rows(&bar).len(), 1);
+        assert_eq!(detail_rows(&bar)[0].text, "Статус: В списке слева");
+        // `K.cols`: левая колонка `flex: 0 0 50%` со строкой действий и списком, линия 1, детали.
+        let bar_frames = frames(&bar.body, bar.pane, 900.0, 200.0);
+        assert_eq!(bar_frames.bar, Some(Frame::new(0.0, 0.0, 450.0, HEAD)));
+        assert_eq!(
+            bar_frames.list,
+            Some(Frame::new(0.0, HEAD, 450.0, 200.0 - HEAD))
+        );
+        assert_eq!(
+            bar_frames.divider,
+            Some(Frame::new(450.0, 0.0, DIVIDER, 200.0))
+        );
         assert_eq!(
             bar_frames.detail,
-            Some(Frame::new(450.0, 0.0, 451.0, 200.0))
+            Some(Frame::new(451.0, 0.0, 449.0, 200.0))
         );
         let no_detail = frames(
             &Body::Split {
                 rows: Vec::new(),
                 detail: None,
             },
-            false,
+            Pane::Bar,
             900.0,
             200.0,
         );
         assert_eq!(no_detail.detail, None);
+        let empty = frames(&Body::Empty(Empty::NoProjects), Pane::Bar, 900.0, 200.0);
+        assert_eq!(
+            empty.empty,
+            Some(Frame::new(0.0, HEAD, 450.0, 200.0 - HEAD))
+        );
     }
 
     #[test]
     fn empty_state_stands_under_the_head_and_loading_shows_only_the_head() {
-        let empty = frames(&Body::Empty(Empty::NoProjects), false, 500.0, 300.0);
-        assert_eq!(empty.list, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
+        let empty = frames(&Body::Empty(Empty::NoProjects), Pane::Side, 500.0, 300.0);
+        assert_eq!(empty.bar, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
+        assert_eq!(empty.list, None);
         assert_eq!(
             empty.empty,
             Some(Frame::new(0.0, HEAD, 500.0, 300.0 - HEAD))
         );
-        let loading = frames(&Body::Loading, false, 500.0, 300.0);
+        let loading = frames(&Body::Loading, Pane::Side, 500.0, 300.0);
         assert_eq!(loading.empty, None);
-        assert_eq!(loading.list, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
+        assert_eq!(loading.list, None);
+        assert_eq!(loading.bar, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
         let card = empty_card(&blank_card(Empty::NoProjects));
         assert_eq!(card.actions[0].keys, ["a"]);
         let unavailable: Vec<Option<&str>> = card
@@ -1388,10 +1388,11 @@ mod tests {
             let presentation = Model.adapt(&geometry, &()).variant;
             screen.set_pane(Pane::of(presentation));
             let face = screen.face(width, 0);
-            let placed = frames(&face.body, bar_state(&face).is_some(), width, height);
+            let placed = frames(&face.body, face.pane, width, height);
             match zone {
                 Zone::Left | Zone::Right => {
                     assert!(matches!(face.body, Body::List(_)), "{zone:?}");
+                    assert_eq!(placed.bar, Some(Frame::new(0.0, 0.0, width, HEAD)));
                     assert_eq!(placed.detail, None);
                 }
                 Zone::Center => {
@@ -1407,26 +1408,98 @@ mod tests {
                 }
                 Zone::Bottom => {
                     assert!(matches!(face.body, Body::Split { .. }));
+                    assert_eq!(placed.bar, Some(Frame::new(0.0, 0.0, width / 2.0, HEAD)));
                     assert!(placed.list.is_some() && placed.detail.is_some());
                 }
             }
         }
     }
 
+    /// Сбоку и внизу верх — компактная кнопка раздела `toolbar.section` с клавишей `t` и «+»
+    /// кнопкой-значком (`toolbar.button.1`); детали вглубь — «К списку» значком `chevL` и крошка с
+    /// названием, ключи `detail.toolbar`, `detail.back`, `detail.crumbs`.
+    #[test]
+    fn side_and_bottom_heads_follow_the_compact_toolbar_and_detail_head_of_the_prototype() {
+        let compact = Face {
+            pane: Pane::Side,
+            head: Head::Compact {
+                section: PageSection::Listed,
+                count: Some(4),
+            },
+            body: Body::Loading,
+        };
+        let (state, key) = bar_state(&compact);
+        assert_eq!(key, BarKey::same("toolbar"));
+        let ContextItem::Named { key: name, button } = &state.left[0] else {
+            panic!("слева — кнопка раздела со своим ключом");
+        };
+        assert_eq!(
+            (name.as_str(), button.title.as_str(), button.keys.as_slice()),
+            ("section", "В списке 4", ["t".to_owned()].as_slice())
+        );
+        let ContextItem::Button(add) = &state.right[0] else {
+            panic!("справа — «+»");
+        };
+        assert!(add.title.is_empty(), "«+» — кнопка-значок");
+        assert_eq!(
+            (add.icon.as_deref(), add.kind, add.tip.as_str()),
+            (Some("plus"), ButtonKind::Flat, "Добавить проект")
+        );
+        let bottom = Face {
+            pane: Pane::Bar,
+            ..compact.clone()
+        };
+        assert_eq!(bar_state(&bottom), bar_state(&compact));
+
+        let back = Face {
+            pane: Pane::Side,
+            head: Head::Back {
+                title: "orbit".into(),
+            },
+            body: Body::Detail(detail()),
+        };
+        let (state, key) = bar_state(&back);
+        assert_eq!(
+            key,
+            BarKey {
+                root: "detail.toolbar",
+                base: "detail"
+            }
+        );
+        let ContextItem::Named { key: name, button } = &state.left[0] else {
+            panic!("слева — «К списку»");
+        };
+        assert_eq!(
+            (name.as_str(), button.icon.as_deref(), button.tip.as_str()),
+            ("back", Some("chevL"), "К списку")
+        );
+        assert!(button.title.is_empty());
+        assert_eq!(
+            state.left[1],
+            ContextItem::Crumbs {
+                key: "crumbs".into(),
+                items: vec!["orbit".into()]
+            }
+        );
+        assert!(state.right.is_empty());
+    }
+
     fn button_ids(items: &[ContextItem]) -> Vec<(String, String, Vec<String>)> {
         items
             .iter()
             .filter_map(|item| match item {
-                ContextItem::Button(button) => {
+                ContextItem::Button(button) | ContextItem::Named { button, .. } => {
                     Some((button.id.clone(), button.title.clone(), button.keys.clone()))
                 }
-                ContextItem::Segments { .. } | ContextItem::Text { .. } => None,
+                ContextItem::Segments { .. }
+                | ContextItem::Text { .. }
+                | ContextItem::Crumbs { .. } => None,
             })
             .collect()
     }
 
     /// Строка действий центра по прототипу: сегменты разделов со счётчиками и три кнопки верха;
-    /// при выборе — «Выбрано: N», «Снять выбор» первой и действия раздела. Сбоку и внизу её нет.
+    /// при выборе — «Выбрано: N», «Снять выбор» первой и действия раздела.
     #[test]
     fn center_bar_follows_the_toolbar_and_bulk_of_the_prototype() {
         let counts = crate::browse::Counts {
@@ -1443,10 +1516,8 @@ mod tests {
             },
             body: Body::Loading,
         };
-        let Some((state, key)) = bar_state(&face) else {
-            panic!("у центра есть строка действий");
-        };
-        assert_eq!(key, "toolbar");
+        let (state, key) = bar_state(&face);
+        assert_eq!(key, BarKey::same("toolbar"));
         let ContextItem::Segments { key: group, items } = &state.left[0] else {
             panic!("слева — сегменты");
         };
@@ -1480,10 +1551,8 @@ mod tests {
             },
             ..face.clone()
         };
-        let Some((state, key)) = bar_state(&bulk) else {
-            panic!("у выбора есть строка действий");
-        };
-        assert_eq!(key, "bulk");
+        let (state, key) = bar_state(&bulk);
+        assert_eq!(key, BarKey::same("bulk"));
         assert_eq!(
             state.left[0],
             ContextItem::Text {
@@ -1497,10 +1566,14 @@ mod tests {
 
         let side = Face {
             pane: Pane::Side,
-            ..bulk
+            ..bulk.clone()
         };
-        assert!(bar_state(&side).is_none());
-        let frames = frames(&Body::Empty(Empty::NoProjects), true, 500.0, 300.0);
+        assert_eq!(
+            bar_state(&side),
+            bar_state(&bulk),
+            "выбор сбоку — та же строка"
+        );
+        let frames = frames(&Body::Empty(Empty::NoProjects), Pane::Table, 500.0, 300.0);
         assert_eq!(frames.bar, Some(Frame::new(0.0, 0.0, 500.0, HEAD)));
         assert_eq!(frames.list, None);
         assert_eq!(

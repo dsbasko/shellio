@@ -25,6 +25,7 @@ use crate::crumb_bar::{
     BarButton, centered, dress_small, paint_small, place_small, single, small_width,
 };
 use crate::icon;
+use crate::icon_button::IconButton;
 use crate::inspect::{self, InspectNode};
 use crate::key_badge::KeyMark;
 use crate::layer::{self, without_actions};
@@ -56,6 +57,11 @@ const SEGMENT_BORDER: f64 = 1.0;
 /// 6px }`).
 pub const BUTTON_ICON: f64 = 13.0;
 pub const BUTTON_ICON_GAP: f64 = 6.0;
+/// Кнопка-значок (`.btn.only { width: 22px; height: 22px }`).
+const ONLY_SIDE: f64 = 22.0;
+/// Промежуток крошек и разделителей (`.crumb { gap: 5px }`) и разделитель (`<i>/</i>`).
+const CRUMB_GAP: f64 = 5.0;
+const SEPARATOR: &str = "/";
 
 /// Прибавка к ширине малой кнопки со значком перед подписью.
 #[must_use]
@@ -86,8 +92,24 @@ pub enum ContextItem {
     Segments { key: String, items: Vec<Segment> },
     /// Подпись весом 500 (`<b style="font-weight:500">`); `key` — её имя.
     Text { key: String, text: String },
-    /// Малая кнопка `.btn.small`.
+    /// Малая кнопка `.btn.small`; с пустой подписью — кнопка-значок `.btn.only` 22×22.
     Button(BarButton),
+    /// Кнопка со своим ключом сверки `<основа>.<key>` вне счёта `button.<n>`: компактная кнопка
+    /// раздела (`toolbar.section`), «К списку» деталей (`detail.back`).
+    Named { key: String, button: BarButton },
+    /// Крошки `K.crumbs` (`.crumb`): последняя — `text` весом 500, прочие `text-2` через `/`;
+    /// `key` — имя в узлах и ключах сверки.
+    Crumbs { key: String, items: Vec<String> },
+}
+
+impl ContextItem {
+    /// Кнопка части, если часть — кнопка.
+    fn button(&self) -> Option<&BarButton> {
+        match self {
+            Self::Button(button) | Self::Named { button, .. } => Some(button),
+            Self::Segments { .. } | Self::Text { .. } | Self::Crumbs { .. } => None,
+        }
+    }
 }
 
 /// Что показывает строка.
@@ -152,7 +174,9 @@ pub fn context_bar_layout(width: f64, left: &[(f64, f64)], right: &[(f64, f64)])
             .collect::<Vec<_>>()
     };
     let right_span = span(right);
-    let right_start = width - PAD_RIGHT - right_span;
+    // Левая часть сжимается до нуля, а правая ширины не теряет: не помещаясь, она выходит за правый
+    // край строки (`.ctx-l { flex: 1; min-width: 0 }`, `.ctx-r { flex: none }`), а не за левый.
+    let right_start = (width - PAD_RIGHT - right_span).max(PAD_LEFT + SIDES_GAP);
     let left_width = (right_start - SIDES_GAP - PAD_LEFT).max(0.0);
     ContextFrames {
         left: Frame::new(PAD_LEFT, 0.0, left_width, inner),
@@ -199,6 +223,13 @@ enum Part {
         icon: Option<Retained<NSImageView>>,
         keys: Vec<KeyMark>,
     },
+    /// Кнопка-значок `.btn.only`.
+    Icon(Retained<IconButton>),
+    Crumbs {
+        host: Retained<NSView>,
+        texts: Vec<Retained<NSTextField>>,
+        separators: Vec<Retained<NSTextField>>,
+    },
 }
 
 impl Part {
@@ -207,6 +238,8 @@ impl Part {
             Part::Segments { group, .. } => group,
             Part::Text(field) => field,
             Part::Button { button, .. } => button,
+            Part::Icon(button) => button,
+            Part::Crumbs { host, .. } => host,
         }
     }
 }
@@ -311,14 +344,26 @@ impl ContextBar {
         parent: Option<&str>,
         ck: Option<&str>,
     ) -> Vec<InspectNode> {
+        self.inspect_based(id, parent, ck, ck)
+    }
+
+    /// Узлы `ui.inspect`, как [`ContextBar::inspect_keyed`], но ключи частей — от своей основы
+    /// `base`, а не от ключа строки `ck`: строка деталей прототипа — `detail.toolbar`, её части —
+    /// `detail.back` и `detail.crumbs`. Кнопка-значок — узел `BarButton` со значком `.icon`,
+    /// крошки — `<id>.<имя>` с подписями `.<n>` и разделителями `.sep.<n>`.
+    pub fn inspect_based(
+        &self,
+        id: &str,
+        parent: Option<&str>,
+        ck: Option<&str>,
+        base: Option<&str>,
+    ) -> Vec<InspectNode> {
         let view = self.view.view();
         let state = self.view.rust().state.borrow();
-        let keyed = |node: InspectNode, key: Option<String>| match ck {
-            Some(base) => node.with_ck(match key {
-                Some(key) => format!("{base}.{key}"),
-                None => base.to_owned(),
-            }),
-            None => node,
+        let keyed = |node: InspectNode, key: Option<String>| match (key, ck, base) {
+            (None, Some(ck), _) => node.with_ck(ck.to_owned()),
+            (Some(key), _, Some(base)) => node.with_ck(format!("{base}.{key}")),
+            _ => node,
         };
         let mut root = inspect::node(id, "ContextBar", parent, view, None, None)
             .with_line(&view.ivars().line, style::Side::Bottom);
@@ -382,8 +427,49 @@ impl ContextBar {
                         Some(key.clone()),
                     ));
                 }
-                (ContextItem::Button(spec), Part::Button { button, icon, keys }) => {
-                    button_count += 1;
+                (
+                    ContextItem::Crumbs { key, .. },
+                    Part::Crumbs {
+                        host,
+                        texts,
+                        separators,
+                    },
+                ) => {
+                    let crumbs_id = format!("{id}.{key}");
+                    nodes.push(keyed(
+                        inspect::node(&crumbs_id, "Crumbs", Some(id), host, None, None),
+                        Some(key.clone()),
+                    ));
+                    for (index, field) in texts.iter().enumerate() {
+                        let n = index + 1;
+                        nodes.push(keyed(
+                            inspect::typeset_node(
+                                &format!("{crumbs_id}.{n}"),
+                                "Label",
+                                &crumbs_id,
+                                field,
+                            ),
+                            Some(format!("{key}.{n}")),
+                        ));
+                    }
+                    for (index, field) in separators.iter().enumerate() {
+                        let n = index + 1;
+                        nodes.push(keyed(
+                            inspect::typeset_node(
+                                &format!("{crumbs_id}.sep.{n}"),
+                                "Label",
+                                &crumbs_id,
+                                field,
+                            ),
+                            Some(format!("{key}.sep.{n}")),
+                        ));
+                    }
+                }
+                (item, Part::Icon(button)) => {
+                    let Some(spec) = item.button() else {
+                        continue;
+                    };
+                    let key = button_key(item, &mut button_count);
                     let node_id = format!("{id}.button.{}", spec.id);
                     let node = inspect::node(
                         &node_id,
@@ -393,7 +479,33 @@ impl ContextBar {
                         Some(button.isEnabled()),
                         None,
                     );
-                    nodes.push(keyed(node, Some(format!("button.{button_count}"))));
+                    nodes.push(keyed(node, Some(key.clone())));
+                    if let Some(icon) = spec.icon.as_deref()
+                        && let Some(image) = inspect::button_image(
+                            &format!("{node_id}.icon"),
+                            &node_id,
+                            button,
+                            icon,
+                        )
+                    {
+                        nodes.push(keyed(image, Some(format!("{key}.icon"))));
+                    }
+                }
+                (item, Part::Button { button, icon, keys }) => {
+                    let Some(spec) = item.button() else {
+                        continue;
+                    };
+                    let key = button_key(item, &mut button_count);
+                    let node_id = format!("{id}.button.{}", spec.id);
+                    let node = inspect::node(
+                        &node_id,
+                        "BarButton",
+                        Some(id),
+                        button,
+                        Some(button.isEnabled()),
+                        None,
+                    );
+                    nodes.push(keyed(node, Some(key.clone())));
                     nodes.push(keyed(
                         inspect::typeset_node(
                             &format!("{node_id}.label"),
@@ -401,7 +513,7 @@ impl ContextBar {
                             &node_id,
                             button.label(),
                         ),
-                        Some(format!("button.{button_count}.label")),
+                        Some(format!("{key}.label")),
                     ));
                     if let (Some(image), Some(name)) = (icon, spec.icon.as_deref()) {
                         let tint = image
@@ -417,13 +529,13 @@ impl ContextBar {
                                 None,
                             )
                             .with_icon(name, BUTTON_ICON, tint),
-                            Some(format!("button.{button_count}.icon")),
+                            Some(format!("{key}.icon")),
                         ));
                     }
                     for (place, mark) in keys.iter().enumerate() {
                         let node = mark.node(&format!("{node_id}.key.{}", place + 1), &node_id);
                         nodes.push(if keys.len() == 1 {
-                            keyed(node, Some(format!("button.{button_count}.key")))
+                            keyed(node, Some(format!("{key}.key")))
                         } else {
                             node
                         });
@@ -503,7 +615,41 @@ impl ContextBar {
                         field.setAccessibilityLabel(Some(&NSString::from_str(text)));
                         Part::Text(field)
                     }
-                    ContextItem::Button(spec) => {
+                    ContextItem::Button(spec) | ContextItem::Named { button: spec, .. }
+                        if spec.title.is_empty() =>
+                    {
+                        let button = IconButton::new(mtm, false);
+                        bind(&button, view);
+                        button.setTag(tag);
+                        tag += 1;
+                        button.describe(
+                            spec.icon.as_deref().unwrap_or_default(),
+                            BUTTON_ICON,
+                            &spec.tip,
+                            &spec.tip,
+                            &spec.tip,
+                        );
+                        button.setWantsLayer(true);
+                        Part::Icon(button)
+                    }
+                    ContextItem::Crumbs { items, .. } => {
+                        let host = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+                        host.setClipsToBounds(true);
+                        let field = |text: &str| {
+                            let field = single(mtm);
+                            field.setStringValue(&NSString::from_str(text));
+                            host.addSubview(&field);
+                            field
+                        };
+                        let texts = items.iter().map(|text| field(text)).collect();
+                        let separators = (1..items.len()).map(|_| field(SEPARATOR)).collect();
+                        Part::Crumbs {
+                            host,
+                            texts,
+                            separators,
+                        }
+                    }
+                    ContextItem::Button(spec) | ContextItem::Named { button: spec, .. } => {
                         let button = PushButton::with_focus(mtm, &spec.title, false);
                         bind(&button, view);
                         button.setTag(tag);
@@ -553,6 +699,7 @@ impl ContextBar {
         let caption = NSFont::systemFontOfSize_weight(theme.metrics.font.caption, regular);
         let caption_on = NSFont::systemFontOfSize_weight(theme.metrics.font.caption, medium);
         let strong = NSFont::systemFontOfSize_weight(theme.metrics.font.body, medium);
+        let body = NSFont::systemFontOfSize_weight(theme.metrics.font.body, regular);
         let parts = ivars.parts.borrow();
         for (item, part) in state.items().zip(parts.iter()) {
             match (item, part) {
@@ -603,7 +750,56 @@ impl ContextBar {
                 (ContextItem::Text { .. }, Part::Text(field)) => {
                     set(field, &strong, theme.colors.text);
                 }
-                (ContextItem::Button(spec), Part::Button { button, icon, keys }) => {
+                (
+                    ContextItem::Crumbs { .. },
+                    Part::Crumbs {
+                        texts, separators, ..
+                    },
+                ) => {
+                    // `.crumb span:last-child { color: var(--text); font-weight: 500 }`.
+                    let last = texts.len().saturating_sub(1);
+                    for (index, field) in texts.iter().enumerate() {
+                        if index == last {
+                            set(field, &strong, theme.colors.text);
+                        } else {
+                            set(field, &body, theme.colors.text_2);
+                        }
+                    }
+                    for field in separators {
+                        set(field, &body, theme.colors.text_3);
+                    }
+                }
+                (item, Part::Icon(button)) => {
+                    let Some(spec) = item.button() else {
+                        continue;
+                    };
+                    // `.btn.only` красит значок `--text-3`, фона у плоской кнопки в покое нет.
+                    let paint = button_paint(
+                        spec.kind,
+                        ButtonPress::Rest,
+                        true,
+                        theme.colors.panel,
+                        &theme.colors,
+                    );
+                    button.setContentTintColor(Some(&layer::ns_color(theme.colors.text_3)));
+                    if let Some(fill) = button.layer() {
+                        without_actions(|| {
+                            match paint.fill {
+                                Some(color) => layer::set_fill(&fill, color),
+                                None => fill.setBackgroundColor(None),
+                            }
+                            layer::set_line(
+                                &fill,
+                                paint.line.map(|color| (color, theme.metrics.line)),
+                            );
+                            layer::set_radius(&fill, theme.metrics.radius.control);
+                        });
+                    }
+                }
+                (item, Part::Button { button, icon, keys }) => {
+                    let Some(spec) = item.button() else {
+                        continue;
+                    };
                     paint_small(button, spec.kind, keys, &theme);
                     if let Some(icon) = icon {
                         // Значок — цвет подписи (`currentColor`).
@@ -626,6 +822,28 @@ impl ContextBar {
         drop((parts, state));
         view.place();
     }
+}
+
+/// Ключ сверки кнопки от основы: своё имя или следующий номер `button.<n>`.
+fn button_key(item: &ContextItem, count: &mut usize) -> String {
+    match item {
+        ContextItem::Named { key, .. } => key.clone(),
+        _ => {
+            *count += 1;
+            format!("button.{count}")
+        }
+    }
+}
+
+/// Ширина крошек: подписи и разделители через 5 (`.crumb { gap: 5px }`).
+fn crumbs_width(texts: &[Retained<NSTextField>], separators: &[Retained<NSTextField>]) -> f64 {
+    let fields = texts.len() + separators.len();
+    texts
+        .iter()
+        .chain(separators)
+        .map(|field| typeset(field))
+        .sum::<f64>()
+        + CRUMB_GAP * fields.saturating_sub(1) as f64
 }
 
 /// Сдвигает вид вправо на `dx`: подпись и плашки кнопки со значком встают за значком.
@@ -710,8 +928,10 @@ define_class!(
                         ContextItem::Segments { items, .. } => {
                             items.iter().map(|segment| segment.id.clone()).collect()
                         }
-                        ContextItem::Button(button) => vec![button.id.clone()],
-                        ContextItem::Text { .. } => Vec::new(),
+                        ContextItem::Button(button) | ContextItem::Named { button, .. } => {
+                            vec![button.id.clone()]
+                        }
+                        ContextItem::Text { .. } | ContextItem::Crumbs { .. } => Vec::new(),
                     });
                     ids.nth(index)
                 };
@@ -776,12 +996,24 @@ impl ContextView {
                     (size.width, size.height)
                 }
                 (_, Part::Text(field)) => (typeset(field), field.intrinsicContentSize().height),
-                (ContextItem::Button(spec), Part::Button { button, icon, keys }) => (
-                    small_width(spec.kind, button.title_size().width, keys)
-                        + button_icon_room(icon.is_some()),
+                (item, Part::Button { button, icon, keys }) => (
+                    item.button().map_or(0.0, |spec| {
+                        small_width(spec.kind, button.title_size().width, keys)
+                    }) + button_icon_room(icon.is_some()),
                     ButtonSize::Small.height(),
                 ),
-                (_, Part::Button { .. }) => (0.0, ButtonSize::Small.height()),
+                (_, Part::Icon(_)) => (ONLY_SIDE, ONLY_SIDE),
+                (
+                    _,
+                    Part::Crumbs {
+                        texts, separators, ..
+                    },
+                ) => (
+                    crumbs_width(texts, separators),
+                    texts
+                        .first()
+                        .map_or(0.0, |field| field.intrinsicContentSize().height),
+                ),
             })
             .collect();
         let split = left_count.min(sizes.len());
@@ -846,7 +1078,32 @@ impl ContextView {
                 (ContextItem::Text { .. }, Part::Text(field)) => {
                     field.setFrame(style::label_field_rect(host, *frame));
                 }
-                (ContextItem::Button(spec), Part::Button { button, icon, keys }) => {
+                (_, Part::Icon(button)) => button.setFrame(aligned(host, *frame)),
+                (
+                    _,
+                    Part::Crumbs {
+                        host: crumbs,
+                        texts,
+                        separators,
+                    },
+                ) => {
+                    crumbs.setFrame(aligned(host, *frame));
+                    let mut x = 0.0;
+                    let mut joints = separators.iter();
+                    for (index, field) in texts.iter().enumerate() {
+                        let joint = if index > 0 { joints.next() } else { None };
+                        for field in joint.into_iter().chain([field]) {
+                            let width = typeset(field);
+                            let place = Frame::new(x, 0.0, width, frame.height);
+                            field.setFrame(style::label_field_rect(crumbs, centered(field, place)));
+                            x += width + CRUMB_GAP;
+                        }
+                    }
+                }
+                (item, Part::Button { button, icon, keys }) => {
+                    let Some(spec) = item.button() else {
+                        continue;
+                    };
                     button.setFrame(aligned(host, *frame));
                     let room = button_icon_room(icon.is_some());
                     place_small(button, spec.kind, button.title_size(), keys);
@@ -897,6 +1154,16 @@ mod tests {
         assert_eq!(frames.right_items[0].width, 140.0);
         let alone = context_bar_layout(300.0, &[(100.0, 18.0)], &[]);
         assert_eq!(alone.left.width, 300.0 - 12.0 - 10.0 - 8.0);
+    }
+
+    /// Правая часть шире строки (выбор сбоку: «Выбрано: N» и пять кнопок в 370) встаёт за левым
+    /// полем и промежутком и выходит за правый край, как переполнение flex-строки прототипа.
+    #[test]
+    fn right_side_wider_than_the_bar_overflows_to_the_right() {
+        let frames = context_bar_layout(370.0, &[(72.0, 16.0)], &[(200.0, 22.0), (240.0, 22.0)]);
+        assert_eq!(frames.left.width, 0.0);
+        assert_eq!(frames.right_items[0].x, 22.0);
+        assert_eq!(frames.right_items[1].x, 230.0);
     }
 
     /// Высокая часть поднимает строку выше 34: поля 3 и линия 1.
