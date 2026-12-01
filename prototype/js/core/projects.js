@@ -317,15 +317,17 @@
     Object.keys(St.histories).forEach((ws) => { St.histories[ws] = St.histories[ws].filter((h) => !h.wb || S.wsOf(h.wb)); });
     S.dropToasts(id);
   };
-  const workRows = (work) => work.map((w, i) => K.row({ k: `w${i}`, title: esc(w.title), sub: `${w.kind}. ${esc(w.sub)}`, quiet: true })).join('');
+  // Ключи сверки тела sheet: разделы `<ck>.section.<n>` и строки `<ck>.row.<n>` по порядку тела.
+  const bodyKeys = (ck) => { let sections = 0; let rows = 0; return { sec: () => ck && `${ck}.section.${sections += 1}`, row: () => ck && `${ck}.row.${rows += 1}` }; };
+  const workRows = (work, keys) => work.map((w, i) => K.row({ k: `w${i}`, title: esc(w.title), sub: `${w.kind}. ${esc(w.sub)}`, quiet: true, ck: keys.row() })).join('');
   S.projForget = (ids) => {
     ids = [].concat(ids);
     const free = ids.filter((id) => !S.projectWork(id).length);
     const busy = ids.filter((id) => S.projectWork(id).length);
     S.sheet({
-      icon: 'close', title: ids.length === 1 ? `Забыть проект «${esc(W.projects[ids[0]].title)}»?` : `Забыть ${projWord(ids.length)}?`, width: 480,
+      ck: 'sheet', icon: 'close', title: ids.length === 1 ? `Забыть проект «${esc(W.projects[ids[0]].title)}»?` : `Забыть ${projWord(ids.length)}?`, width: 480,
       sub: 'Запись, раскладки и настройки shellio будут стёрты без возможности вернуть. Папки на диске останутся.',
-      body: () => `${busy.length ? `${K.sec('Сначала завершите работу')}${busy.map((id) => `${K.sec(esc(W.projects[id].title))}${workRows(S.projectWork(id))}`).join('')}` : ''}${free.length > 1 ? `${K.sec('Будут забыты', free.length)}${free.map((id) => K.row({ k: id, title: esc(W.projects[id].title), quiet: true })).join('')}` : ''}`,
+      body: (_, ck) => { const keys = bodyKeys(ck); return `${busy.length ? `${K.sec('Сначала завершите работу', '', keys.sec())}${busy.map((id) => `${K.sec(esc(W.projects[id].title), '', keys.sec())}${workRows(S.projectWork(id), keys)}`).join('')}` : ''}${free.length > 1 ? `${K.sec('Будут забыты', free.length, keys.sec())}${free.map((id) => K.row({ k: id, title: esc(W.projects[id].title), quiet: true, ck: keys.row() })).join('')}` : ''}`; },
       actions: [{ label: 'Отменить', key: 'Esc' }, { label: 'Забыть', kind: 'danger', disabled: () => !free.length, run: () => { const now = free.filter((id) => W.projects[id] && !S.projectWork(id).length); now.forEach(eraseProject); S.notify({ title: now.length === 1 ? 'Проект забыт' : `Забыто ${projWord(now.length)}`, tone: now.length ? 'ok' : 'wait' }); S.render(); } }],
     });
   };
@@ -566,9 +568,9 @@
     const b = BULK[kind];
     const live = ids.flatMap((id) => S.sessionsOf(id));
     S.sheet({
-      icon: 'folder', width: 480, title: `${b.title}: ${projWord(ids.length)}`,
+      ck: 'sheet', icon: 'folder', width: 480, title: `${b.title}: ${projWord(ids.length)}`,
       sub: kind === 'remove' ? 'Папки на диске не затрагиваются, процессы не останавливаются.' : '',
-      body: () => `${K.sec('Состав', ids.length)}${ids.map((id) => K.row({ k: id, icon: 'folder', title: esc(W.projects[id].title), trail: S.sessionsOf(id).length ? plural(S.sessionsOf(id).length, 'сессия', 'сессии', 'сессий') : '', quiet: true })).join('')}${live.length && kind !== 'restore' ? `<div class="add-note">${running(live.length)} работу.</div>` : ''}`,
+      body: (_, ck) => { const keys = bodyKeys(ck); return `${K.sec('Состав', ids.length, keys.sec())}${ids.map((id) => K.row({ k: id, icon: 'folder', title: esc(W.projects[id].title), trail: S.sessionsOf(id).length ? plural(S.sessionsOf(id).length, 'сессия', 'сессии', 'сессий') : '', quiet: true, ck: keys.row() })).join('')}${live.length && kind !== 'restore' ? `<div class="add-note"${ck ? ` data-ck="${ck}.note"` : ''}>${running(live.length)} работу.</div>` : ''}`; },
       actions: [{ label: 'Отменить', key: 'Esc' }, { label: b.verb, kind: 'primary', key: 'Enter', run: () => { ids.forEach(b.run); if (done) done(); S.notify({ title: `${b.title}: ${projWord(ids.length)}`, tone: 'ok' }); S.render(); } }],
     });
   };

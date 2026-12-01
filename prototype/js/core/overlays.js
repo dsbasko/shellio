@@ -38,7 +38,7 @@
 
   S.renderOverlays = () => {
     const root = document.getElementById('overlays');
-    let html = St.overlays.map((o) => `<div data-ov="${o.id}" data-k="${o.id}">${o.dim ? '<div class="ov-dim" data-dim="1"></div>' : ''}${o.render(o)}</div>`).join('');
+    let html = St.overlays.map((o) => `<div data-ov="${o.id}" data-k="${o.id}">${o.dim ? `<div class="ov-dim" data-dim="1"${o.dimCk ? ` data-ck="${o.dimCk}"` : ''}></div>` : ''}${o.render(o)}</div>`).join('');
     if (St.whichShown && St.pending.length) html += whichHtml();
     S.morph(root, html);
     const picked = root.querySelector('.pi.on');
@@ -347,14 +347,21 @@
     return S.ov.push(o);
   };
 
-  // Sheet: форма или подтверждение необратимого действия
+  // Sheet: форма или подтверждение необратимого действия. `spec.ck` — ключ сверки: затемнение `<ck>.dim`,
+  // значок, заголовок и подзаголовок `<ck>.icon|title|sub`, тело `<ck>.body` с содержимым `<ck>.body.content`
+  // (его ключ — второй аргумент `spec.body`), низ `<ck>.footer`, примечание `<ck>.note`, видимые кнопки
+  // `<ck>.action.<n>`.
   S.sheet = (spec) => {
     const on = { ...(spec.on || {}) };
     const fire = (a, o) => { if (a.close !== false) S.ov.pop(o); a.run && a.run(o); };
     (spec.actions || []).forEach((a, i) => { on[`__a${i}`] = (_, o) => fire(a, o); });
+    const ck = spec.ck;
+    const mark = (part) => (ck ? ` data-ck="${ck}${part}"` : '');
+    const content = ck && `${ck}.body.content`;
+    const body = (x) => (spec.body ? spec.body(x, content) : '');
     const o = {
-      type: 'sheet', dim: true, dismiss: false, on, state: spec.state || {}, onBind: spec.onBind,
-      render: (x) => `<div class="float sheet" tabindex="-1" style="width:${spec.width || 460}px"><div class="sheet-h">${spec.icon ? icon(spec.icon, 18) : ''}<div class="sheet-t">${typeof spec.title === 'function' ? spec.title(x) : spec.title}</div></div>${spec.sub ? `<div class="sheet-sub">${spec.sub}</div>` : ''}<div class="sheet-b">${spec.body ? spec.body(x) : ''}</div><div class="sheet-f">${spec.note ? `<span class="note">${typeof spec.note === 'function' ? spec.note(x) : spec.note}</span>` : ''}${(spec.actions || []).filter((a) => !a.hide || !a.hide(x)).map((a) => K.btn(typeof a.label === 'function' ? a.label(x) : a.label, { kind: a.kind, do: `__a${spec.actions.indexOf(a)}`, key: a.key, disabled: a.disabled && a.disabled(x) })).join('')}</div></div>`,
+      type: 'sheet', dim: true, dimCk: ck && `${ck}.dim`, dismiss: false, on, state: spec.state || {}, onBind: spec.onBind,
+      render: (x) => `<div class="float sheet" tabindex="-1" style="width:${spec.width || 460}px"${mark('')}><div class="sheet-h">${spec.icon ? icon(spec.icon, 18, ck && `${ck}.icon`) : ''}<div class="sheet-t"${mark('.title')}>${typeof spec.title === 'function' ? spec.title(x) : spec.title}</div></div>${spec.sub ? `<div class="sheet-sub"${mark('.sub')}>${spec.sub}</div>` : ''}<div class="sheet-b"${mark('.body')}>${ck ? `<div data-ck="${content}">${body(x)}</div>` : body(x)}</div><div class="sheet-f"${mark('.footer')}>${spec.note ? `<span class="note"${mark('.note')}>${typeof spec.note === 'function' ? spec.note(x) : spec.note}</span>` : ''}${(spec.actions || []).filter((a) => !a.hide || !a.hide(x)).map((a, n) => K.btn(typeof a.label === 'function' ? a.label(x) : a.label, { kind: a.kind, do: `__a${spec.actions.indexOf(a)}`, key: a.key, disabled: a.disabled && a.disabled(x), ck: ck && `${ck}.action.${n + 1}`, keyCk: true })).join('')}</div></div>`,
       onKey: (e, tok) => {
         const field = S.isField(document.activeElement);
         if (tok === 'Esc') { if (spec.onEsc) spec.onEsc(o); else S.ov.pop(o); return true; }

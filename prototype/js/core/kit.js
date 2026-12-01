@@ -50,13 +50,13 @@ window.K = {};
     return k ? `${k.ctrl ? 'Ctrl-' : ''}${k.signs.join('')}${k.key}` : (KEY[tok] || tok);
   }).join(' ');
 
-  K.btn = (label, o = {}) => `<button type="button" class="${cx('btn', o.kind, o.small && 'small', o.icon && !label && 'only')}"${data(o)}${o.disabled ? ` disabled${o.tip ? ` aria-description="${esc(o.tip)}"` : ''}` : ''}>${o.icon ? icon(o.icon, 13, o.ck && `${o.ck}.icon`) : ''}${label ? `<span${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${label}</span>` : ''}${o.key ? `<span class="btn-k">${K.kbd(o.key)}</span>` : ''}</button>`;
+  K.btn = (label, o = {}) => `<button type="button" class="${cx('btn', o.kind, o.small && 'small', o.icon && !label && 'only')}"${data(o)}${o.disabled ? ` disabled${o.tip ? ` aria-description="${esc(o.tip)}"` : ''}` : ''}>${o.icon ? icon(o.icon, 13, o.ck && `${o.ck}.icon`) : ''}${label ? `<span${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${label}</span>` : ''}${o.key ? `<span class="btn-k">${K.kbd(o.key, o.ck && o.keyCk ? `${o.ck}.key` : undefined)}</span>` : ''}</button>`;
 
   K.iconBtn = (name, o = {}) => K.btn('', { ...o, icon: name, kind: cx('flat', o.kind) });
 
   K.chip = (label, o = {}) => `<span class="${cx('chip', o.tone)}"${data({ k: o.k, ck: o.ck })}>${o.icon ? icon(o.icon, 12) : ''}<span${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${label}</span>${o.remove ? `<button type="button" class="chip-x" data-do="${o.remove}" data-arg="${esc(o.arg == null ? '' : o.arg)}">${icon('close', 10)}</button>` : ''}</span>`;
 
-  K.ctx = (left, right = '') => `<div class="ctx"><div class="ctx-l">${left}</div><div class="ctx-r">${right}</div></div>`;
+  K.ctx = (left, right = '', ck) => `<div class="ctx"${ck ? ` data-ck="${ck}"` : ''}><div class="ctx-l">${left}</div><div class="ctx-r">${right}</div></div>`;
 
   // ck — ключ сверки строки крошек: крошки `<ck>.<n>`, разделитель перед крошкой n + 1 — `<ck>.sep.<n>`.
   K.crumbs = (items, ck) => `<span class="crumb"${ck ? ` data-ck="${ck}"` : ''}>${items.map((t, i) => `${i ? `<i${ck ? ` data-ck="${ck}.sep.${i}"` : ''}>/</i>` : ''}<span${ck ? ` data-ck="${ck}.${i + 1}"` : ''}>${t}</span>`).join('')}</span>`;
@@ -103,15 +103,18 @@ window.K = {};
 
   K.toggle = (on, o = {}) => `<span class="${cx('toggle', on && 'on')}"${data(o)}><i></i></span>`;
 
-  K.seg = (items) => `<span class="seg">${items.map((it) => `<button type="button" class="${cx('seg-i', it.on && 'on')}"${data(it)}>${it.icon ? icon(it.icon, 13) : ''}${it.label}${it.count != null ? `<span class="seg-n">${it.count}</span>` : ''}</button>`).join('')}</span>`;
+  // ck — ключ сверки сегментов; у сегмента с `it.ck` подпись `<ck>.label` и счётчик `<ck>.count`.
+  K.seg = (items, ck) => `<span class="seg"${ck ? ` data-ck="${ck}"` : ''}>${items.map((it) => `<button type="button" class="${cx('seg-i', it.on && 'on')}"${data(it)}>${it.icon ? icon(it.icon, 13) : ''}${it.ck ? `<span data-ck="${it.ck}.label">${it.label}</span>` : it.label}${it.count != null ? `<span class="seg-n"${it.ck ? ` data-ck="${it.ck}.count"` : ''}>${it.count}</span>` : ''}</button>`).join('')}</span>`;
 
   K.banner = (tone, title, text = '', actions = '') => `<div class="${cx('banner', tone)}">${icon(tone === 'err' ? 'warn' : tone === 'ok' ? 'check' : tone === 'wait' ? 'warn' : 'info', 15)}<div class="banner-m"><b>${title}</b>${text ? `<span>${text}</span>` : ''}</div>${actions ? `<div class="banner-a">${actions}</div>` : ''}</div>`;
 
   K.empty = (o) => `<div class="empty"${o.ck ? ` data-ck="${o.ck}"` : ''}>${o.icon ? `<div class="empty-i">${icon(o.icon, 22, o.ck && `${o.ck}.icon`)}</div>` : ''}<div class="empty-t"${o.ck ? ` data-ck="${o.ck}.title"` : ''}>${o.title}</div>${o.text ? `<div class="empty-s"${o.ck ? ` data-ck="${o.ck}.hint"` : ''}>${o.text}</div>` : ''}${o.actions ? `<div class="empty-a">${o.actions}</div>` : ''}</div>`;
 
-  K.kv = (pairs) => `<dl class="kv">${pairs.filter(Boolean).map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
+  // ck — ключ сверки списка: название пары n — `<ck>.<n>.key`, значение — `<ck>.<n>.value`.
+  K.kv = (pairs, ck) => `<dl class="kv"${ck ? ` data-ck="${ck}"` : ''}>${pairs.filter(Boolean).map(([a, b], i) => `<dt${ck ? ` data-ck="${ck}.${i + 1}.key"` : ''}>${a}</dt><dd${ck ? ` data-ck="${ck}.${i + 1}.value"` : ''}>${b}</dd>`).join('')}</dl>`;
 
-  K.table = (t) => `<table class="tbl"><colgroup>${t.cols.map((c) => `<col${c.w ? ` style="width:${c.w}"` : ''}>`).join('')}</colgroup><thead><tr>${t.cols.map((c) => `<th class="${c.num ? 'num' : ''}">${c.t}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r) => `<tr class="${cx(r.on && 'on', r.dim && 'dim')}"${data(r)}${r.on ? ' data-cur="1"' : ''}>${r.cells.map((c, i) => `<td class="${t.cols[i].num ? 'num' : ''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  // Ключи сверки: таблица `t.ck`, заголовок колонки `<t.ck>.head.<c.ck>`, строка `r.ck`, ячейка `<r.ck>.<c.ck>`.
+  K.table = (t) => `<table class="tbl"${t.ck ? ` data-ck="${t.ck}"` : ''}><colgroup>${t.cols.map((c) => `<col${c.w ? ` style="width:${c.w}"` : ''}>`).join('')}</colgroup><thead><tr>${t.cols.map((c) => `<th class="${c.num ? 'num' : ''}"${t.ck && c.ck ? ` data-ck="${t.ck}.head.${c.ck}"` : ''}>${c.t}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r) => `<tr class="${cx(r.on && 'on', r.dim && 'dim')}"${data(r)}${r.on ? ' data-cur="1"' : ''}>${r.cells.map((c, i) => `<td class="${t.cols[i].num ? 'num' : ''}"${r.ck && t.cols[i].ck ? ` data-ck="${r.ck}.${t.cols[i].ck}"` : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 
   K.bar = (pct, tone) => `<span class="${cx('bar', tone)}"><i style="width:${Math.min(100, pct)}%"></i></span>`;
 

@@ -23,6 +23,10 @@
   const picked = (p) => rows(p).filter((pr) => p.state.sel[pr.id]);
   const targets = (p) => { const sel = picked(p); if (sel.length) return sel; const c = cursor(p); return c ? [c] : []; };
   const removedTab = (p) => p.state.tab === 'removed';
+  // Ключ сверки части тела: `<тело>.<часть>`, без ключа тела — пусто.
+  const at = (p, part) => { const body = p.geo && p.geo.ck; return body ? `${body}.${part}` : undefined; };
+  // Кнопки панели и строки нумеруются слева направо.
+  const counter = (base) => { let n = 0; return () => base && `${base}.${n += 1}`; };
 
   function step(p, d) {
     const list = rows(p); if (!list.length) return;
@@ -33,42 +37,66 @@
   const tabs = (p, compact) => {
     const all = pool(p);
     const count = (id) => all.filter((pr) => inTab(pr, id)).length;
-    if (compact) { const [id, label] = TABS.find(([x]) => x === p.state.tab); return K.btn(`${label} ${count(id)}`, { do: 'nextTab', small: true, key: 't', tip: 'Следующий раздел' }); }
-    return K.seg(TABS.map(([id, label]) => ({ label, on: p.state.tab === id, do: 'tab', arg: id, count: count(id) })));
+    if (compact) { const [id, label] = TABS.find(([x]) => x === p.state.tab); return K.btn(`${label} ${count(id)}`, { do: 'nextTab', small: true, key: 't', tip: 'Следующий раздел', ck: at(p, 'toolbar.section'), keyCk: true }); }
+    const segs = at(p, 'toolbar.sections');
+    return K.seg(TABS.map(([id, label], i) => ({ label, on: p.state.tab === id, do: 'tab', arg: id, count: count(id), ck: segs && `${segs}.${i + 1}` })), segs);
   };
 
-  const emptyView = () => K.empty({
-    icon: 'folder', title: 'В этом воркспейсе пока нет проектов',
-    text: 'Добавьте папку, клонируйте репозиторий или найдите репозитории в папке.',
-    actions: `${K.btn('Добавить папку', { do: 'add', kind: 'primary', key: 'a' })}${K.btn('Клонировать', { do: 'addClone' })}${K.btn('Найти в папке', { do: 'addScan' })}`,
-  });
-  const noRows = (p) => K.empty({ icon: 'filter', title: 'Проекты не найдены', text: p.filter ? 'Измените фильтр.' : 'В этом разделе пока ничего нет.', actions: p.filter ? K.btn('Сбросить фильтр', { do: 'clearFilter' }) : '' });
+  // Клонирования в версии сцены может не быть: кнопка видна недоступной с объяснением, текст к нему не зовёт.
+  const emptyView = (p) => {
+    const later = S.capLater('clone'); const ck = at(p, 'empty'); const action = counter(ck && `${ck}.action`);
+    return K.empty({
+      ck, icon: 'folder', title: 'В этом воркспейсе пока нет проектов',
+      text: later ? 'Добавьте папку или найдите репозитории в папке.' : 'Добавьте папку, клонируйте репозиторий или найдите репозитории в папке.',
+      actions: `${K.btn('Добавить папку', { do: 'add', kind: 'primary', key: 'a', ck: action(), keyCk: true })}${K.btn('Клонировать', { do: 'addClone', disabled: !!later, tip: later, ck: action() })}${K.btn('Найти в папке', { do: 'addScan', ck: action() })}`,
+    });
+  };
+  const noRows = (p) => { const ck = at(p, 'empty'); return K.empty({ ck, icon: 'filter', title: 'Проекты не найдены', text: p.filter ? 'Измените фильтр.' : 'В этом разделе пока ничего нет.', actions: p.filter ? K.btn('Сбросить фильтр', { do: 'clearFilter', ck: ck && `${ck}.action.1` }) : '' }); };
 
-  const titleCell = (p, pr) => {
-    if (p.state.renaming === pr.id) return `<input class="tree-rn" data-bind="renameVal" data-rename data-own-esc value="${esc(p.state.renameVal || '')}" spellcheck="false" autocomplete="off" aria-label="Имя проекта">`;
+  // Строка `ck`: название `<ck>.label`, отметка `<ck>.mark`, поле переименования `<ck>.input`.
+  const titleCell = (p, pr, ck) => {
+    if (p.state.renaming === pr.id) return `<input class="tree-rn" data-bind="renameVal" data-rename data-own-esc value="${esc(p.state.renameVal || '')}" spellcheck="false" autocomplete="off" aria-label="Имя проекта"${ck ? ` data-ck="${ck}.input"` : ''}>`;
     const mark = pr.removedAt ? 'Убран' : S.listed(pr) ? 'В списке' : '';
-    return `<span class="cat-t"><b>${esc(pr.title)}</b>${mark ? `<span class="cat-mark">${mark}</span>` : ''}</span>`;
+    return `<span class="cat-t"><b${ck ? ` data-ck="${ck}.label"` : ''}>${esc(pr.title)}</b>${mark ? `<span class="cat-mark"${ck ? ` data-ck="${ck}.mark"` : ''}>${mark}</span>` : ''}</span>`;
   };
-  const listBtn = (pr) => (pr.removedAt ? '' : K.iconBtn(S.listed(pr) ? 'minus' : 'plus', { do: 'listRow', arg: pr.id, tip: S.listed(pr) ? 'Скрыть из списка (x)' : 'Показать в списке (x)' }));
+  // Кнопки строки `<ck>.action.<n>`: показать или скрыть (у убранного её нет), затем «Действия».
+  const rowActions = (pr, ck) => {
+    const action = counter(ck && `${ck}.action`);
+    const list = pr.removedAt ? '' : K.iconBtn(S.listed(pr) ? 'minus' : 'plus', { do: 'listRow', arg: pr.id, tip: S.listed(pr) ? 'Скрыть из списка (x)' : 'Показать в списке (x)', ck: action() });
+    return `${list}${K.iconBtn('more', { do: 'more', arg: pr.id, tip: 'Действия', ck: action() })}`;
+  };
   const whenOpened = (pr) => (pr.lastOpenedAt ? (pr.lastOpenedAt > 100000 ? 'только что' : 'недавно') : 'не открывался');
+  const text = (value, ck, cls) => (value === '' ? '' : `<span${cls ? ` class="${cls}"` : ''}${ck ? ` data-ck="${ck}"` : ''}>${value}</span>`);
 
-  const bulkBar = (p, sel) => K.ctx(`<b style="font-weight:500">Выбрано: ${sel.length}</b>${K.btn('Снять выбор', { do: 'clearSel', small: true, kind: 'flat' })}`, removedTab(p)
-    ? `${K.btn('Вернуть', { do: 'bulk', arg: 'restore', small: true, key: 'u' })}${K.btn('Забыть', { do: 'bulk', arg: 'forget', small: true, kind: 'danger', key: 'F' })}`
-    : `${K.btn('Показать', { do: 'bulk', arg: 'show', small: true })}${K.btn('Скрыть', { do: 'bulk', arg: 'hide', small: true })}${K.btn('Перенести', { do: 'bulk', arg: 'move', small: true, key: 'm' })}${K.btn('Убрать из каталога', { do: 'bulk', arg: 'remove', small: true, key: 'D' })}`);
+  const bulkBar = (p, sel) => {
+    const ck = at(p, 'bulk'); const button = counter(ck && `${ck}.button`);
+    const btn = (label, o) => K.btn(label, { ...o, small: true, ck: button(), keyCk: true });
+    return K.ctx(`<b style="font-weight:500"${ck ? ` data-ck="${ck}.count"` : ''}>Выбрано: ${sel.length}</b>${btn('Снять выбор', { do: 'clearSel', kind: 'flat' })}`, removedTab(p)
+      ? `${btn('Вернуть', { do: 'bulk', arg: 'restore', key: 'u' })}${btn('Забыть', { do: 'bulk', arg: 'forget', kind: 'danger', key: 'F' })}`
+      : `${btn('Показать', { do: 'bulk', arg: 'show' })}${btn('Скрыть', { do: 'bulk', arg: 'hide' })}${btn('Перенести', { do: 'bulk', arg: 'move', key: 'm' })}${btn('Убрать из каталога', { do: 'bulk', arg: 'remove', key: 'D' })}`, ck);
+  };
 
   function table(p, geo) {
     const list = rows(p); const cur = cursor(p, list); const sel = picked(p);
-    const head = sel.length ? bulkBar(p, sel) : K.ctx(tabs(p), `${K.btn(SORTS[p.state[sortKey(p)]], { do: 'sort', small: true, key: 's', tip: 'Изменить сортировку' })}${K.btn('Найти в папке', { do: 'addScan', small: true })}${K.btn('Добавить', { icon: 'plus', do: 'add', small: true, kind: 'primary', key: 'a' })}`);
-    if (!pool(p).length) return `${head}${emptyView()}`;
+    const button = counter(at(p, 'toolbar.button'));
+    const head = sel.length ? bulkBar(p, sel) : K.ctx(tabs(p), `${K.btn(SORTS[p.state[sortKey(p)]], { do: 'sort', small: true, key: 's', tip: 'Изменить сортировку', ck: button(), keyCk: true })}${K.btn('Найти в папке', { do: 'addScan', small: true, ck: button() })}${K.btn('Добавить', { icon: 'plus', do: 'add', small: true, kind: 'primary', key: 'a', ck: button(), keyCk: true })}`, at(p, 'toolbar'));
+    if (!pool(p).length) return `${head}${emptyView(p)}`;
     if (!list.length) return `${head}${noRows(p)}`;
     const wide = geo.width >= 720;
     const all = sel.length === list.length ? true : sel.length ? 'mixed' : false;
+    const tck = at(p, 'table');
+    const label = (name, title) => text(title, tck && `${tck}.head.${name}.label`);
     return `${head}${K.scroll(K.table({
-      cols: [{ t: K.check(all, { do: 'selAll' }), w: '34px' }, { t: 'Проект' }, ...(wide ? [{ t: 'Папка' }, { t: 'Области', w: '78px', num: true }] : []), { t: 'Сессии', w: '68px', num: true }, ...(wide ? [{ t: 'Открыт', w: '116px' }] : []), { t: '', w: '76px' }],
-      rows: list.map((pr) => ({
-        k: pr.id, on: !!cur && cur.id === pr.id, dim: !!pr.removedAt, do: 'row', arg: pr.id,
-        cells: [K.check(!!p.state.sel[pr.id], { do: 'sel', arg: pr.id }), titleCell(p, pr), ...(wide ? [`<span class="mono">${esc(pr.roots[0] || '')}</span>`, String(pr.workbenches.length)] : []), live(pr) ? String(live(pr)) : '', ...(wide ? [whenOpened(pr)] : []), `${listBtn(pr)}${K.iconBtn('more', { do: 'more', arg: pr.id, tip: 'Действия' })}`],
-      })),
+      ck: tck,
+      cols: [{ t: K.check(all, { do: 'selAll', ck: tck && `${tck}.head.check.box` }), w: '34px', ck: 'check' }, { t: label('title', 'Проект'), ck: 'title' }, ...(wide ? [{ t: label('folder', 'Папка'), ck: 'folder' }, { t: label('workbenches', 'Области'), w: '78px', num: true, ck: 'workbenches' }] : []), { t: label('sessions', 'Сессии'), w: '68px', num: true, ck: 'sessions' }, ...(wide ? [{ t: label('opened', 'Открыт'), w: '116px', ck: 'opened' }] : []), { t: '', w: '76px', ck: 'actions' }],
+      rows: list.map((pr, i) => {
+        const ck = tck && `${tck}.row.${i + 1}`;
+        const part = (name) => ck && `${ck}.${name}`;
+        return {
+          k: pr.id, ck, on: !!cur && cur.id === pr.id, dim: !!pr.removedAt, do: 'row', arg: pr.id,
+          cells: [K.check(!!p.state.sel[pr.id], { do: 'sel', arg: pr.id, ck: part('check.box') }), titleCell(p, pr, part('title')), ...(wide ? [text(esc(pr.roots[0] || ''), part('folder.label'), 'mono'), text(String(pr.workbenches.length), part('workbenches.label'))] : []), live(pr) ? text(String(live(pr)), part('sessions.label')) : '', ...(wide ? [text(whenOpened(pr), part('opened.label'))] : []), rowActions(pr, ck)],
+        };
+      }),
     }), 'cat-list')}`;
   }
 
@@ -77,24 +105,32 @@
     const acts = S.projActions(pr.id, p);
     const status = pr.removedAt ? 'Убран из каталога' : S.listed(pr) ? 'В списке слева' : 'Вне списка';
     const forge = pr.repos.some((r) => !S.forgeAccount(r)) ? 'Операции с GitHub и GitLab приостановлены: нет аккаунта в этом воркспейсе' : '';
-    return `${back ? K.ctx(`${K.iconBtn('chevL', { do: 'toList', tip: 'К списку' })}${K.crumbs([esc(pr.title)])}`) : ''}${K.scroll(`${forge ? K.banner('wait', forge) : ''}${K.pad(K.kv([['Статус', status], ['Папка', `<span class="mono">${esc(pr.roots.join(', '))}</span>`], ['Репозитории', String(pr.repos.length)], ['Рабочие области', String(pr.workbenches.length)], ['Сессии', String(sessions.length)]]))}<div class="cat-actions">${acts.map((a) => K.btn(a.title, { do: 'act', arg: a.id, small: true, key: a.key, kind: a.id === 'forget' ? 'danger' : a.id === 'open' || a.id === 'restore' ? 'primary' : '' })).join('')}</div>${sessions.length ? `${K.sec('Сессии', sessions.length)}${sessions.map((s) => K.row({ k: s.id, st: S.agentSt(s), title: esc(s.title), sub: S.stateName(s), quiet: true })).join('')}` : ''}`)}`;
+    const ck = at(p, 'detail'); const part = (name) => ck && `${ck}.${name}`;
+    const action = counter(part('action'));
+    let rows = 0;
+    const head = back ? K.ctx(`${K.iconBtn('chevL', { do: 'toList', tip: 'К списку', ck: part('back') })}${K.crumbs([esc(pr.title)], part('crumbs'))}`, '', part('toolbar')) : '';
+    return `${head}${K.scroll(`${forge ? K.banner('wait', forge) : ''}${K.pad(K.kv([['Статус', status], ['Папка', `<span class="mono">${esc(pr.roots.join(', '))}</span>`], ['Репозитории', String(pr.repos.length)], ['Рабочие области', String(pr.workbenches.length)], ['Сессии', String(sessions.length)]], part('fact')))}<div class="cat-actions">${acts.map((a) => K.btn(a.title, { do: 'act', arg: a.id, small: true, key: a.key, kind: a.id === 'forget' ? 'danger' : a.id === 'open' || a.id === 'restore' ? 'primary' : '', ck: action(), keyCk: true })).join('')}</div>${sessions.length ? `${K.sec('Сессии', sessions.length, part('section.1'))}${sessions.map((s) => K.row({ k: s.id, st: S.agentSt(s), title: esc(s.title), sub: S.stateName(s), quiet: true, ck: part(`row.${rows += 1}`) })).join('')}` : ''}`)}`;
   }
 
   const list = (p, o = {}) => {
     const items = rows(p); const cur = cursor(p, items);
     const sel = picked(p);
-    const head = sel.length ? bulkBar(p, sel) : K.ctx(tabs(p, o.compact), K.btn('', { icon: 'plus', do: 'add', small: true, kind: 'flat', tip: 'Добавить проект' }));
-    if (!pool(p).length) return `${head}${emptyView()}`;
+    const head = sel.length ? bulkBar(p, sel) : K.ctx(tabs(p, o.compact), K.btn('', { icon: 'plus', do: 'add', small: true, kind: 'flat', tip: 'Добавить проект', ck: at(p, 'toolbar.button.1') }), at(p, 'toolbar'));
+    if (!pool(p).length) return `${head}${emptyView(p)}`;
     if (!items.length) return `${head}${noRows(p)}`;
-    return `${head}${K.scroll(items.map((pr) => K.row({
-      k: pr.id, icon: 'folder', on: !!cur && cur.id === pr.id, dim: !!pr.removedAt, title: p.state.renaming === pr.id ? titleCell(p, pr) : esc(pr.title), sub: pr.roots[0] || '', do: 'row', arg: pr.id,
-      lead: K.check(!!p.state.sel[pr.id], { do: 'sel', arg: pr.id }),
-      trail: `${live(pr) ? `<span class="meta">${live(pr)}</span>` : ''}${listBtn(pr)}${K.iconBtn('more', { do: 'more', arg: pr.id, tip: 'Действия' })}`,
-    })).join(''), 'cat-list')}`;
+    const lck = at(p, 'list');
+    return `${head}${K.scroll(items.map((pr, i) => {
+      const ck = lck && `${lck}.row.${i + 1}`;
+      return K.row({
+        k: pr.id, ck, icon: 'folder', on: !!cur && cur.id === pr.id, dim: !!pr.removedAt, title: p.state.renaming === pr.id ? titleCell(p, pr, ck) : esc(pr.title), sub: pr.roots[0] || '', do: 'row', arg: pr.id,
+        lead: K.check(!!p.state.sel[pr.id], { do: 'sel', arg: pr.id, ck: ck && `${ck}.check` }),
+        trail: `${live(pr) ? `<span class="meta"${ck ? ` data-ck="${ck}.sessions"` : ''}>${live(pr)}</span>` : ''}${rowActions(pr, ck)}`,
+      });
+    }).join(''), 'cat-list')}`;
   };
 
   const side = (p) => { const pr = p.state.area === 'detail' ? cursor(p) : null; return pr ? detail(p, pr, true) : list(p, { compact: true }); };
-  const bottom = (p) => { const pr = cursor(p); return K.cols([{ w: '50%', html: list(p, { compact: true }) }, { html: pr ? detail(p, pr, false) : '' }]); };
+  const bottom = (p) => { const pr = cursor(p); return K.cols([{ w: '50%', html: list(p, { compact: true }) }, { html: pr ? detail(p, pr, false) : '' }], '', p.geo && p.geo.ck); };
 
   const applyOne = (p, name) => { const pr = cursor(p); if (!pr) return; const act = S.projActions(pr.id, p).find((a) => a.id === name); if (act) act.run(); };
   // Выбор нескольких строк всегда проходит через показ состава.

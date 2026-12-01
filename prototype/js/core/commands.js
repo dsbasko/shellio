@@ -5,7 +5,7 @@
   const need = (id, fn) => (...args) => { if (!S.plugins[id]) { S.notify({ title: 'Панель пока недоступна', text: id, tone: 'wait' }); return; } fn(...args); };
   const anchor = (sel) => document.querySelector(sel);
   // Возможность, которой в версии сцены ещё нет (`capabilities_absent`): объяснение для подсказки контрола, иначе пусто.
-  const CAP_LATER = { 'plugin.agent': 'Агенты появятся позже', 'plugin.nvim': 'Встроенный nvim появится позже' };
+  const CAP_LATER = { 'plugin.agent': 'Агенты появятся позже', 'plugin.nvim': 'Встроенный nvim появится позже', clone: 'Клонирование по URL пока не поддерживается' };
   S.capLater = (cap) => (S.st.sceneInputs && S.st.sceneInputs.capabilitiesAbsent.includes(cap) ? CAP_LATER[cap] || '' : '');
   const capable = (cap, fn) => (...args) => { const later = S.capLater(cap); if (later) { S.notify({ title: 'Пока недоступно', text: later, tone: 'wait' }); return; } fn(...args); };
 

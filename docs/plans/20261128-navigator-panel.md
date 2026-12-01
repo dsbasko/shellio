@@ -1210,10 +1210,33 @@
 
 Передача задачи 23: `r` каталога — поле имени в строке таблицы и списка (`Screen::act` отвечает `NotApplicable`), вид — `plugins/projects/src/view.rs` поверх `face::Face`.
 
-**Files:**
-- Modify: `plugins/projects/`, `prototype/js/plugins/projects.js`, `prototype/js/core/kit.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 24.1».
 
-- [ ] правка прототипа «`data-ck` каталога» вместе с ключами `data-ck` фабрики sheet (имена частей `.dim`, `.title`, `.footer`, `.action.<n>` заменяются ключами), состояния `projects-*`, назначения пар `projects` × зона, полный `make passports`
+⚠️ Задача разделена по правилу деления, как задача 7.2: сделана половина прототипа одной сменой штампа — `data-ck` каталога во всех зонах, ключи фабрики sheet и тела sheet массовых действий, пустой каталог без приглашения клонировать, полный `make passports`; рисунок продукта по прототипу, сведение ключей sheet продукта, шесть состояний `projects-*` с рецептами и назначения пар — задача 24.2 ➕; основание — видимый срез с полным пересъёмом (9 минут) в итерацию не помещается, а ключи каталога и sheet ни одно состояние реестра пока не показывает: перенятые паспорта меняют только штамп; журнал, раздел «Task 24.1», «Деление».
+
+⚠️ Решение исполнителя: ключи каталога идут от ключа тела (`<тело>.toolbar|bulk|table|list|detail|empty`), строки нумеруются по порядку выдачи (`table.row.<n>`, `list.row.<n>`), как `TreeKeys` навигатора; ключ sheet — `sheet` (одно наложение этого типа, как `palette`), части `.dim`, `.icon`, `.title`, `.sub`, `.body`, `.body.content`, `.footer`, `.note`, `.action.<n>` с `.label` и `.key` — те же, что у `Sheet::inspect` продукта; там же, «Ключи».
+
+⚠️ Решение исполнителя: главная кнопка sheet массовых действий остаётся недоступной, когда подтверждать нечего (из двух вариантов передачи задачи 23.2 — ни правка прототипа, ни всегда доступная кнопка); основание — фабрика sheet прототипа уже так ведёт главную кнопку «Забыть» (`S.projForget`, `disabled: () => !free.length`), состояние «все отказаны» у «Убрать» и «Вернуть» реестр не судит; там же.
+
+⚠️ Решение исполнителя: пустой каталог при `capabilities_absent: ["clone"]` — текст «Добавьте папку или найдите репозитории в папке.» и кнопка «Клонировать» недоступна с подсказкой «Клонирование по URL пока не поддерживается» (`S.capLater('clone')`); мир без признака прежний; там же.
+
+**Files:**
+- Modify: `prototype/js/plugins/projects.js`, `prototype/js/core/kit.js`, `prototype/js/core/overlays.js`, `prototype/js/core/projects.js`, `prototype/js/core/commands.js`, `conformance/passports/`
+
+- [x] правка прототипа «`data-ck` каталога» вместе с ключами `data-ck` фабрики sheet (имена частей `.dim`, `.title`, `.footer`, `.action.<n>` заменяются ключами) и тела sheet массовых действий, полный `make passports` (состояния `projects-*` и назначения пар — задача 24.2 ➕)
+- [x] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
+
+### Task 24.2: ➕ Каталог `projects` (этап 7): рисунок по паспорту, состояния и назначения
+
+Передача задачи 24.1: прототип несёт ключи каталога от ключа тела — `toolbar` (`sections.<n>` с `.label`/`.count` или компактный `section`, `button.<n>`), `bulk` (`.count`, `button.<n>`), `table` (`head.<колонка>`, `row.<n>.<колонка>` с `check.box`, `title.label|mark|input`, `action.<n>`), `list.row.<n>` (`.check`, `.icon`, `.label`, `.sub`, `.trail`, `.sessions`, `action.<n>`), `detail` (`toolbar`, `back`, `crumbs`, `fact.<n>.key|value`, `action.<n>`, `section.1`, `row.<n>`), `empty` (`.action.<n>`), `divider.1` внизу; разбор ключей в живом прототипе — журнал, раздел «Task 24.1».
+Продукт сводит ключи sheet к прототипу: ключ `sheet` вместо `projects.remove|restore|forget`, строки тела `<ck>.body.content.row.<n>` по порядку с подписью `.label` (сейчас `row.<id>` и `.title`), примечание тела `<ck>.body.content.note`.
+Колонки таблицы: `check`, `title`, `folder`, `workbenches`, `sessions`, `opened`, `actions`; ячейка пустых «Сессии» ключ несёт, текста нет. Ширина тела центра по умолчанию в `p17` — 558, с `zoom` — 1166. Новых шагов рецепта не нужно: `split` открывает `projects` новой частью, `move` переносит в зону, `zoom` даёт таблицу ≥ 720, `key` — `v`, `j`, `l`.
+
+**Files:**
+- Modify: `plugins/projects/`, `crates/shellio-appkit/src/`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/passports/`
+
+- [ ] рисунок вида каталога по паспорту (сегменты, панель массовых действий, колонки и флажки таблицы, кнопки строки, боковые список и детали, низ), ключи сверки продукта по передаче задачи 24.1, ключи sheet продукта сведены к прототипу
+- [ ] состояния `projects-center`, `projects-center-compact`, `projects-bulk`, `projects-left`, `projects-right`, `projects-bottom` с рецептами и назначения пар `projects` × зона; `make passports STATES="…"`
 - [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance shellio-appkit"`
 
 ### Task 25: Каталог `projects` (этап 7): пункты
