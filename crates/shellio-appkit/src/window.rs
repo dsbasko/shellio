@@ -258,9 +258,17 @@ impl MainWindow {
         self.parts.window.isKeyWindow()
     }
 
-    /// Показывает окно и делает его key (`makeKeyAndOrderFront`).
+    /// Показывает окно и делает его key (`makeKeyAndOrderFront`). Окну без first responder
+    /// AppKit при показе сам отдаёт фокус первому виду цепочки `Tab` (`_selectFirstKeyView`):
+    /// полоса вкладок или кнопка заголовка получили бы его без запроса хоста. Такой выбор
+    /// снимается, first responder остаётся окном.
     pub fn show(&self) {
-        self.parts.window.makeKeyAndOrderFront(None);
+        let window = &self.parts.window;
+        let before = responder(window);
+        window.makeKeyAndOrderFront(None);
+        if picked_on_show(before, responder(window)) {
+            window.makeFirstResponder(None);
+        }
     }
 
     /// Прячет окно, ничего не освобождая.
@@ -389,6 +397,29 @@ impl Drop for MainWindow {
         // Окно уходит из списка окон приложения, и последняя ссылка Rust освобождает его.
         window.close();
     }
+}
+
+/// Кто first responder окна.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Responder {
+    /// Само окно или никто: фокуса у видов нет.
+    Window,
+    /// Другой ответчик, по адресу.
+    Other(usize),
+}
+
+fn responder(window: &NSWindow) -> Responder {
+    match window.firstResponder() {
+        Some(first) if !std::ptr::addr_eq(Retained::as_ptr(&first), window) => {
+            Responder::Other(Retained::as_ptr(&first).addr())
+        }
+        _ => Responder::Window,
+    }
+}
+
+/// Фокус у вида после показа окна, у которого до показа фокуса не было, выбрал AppKit, а не хост.
+fn picked_on_show(before: Responder, after: Responder) -> bool {
+    before == Responder::Window && after != Responder::Window
 }
 
 /// Размер окна по запросу: не меньше наименьшего `min` по каждой стороне.
@@ -670,5 +701,29 @@ mod tests {
         assert_eq!(sized(min, (1600.0, 720.0)), (1600.0, 720.0));
         assert_eq!(sized(min, (1.0, 1.0)), min);
         assert_eq!(sized(min, (4000.0, 100.0)), (4000.0, WINDOW_HEIGHT));
+    }
+
+    /// Фокус, который AppKit при показе отдал первому виду цепочки `Tab` окна без фокуса,
+    /// снимается; фокус, поставленный хостом до показа, остаётся.
+    #[test]
+    fn focus_picked_by_appkit_on_show_is_dropped_and_host_focus_kept() {
+        use Responder::{Other, Window};
+        assert!(
+            picked_on_show(Window, Other(1)),
+            "полоса вкладок после показа"
+        );
+        assert!(
+            !picked_on_show(Window, Window),
+            "фокус у окна, снимать нечего"
+        );
+        assert!(
+            !picked_on_show(Other(1), Other(1)),
+            "тело панели держит фокус с показа"
+        );
+        assert!(
+            !picked_on_show(Other(1), Other(2)),
+            "фокус до показа ставил хост"
+        );
+        assert!(!picked_on_show(Other(1), Window));
     }
 }

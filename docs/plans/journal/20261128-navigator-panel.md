@@ -2212,3 +2212,33 @@
 - Разбор отказа задачи 26: после `l` (`panel.focus.right`, квитанция 96) клавиша `h` (код 4) квитанции не дала. Справа в обоих прогонах терминал, подмены `h` контекстом плагина нет. После отказа `Ctrl-w` дошёл, строка статуса показала префикс.
 - Повтор `keyboard-nowm.sh` (`keyboard-1.log`, `target/e2e/keyboard/20261201-171903-37986/`) — код 3: 48 `pass`, `exit-chord-hid` и `folder-drop-hid` — `not_run`. Единственный `fail` — известный `palette-latency` (p95 закрытия 22,45 и 23,12 мс), бэклог `palette-close-latency-over-budget`. `hot-reload` — `pass`, отказ не воспроизвёлся.
 - Рубеж `make check-fast PKGS="shellio-appkit shellio"` (`check-fast.log`) — код 0.
+
+## Task 26.2: Сверка (этап 7): first responder без запроса хоста
+
+⚠️ Итерация 2026-12-01, 17:35–18:10. Сырые данные — `target/runs/20261128-navigator-panel/task-26.2/` (`conformance-nowm.sh` — копия `conformance.sh` без проверки оконного менеджера, `conformance-{1,2}.log`, `bundle.log`, `check-fast.log`).
+
+### Экран
+
+- Подключён только внешний монитор «Redmi 27 NU» (`system_profiler SPDisplaysDataType`, `1.window.stdout` прогонов): крышка закрыта, встроенного экрана нет. Сверка цвета на нём даёт шум профиля задачи 26.1, поэтому условие «вне `status.*` только `projects-*`» не судилось — `not_run`, передача задаче 32.
+- First responder от профиля экрана не зависит: он читается из `ui.inspect` (`first_responder` компонента) во всех ячейках.
+
+### Момент и источник
+
+- Временная проба (в коммит не вошла): функция в `shellio-appkit/src/lib.rs` печатала в stderr владельца `NSThread.callStackSymbols` из `becomeFirstResponder` `TabStrip` и `ChromeButton` (кнопки заголовка, в том числе кнопок зон). Бандл `make bundle`, копия сверки `20261201-174214-81117`.
+- Полоса центра стала first responder в четырёх владельцах `stamp` (`conform-layout-default`, `conform-tabs-center`, `conform-notification-list`, `conform-navigator-filter`) со стеком `-[NSWindow makeKeyAndOrderFront:]` → `_doOrderWindow:` → `_reallyDoOrderWindowAboveOrBelow:` → `_doWindowWillBeVisibleAsSheet:` → `_setUpFirstResponder` → `_selectFirstKeyView` → `_realMakeFirstResponder:`. Вызов `makeKeyAndOrderFront` — `MainWindow::show` из `apps/shellio` (`window_ui.rs`).
+- Ещё четыре раза в `notification-list` полоса получила фокус из `Popover::hide` (`PopoverUi::close` ← `OwnerWindow::bump` ← `on_popover_key`): поповер вернул фокус, сохранённый при открытии, а это была та же полоса. Это следствие первого случая, а не второй источник.
+- Поле `previous` пробы во всех стеках — `ShellioTabStrip`: окно меняет `firstResponder` до вызова `becomeFirstResponder`, прежний ответчик так не читается. Прежний ответчик — окно: AppKit вызывает `_selectFirstKeyView` только у окна без фокуса вида.
+- На снимке полоса осталась в `layout-default` во всех ячейках. Кнопка зоны в этом прогоне first responder не стала; случай `layout-zoom` прогона `-96977` тем же путём объясняется: в `zoom` обычная полоса центра скрыта, и первым допустимым видом цепочки оказывается кнопка зоны.
+- Почему сбой то есть, то нет: если хост поставил фокус телу до показа окна, AppKit ничего не выбирает; если тело ещё не взяло фокус (или его тело фокус не принимает), выбор достаётся первому виду цепочки `Tab`. Порядок зависит от времени построения тел.
+
+### Правка
+
+- `MainWindow::show` (`crates/shellio-appkit/src/window.rs`) читает first responder до `makeKeyAndOrderFront` и после. Если до показа фокус был у окна, а после — у вида, выбор сделал AppKit, и `makeFirstResponder(None)` возвращает фокус окну. Фокус, поставленный хостом до показа, не трогается.
+- Отвергнуто: `canBecomeKeyView` → `false` у полосы. Тогда AppKit выбрал бы следующий вид цепочки — кнопку заголовка, а кнопки должны оставаться в цепочке `Tab` (`docs/ux.md`, «`Tab` переводит фокус по доступным кнопкам заголовка»). Задать `initialFirstResponder` тоже нельзя: телу панели фокус ставит хост позже, а вида «никто» у окна нет.
+- Мимолётные `becomeFirstResponder` и `resignFirstResponder` полосы внутри `show` меняют только `key_focus` модели полосы и её кадр, хосту намерений не шлют.
+- Тест `focus_picked_by_appkit_on_show_is_dropped_and_host_focus_kept` проверяет правило решения. Сам показ окна в `cargo test` не наблюдается: тесты `shellio-appkit` идут не на главном потоке, окна не создают. Наблюдает сверка.
+
+### Сверка после правки
+
+- Бандл с правкой, копия сверки `20261201-175244-29264` (внешний экран) — код 3: 6 `pass`, 42 `fail`, 1 `not_run`. Отказы — профиль внешнего экрана и известные `status.*`, цвет не судился (выше).
+- First responder во всех 360 чтениях `ui.inspect` состояний — только тела панелей (`VirtualList` в `tabs-side` и `status-wrong-axis`, как в прогонах `-96977` и `-81117`), поля фильтра и поповеры шагов рецепта. `TabStrip`, `ChromeButton` и других кнопок нет.
