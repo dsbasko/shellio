@@ -1167,6 +1167,12 @@ pub struct PopoverRowView {
     pub trail: Option<String>,
     /// У строки есть действие: её ведёт курсор и нажимает щелчок.
     pub action: bool,
+    /// Строка отмечена галочкой: активный воркспейс поповера воркспейса.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub current: bool,
+    /// Клавиша строки, показанная плашкой справа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// Открытый поповер: немодальный слой, его ключ сверки, заголовок, строки и курсор.
@@ -3409,6 +3415,8 @@ mod tests {
                     sub: None,
                     trail: Some("Показать".into()),
                     action: true,
+                    current: false,
+                    key: None,
                 }],
                 cursor: Some("r1".into()),
                 focused: true,
@@ -3424,7 +3432,20 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
-            UiReply::Overlay(Box::new(popover))
+            UiReply::Overlay(Box::new(popover.clone()))
+        );
+        // Отметка и клавиша строки поповера воркспейса — свои поля, без них ключей нет.
+        let mut marked = popover;
+        if let Some(popover) = marked.popover.as_mut() {
+            popover.rows[0].current = true;
+            popover.rows[0].key = Some("⌘1".into());
+        }
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(marked.clone()))).unwrap();
+        assert_eq!(json["overlay"]["popover"]["rows"][0]["current"], true);
+        assert_eq!(json["overlay"]["popover"]["rows"][0]["key"], "⌘1");
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(marked))
         );
         // Sheet — свой модальный слой: `kind` при нём `null`, клавиша действия без привязки — `null`.
         let sheet = OverlayView {

@@ -175,6 +175,8 @@ pub struct KeyRouter<R, E> {
     latched: BTreeSet<KeyCode>,
     modal: Option<Modal<R>>,
     popover: Option<PopoverLayer>,
+    /// Свои клавиши открытого поповера (`onKey` прототипа).
+    popover_keys: Vec<String>,
     sheet: Option<SheetLayer>,
 }
 
@@ -188,6 +190,7 @@ impl<R, E> Default for KeyRouter<R, E> {
             latched: BTreeSet::new(),
             modal: None,
             popover: None,
+            popover_keys: Vec::new(),
             sheet: None,
         }
     }
@@ -444,6 +447,15 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     pub fn open_popover(&mut self, rows: usize) {
         self.cancel(Cancel::Overlay);
         self.popover = Some(PopoverLayer { rows, cursor: None });
+        self.popover_keys.clear();
+    }
+
+    /// Свои клавиши открытого поповера: клавиша из списка приходит его номером
+    /// ([`PopoverIntent::Key`]).
+    pub fn set_popover_keys(&mut self, keys: Vec<String>) {
+        if self.popover.is_some() {
+            self.popover_keys = keys;
+        }
     }
 
     /// Новый состав открытого поповера: курсор за его краем снимается.
@@ -538,6 +550,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             layer.rows,
             layer.cursor,
             popover_focus(focus.responder),
+            &self.popover_keys,
             &popover_key(chord),
         );
         Some(match intent {
@@ -557,6 +570,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             | PopoverIntent::FocusPrevious
             | PopoverIntent::Press
             | PopoverIntent::Activate(_)
+            | PopoverIntent::Key(_)
             | PopoverIntent::Swallow => Decision::Popover(intent),
         })
     }
@@ -654,7 +668,10 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         let popover_done = matches!(
             decision,
             Decision::Popover(
-                PopoverIntent::Cancel | PopoverIntent::Press | PopoverIntent::Activate(_)
+                PopoverIntent::Cancel
+                    | PopoverIntent::Press
+                    | PopoverIntent::Activate(_)
+                    | PopoverIntent::Key(_)
             )
         );
         if !repeat
@@ -2052,6 +2069,39 @@ mod tests {
 
     fn popover(intent: PopoverIntent) -> Decision<u8, &'static str> {
         Decision::Popover(intent)
+    }
+
+    /// Свои клавиши поповера (`1`–`9` и буквы поповера воркспейса) приходят номером в его списке,
+    /// чужая буква проглочена, удержанная клавиша не повторяется. Новый поповер списка не
+    /// наследует.
+    #[test]
+    fn popover_own_keys_come_with_their_number() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.set_popover_keys(vec!["1".to_owned()]);
+        router.open_popover(3);
+        router.set_popover_keys(vec!["1".to_owned(), "2".to_owned(), "n".to_owned()]);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "n"),
+            popover(PopoverIntent::Key(2))
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &body(LIST), "n"),
+            Decision::Swallow
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "2"),
+            popover(PopoverIntent::Key(1))
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "x"),
+            popover(PopoverIntent::Swallow)
+        );
+        router.open_popover(3);
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "1"),
+            popover(PopoverIntent::Swallow)
+        );
     }
 
     /// Открытый поповер забирает клавиши строк: `Down`/`j` и `Up`/`k` ведут курсор через край в

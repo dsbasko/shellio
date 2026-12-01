@@ -910,8 +910,14 @@ fn overlay_text(view: &OverlayView) -> String {
                 .as_deref()
                 .map(|trail| format!(" [{trail}]"))
                 .unwrap_or_default();
+            let key = row
+                .key
+                .as_deref()
+                .map(|key| format!(" <{key}>"))
+                .unwrap_or_default();
+            let check = if row.current { "✓ " } else { "" };
             out.push_str(&format!(
-                "{mark} {}{sub}{trail} ({}{action})\n",
+                "{mark} {check}{}{sub}{trail}{key} ({}{action})\n",
                 row.title, row.id
             ));
         }
@@ -1545,6 +1551,8 @@ mod tests {
                         sub: None,
                         trail: Some("Показать".to_owned()),
                         action: true,
+                        current: true,
+                        key: Some("⌘1".to_owned()),
                     },
                     shellio_control::PopoverRowView {
                         id: "r2".to_owned(),
@@ -1552,6 +1560,8 @@ mod tests {
                         sub: Some("Папки на диске не затронуты.".to_owned()),
                         trail: None,
                         action: false,
+                        current: false,
+                        key: None,
                     },
                 ],
                 cursor: Some("r1".to_owned()),
@@ -1562,7 +1572,7 @@ mod tests {
         assert_eq!(
             overlay_text(&popover),
             "наложение: нет, PID 7\nпоповер gallery.popover (gallery) Уведомления, ввод у него\n\
-             * Проект скрыт [Показать] (r1)\n  \
+             * ✓ Проект скрыт [Показать] <⌘1> (r1)\n  \
              Проект забыт — Папки на диске не затронуты. (r2, без действия)\n"
         );
         let action = |title: &str, kind: &str, enabled, key: Option<&str>| {

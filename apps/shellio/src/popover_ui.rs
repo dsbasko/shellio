@@ -4,8 +4,8 @@
 //! строка.
 
 use shellio_appkit::{
-    App, InspectNode, MainWindow, Piece, Popover, PopoverAnchor, PopoverContent, PopoverRow,
-    PopoverRows, PopoverRowsIntent, PopoverRowsState,
+    App, InspectNode, MainWindow, Piece, Popover, PopoverAnchor, PopoverContent, PopoverLead,
+    PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsState,
 };
 use shellio_control::{PopoverOwnerView, PopoverRowView, PopoverStateView};
 use shellio_core::WorkspaceId;
@@ -33,11 +33,13 @@ impl PopoverOwner {
     }
 }
 
-/// Что открывается: владелец, состав плашки, строки и источник.
+/// Что открывается: владелец, состав плашки, строки, свои клавиши и источник.
 pub struct PopoverOpen {
     pub owner: PopoverOwner,
     pub content: PopoverContent,
     pub rows: Vec<PopoverRow>,
+    /// Свои клавиши поповера (`onKey` прототипа): аккорд и id строки, которую он нажимает.
+    pub keys: Vec<(String, String)>,
     pub anchor: Option<PopoverAnchor>,
 }
 
@@ -49,10 +51,11 @@ pub struct PopoverUi {
     open: Option<Opened>,
 }
 
-/// Открытый поповер: владелец, состав плашки и источник открытия.
+/// Открытый поповер: владелец, состав плашки, свои клавиши и источник открытия.
 struct Opened {
     owner: PopoverOwner,
     content: PopoverContent,
+    keys: Vec<(String, String)>,
     anchor: Option<PopoverAnchor>,
 }
 
@@ -81,6 +84,7 @@ impl PopoverUi {
             owner,
             mut content,
             rows,
+            keys,
             anchor,
         } = open;
         self.rows.set_state(PopoverRowsState { rows, cursor: None });
@@ -90,6 +94,7 @@ impl PopoverUi {
         self.open = Some(Opened {
             owner,
             content,
+            keys,
             anchor,
         });
         self.rows.state().actions()
@@ -119,6 +124,31 @@ impl PopoverUi {
         let opened = self.open.take()?;
         self.view.hide();
         Some(opened.owner)
+    }
+
+    /// Аккорды своих клавиш открытого поповера по порядку: номер в этом списке приходит в
+    /// намерении клавиши.
+    pub fn keys(&self) -> Vec<String> {
+        self.open.as_ref().map_or_else(Vec::new, |opened| {
+            opened.keys.iter().map(|(chord, _)| chord.clone()).collect()
+        })
+    }
+
+    /// Новые свои клавиши открытого поповера. `false` — поповер закрыт или клавиши прежние.
+    pub fn set_keys(&mut self, keys: Vec<(String, String)>) -> bool {
+        match self.open.as_mut() {
+            Some(opened) if opened.keys != keys => {
+                opened.keys = keys;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Id строки, которую нажимает своя клавиша номер `at`.
+    pub fn key_row(&self, at: usize) -> Option<String> {
+        let opened = self.open.as_ref()?;
+        opened.keys.get(at).map(|(_, row)| row.clone())
     }
 
     pub fn owner(&self) -> Option<PopoverOwner> {
@@ -199,6 +229,8 @@ impl PopoverUi {
                     sub: row.sub,
                     trail: row.trail,
                     action: row.action,
+                    current: row.lead == Some(PopoverLead::Check(true)),
+                    key: row.key,
                 })
                 .collect(),
             focused: self.view.holds_focus(),

@@ -439,6 +439,18 @@ impl ChromeBar {
 
     /// Кадр кнопки воркспейса в координатах содержимого окна: источник поповера воркспейса.
     /// `None` — кнопка скрыта или вне окна.
+    /// Лежит ли точка окна `location` (начало внизу слева) на видимой кнопке воркспейса.
+    pub fn on_workspace(&self, location: (f64, f64)) -> bool {
+        let button = &self.view.view().ivars().workspace;
+        if button.isHiddenOrHasHiddenAncestor() {
+            return false;
+        }
+        let (x, y) = location;
+        let point = button.convertPoint_fromView(objc2_foundation::NSPoint::new(x, y), None);
+        let size = button.bounds().size;
+        (0.0..=size.width).contains(&point.x) && (0.0..=size.height).contains(&point.y)
+    }
+
     pub fn workspace_anchor(&self) -> Option<Anchor> {
         let button = &self.view.view().ivars().workspace;
         if button.isHiddenOrHasHiddenAncestor() {

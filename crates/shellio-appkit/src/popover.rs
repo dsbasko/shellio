@@ -162,18 +162,21 @@ pub enum PopoverIntent {
     Cursor(usize),
     /// Исполнить строку под курсором.
     Activate(usize),
+    /// Своя клавиша поповера: номер в его списке клавиш (`onKey` прототипа).
+    Key(usize),
     /// Клавиша проглочена.
     Swallow,
 }
 
 /// Исход клавиши по правилам `S.popover` прототипа при `rows` строках и курсоре `cursor`: `Esc`
-/// закрывает, `Tab` идёт по кругу, `Enter` и `Space` нажимают контрол под фокусом, в поле клавиша
-/// достаётся полю, аккорд с `Cmd` проходит окну, `Down`/`j` и `Up`/`k` ведут курсор по строкам
+/// закрывает, `Tab` идёт по кругу, `Enter` и `Space` нажимают контрол под фокусом, своя клавиша
+/// поповера из `keys` (`onKey` прототипа) — его, в поле клавиша достаётся полю, аккорд с `Cmd` проходит окну, `Down`/`j` и `Up`/`k` ведут курсор по строкам
 /// через край, `Enter` и `Space` исполняют строку под курсором. Остальное проглочено.
 pub fn key_intent(
     rows: usize,
     cursor: Option<usize>,
     focus: PopoverFocus,
+    keys: &[String],
     key: &PopoverKey,
 ) -> PopoverIntent {
     match key {
@@ -182,6 +185,11 @@ pub fn key_intent(
         PopoverKey::BackTab => return PopoverIntent::FocusPrevious,
         PopoverKey::Enter | PopoverKey::Space if focus == PopoverFocus::Control => {
             return PopoverIntent::Press;
+        }
+        PopoverKey::Other(chord) => {
+            if let Some(at) = keys.iter().position(|own| own == chord) {
+                return PopoverIntent::Key(at);
+            }
         }
         _ => {}
     }
@@ -339,21 +347,36 @@ mod tests {
     fn cursor_moves_over_rows_and_wraps() {
         let plate = PopoverFocus::Plate;
         for down in [PopoverKey::Down, other("j")] {
-            assert_eq!(key_intent(3, None, plate, &down), PopoverIntent::Cursor(0));
             assert_eq!(
-                key_intent(3, Some(0), plate, &down),
+                key_intent(3, None, plate, &[], &down),
+                PopoverIntent::Cursor(0)
+            );
+            assert_eq!(
+                key_intent(3, Some(0), plate, &[], &down),
                 PopoverIntent::Cursor(1)
             );
             assert_eq!(
-                key_intent(3, Some(2), plate, &down),
+                key_intent(3, Some(2), plate, &[], &down),
                 PopoverIntent::Cursor(0)
             );
-            assert_eq!(key_intent(0, None, plate, &down), PopoverIntent::Swallow);
+            assert_eq!(
+                key_intent(0, None, plate, &[], &down),
+                PopoverIntent::Swallow
+            );
         }
         for up in [PopoverKey::Up, other("k")] {
-            assert_eq!(key_intent(3, None, plate, &up), PopoverIntent::Cursor(2));
-            assert_eq!(key_intent(3, Some(0), plate, &up), PopoverIntent::Cursor(2));
-            assert_eq!(key_intent(3, Some(2), plate, &up), PopoverIntent::Cursor(1));
+            assert_eq!(
+                key_intent(3, None, plate, &[], &up),
+                PopoverIntent::Cursor(2)
+            );
+            assert_eq!(
+                key_intent(3, Some(0), plate, &[], &up),
+                PopoverIntent::Cursor(2)
+            );
+            assert_eq!(
+                key_intent(3, Some(2), plate, &[], &up),
+                PopoverIntent::Cursor(1)
+            );
         }
     }
 
@@ -363,19 +386,19 @@ mod tests {
     fn enter_and_space_press_the_control_or_the_row() {
         for key in [PopoverKey::Enter, PopoverKey::Space] {
             assert_eq!(
-                key_intent(3, Some(1), PopoverFocus::Control, &key),
+                key_intent(3, Some(1), PopoverFocus::Control, &[], &key),
                 PopoverIntent::Press
             );
             assert_eq!(
-                key_intent(3, Some(1), PopoverFocus::Plate, &key),
+                key_intent(3, Some(1), PopoverFocus::Plate, &[], &key),
                 PopoverIntent::Activate(1)
             );
             assert_eq!(
-                key_intent(3, None, PopoverFocus::Plate, &key),
+                key_intent(3, None, PopoverFocus::Plate, &[], &key),
                 PopoverIntent::Swallow
             );
             assert_eq!(
-                key_intent(1, Some(4), PopoverFocus::Plate, &key),
+                key_intent(1, Some(4), PopoverFocus::Plate, &[], &key),
                 PopoverIntent::Swallow
             );
         }
@@ -392,27 +415,58 @@ mod tests {
             other("j"),
             other("Cmd-1"),
         ] {
-            assert_eq!(key_intent(3, Some(0), field, &key), PopoverIntent::Field);
+            assert_eq!(
+                key_intent(3, Some(0), field, &[], &key),
+                PopoverIntent::Field
+            );
         }
         assert_eq!(
-            key_intent(3, Some(0), field, &PopoverKey::Escape),
+            key_intent(3, Some(0), field, &[], &PopoverKey::Escape),
             PopoverIntent::Cancel
         );
         assert_eq!(
-            key_intent(3, Some(0), field, &PopoverKey::Tab),
+            key_intent(3, Some(0), field, &[], &PopoverKey::Tab),
             PopoverIntent::FocusNext
         );
         assert_eq!(
-            key_intent(3, Some(0), field, &PopoverKey::BackTab),
+            key_intent(3, Some(0), field, &[], &PopoverKey::BackTab),
             PopoverIntent::FocusPrevious
         );
         assert_eq!(
-            key_intent(3, Some(0), PopoverFocus::Plate, &other("Cmd-1")),
+            key_intent(3, Some(0), PopoverFocus::Plate, &[], &other("Cmd-1")),
             PopoverIntent::Pass
         );
         assert_eq!(
-            key_intent(3, Some(0), PopoverFocus::Plate, &other("x")),
+            key_intent(3, Some(0), PopoverFocus::Plate, &[], &other("x")),
             PopoverIntent::Swallow
+        );
+    }
+
+    /// Своя клавиша поповера (`onKey` прототипа) — его номер в списке; чужая проглочена, `j`
+    /// по-прежнему ведёт курсор, аккорд с `Cmd` проходит окну.
+    #[test]
+    fn own_keys_of_the_popover_come_with_their_number() {
+        let keys = ["1".to_owned(), "2".to_owned(), "n".to_owned()];
+        let plate = PopoverFocus::Plate;
+        assert_eq!(
+            key_intent(3, None, plate, &keys, &other("n")),
+            PopoverIntent::Key(2)
+        );
+        assert_eq!(
+            key_intent(3, None, plate, &keys, &other("2")),
+            PopoverIntent::Key(1)
+        );
+        assert_eq!(
+            key_intent(3, None, plate, &keys, &other("3")),
+            PopoverIntent::Swallow
+        );
+        assert_eq!(
+            key_intent(3, None, plate, &keys, &other("j")),
+            PopoverIntent::Cursor(0)
+        );
+        assert_eq!(
+            key_intent(3, None, plate, &keys, &other("Cmd-1")),
+            PopoverIntent::Pass
         );
     }
 }

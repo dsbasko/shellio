@@ -785,6 +785,7 @@ pub fn popover_open() -> PopoverOpen {
         sub: sub.map(str::to_owned),
         trail: trail.map(str::to_owned),
         action: trail.is_some(),
+        ..PopoverRow::default()
     };
     PopoverOpen {
         owner: PopoverOwner::Gallery,
@@ -804,6 +805,7 @@ pub fn popover_open() -> PopoverOpen {
             ),
             row("r3", "Проект забыт", None, None),
         ],
+        keys: Vec::new(),
         anchor: Some(POPOVER_ANCHOR),
     }
 }

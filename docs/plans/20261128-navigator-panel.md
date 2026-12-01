@@ -1829,9 +1829,37 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] поповер и формы воркспейса по прототипу: отметка активного, буквенные клавиши, повторный щелчок, название which-key
-- [ ] правка прототипа «`data-ck` поповера воркспейса и форм воркспейса», состояния `workspace-popover`, `workspace-edit`, полный `make passports` (из перенятых меняется только `whichkey-leader`)
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 30.2».
+
+⚠️ Деление задачи: строкам поповера недоставало места отметки, значков действий, разделителя и плашек клавиш; в итерацию вошла продуктовая часть поповера. Название which-key, `data-ck` поповера и `workspace-popover` — задача 30.2.1 ➕ (название меняет `whichkey-leader` только вместе с прототипом), формы и `workspace-edit` — задача 30.2.2 ➕. Журнал, «Деление».
+
+⚠️ Правка вне списка файлов: `crates/shellio-control/src/ui.rs` и `apps/shellioctl/src/output.rs` — поля `current` и `key` строки `ui.overlay.popover`; рубеж расширен `shellio-control` и `shellioctl`. Журнал, «Провод».
+
+- [x] поповер воркспейса по прототипу в продукте: отметка активного, значки и разделитель действий, плашки клавиш, буквенные клавиши, повторный щелчок (`PopoverRow` — `lead`, `key`, `separated`; свои клавиши поповера — `PopoverIntent::Key`, `set_popover_keys`; щелчок по кнопке при её поповере закрывает поповер действием кнопки; `ui.overlay` — `current` и `key`; название which-key — задача 30.2.1)
+- [x] тесты: раскладка строк, места частей строки, свои клавиши в `key_intent` и маршрутизаторе, строки модели, провод и вывод CLI; прототип и паспорта не менялись (в окне не наблюдалось — `not_run`, дымовой прогон передан задаче 30.2.1)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"` (код 0 со второго прогона, первый — `cargo fmt`)
+
+### Task 30.2.1: ➕ Поповер воркспейса (этап 8): `workspace-popover`, which-key и пересъём
+
+Передача задачи 30.2: строки поповера в продукте — место отметки `.check`, значки `.icon`, плашки `.key` (`KeyBadge`), разделитель `<ck>.rows.sep.1` без ключа (`crates/shellio-appkit/src/popover_rows.rs`); ключи сверить с `data-ck`, которые даст `K.row` прототипа (у `.row-r` с плашкой внутри — `.trail`). Вид в окне, буквенные клавиши и повторный щелчок не наблюдались: дымовой прогон бандла до пересъёма. Повторный щелчок проверяется настоящим событием мыши в окне (повтор CLI переключал и до правки); закрытие поповера потерей фокуса при щелчке по фокусируемой кнопке не проверено. Цифра активного воркспейса и `s` закрывают поповер, в прототипе он остаётся (журнал «Task 30.2», «Клавиши»).
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `prototype/js/core/keyboard.js`, `conformance/registry.toml`, `conformance/recipes/`
+
+- [ ] дымовой прогон бандла: вид строк поповера, `1`–`9`, `s`, `n`, `e`, `c`, повторный щелчок по кнопке воркспейса
+- [ ] название which-key `<leader>W` «Переключить воркспейс» (`which_titles::HOST`, `LEADER_P16` прототипа); правка прототипа «`data-ck` поповера воркспейса», состояние `workspace-popover` с рецептом, полный `make passports` (из перенятых меняется только `whichkey-leader`)
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance shellio-keymap"`
+
+### Task 30.2.2: ➕ Формы воркспейса (этап 8): `workspace-edit` и пересъём
+
+Передача задачи 29.1: части формы в `ui.inspect` — `sheet.body.content.form.{label,field,order.label,order.key,order.up,order.down,note}` без `ck` (`crates/shellio-appkit/src/sheet_form.rs`), ключ плашки — `sheet` (`workspace_form::CK`). Ширины малых кнопок «Выше» и «Ниже» дробные (`small_width` без округления). Среди состояний реестра sheet ещё нет: путь съёма sheet — правило «Поверхности как окна».
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`
+
+- [ ] формы воркспейса по прототипу: ключи частей формы, ширины «Выше» и «Ниже»
+- [ ] правка прототипа «`data-ck` форм воркспейса», состояние `workspace-edit` с рецептом, полный `make passports` (перенятые не меняются)
+- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"`
 
 ### Task 31: Home и воркспейс (этап 8): пункты
 

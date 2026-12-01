@@ -1666,6 +1666,8 @@ fn overlay_popover_view() -> OverlayView {
                     sub: None,
                     trail: Some("Показать".into()),
                     action: true,
+                    current: false,
+                    key: None,
                 },
                 PopoverRowView {
                     id: "r2".into(),
@@ -1673,6 +1675,8 @@ fn overlay_popover_view() -> OverlayView {
                     sub: Some("Папки на диске не затронуты.".into()),
                     trail: None,
                     action: false,
+                    current: false,
+                    key: None,
                 },
             ],
             cursor: Some("r1".into()),

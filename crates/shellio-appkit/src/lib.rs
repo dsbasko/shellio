@@ -202,8 +202,8 @@ pub use popover::{
     PopoverSpec, key_intent as popover_key_intent, layout as popover_layout,
 };
 pub use popover_rows::{
-    PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsState, popover_rows_layout,
-    reveal as popover_reveal,
+    PopoverLead, PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsLayout, PopoverRowsState,
+    popover_rows_layout, reveal as popover_reveal,
 };
 pub use popover_view::{Popover, PopoverContent};
 pub use press::Pressable;

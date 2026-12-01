@@ -56,6 +56,13 @@ impl KeyBadge {
         &self.plate
     }
 
+    /// Новая подпись плашки; место ставит следующий [`KeyBadge::place`].
+    pub(crate) fn set_text(&self, text: &str) {
+        if self.text() != text {
+            self.label.setStringValue(&NSString::from_str(text));
+        }
+    }
+
     /// Подпись плашки.
     pub(crate) fn text(&self) -> String {
         self.label.stringValue().to_string()

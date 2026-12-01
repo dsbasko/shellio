@@ -55,13 +55,13 @@ use shellio_appkit::{
     InspectNode, KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor, MENU_ACTIONS,
     MainMenu, MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState,
     MonitorEvent, NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow,
-    PopoverContent, PopoverIntent, PopoverRow, PopoverRowsIntent, Regime, SheetBodyContent,
-    SheetButton, SheetContent, SheetForm, SheetFormButton, SheetFormIntent, SheetFormOrder,
-    SheetIntent, SplitAxis, SplitDrag, Startup, StatusHint, StatusLine, StatusToast, TabStatus,
-    TabStripFacts, TextFieldIntent, TextFieldState, ThemeSelection, ToastTone, Transition,
-    TransitionPath, TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey,
-    WhichKeyItem, WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line,
-    late_callbacks,
+    PopoverContent, PopoverIntent, PopoverLead, PopoverRow, PopoverRowsIntent, Regime,
+    SheetBodyContent, SheetButton, SheetContent, SheetForm, SheetFormButton, SheetFormIntent,
+    SheetFormOrder, SheetIntent, SplitAxis, SplitDrag, Startup, StatusHint, StatusLine,
+    StatusToast, TabStatus, TabStripFacts, TextFieldIntent, TextFieldState, ThemeSelection,
+    ToastTone, Transition, TransitionPath, TreeListFacts, Verdict, VirtualListFacts,
+    WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton, ZoneSide, chip_badges,
+    instance_counts, key_line, late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -880,7 +880,11 @@ impl OwnerWindow {
     /// строки с действием.
     fn open_popover(&mut self, open: PopoverOpen) {
         let rows = self.popover.open(&self.window, open);
-        with_router(|router| router.open_popover(rows));
+        let keys = self.popover.keys();
+        with_router(|router| {
+            router.open_popover(rows);
+            router.set_popover_keys(keys);
+        });
     }
 
     /// Закрывает поповер окна: слой маршрутизатора снят, вид спрятан, ввод, который ещё у
@@ -1034,6 +1038,10 @@ impl OwnerWindow {
                 self.close_popover();
             }
             Some(lines) => {
+                if self.popover.set_keys(workspace_keys(&lines)) {
+                    let keys = self.popover.keys();
+                    with_router(|router| router.set_popover_keys(keys));
+                }
                 if let Some(actions) = self.popover.set_rows(&self.window, workspace_rows(lines)) {
                     with_router(|router| router.set_popover_rows(actions));
                 }
@@ -2769,11 +2777,17 @@ fn click_off_plate(owner: i64, window: i64, on_plate: bool) -> bool {
     !(window == owner && on_plate)
 }
 
-/// Поповер окна открыт, а щелчок в окне `window` в точке `location` лёг мимо его плашки.
+/// Поповер окна открыт, а щелчок в окне `window` в точке `location` лёг мимо его плашки. Щелчок
+/// по кнопке воркспейса при его поповере закрывает поповер действием самой кнопки
+/// (`S.wsPopover` прототипа): закрытие на нажатии открыло бы его снова на отпускании.
 fn popover_outside(window: i64, location: (f64, f64)) -> bool {
     let open = with_router(|router| router.popover().is_some()).unwrap_or(false);
     open && with_window(|owner| {
+        let own_button = matches!(owner.popover.owner(), Some(PopoverOwner::Workspace(_)))
+            && window == owner.window.number()
+            && owner.window.chrome().on_workspace(location);
         owner.popover.is_open()
+            && !own_button
             && click_off_plate(
                 owner.window.number(),
                 window,
@@ -4378,6 +4392,7 @@ fn on_workspace_popover(source: Option<ReceiptSource>) {
                 width: Some(workspace_popover::WIDTH),
                 body: 0.0,
             },
+            keys: workspace_keys(&lines),
             rows: workspace_rows(lines),
             anchor: owner.window.chrome().workspace_anchor(),
         };
@@ -4387,7 +4402,8 @@ fn on_workspace_popover(source: Option<ReceiptSource>) {
     note_receipt(tag, Ending::Done);
 }
 
-/// Строки поповера воркспейса в строках поповера.
+/// Строки поповера воркспейса в строках поповера: у воркспейса — место отметки, у действия —
+/// значок.
 fn workspace_rows(lines: Vec<workspace_popover::Line>) -> Vec<PopoverRow> {
     lines
         .into_iter()
@@ -4395,9 +4411,23 @@ fn workspace_rows(lines: Vec<workspace_popover::Line>) -> Vec<PopoverRow> {
             id: line.id,
             title: line.title,
             sub: line.sub,
+            trail: None,
             action: line.action,
-            trail: line.trail,
+            lead: Some(match line.icon {
+                Some(icon) => PopoverLead::Icon(icon.to_owned()),
+                None => PopoverLead::Check(line.current),
+            }),
+            key: line.key,
+            separated: line.separated,
         })
+        .collect()
+}
+
+/// Свои клавиши поповера воркспейса: клавиша и строка, которую она нажимает.
+fn workspace_keys(lines: &[workspace_popover::Line]) -> Vec<(String, String)> {
+    lines
+        .iter()
+        .filter_map(|line| Some((line.press.clone()?, line.id.clone())))
         .collect()
 }
 
@@ -4469,6 +4499,7 @@ fn on_notifications_open(source: Option<ReceiptSource>) {
             body: 0.0,
         },
         rows: notification_rows(rows),
+        keys: Vec::new(),
         anchor,
     };
     with_window(|owner| {
@@ -4487,6 +4518,7 @@ fn notification_rows(rows: Vec<notifications::ListRow>) -> Vec<PopoverRow> {
             sub: row.text,
             action: row.action.is_some(),
             trail: row.action,
+            ..PopoverRow::default()
         })
         .collect()
 }
@@ -4732,6 +4764,7 @@ fn on_overlay_open(app: &App, kind: OverlayKind, source: Option<ReceiptSource>) 
 fn on_popover_key(intent: PopoverIntent) {
     match intent {
         PopoverIntent::Activate(at) => run_popover_row(at, ReceiptSource::Key),
+        PopoverIntent::Key(at) => run_popover_key(at),
         PopoverIntent::Cancel | PopoverIntent::Cursor(_) => {
             with_window(|owner| owner.bump());
         }
@@ -4753,10 +4786,21 @@ fn on_popover_row(intent: PopoverRowsIntent) {
 
 /// Строка с действием номер `at` открытого поповера: что она делает, решает его владелец.
 fn run_popover_row(at: usize, source: ReceiptSource) {
+    run_popover_pick(|popover| popover.action_row(at), source);
+}
+
+/// Своя клавиша номер `at` открытого поповера (`onKey` прототипа): нажимает свою строку, даже
+/// без действия — отказ строки владелец показывает сам.
+fn run_popover_key(at: usize) {
+    run_popover_pick(|popover| popover.key_row(at), ReceiptSource::Key);
+}
+
+/// Строка `row` открытого поповера: что она делает, решает его владелец.
+fn run_popover_pick(row: impl FnOnce(&PopoverUi) -> Option<String>, source: ReceiptSource) {
     let picked = with_window(|owner| {
         let kind = owner.popover.owner()?;
         // Строка закрывает поповер до своего действия, как строка уведомления прототипа.
-        let row = owner.popover.action_row(at);
+        let row = row(&owner.popover);
         owner.close_popover();
         owner.bump();
         Some((kind, row?))

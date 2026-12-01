@@ -1,6 +1,7 @@
 //! Поповер воркспейса (правило плана «Поповер воркспейса», `S.wsPopover` прототипа,
 //! `prototype/js/core/projects.js`): строки воркспейсов по `(position, id)` с отметкой активного,
-//! числом проектов и номером `⌘<n>`, затем действия воркспейса. Модель без интерфейса: строки
+//! числом проектов и номером `⌘<n>`, затем за разделителем действия воркспейса со значком и
+//! буквой. Клавиши поповера — номер воркспейса `1`–`9` и буквы действий (`onKey` прототипа). Модель без интерфейса: строки
 //! строятся из зеркала, выбор строки проверяется по зеркалу в момент нажатия.
 //!
 //! Поповер привязан к воркспейсу, в котором открыт: строка поповера, открытого в другом
@@ -33,9 +34,16 @@ pub struct Line {
     pub id: String,
     pub title: String,
     pub sub: Option<String>,
-    pub trail: Option<String>,
+    /// Плашка клавиши справа: `⌘<n>` воркспейса, буква действия.
+    pub key: Option<String>,
+    /// Клавиша открытого поповера, которая нажимает строку.
+    pub press: Option<String>,
+    /// Значок строки действия; у строки воркспейса — место отметки.
+    pub icon: Option<&'static str>,
     /// Строка активного воркспейса: отметка слева.
     pub current: bool,
+    /// Над строкой разделитель: первая строка действий.
+    pub separated: bool,
     /// Строку ведёт курсор и нажимает щелчок.
     pub action: bool,
 }
@@ -58,23 +66,38 @@ pub fn lines(state: &State, opened: WorkspaceId) -> Vec<Line> {
             id: format!("{WORKSPACE_ROW}{}", workspace.id),
             title: workspace.title.as_str().to_owned(),
             sub: Some(projects_word(live_projects(state, workspace.id))),
-            trail: (at < NUMBERED).then(|| format!("⌘{}", at + 1)),
+            key: (at < NUMBERED).then(|| format!("⌘{}", at + 1)),
+            press: (at < NUMBERED).then(|| (at + 1).to_string()),
+            icon: None,
             current: workspace.id == opened,
+            separated: false,
             action: true,
         })
         .collect();
-    for (id, title, key, action) in [
-        (SWITCHER_ROW, "Проект и рабочая область…", "s", false),
-        (NEW_ROW, "Новый воркспейс", "n", true),
-        (EDIT_ROW, edit.as_str(), "e", true),
-        (MANAGE_ROW, "Управление проектами…", "c", true),
-    ] {
+    for (at, (id, icon, title, key, action)) in [
+        (
+            SWITCHER_ROW,
+            "branch",
+            "Проект и рабочая область…",
+            "s",
+            false,
+        ),
+        (NEW_ROW, "plus", "Новый воркспейс", "n", true),
+        (EDIT_ROW, "gear", edit.as_str(), "e", true),
+        (MANAGE_ROW, "grid", "Управление проектами…", "c", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         lines.push(Line {
             id: id.to_owned(),
             title: title.to_owned(),
             sub: None,
-            trail: Some(key.to_owned()),
+            key: Some(key.to_owned()),
+            press: Some(key.to_owned()),
+            icon: Some(icon),
             current: false,
+            separated: at == 0,
             action,
         });
     }
@@ -226,7 +249,7 @@ mod tests {
                 (
                     line.title.as_str(),
                     line.sub.as_deref(),
-                    line.trail.as_deref(),
+                    line.key.as_deref(),
                     line.current,
                     line.action,
                 )
@@ -242,6 +265,22 @@ mod tests {
                 ("Новый воркспейс", None, Some("n"), false, true),
                 ("Изменить «Работа»…", None, Some("e"), false, true),
                 ("Управление проектами…", None, Some("c"), false, true),
+            ]
+        );
+        let marks: Vec<_> = lines
+            .iter()
+            .map(|line| (line.press.as_deref(), line.icon, line.separated))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                (Some("1"), None, false),
+                (Some("2"), None, false),
+                (Some("3"), None, false),
+                (Some("s"), Some("branch"), true),
+                (Some("n"), Some("plus"), false),
+                (Some("e"), Some("gear"), false),
+                (Some("c"), Some("grid"), false),
             ]
         );
         assert_eq!(lines[1].id, format!("ws.{}", ws(1)));
@@ -260,9 +299,10 @@ mod tests {
                 .insert(ws(n), workspace(n, &format!("w{n}"), n));
         }
         let lines = lines(&state, ws(1));
-        assert_eq!(lines[8].trail.as_deref(), Some("⌘9"));
+        assert_eq!(lines[8].key.as_deref(), Some("⌘9"));
+        assert_eq!(lines[8].press.as_deref(), Some("9"));
         assert_eq!(lines[9].title, "w10");
-        assert_eq!(lines[9].trail, None);
+        assert_eq!((&lines[9].key, &lines[9].press), (&None, &None));
     }
 
     #[test]
