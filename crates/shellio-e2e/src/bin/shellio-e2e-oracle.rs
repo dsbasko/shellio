@@ -652,6 +652,7 @@ fn run_conform(args: &Args) -> Result<ConformReport, Error> {
         }
         retry = Some(false);
     }
+    let scrim = Palette::embedded()?.scrim(window.cell())?;
     let product = Product::parse(&inspect_text)?;
     let report = conform::judge(&passport, &product, &registry, &state, tolerances)?;
     let icons = path.with_extension("icons");
@@ -673,6 +674,7 @@ fn run_conform(args: &Args) -> Result<ConformReport, Error> {
             scale: geometry.scale,
             pixel: &pixel,
             mask: &mask,
+            scrim,
         },
     );
     let mut mismatches = report.mismatches;

@@ -469,6 +469,17 @@ impl Palette {
         self.variables(cell, Mode::Navigation).resolve(name)
     }
 
+    /// Доля затемнения sheet ячейки: `--scrim-a` после каскада. Паспорт снимает заливку `.ov-dim`
+    /// без `opacity` элемента, долю даёт только `tokens.css`.
+    pub fn scrim(&self, cell: Cell) -> Result<f64, Error> {
+        let text = self.variable(cell, "--scrim-a")?;
+        text.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|share| (0.0..=1.0).contains(share))
+            .ok_or_else(|| Error::new(format!("--scrim-a в ячейке «{cell}»: не доля {text:?}")))
+    }
+
     /// Цвет слота: имя переменной `tokens.css` без `--`, `panel` и `panel-head` — из ADR-0027.
     pub fn slot(&self, cell: Cell, slot: &str) -> Result<Rgb, Error> {
         let valid = !slot.is_empty()
@@ -646,6 +657,22 @@ mod tests {
                 "{cell}: {slot} {layer:?}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn scrim_share_follows_the_css_cascade_of_each_cell() -> Result<()> {
+        let palette = Palette::embedded()?;
+        for (cell, share) in [
+            (DARK, 0.32),
+            (DARK_IC, 0.32),
+            (LIGHT, 0.22),
+            (LIGHT_IC, 0.22),
+        ] {
+            assert_eq!(palette.scrim(cell)?, share, "{cell}");
+        }
+        let broken = Palette::parse(":root { --scrim-a: 1.5; }", ADR_0027)?;
+        assert!(broken.scrim(DARK).is_err());
         Ok(())
     }
 

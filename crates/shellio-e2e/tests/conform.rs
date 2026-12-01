@@ -10,13 +10,17 @@ use shellio_conformance::passport::{Element, Passport};
 use shellio_conformance::registry::Registry;
 use shellio_e2e::conform::{
     BUNDLED_FONTS, Mismatch, Product, Report, Snapshot, SnapshotKind, Staged, Tolerances, coverage,
-    free_strip, judge, snapshot_stage,
+    free_strip, judge, sheet_veil, snapshot_stage,
 };
+use shellio_e2e::css::Rgb;
 
 const TOLERANCES: Tolerances = Tolerances {
     text_width: 1.25,
     mask_coverage: 0.9,
 };
+
+/// Доля затемнения sheet для стадии снимка в тестах: светлые ячейки `tokens.css`.
+const SCRIM: f64 = 0.22;
 
 const CELLS: [&str; 4] = ["light-normal", "light-high", "dark-normal", "dark-high"];
 
@@ -1055,6 +1059,17 @@ fn staged_by(
     tree: &Value,
     color: [u8; 3],
 ) -> (Report, Staged) {
+    staged_under(registry, state, passport, tree, color, SCRIM)
+}
+
+fn staged_under(
+    registry: &Registry,
+    state: &str,
+    passport: &Passport,
+    tree: &Value,
+    color: [u8; 3],
+    scrim: f64,
+) -> (Report, Staged) {
     let report = run_by(registry, state, passport, tree);
     let product =
         Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("дерево продукта: {e}"));
@@ -1071,6 +1086,7 @@ fn staged_by(
             scale: 2.0,
             pixel: &pixel,
             mask: &mask,
+            scrim,
         },
     );
     (report, staged)
@@ -1818,6 +1834,135 @@ fn navigator_body_of_the_recorded_p15_window_matches_the_passport() {
         })
         .unwrap_or_default();
     assert!(body.is_empty(), "{body:#?}");
+}
+
+/// Участки окна владельца под затемнением sheet в `workspace-edit`, которые стадия снимка судит
+/// цветом.
+const UNDER_SCRIM: [&str; 5] = [
+    "zone.center.part.1::after",
+    "zone.bottom.part.1::after",
+    "zone.right.part.1::after",
+    "zone.center.part.1.tabs.tab.1::after",
+    "chrome.workspace.chevron",
+];
+
+/// Sheet воркспейса в записи окна под затемнением (прогон `20261202-032906-24561`): заливки
+/// частей, шеврон кнопки воркспейса и линия вкладки центра судятся под `sheet.dim` с долей
+/// `--scrim-a` ячейки и в допуске. Без правила затемнения те же снимки давали расхождения у
+/// этих участков в каждой ячейке.
+#[test]
+fn conform_subcommand_judges_the_recorded_sheet_under_its_scrim() {
+    let registry = root()
+        .join("conformance/registry.toml")
+        .display()
+        .to_string();
+    let tolerances = recorded("tolerances.json");
+    for cell in ["light-normal", "dark-high"] {
+        let passport = root()
+            .join(format!("conformance/passports/workspace-edit/{cell}.json"))
+            .display()
+            .to_string();
+        let (inspect, window, png) = (
+            recorded(&format!("workspace-edit-{cell}.inspect.json")),
+            recorded(&format!("workspace-edit-{cell}.window.json")),
+            recorded(&format!("workspace-edit-{cell}.png")),
+        );
+        let (code, report) = oracle(&[
+            "conform",
+            "--passport",
+            &passport,
+            "--inspect",
+            &inspect,
+            "--window",
+            &window,
+            "--png",
+            &png,
+            "--registry",
+            &registry,
+            "--calibration",
+            &tolerances,
+        ]);
+        assert!(matches!(code, Some(0 | 3)), "{cell}: {code:?} {report:#}");
+        assert_eq!(report["unjudged"], json!([]), "{cell}: {report:#}");
+        let veiled: Vec<&Value> = report["mismatches"]
+            .as_array()
+            .map(|m| {
+                m.iter()
+                    .filter(|m| m["ck"].as_str().is_some_and(|ck| UNDER_SCRIM.contains(&ck)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(veiled.is_empty(), "{cell}: {veiled:#?}");
+    }
+}
+
+/// Затемнение sheet ложится на участки окна владельца, а не на плашку sheet и её потомков, и
+/// только в паспорте с видимым `sheet.dim`.
+#[test]
+fn sheet_veil_covers_the_owner_window_and_spares_the_plate() {
+    let sheet = passport("workspace-edit", "light-normal");
+    let veil = sheet_veil(&sheet, "zone.bottom.part.1::after", 0.22)
+        .unwrap_or_else(|| panic!("участок окна владельца под затемнением"));
+    assert_eq!((veil.color, veil.alpha), (Rgb::new(74, 71, 64), 0.22));
+    for ck in ["sheet", "sheet.dim", "sheet.body.content.form.field"] {
+        assert_eq!(sheet_veil(&sheet, ck, 0.22), None, "{ck}");
+    }
+    let open = passport("layout-all-zones", "light-normal");
+    assert_eq!(sheet_veil(&open, "zone.bottom.part.1::after", 0.22), None);
+}
+
+/// Вуаль части под затемнением: снимок цвета, записанного продуктом под затемнением, в допуске,
+/// тот же участок без затемнения или при доле 0 — расхождение. Мера не ослаблена.
+#[test]
+fn part_veil_under_the_sheet_is_judged_with_the_scrim_share() {
+    let state = "workspace-edit";
+    let passport = passport(state, "light-normal");
+    let tree = mirror(&passport);
+    let registry = registry();
+    let parts = ["zone.bottom.part.1::after", "zone.right.part.1::after"];
+    let flagged = |staged: &Staged| -> Vec<String> {
+        assert!(
+            staged
+                .unjudged
+                .iter()
+                .all(|u| !parts.contains(&u.ck.as_str())),
+            "{:#?}",
+            staged.unjudged
+        );
+        parts
+            .iter()
+            .filter(|ck| {
+                staged
+                    .mismatches
+                    .iter()
+                    .any(|m| m.ck == **ck && m.field == Field::Fill)
+            })
+            .map(|ck| (*ck).to_owned())
+            .collect()
+    };
+    // Медиана участков на снимке прогона `20261202-032906-24561`, светлая ячейка.
+    let recorded = [204, 200, 196];
+    let (_, dimmed) = staged_under(&registry, state, &passport, &tree, recorded, 0.22);
+    assert!(flagged(&dimmed).is_empty(), "{:#?}", dimmed.mismatches);
+    let (_, unshared) = staged_under(&registry, state, &passport, &tree, recorded, 0.0);
+    assert_eq!(flagged(&unshared), parts);
+    // Ожидание паспорта без затемнения.
+    let (_, undimmed) = staged_under(&registry, state, &passport, &tree, [239, 237, 232], 0.22);
+    assert_eq!(flagged(&undimmed), parts);
+}
+
+/// Состояние без `sheet.dim` доля затемнения не трогает: итог стадии снимка тот же при любой доле.
+#[test]
+fn scrim_share_leaves_states_without_a_sheet_alone() {
+    let state = "layout-all-zones";
+    let passport = passport(state, "dark-normal");
+    let tree = mirror(&passport);
+    let registry = registry_judging_window_fill();
+    for color in [[0, 0, 0], [30, 29, 27], [250, 249, 246]] {
+        let (_, none) = staged_under(&registry, state, &passport, &tree, color, 0.0);
+        let (_, full) = staged_under(&registry, state, &passport, &tree, color, 0.32);
+        assert_eq!(none, full, "{color:?}");
+    }
 }
 
 /// `coverage` на записи окна `inspect`: код и отчёт.

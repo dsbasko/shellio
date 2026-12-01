@@ -1525,6 +1525,38 @@ pub struct Snapshot<'a> {
     pub pixel: &'a dyn Fn(u32, u32) -> Option<[u8; 3]>,
     /// Эталонная маска значка паспорта по ключу.
     pub mask: &'a dyn Fn(&str) -> Result<Mask, String>,
+    /// Доля затемнения sheet в ячейке снимка: `--scrim-a` из `tokens.css`. Паспорт её не несёт.
+    pub scrim: f64,
+}
+
+/// Ключ затемнения sheet в паспорте.
+pub const SHEET_DIM: &str = "sheet.dim";
+
+/// Затемнение sheet над участками окна владельца (ADR-0037, «Уточнено в P1.7: затемнение sheet»):
+/// цвет — заливка видимого [`SHEET_DIM`] паспорта, доля — [`Snapshot::scrim`]. Плашка sheet с
+/// потомками лежит над затемнением и его не получает. `None` — участок не под затемнением.
+pub fn sheet_veil(passport: &Passport, ck: &str, scrim: f64) -> Option<Tint> {
+    if ck == "sheet" || ck.starts_with("sheet.") {
+        return None;
+    }
+    let dim = judge_parent(passport, SHEET_DIM)
+        .filter(|dim| !hidden(passport, dim))?
+        .fill?;
+    Some(Tint {
+        color: Rgb::new(dim.r, dim.g, dim.b),
+        alpha: scrim,
+    })
+}
+
+/// Цвет под слоем `veil`: непрозрачный, если слой есть, иначе прежний.
+fn veiled(color: Rgba, veil: Option<Tint>) -> Rgba {
+    match veil {
+        Some(veil) => {
+            let Rgb { r, g, b } = blend(Rgb::new(color.r, color.g, color.b), veil);
+            Rgba { r, g, b, a: 1.0 }
+        }
+        None => color,
+    }
 }
 
 /// Поле снимка, которое стадия не судила: исход сверки с ним — ошибка исполнения.
@@ -1550,7 +1582,8 @@ pub struct Staged {
 /// вкладкой — поперечной серией ([`underline_mismatch`]), вуаль и тон плитки — медианой
 /// свободного промежутка строки вкладок ([`free_strip`]) против заливки полосы продукта под
 /// заливкой псевдоэлемента паспорта; в полосе без промежутка основа — вкладка, затем заглушка на
-/// месте тела. Поле, которому не хватило входа, попадает в
+/// месте тела. Ожидание участка окна владельца под затемнением sheet — под [`sheet_veil`], как и
+/// фон, против которого ищутся чернила значка. Поле, которому не хватило входа, попадает в
 /// [`Staged::unjudged`].
 pub fn snapshot_stage(
     passport: &Passport,
@@ -1567,6 +1600,7 @@ pub fn snapshot_stage(
         let ck = check.ck.as_str();
         let element = judge_parent(passport, ck);
         let node = product.keyed(ck).filter(|n| n.visible);
+        let veil = sheet_veil(passport, ck, snapshot.scrim);
         let judged: Result<Option<Mismatch>, String> = match (check.kind, check.field) {
             (SnapshotKind::Mask, _) => {
                 node.ok_or_else(|| "нет узла продукта".to_owned())
@@ -1660,12 +1694,15 @@ pub fn snapshot_stage(
                                         alpha: tint.a,
                                     },
                                 );
-                                let expected = Rgba {
-                                    r: over.r,
-                                    g: over.g,
-                                    b: over.b,
-                                    a: 1.0,
-                                };
+                                let expected = veiled(
+                                    Rgba {
+                                        r: over.r,
+                                        g: over.g,
+                                        b: over.b,
+                                        a: 1.0,
+                                    },
+                                    veil,
+                                );
                                 fill_mismatch(ck, Field::Fill, expected, median)
                             }),
                         None => Err(
@@ -1679,7 +1716,7 @@ pub fn snapshot_stage(
                 Some((element, fill)) => {
                     let frame = node.map_or(element.frame, |n| product.frame(n));
                     region_median(&frame, snapshot.scale, snapshot.pixel)
-                        .map(|median| fill_mismatch(ck, Field::Fill, fill, median))
+                        .map(|median| fill_mismatch(ck, Field::Fill, veiled(fill, veil), median))
                 }
                 None => Err("у элемента паспорта нет заливки".to_owned()),
             },
@@ -1688,10 +1725,13 @@ pub fn snapshot_stage(
                 (Some(color), Some(node)) => product_backdrop(product, node)
                     .and_then(|background| {
                         let frame = product.frame(node);
+                        let background = veiled(background, veil);
                         ink_color(&frame, background, snapshot.scale, snapshot.pixel)
                     })
                     .map(|ink| match ink {
-                        Some(median) => fill_mismatch(ck, Field::Color, color, median),
+                        Some(median) => {
+                            fill_mismatch(ck, Field::Color, veiled(color, veil), median)
+                        }
                         None => Some(Mismatch {
                             ck: ck.to_owned(),
                             field: Field::Color,
@@ -1730,6 +1770,7 @@ pub fn snapshot_stage(
                                 },
                             )
                         });
+                        let expected = veil.map_or(expected, |veil| blend(expected, veil));
                         underline_mismatch(
                             ck,
                             expected,
