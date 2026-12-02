@@ -124,7 +124,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=10
+DONE_STAGE=11
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -4297,6 +4297,204 @@ forget_steps() {
     failures+=("после «Забыть» fg-free-1, fg-free-2, fg-busy:$got, ожидалось kept gone kept (стёрт только оставшийся свободным из показанных свободных)")
 }
 
+# --- переключатель и новая рабочая область ---
+
+SWITCHER_TITLE="Проект и рабочая область"
+BENCH_FORM="Новая рабочая область"
+
+# Проверки для wait_tree и wait_overlay: последний аргумент — файл чтения.
+route_at() {
+  [[ "$(jv "$2" ok.value.route.workbench 2>/dev/null || echo нет)" == "$1" ]]
+}
+# Переключатель открыт: заголовок, «Сейчас» с этим текстом, ввод у поля.
+switcher_open() {
+  [[ "$(pop "$2" owner)" == switcher && "$(pop "$2" title)" == "$SWITCHER_TITLE" &&
+    "$(pop "$2" "rows[id=now].title")" == "$1" && "$(pop "$2" focused)" == true ]]
+}
+bench_sheet() {
+  [[ "$(sheet_of "$1" owner)" == workbench && "$(sheet_of "$1" title)" == "$BENCH_FORM" ]]
+}
+# Поле имени формы sheet с этим текстом и фокусом ввода.
+bench_field_is() {
+  [[ "$(comp "$2" sheet.body.content.form.field state.text_field.value 2>/dev/null || echo нет)" == "$1" &&
+    "$(comp "$2" sheet.body.content.form.field first_responder 2>/dev/null || echo нет)" == true ]]
+}
+# Открытая рабочая область с названием title у проекта project.
+route_named() {
+  /usr/bin/perl -MJSON::PP -e 'my ($p, $t) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    my $r = $v->{ok}{value}{route}{workbench} // exit 1;
+    for my $w (@{ $v->{ok}{value}{workspaces} }) { for my $x (@{ $w->{projects} }) { next unless $x->{id} eq $p;
+      for my $b (@{ $x->{workbenches} // [] }) { exit 0 if $b->{id} eq $r && $b->{title} eq $t } } }
+    exit 1' -- "$1" "$2" <"$3"
+}
+
+# Space w w при скрытой колонке навигатора в alpha / a-main: переключатель с «Сейчас: alpha · a-main» и вводом у
+# поля; Down ведёт выбор проектов до beta (колонка областей — области beta), «Сейчас» и маршрут прежние; Enter —
+# workbench.switcher от key с ревизией, переключатель закрыт, маршрут — выбранная область beta. Колонка навигатора
+# показывается снова.
+item_switcher() {
+  local item=switcher dir="$run/switcher" alpha
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/hide" layout hide navigator --workbench "$A1" --workspace "$ws" ||
+    fatal "условие пункта: $WHY"
+  ctl "$profile" "$dir/hidden" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || fatal "условие пункта: query.layout"
+  [[ "$(jv "$dir/hidden.stdout" ok.value.layout.hidden.navigator || echo ?)" == true ]] ||
+    fatal "условие пункта: колонка навигатора не скрыта: $(oneline "$dir/hidden.stdout" | cut -c 1-300)"
+  alpha="$(title_of "$dir/title" "$P_A")"
+  switcher_steps "$dir" "Сейчас: $alpha · a-main"
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/show" layout show navigator --workbench "$A1" --workspace "$ws" || fatal "$item: $WHY"
+  conclude "$item" "колонка навигатора скрыта; Space w w — workbench.switcher от key, «${SWITCHER_TITLE}» с «Сейчас: $alpha · a-main», ввод у поля; Down до beta — колонка областей beta, «Сейчас» и маршрут прежние ($A1); Enter — workbench.switcher от key с ревизией, переключатель закрыт, маршрут — выбранная область beta"
+}
+
+switcher_steps() {
+  local dir="$1" now="$2" n prev got bench
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_SPACE" || fatal "$item: Space не отправлен"
+  key "$dir/keys.log" "$K_W" || fatal "$item: w не отправлена"
+  press "$dir" leader workbench.switcher "$K_W" || {
+    failures+=("Space w w: $WHY")
+    return 0
+  }
+  [[ "$OUTCOME" == ok ]] || failures+=("Space w w: отказ $OUTCOME")
+  wait_overlay "$dir/opened" "переключатель с «${now}» и вводом у поля" switcher_open "$now" || {
+    failures+=("Space w w: $WHY")
+    return 0
+  }
+  got="$(pop "$dir/opened.stdout" switcher.project) $(pop "$dir/opened.stdout" switcher.workbench)"
+  [[ "$got" == "$P_A $A1" ]] || failures+=("при открытии выбраны «${got}», ожидались alpha и a-main ($P_A $A1)")
+  prev="$(pop "$dir/opened.stdout" switcher.project)"
+  for n in 1 2 3 4 5 6 7 8; do
+    [[ "$prev" != "$P_B" ]] || break
+    to_front "$dir" || fatal "$item: $WHY"
+    key "$dir/keys.log" "$K_DOWN" || fatal "$item: Down не отправлен"
+    wait_overlay "$dir/down-$n" "выбор проекта ушёл с $prev" all_of "pop_is owner switcher" \
+      "pop_not switcher.project $prev" || {
+      failures+=("Down $n: $WHY")
+      return 0
+    }
+    prev="$(pop "$dir/down-$n.stdout" switcher.project)"
+  done
+  [[ "$prev" == "$P_B" ]] || {
+    failures+=("Down не довёл выбор до beta ($P_B): выбран $prev")
+    return 0
+  }
+  overlay_read "$dir/at-beta" || fatal "$item: ui.overlay не прочитан"
+  bench="$(pop "$dir/at-beta.stdout" switcher.workbench)"
+  [[ "$bench" == "$B1" || "$bench" == "$B2" ]] ||
+    failures+=("выбранная область «${bench}» не область beta ($B1, $B2)")
+  got="$(pop "$dir/at-beta.stdout" "rows[id=w:$B1].title") $(pop "$dir/at-beta.stdout" "rows[id=w:$B2].title")"
+  [[ "$got" == "b-main b-feat" ]] || failures+=("колонка областей у beta: «${got}», ожидалось «b-main b-feat»")
+  got="$(pop "$dir/at-beta.stdout" "rows[id=now].title")"
+  [[ "$got" == "$now" ]] || failures+=("до Enter «Сейчас» — «${got}», ожидалась прежняя «${now}»")
+  got="$(route_of "$dir/route-before")"
+  [[ "$got" == "$A1" ]] || failures+=("до Enter маршрут $got, ожидался прежний $A1")
+  press "$dir" enter workbench.switcher "$K_ENTER" || {
+    failures+=("Enter: $WHY")
+    return 0
+  }
+  [[ "$OUTCOME" == ok && "$KREV" =~ ^[0-9]+$ ]] || failures+=("Enter: исход $OUTCOME, ревизия $KREV")
+  wait_overlay "$dir/closed" "переключатель закрыт" pop_closed || failures+=("Enter: $WHY")
+  wait_tree "$dir/routed" "маршрут — выбранная область beta $bench" route_at "$bench" || failures+=("Enter: $WHY")
+}
+pop_not() {
+  [[ "$(pop "$3" "$1")" != "$2" ]]
+}
+
+# Space w n в alpha / a-main: форма «Новая рабочая область» с вводом у пустого поля, выборы шаблонов и worktree
+# недоступны с объяснением; nb-one и Enter — workbench.new и workbench.open от button, форма закрыта, открыта новая
+# область nb-one проекта alpha. Снова Space w n, занятое a-feat и Enter — сообщение строки статуса, форма открыта,
+# маршрут и число областей прежние; Esc закрывает её.
+item_workbench_new() {
+  local item=workbench-new dir="$run/workbench-new" count
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  count="$(benches_of "$dir/count" "$(title_of "$dir/title" "$P_A")")"
+  [[ "$count" =~ ^[0-9]+$ ]] || fatal "условие пункта: число областей alpha не прочитано"
+  bench_new_steps "$dir" "$count"
+  overlay_clear "$dir"
+  conclude "$item" "Space w n — workbench.new от key, «${BENCH_FORM}» с вводом у пустого поля, выборы template.terminal|agent|review и worktree недоступны с объяснением; nb-one и Enter — workbench.new и workbench.open от button, форма закрыта, открыта новая область nb-one проекта alpha; занятое a-feat — «Рабочая область «a-feat» уже есть» в строке статуса, форма открыта, маршрут и число областей прежние"
+}
+
+# Форма открыта клавишами Space w n; иначе WHY.
+bench_form() {
+  local dir="$1" name="$2"
+  to_front "$dir" || return 1
+  key "$dir/keys.log" "$K_SPACE" || {
+    WHY="Space не отправлен"
+    return 1
+  }
+  key "$dir/keys.log" "$K_W" || {
+    WHY="w не отправлена"
+    return 1
+  }
+  press "$dir" "$name" workbench.new "$K_N" || return 1
+  [[ "$OUTCOME" == ok ]] || {
+    WHY="отказ $OUTCOME"
+    return 1
+  }
+  wait_overlay "$dir/$name-sheet" "форма «${BENCH_FORM}»" bench_sheet || return 1
+  wait_ui "$dir/$name-field" "пустое поле имени с вводом" bench_field_is ""
+}
+
+bench_new_steps() {
+  local dir="$1" count="$2" id want got route made
+  bench_form "$dir" new || {
+    failures+=("Space w n: $WHY")
+    return 0
+  }
+  for id in template.terminal template.agent template.review worktree; do
+    want="Шаблоны рабочей области появятся позже"
+    [[ "$id" != worktree ]] || want="Рабочая область в новом worktree появится позже"
+    got="$(comp "$dir/new-field.stdout" "sheet.body.content.opt.$id" enabled 2>/dev/null || echo нет)|$(comp "$dir/new-field.stdout" "sheet.body.content.opt.$id" help 2>/dev/null || echo нет)"
+    [[ "$got" == "false|$want" ]] || failures+=("выбор $id: «${got}», ожидалось «false|$want»")
+  done
+  type_text "$dir" nb-one || fatal "$item: $WHY"
+  wait_ui "$dir/new-typed" "поле имени с текстом nb-one" bench_field_is nb-one || {
+    failures+=("ввод: $WHY")
+    return 0
+  }
+  receipts_last "$dir/create.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  receipts_seq "$dir/create" 2 || {
+    failures+=("Enter: $WHY")
+    return 0
+  }
+  [[ "$RECEIPTS" == "workbench.new button нет|workbench.open button нет" ]] ||
+    failures+=("Enter: квитанции «${RECEIPTS}», ожидались workbench.new и workbench.open от button без отказа")
+  wait_overlay "$dir/new-closed" "форма закрыта" sheet_closed || failures+=("Enter: $WHY")
+  wait_tree "$dir/created" "открыта новая область nb-one проекта alpha" route_named "$P_A" nb-one || {
+    failures+=("Enter: $WHY")
+    return 0
+  }
+  made="$(jv "$dir/created.stdout" ok.value.route.workbench)" || fatal "$item: нет маршрута"
+  ((count += 1))
+  bench_form "$dir" taken || {
+    failures+=("снова Space w n: $WHY")
+    return 0
+  }
+  type_text "$dir" a-feat || fatal "$item: $WHY"
+  wait_ui "$dir/taken-typed" "поле имени с текстом a-feat" bench_field_is a-feat || {
+    failures+=("занятое имя: $WHY")
+    return 0
+  }
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_ui "$dir/taken-note" "в строке статуса «Рабочая область «a-feat» уже есть»" status_is \
+    "Рабочая область «a-feat» уже есть" || failures+=("занятое имя: $WHY")
+  overlay_read "$dir/taken-sheet" || fatal "$item: ui.overlay не прочитан"
+  bench_sheet "$dir/taken-sheet.stdout" || failures+=("после занятого имени форма закрыта: $(oneline "$dir/taken-sheet.stdout" | cut -c 1-300)")
+  route="$(route_of "$dir/taken-route")"
+  [[ "$route" == "$made" ]] || failures+=("после занятого имени маршрут $route, ожидался прежний $made")
+  got="$(benches_of "$dir/taken-count" "$(title_of "$dir/taken-title" "$P_A")")"
+  [[ "$got" == "$count" ]] || failures+=("после занятого имени у alpha областей $got, ожидалось $count")
+}
+
 prepare
 preconditions
 setup_main
@@ -4327,6 +4525,8 @@ item_move_sheet
 item_move_follow
 item_cli_move_notify
 item_forget_bulk
+item_switcher
+item_workbench_new
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"

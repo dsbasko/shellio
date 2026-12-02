@@ -4307,3 +4307,19 @@
 - Проверка `stamp-diff.py` (`stamp-diff.log`): все 228 перенятых паспортов без поля `validity` совпадают с HEAD, изменённых по существу нет. Новые паспорта — только `workbench-new`.
 - `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (`check-fast.log`) — код 0: `fmt`, `clippy` всего workspace и 1008 тестов.
 - После подсказки выбора под указателем рубеж повторён (`check-fast-2.log`) — код 0, 1008 тестов.
+
+## Task 44
+
+Итерация 2026-12-02, 20:25–20:45. Сырые выводы — `target/runs/20261128-navigator-panel/task-44/`: `bundle.log`, `navigator-1.log`, `navigator-1.result.json`, `navigator-1.run.log`, `check-fast.log`, `test-e2e-nff.log`. AeroSpace не запущен, источник ввода ABC.
+
+### Пункты
+
+- `scripts/e2e/navigator.sh`: `DONE_STAGE=11`, пункты этапа 11 обязательны. Оба идут после `forget-bulk` на основном профиле и открывают `a-main` проекта alpha из CLI сами.
+- `switcher`: `layout hide navigator` открытой области, `layout.hidden.navigator` — условие пункта. `Space w w` — квитанция `workbench.switcher` от key; `ui.overlay` — владелец `switcher`, заголовок «Проект и рабочая область», строка `now` «Сейчас: alpha · a-main», `focused` — ввод у поля, выбраны alpha и `a-main`. `Down` в поле — без квитанции (`change_switcher` её не пишет), поэтому шаг судится сменой `popover.switcher.project`, до восьми шагов до beta. У beta строки `w:<b-main>` и `w:<b-feat>`, выбранная область — одна из них, «Сейчас» и маршрут прежние. `Enter` — квитанция `workbench.switcher` от key с ревизией (`Sent::command` под именем действия), переключатель закрыт, маршрут — выбранная область. Колонка навигатора показывается после пункта.
+- `workbench-new`: `Space w n` — квитанция `workbench.new` от key, sheet владельца `workbench` «Новая рабочая область», поле `sheet.body.content.form.field` пустое и first responder. Выборы `sheet.body.content.opt.template.terminal|agent|review` — `enabled=false` с `help` «Шаблоны рабочей области появятся позже», `opt.worktree` — с «Рабочая область в новом worktree появится позже». `nb-one` и `Enter` — квитанции `workbench.new` и `workbench.open` от button без отказа, sheet закрыт, маршрут — область `nb-one` проекта alpha. Снова `Space w n`, `a-feat` и `Enter` — квитанции нет (`run_workbench_action` отказ пишет только в строку статуса), `status.message` «Рабочая область «a-feat» уже есть», sheet открыт, маршрут и число областей alpha прежние; `Esc` закрывает его.
+
+### Прогон и рубеж
+
+- `make bundle` на `43356735` (`bundle.log`) — код 0.
+- Полный `scripts/e2e/with-latin-input.sh scripts/e2e/navigator.sh` (`navigator-1.log`, каталог прогона `target/e2e/navigator/20261202-203802-59423/`) — код 0: 28 `pass`, в том числе `switcher` и `workbench-new` с первого прогона; `not_run` — `nav-collapse` и пункты этапов 12–13.
+- `make check-fast PKGS="shellio-e2e"` (`check-fast.log`) — код 2: `fmt` и `clippy` workspace прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (14 ключей `status.hint.*`, коммит владельца `412016b7`). `cargo test --locked -p shellio-e2e --no-fail-fast` (`test-e2e-nff.log`) — тот же единственный отказ, каркас `navigator_scenario_writes_result_json_without_a_bundle` проходит.

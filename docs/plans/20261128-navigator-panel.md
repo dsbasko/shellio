@@ -2659,10 +2659,14 @@
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
 
-- [ ] пункты `switcher`, `workbench-new`; прогон `navigator.sh`: пункты задачи `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 44».
+
+- [x] пункты `switcher`, `workbench-new`; прогон `navigator.sh`: пункты задачи `pass` (`DONE_STAGE=11`, пункты идут после `forget-bulk`; `switcher` — колонка навигатора скрыта `layout hide`, `Space w w`, `Down` до beta, «Сейчас» и маршрут прежние, `Enter` — маршрут на выбранную область beta; `workbench-new` — `Space w n`, четыре выбора `enabled=false` с объяснением, `nb-one` + `Enter` — `workbench.new` и `workbench.open` от button, занятое `a-feat` — сообщение строки статуса, форма открыта; полный прогон — код 0, 28 `pass`, `not_run` — `nav-collapse` и пункты этапов 12–13)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2: `fmt` и `clippy` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, ключи `status.hint.*` коммита `412016b7`, как в задачах 40–43; `cargo test -p shellio-e2e --no-fail-fast` — тот же единственный отказ, `task-44/test-e2e-nff.log`)
 
 ### Task 45: Рубеж этапа 11
+
+Передача задачи 44: пункты `switcher` и `workbench-new` обязательны (`DONE_STAGE=11`), прогон задачи 44 на бандле `43356735` — код 0 (`target/runs/20261128-navigator-panel/task-44/`); `switcher` оставляет колонку навигатора показанной, `workbench-new` — область `nb-one` у alpha.
 
 Передача задачи 41.1: встроенного экрана не было в задачах 37, 41 и 41.1 — тёмные снимки `appkit.sh`, `layout.sh`, `plugins.sh`, пиксельные поля сверки, `key-latency-120` и `palette-latency` судит этот рубеж на встроенном дисплее 120 Гц; без него — снова `not_run` «нет встроенного экрана» с передачей. База ключей сверки вне `status.*` — `target/runs/20261128-navigator-panel/task-41.1/cur.keys`.
 
