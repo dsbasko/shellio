@@ -6099,9 +6099,10 @@ fn scan_folder(generation: u64, command: Command, scope: TreeScope) {
         &command,
         ReceiptSource::Button,
     ));
+    let echo = NOTIFICATIONS.with(|stream| stream.borrow_mut().quiet_scan(workspace));
     runtime.spawn(async move {
         let outcome = core.request_cancellable(scope, command, cancel).await;
-        defer(move |_| scanned(generation, workspace, &root, tag, outcome));
+        defer(move |_| scanned(generation, workspace, &root, tag, echo, outcome));
     });
 }
 
@@ -6112,8 +6113,16 @@ fn scanned(
     workspace: WorkspaceId,
     root: &std::path::Path,
     tag: Option<Sent>,
+    echo: notifications::EchoToken,
     outcome: Result<Reply, CoreError>,
 ) {
+    let reply = outcome.as_ref().ok().map(|reply| reply.revision);
+    let seen = MIRROR.with(|mirror| mirror.borrow().as_ref().map(Mirror::revision));
+    NOTIFICATIONS.with(|stream| {
+        stream
+            .borrow_mut()
+            .settle(echo, reply, seen.unwrap_or_default());
+    });
     match &outcome {
         Ok(reply) => note_receipt(tag, Ending::Reply(reply)),
         Err(error) => note_receipt(tag, Ending::Refused(error)),

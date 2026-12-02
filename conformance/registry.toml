@@ -350,6 +350,13 @@ surface = "layout"
 scene = "p17"
 recipe = "workspace-edit"
 
+[[state]]
+id = "ws-300"
+step = "P1.7"
+surface = "layout"
+scene = "p17"
+recipe = "ws-300"
+
 # Исключения: таблицы «Исключения этого плана» планов prototype-conformance, conformance-closure, navigation-keymap и command-overlays.
 
 [[exception]]
@@ -637,6 +644,7 @@ recipes = ["ws-empty"]
 [[assignment]]
 scenario = "ws-300"
 step = "P1.7"
+recipes = ["ws-300"]
 
 [[assignment]]
 scenario = "ws-other-wait"

@@ -2178,8 +2178,38 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `plugins/navigator/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`, `crates/shellio-conformance/src/`
 
-- [ ] правка прототипа «`data-ck` выбора, форм добавления, поиска в папке и занятого корня», состояния `ws-300`, `project-picker`, `add-scan-results`, `root-taken` с рецептами, полный `make passports`
-- [ ] рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 35.2».
+
+⚠️ Деление задачи: в итерацию вошло состояние `ws-300` — правки прототипа оно не требует (шаг `register_projects` и уведомление прототипа есть с задачи 2), пересъём одного состояния. `project-picker` с `data-ck` выбора и недоступным «Клонировать…» — задача ➕ 35.2.1, формы каталога (`add-scan-results`, `root-taken`) — задача ➕ 35.2.2: одних `data-ck` им мало. Журнал, «Деление».
+
+⚠️ Решение исполнителя: уведомление `ws-300` в продукте — `Notifications::observe` по `ProjectInserted` вне списка из сокета: «Добавлено N проектов», текст прототипа, тон `ok`, без действия, по одному на воркспейс события; поиск формы идёт тем же входом сокета (`request_cancellable`), его отклик ждётся эхом `Notifications::quiet_scan` и уведомления не даёт (итоги показывает форма), папка в списке — тоже. Журнал, «Уведомление регистрации».
+
+- [x] правка прототипа «`data-ck` выбора, форм добавления, поиска в папке и занятого корня», состояния `ws-300`, `project-picker`, `add-scan-results`, `root-taken` с рецептами, полный `make passports` (в итерацию вошло `ws-300`: рецепт `register_projects` фикстуры `services` с постусловием мира `p17`, состояние в реестре, в пяти списках исключений состояний P1.7 и в назначении `ws-300`; уведомление регистрации из CLI в продукте, эхо поиска формы `quiet_scan` в `scanned` окна, тест `cli_registration_outside_the_list_is_counted_once_per_workspace`, `docs/ux.md`, поток 14; прототип не менялся — `make passports STATES="ws-300"`, код 0, четыре ячейки, паспорт: «4 из 345», `status.toast` «Добавлено 300 проектов»; вид в окне — `not_run`, судит рубеж задачи 37; остальное — задачи ➕ 35.2.1 и ➕ 35.2.2)
+- [x] рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance"` (код 0 с первого прогона, `task-35.2/check-fast.log`; после эха поиска формы — код 0, `check-fast-2.log`)
+
+### Task 35.2.1: ➕ Выбор (этап 9): `project-picker`, `data-ck` выбора и пересъём
+
+Передача задачи 35.2: имена узлов продукта — `chrome.picker` (`.title`, `.hint.key`, `.hint.text` без `ck`), `chrome.picker.body` (без `ck`, как `.pop-b`), `chrome.picker.body.content` (`.field`, `.list`, `.list.empty`, `.more`, `.button.<id>` — без `ck`), строки — `chrome.picker.row.<n>` с частями `.label`, `.sub`, `.check`. В прототипе (`S.projPick`, `projects.js:660`) ключей нет, текст подсказки — голый текст `.meter` после `kbd`: ему нужна обёртка без изменения вида. Отметка строки продукта — галочка `.ws-check` (`PopoverLead::Check`, пустое место у невыбранной), у прототипа — флажок `K.check` (рамка у каждой строки): расхождение вида строки, правка продукта — здесь. «Клонировать…» подвала прототипа доступно: правка «недоступно при `capabilities_absent: ["clone"]`» — по таблице правок прототипа. Рецепт — `register_projects` один раз, затем `press_control` по `+` навигатора (ключ — из паспорта `navigator-left`) в каждой ячейке.
+
+Передачи задач 35.1.2 и 4 — в начале задачи 35.2: промежуток плашки `Enter` и текста подсказки и шрифт `.meter` против прототипа не сверялись; рисунок ссылки «Открыть каталог» строки «Показано 100 из N» фильтра навигатора (`.lnk`, `navigator.js:111`) против `data-ck`.
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`, `crates/shellio-conformance/src/`
+
+- [ ] правка прототипа «`data-ck` выбора; «Клонировать…» недоступно в нижнем действии выбора», шаблоны ключей `chrome.picker.*` в `keys.rs` и род в `cdp.rs`, `ck` узлов выбора в продукте, флажок строки по прототипу; состояние `project-picker` с рецептом, полный `make passports` (перенятые не меняются)
+- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit plugin-navigator shellio-conformance"`
+
+### Task 35.2.2: ➕ Формы каталога (этап 9): `add-scan-results`, `root-taken` и пересъём
+
+Передача задачи 35.2: одних `data-ck` формам мало. Итоги поиска продукта — отдельный этап формы («Найдено в «…»», «Готово», только «Показать слева» справа, `project.scan` сам регистрирует находки), у прототипа — та же вкладка «Найти в папке» с левой галочкой отбора и «Добавить N проектов, показать M»; строка занятого корня прототипа несёт «Перенести сюда», продукт получает его только в задаче 38. Нужна записанная ⚠️ развязка вида с эталоном до пересъёма: правка продукта к прототипу или пункт `fail` с передачей; исключений исполнитель не добавляет. Узлы продукта — `sheet.body.content.folders.*` (журнал, «Task 34.2», «Ключи `ui.inspect`»), шаблонам нужны `keys.rs` и `cdp.rs`. `SCAN` прототипа — зашитый список `~/src/...` на таймере, продукт ищет в настоящей папке: рецепт готовит папку сам.
+
+Передачи задач 22 и 34.3 — в начале задачи 35.2: краска нажатия кнопки sheet и прокрутка тела sheet к контролу под фокусом наблюдаются на формах каталога; тексты продукта без эталона («Добавлен как «…»», «Выбрать папки…», «Выбрать», «Готово», «Показать N проектов», «Найдено в «…»», строки `failed:`) требуют записанного решения.
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`, `crates/shellio-conformance/src/`
+
+- [ ] правка прототипа «`data-ck` форм добавления, поиска в папке и занятого корня; «Клонировать…» недоступно во вкладке формы добавления», шаблоны ключей `sheet.body.content.folders.*`, развязка вида итогов поиска и занятого корня с эталоном; состояния `add-scan-results`, `root-taken` с рецептами, полный `make passports` (перенятые не меняются)
+- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"`
 
 ### Task 36: Выбор и формы (этап 9): пункты
 

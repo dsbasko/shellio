@@ -258,6 +258,9 @@ pub struct EchoToken(u64);
 enum ListEdit {
     Show,
     Hide,
+    /// Регистрация вне списка поиском формы: проекты до ответа неизвестны, отклик узнаётся по
+    /// воркспейсу.
+    Register,
 }
 
 /// Отмена ждёт своё событие: её показ или скрытие не дают нового уведомления, как в прототипе.
@@ -569,6 +572,12 @@ impl Notifications {
         }
     }
 
+    /// Поиск в папке формы окна: его регистрация уведомления не даёт, итоги показывает форма.
+    /// Исход команды окно отдаёт в [`Self::settle`].
+    pub fn quiet_scan(&mut self, workspace: WorkspaceId) -> EchoToken {
+        self.expect(ListEdit::Register, workspace, &[])
+    }
+
     fn expect(
         &mut self,
         edit: ListEdit,
@@ -616,8 +625,15 @@ impl Notifications {
         let mut shown: BTreeMap<WorkspaceId, Vec<ProjectId>> = BTreeMap::new();
         let mut removed: BTreeMap<WorkspaceId, Vec<ProjectId>> = BTreeMap::new();
         let mut restored: BTreeMap<WorkspaceId, Vec<ProjectId>> = BTreeMap::new();
+        let mut registered: BTreeMap<WorkspaceId, usize> = BTreeMap::new();
         for change in &event.changes {
             match change {
+                // Регистрация вне списка — поиск в папке; у поиска формы отклик ждётся (`quiet_scan`).
+                Change::ProjectInserted { project, .. }
+                    if origin == Origin::Socket && project.list_position.is_none() =>
+                {
+                    *registered.entry(project.workspace).or_default() += 1;
+                }
                 Change::ProjectPositionSet {
                     project,
                     workspace,
@@ -735,6 +751,14 @@ impl Notifications {
                 _ => format!("Вернуть: {}", projects_word(projects.len())),
             };
             self.post(workspace, Draft::new(Tone::Ok, title));
+        }
+        for (workspace, count) in registered {
+            if self.echoed(ListEdit::Register, workspace, &[]) {
+                continue;
+            }
+            let draft = Draft::new(Tone::Ok, format!("Добавлено {}", projects_word(count)))
+                .text("Опроса и наблюдения за ними нет, пока они не открыты.");
+            self.post(workspace, draft);
         }
         for (workspace, projects) in forgotten {
             let title = match projects.len() {
@@ -1126,6 +1150,69 @@ mod tests {
         stream.advance(Some(acted), 1);
         assert!(stream.get(plain).is_none());
         assert!(stream.get(acted).is_some());
+    }
+
+    fn inserted(n: u32, workspace: WorkspaceId, list_position: Option<u32>) -> Change {
+        Change::ProjectInserted {
+            project: Project {
+                id: pr(n),
+                workspace,
+                title: Title::new(&format!("service-{n:03}")).unwrap(),
+                list_position,
+                removed_at: None,
+                last_opened_at: None,
+                last_workbench: None,
+            },
+            roots: Vec::new(),
+        }
+    }
+
+    /// Сцена сверки `ws-300`: поиск в папке из CLI регистрирует проекты вне списка.
+    #[test]
+    fn cli_registration_outside_the_list_is_counted_once_per_workspace() {
+        let (mut stream, mut state) = (Notifications::default(), world());
+        let found: Vec<Change> = (10..310).map(|n| inserted(n, ws(1), None)).collect();
+        feed(&mut stream, &mut state, 1, Some(Origin::Socket), found);
+        assert_eq!(titles(&stream, ws(1)), ["Добавлено 300 проектов"]);
+        let shown = stream.shown(ws(1)).unwrap();
+        assert_eq!(
+            shown.text,
+            "Опроса и наблюдения за ними нет, пока они не открыты."
+        );
+        assert_eq!(shown.tone, Tone::Ok);
+        assert_eq!(shown.action_label(), None);
+        // Папка, добавленная в список, уведомления не даёт.
+        feed(
+            &mut stream,
+            &mut state,
+            2,
+            Some(Origin::Socket),
+            vec![inserted(400, ws(1), Some(3))],
+        );
+        // Поиск формы идёт с входом сокета (`request_cancellable`): его отклик ждётся и тих.
+        let echo = stream.quiet_scan(ws(1));
+        stream.settle(echo, Some(Revision(4)), Revision(2));
+        feed(
+            &mut stream,
+            &mut state,
+            4,
+            Some(Origin::Socket),
+            vec![inserted(401, ws(1), None), inserted(402, ws(1), None)],
+        );
+        assert_eq!(titles(&stream, ws(1)), ["Добавлено 300 проектов"]);
+        // Следующий поиск из CLI уведомляет снова.
+        feed(
+            &mut stream,
+            &mut state,
+            5,
+            Some(Origin::Socket),
+            vec![inserted(403, ws(1), None)],
+        );
+        assert_eq!(
+            titles(&stream, ws(1)),
+            ["Добавлено 300 проектов", "Добавлено 1 проект"]
+        );
+        assert!(titles(&stream, ws(2)).is_empty());
     }
 
     /// Пара сцены сверки `notification-list`: перенос из CLI и возврат убранного проекта.
