@@ -2216,7 +2216,27 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`, `crates/shellio-conformance/src/`
 
-- [ ] правка прототипа «`data-ck` форм добавления, поиска в папке и занятого корня; «Клонировать…» недоступно во вкладке формы добавления», шаблоны ключей `sheet.body.content.folders.*`, развязка вида итогов поиска и занятого корня с эталоном; состояния `add-scan-results`, `root-taken` с рецептами, полный `make passports` (перенятые не меняются)
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 35.2.2».
+
+⚠️ Деление задачи: в итерацию вошло `root-taken` — вид занятого корня у продукта уже есть на этапе `Add` «Папок»; `add-scan-results` — задача ➕ 35.2.3: итоги поиска продукта — отдельный этап без вкладок и поля, находки уже зарегистрированы (ADR-0025), а `SCAN` прототипа — зашитый список `~/src/...`. Журнал, «Деление».
+
+⚠️ Решение исполнителя: «Перенести сюда» строки занятого корня — `fail` `conform-root-taken` до задачи 38, «Выбрать папки…» — узел продукта без эталона (`NSOpenPanel` правила «Формы каталога»), `fail` с передачей владельцу; главное действие формы добавления — без плашки клавиши, как у прототипа. Журнал, «Развязка с эталоном», «Продукт».
+
+⚠️ Этап `Taken` продукта (форма после ответа `project.add` с отказами и ответов открытия) эталона не имеет: у прототипа главное действие добавляет только свободные пути; паспорт его не снимает, бэклог `catalog-taken-stage-has-no-prototype`. Журнал, «Развязка с эталоном».
+
+⚠️ Правка вне задачи: `kit.js` — `K.row` без ключа `.trail` по `trailCk: false`, `K.seg` с недоступным сегментом; съёмщик `conformance.js` читает `value` у `textarea`, как у `input`, иначе поле папок в паспорте пусто. Журнал, «Ключи формы».
+
+- [x] правка прототипа «`data-ck` форм добавления, поиска в папке и занятого корня; «Клонировать…» недоступно во вкладке формы добавления», шаблоны ключей `sheet.body.content.folders.*`, развязка вида итогов поиска и занятого корня с эталоном; состояния `add-scan-results`, `root-taken` с рецептами, полный `make passports` (перенятые не меняются) (в итерацию вошло `root-taken`: `S.projAdd` с `ck: 'sheet'` и ключами `folders.*`, недоступное «Клонировать», 18 шаблонов, тест `catalog_folder_form_keys_take_their_element_kinds`, рецепт `+` → «Добавить папку…» → путь `dotfiles`; полный `make passports` — код 0, 204 перенятых паспорта отличаются только `validity`, `inventory.json` — штамп `prototype`; вид в окне — `not_run`, судит рубеж задачи 37; `add-scan-results` — задача ➕ 35.2.3)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (код 0 с первого прогона, `task-35.2.2/check-fast.log`)
+
+### Task 35.2.3: ➕ Формы каталога (этап 9): `add-scan-results` и пересъём
+
+Передача задачи 35.2.2: ключи формы добавления (`sheet.body.content.folders.*`, 18 шаблонов, `kind_of` для `textarea` и сегментов) и вкладки поиска до итогов (`.label`, `.field`, `.field.button`, `.note`) в прототипе есть; строкам находок (`.scan-row`: левый флажок отбора, строка, `.scan-show`) ключей нет. Итоги продукта — этап `Results` (`catalog_form.rs`, `results_view`): без вкладок и поля, «Найдено в «…»», «Добавлен как «…»», «Готово»/«Показать N проектов» с плашкой `Enter`; у прототипа — вкладка «Найти в папке», «Будет добавлен как», «Добавить N проектов, показать M» без плашки. `SCAN` прототипа — зашитые пути `~/src/...` на таймере: без своего источника находок пути паспорта и продукта не совпадут. Передачи задач 22 и 34.3 — сюда же: краска нажатия кнопки sheet и прокрутка тела к контролу под фокусом на формах каталога не наблюдались (`not_run`, нужен вид в окне), тексты без эталона «Выбрать» (`NSOpenPanel`) и строки `failed:` в паспорт `root-taken` не попали.
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`, `crates/shellio-conformance/src/`
+
+- [ ] развязка вида итогов поиска с эталоном (⚠️ до пересъёма: правка продукта к прототипу или пункт `fail` с передачей; исключений исполнитель не добавляет); `data-ck` строк находок; состояние `add-scan-results` с рецептом, который готовит папку сам; `make passports` (полный, если правится прототип; перенятые не меняются)
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"`
 
 ### Task 36: Выбор и формы (этап 9): пункты
@@ -2245,6 +2265,8 @@
 
 Передача задачи 35.2.1: одиночная сверка `project-picker` (`target/e2e/conformance/20261202-093958-90475`) — у `chrome.picker.*` расхождений нет; вне `status.*` остаются линия вкладки центра под плашкой и маска крестика вкладки низа под тенью (класс бэклогов `conform-overlay-covers-the-tab-underline`, `conform-overlay-shadow-darkens-chrome-ink`), в тёмной контрастной — заливка `::after` низа и правой части, как у `ws-300`. `ws-300` теперь в шести списках исключений.
 
+Передача задачи 35.2.2: `conform-root-taken` ждёт `fail` по двум причинам — нет «Перенести сюда» (`folders.row.1.button.2`, задача 38) и лишняя «Выбрать папки…» (`folders.choose`, решение владельца), которая сдвигает вниз строку, низ, кнопки и высоту sheet. `root-taken` — первый рецепт с `set_field`: шаг поля продукта на многострочном поле ни разу не исполнялся, его сбой будет `broken`, а не `fail`.
+
 Передача задачи 32: рубежи этапов 4–8 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): формальные `conform-*` и пункты этапов 4–8 судит этот рубеж. Копии задачи 32 (`target/runs/20261128-navigator-panel/task-32/`): `navigator.sh`, `plugins.sh`, `layout.sh` — код 0, `keyboard.sh` — код 3 только от `palette-latency`, `appkit.sh` — код 1 на self-check (➕ 32.2), его пункты, в том числе `window-cycle` передачи задачи 28, не судились, `conformance.sh` на встроенном экране — код 3: вне `status.*` только переданный набор `projects-*`, `ws-empty`, `navigator-list-empty` и расхождения задач ➕ 32.1 и 32.2. `make check` наследует отказы коммита `412016b7` (`coverage_subcommand_passes_the_recorded_p15_window`, `shellio-theme --test icons`).
 
 Передача задачи 32.1: в `workspace-popover` вне `status.*` остаются сдвиг поповера на 3 точки (исключение кнопки воркспейса ключи поповера не покрывает, бэклог `workspace-popover-shifted-with-the-workspace-button`), линия вкладки центра под плашкой поповера и шеврон под его тенью в тёмных ячейках (бэклоги `conform-overlay-covers-the-tab-underline`, `conform-overlay-shadow-darkens-chrome-ink`): решение владельца или правило оракула, до них — `fail`.
@@ -2253,6 +2275,8 @@
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–9 `pass`
 
 ### Task 38: Перенос (этап 10): модель sheet, «Забыть» и возврат
+
+Передача задачи 35.2.2: паспорт `root-taken` держит «Перенести сюда» второй кнопкой строки занятого корня (`sheet.body.content.folders.row.1.button.2`, `Offer` в `catalog_form.rs`); `conform-root-taken` до неё — `fail`.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`

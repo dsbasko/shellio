@@ -90,14 +90,18 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
             ElementKind::Container
         }
         // Сегменты и флажок тела (`.seg`, `.check`) — плитки с рамкой и радиусом без своего
-        // текста: подписи сегментов — дети-тексты, знак флажка — без ключа.
-        "span" if ck.contains(".body.") && matches!(last, "sections" | "box" | "check") => {
+        // текста: подписи сегментов — дети-тексты, знак флажка — без ключа. Вкладки формы папок
+        // sheet — те же сегменты.
+        "span"
+            if ck.contains(".body.") && matches!(last, "sections" | "box" | "check" | "tabs") =>
+        {
             ElementKind::Plate
         }
         // Разделитель крошек прототип рисует элементом `i`.
         "span" | "em" | "strong" | "b" | "i" | "label" => ElementKind::Text,
         // Строка фильтра панели — контрол с подложкой, её поле — текст: значение или placeholder.
-        "input" => ElementKind::Text,
+        // Многострочное поле формы — тоже текст.
+        "input" | "textarea" => ElementKind::Text,
         "div" if last == "filter" => ElementKind::Control,
         // Командная строка `:` — такой же контрол с подложкой: знак приглашения и поле — тексты.
         "div" if ck == "cmdline" => ElementKind::Control,

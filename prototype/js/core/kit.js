@@ -96,7 +96,7 @@ window.K = {};
 
   // Ключ сверки строки (`o.ck`) несёт сама строка, её части — `<ключ>.<часть>`. Клавиша `o.key` — плашка
   // `<ключ>.key` в конце `.row-r` после `o.trail`; у такой строки `.row-r` ключа `.trail` не несёт.
-  K.row = (o) => `<div class="${cx('row', o.on && 'on', o.quiet && 'quiet', o.dim && 'dim', o.indent && `in-${o.indent}`, o.tall && 'tall')}"${data(o)}${o.on ? ' data-cur="1"' : ''}>${o.lead || ''}${o.st ? `<span class="row-g">${K.status(o.st, '', o.ck && `${o.ck}.status`)}</span>` : o.icon ? `<span class="row-g">${icon(o.icon, 15, o.ck && `${o.ck}.icon`)}</span>` : ''}<span class="row-m"><span class="${cx('row-t', o.mono && 'mono')}"${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${o.title}</span>${o.sub ? `<span class="row-s"${o.ck ? ` data-ck="${o.ck}.sub"` : ''}>${o.sub}</span>` : ''}</span>${o.key != null ? `<span class="row-r">${o.trail || ''}${K.kbd(o.key, o.ck && `${o.ck}.key`)}</span>` : o.trail != null ? `<span class="row-r"${o.ck && o.trail !== '' ? ` data-ck="${o.ck}.trail"` : ''}>${o.trail}</span>` : ''}</div>`;
+  K.row = (o) => `<div class="${cx('row', o.on && 'on', o.quiet && 'quiet', o.dim && 'dim', o.indent && `in-${o.indent}`, o.tall && 'tall')}"${data(o)}${o.on ? ' data-cur="1"' : ''}>${o.lead || ''}${o.st ? `<span class="row-g">${K.status(o.st, '', o.ck && `${o.ck}.status`)}</span>` : o.icon ? `<span class="row-g">${icon(o.icon, 15, o.ck && `${o.ck}.icon`)}</span>` : ''}<span class="row-m"><span class="${cx('row-t', o.mono && 'mono')}"${o.ck ? ` data-ck="${o.ck}.label"` : ''}>${o.title}</span>${o.sub ? `<span class="row-s"${o.ck ? ` data-ck="${o.ck}.sub"` : ''}>${o.sub}</span>` : ''}</span>${o.key != null ? `<span class="row-r">${o.trail || ''}${K.kbd(o.key, o.ck && `${o.ck}.key`)}</span>` : o.trail != null ? `<span class="row-r"${o.ck && o.trail !== '' && o.trailCk !== false ? ` data-ck="${o.ck}.trail"` : ''}>${o.trail}</span>` : ''}</div>`;
 
   K.check = (state, o = {}) => `<span class="${cx('check', state === true && 'on', state === 'mixed' && 'mixed')}"${data(o)}>${state === true ? icon('check', 10) : state === 'mixed' ? '<i></i>' : ''}</span>`;
 
@@ -105,7 +105,8 @@ window.K = {};
   K.toggle = (on, o = {}) => `<span class="${cx('toggle', on && 'on')}"${data(o)}><i></i></span>`;
 
   // ck — ключ сверки сегментов; у сегмента с `it.ck` подпись `<ck>.label` и счётчик `<ck>.count`.
-  K.seg = (items, ck) => `<span class="seg"${ck ? ` data-ck="${ck}"` : ''}>${items.map((it) => `<button type="button" class="${cx('seg-i', it.on && 'on')}"${data(it)}>${it.icon ? icon(it.icon, 13) : ''}${it.ck ? `<span data-ck="${it.ck}.label">${it.label}</span>` : it.label}${it.count != null ? `<span class="seg-n"${it.ck ? ` data-ck="${it.ck}.count"` : ''}>${it.count}</span>` : ''}</button>`).join('')}</span>`;
+  // Недоступный сегмент (`it.disabled`) объясняет себя подсказкой `it.tip`, как кнопка.
+  K.seg = (items, ck) => `<span class="seg"${ck ? ` data-ck="${ck}"` : ''}>${items.map((it) => `<button type="button" class="${cx('seg-i', it.on && 'on')}"${data(it)}${it.disabled ? ` disabled${it.tip ? ` aria-description="${esc(it.tip)}"` : ''}` : ''}>${it.icon ? icon(it.icon, 13) : ''}${it.ck ? `<span data-ck="${it.ck}.label">${it.label}</span>` : it.label}${it.count != null ? `<span class="seg-n"${it.ck ? ` data-ck="${it.ck}.count"` : ''}>${it.count}</span>` : ''}</button>`).join('')}</span>`;
 
   K.banner = (tone, title, text = '', actions = '') => `<div class="${cx('banner', tone)}">${icon(tone === 'err' ? 'warn' : tone === 'ok' ? 'check' : tone === 'wait' ? 'warn' : 'info', 15)}<div class="banner-m"><b>${title}</b>${text ? `<span>${text}</span>` : ''}</div>${actions ? `<div class="banner-a">${actions}</div>` : ''}</div>`;
 

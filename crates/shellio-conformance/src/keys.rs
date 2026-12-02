@@ -255,6 +255,26 @@ pub const TEMPLATES: &[&str] = &[
     "sheet.body.content.form.order.down",
     "sheet.body.content.form.order.down.label",
     "sheet.body.content.form.note",
+    // Форма папок каталога: вкладки, подпись и поле с кнопкой, выбор папок, примечание, строки путей
+    // с названием, подписью, кнопками по порядку и галочкой «Показать слева».
+    "sheet.body.content.folders.tabs",
+    "sheet.body.content.folders.tabs.{n}",
+    "sheet.body.content.folders.tabs.{n}.label",
+    "sheet.body.content.folders.label",
+    "sheet.body.content.folders.field",
+    "sheet.body.content.folders.field.button",
+    "sheet.body.content.folders.field.button.label",
+    "sheet.body.content.folders.choose",
+    "sheet.body.content.folders.choose.label",
+    "sheet.body.content.folders.note",
+    "sheet.body.content.folders.row.{n}",
+    "sheet.body.content.folders.row.{n}.label",
+    "sheet.body.content.folders.row.{n}.sub",
+    "sheet.body.content.folders.row.{n}.button.{n}",
+    "sheet.body.content.folders.row.{n}.button.{n}.label",
+    "sheet.body.content.folders.row.{n}.show",
+    "sheet.body.content.folders.row.{n}.show.check",
+    "sheet.body.content.folders.row.{n}.show.label",
     "sheet.footer",
     "sheet.note",
     "sheet.action.{n}",
@@ -739,6 +759,39 @@ mod tests {
             kind_of("svg", "chrome.workspace.popover.row.1.check"),
             ElementKind::Icon
         );
+    }
+
+    #[test]
+    fn catalog_folder_form_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        use crate::registry::Surface;
+        let base = "sheet.body.content.folders";
+        for (tag, part, kind) in [
+            ("span", "tabs", ElementKind::Plate),
+            ("button", "tabs.2", ElementKind::Control),
+            ("span", "tabs.2.label", ElementKind::Text),
+            ("label", "label", ElementKind::Text),
+            ("textarea", "field", ElementKind::Text),
+            ("input", "field", ElementKind::Text),
+            ("button", "field.button", ElementKind::Control),
+            ("span", "field.button.label", ElementKind::Text),
+            ("div", "note", ElementKind::Text),
+            ("div", "row.1", ElementKind::Container),
+            ("span", "row.1.label", ElementKind::Text),
+            ("span", "row.1.sub", ElementKind::Text),
+            ("button", "row.1.button.2", ElementKind::Control),
+            ("span", "row.1.button.2.label", ElementKind::Text),
+            ("span", "row.1.show.check", ElementKind::Plate),
+        ] {
+            let key = format!("{base}.{part}");
+            assert_eq!(check_key(&key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, &key), kind, "{tag} {key}");
+            assert!(Surface::Layout.owns(&key), "{key}");
+        }
+        assert_eq!(check_key(&format!("{base}.choose.label")), Ok(()));
+        assert!(check_key(&format!("{base}.row.1.trail")).is_err());
+        assert!(check_key(&format!("{base}.add")).is_err());
     }
 
     #[test]

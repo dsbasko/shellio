@@ -442,7 +442,9 @@ pub fn add_view(state: &State, form: &Add, home: Option<&Path>) -> Option<AddVie
         },
         kind: Kind::Primary,
         enabled: form.tab == Tab::Folders && addable > 0 && !form.adding,
-        key: Some("Enter"),
+        // Клавиши у главного действия формы добавления прототип не рисует: в поле папок `Enter`
+        // переводит строку, действие идёт по `Cmd-Enter`.
+        key: None,
     };
     Some(AddView {
         title: format!("Добавить проект в «{}»", workspace.title.as_str()),
@@ -1943,9 +1945,12 @@ mod tests {
         assert_eq!(
             view.buttons
                 .iter()
-                .map(|button| (button.title.as_str(), button.enabled))
+                .map(|button| (button.title.as_str(), button.enabled, button.key))
                 .collect::<Vec<_>>(),
-            [("Отменить", true), ("Добавить 2 проекта", true)]
+            [
+                ("Отменить", true, Some("Esc")),
+                ("Добавить 2 проекта", true, None)
+            ]
         );
         let blog = &view.rows[2];
         assert_eq!(blog.id, "path:/src/blog");

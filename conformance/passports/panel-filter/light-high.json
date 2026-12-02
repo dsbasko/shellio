@@ -2782,7 +2782,7 @@
   "validity": {
     "cell": "light-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "6372b4c5fdc3b43572d5219f3c21f61902435b5ba6440a5dff6075210dd67d33",
+    "prototype": "3755e496c51bbd93ea095c137ca6343bca5966209bf50505d665767ecfac163f",
     "recipe": "3e00d106caf4a0be7c7c4f372832ded4468788c814b99d47cb21b46989f8a5a1",
     "scene": "d57fc59640fc2e7357035dc0a61ba54bdd3c66bd9e42968d309c530a63d89080",
     "schema": 8
