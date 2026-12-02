@@ -18,7 +18,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
 use shellio_theme::AppTheme;
 
-use crate::components::text_field::{FIELD_PAD_X, FIELD_PAD_Y, TextFieldState};
+use crate::components::text_field::{FIELD_PAD_X, FIELD_PAD_Y, TextFieldState, set_substitutions};
 use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode, NodeState};
 use crate::layer::{self, without_actions};
@@ -202,6 +202,8 @@ impl TextArea {
                 container.setLineFragmentPadding(0.0);
             }
         }
+        // Пути в поле буквальные: типографские кавычки и тире, замены и исправления их испортили бы.
+        set_substitutions(&text, false);
         text.setAccessibilityLabel(Some(&NSString::from_str(label)));
         scroll.setDocumentView(Some(&text));
         text.ivars().on_change.replace(Some(Box::new(on_change)));

@@ -878,7 +878,7 @@ fn replaced_text(editor: &NSText, range: NSRange) -> String {
 /// Ставит редактору поля системные замены ввода: типографские кавычки и тире, замены текста и
 /// исправление написания. `follow_system` — как в настройках системы, иначе выключены. Field
 /// editor окна общий у его полей, поэтому каждое поле настраивает его в начале своего ввода.
-fn set_substitutions(editor: &NSText, follow_system: bool) {
+pub(crate) fn set_substitutions(editor: &NSText, follow_system: bool) {
     let checker = objc2::class!(NSSpellChecker);
     // SAFETY: классовые свойства `NSSpellChecker` без аргументов, результат BOOL.
     let (quotes, dashes, replacement, correction): (bool, bool, bool, bool) = unsafe {

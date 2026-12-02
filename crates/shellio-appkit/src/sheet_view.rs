@@ -688,11 +688,10 @@ impl Sheet {
         let mut items = Vec::new();
         key_views(&self.plate, &mut items);
         let current = self.responder().as_deref().and_then(input_view);
-        let at = current.and_then(|current| {
-            items
-                .iter()
-                .position(|item| std::ptr::eq::<NSView>(&**item, &*current))
-        });
+        // Контрол круга может быть предком ввода: прокрутка многострочного поля берёт фокус за свой
+        // текстовый вид, и обход до него не спускается.
+        let at =
+            current.and_then(|current| items.iter().position(|item| current.isDescendantOf(item)));
         let Some(next) = focus_cycle(items.len(), at, forward) else {
             return false;
         };
