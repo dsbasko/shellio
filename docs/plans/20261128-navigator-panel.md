@@ -2341,8 +2341,29 @@
 
 Передача задачи 32.1: в `workspace-popover` вне `status.*` остаются сдвиг поповера на 3 точки (исключение кнопки воркспейса ключи поповера не покрывает, бэклог `workspace-popover-shifted-with-the-workspace-button`), линия вкладки центра под плашкой поповера и шеврон под его тенью в тёмных ячейках (бэклоги `conform-overlay-covers-the-tab-underline`, `conform-overlay-shadow-darkens-chrome-ink`): решение владельца или правило оракула, до них — `fail`.
 
-- [ ] `make check`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–9 `pass`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 37».
+
+⚠️ Препятствие: `make e2e` — шестой раз ошибка исполнения по неподконтрольному предусловию: запущен AeroSpace (pid 71386), исполнитель его не выключает (правило «GUI-проверки до финала и окружение»); `single-instance.sh` — код 0, `appkit.sh` — код 1 до первого пункта, остальные сценарии не запускались; формальные `conform-*` и пункты этапов 4–9 — `not_run`, обязательство перенесено в задачу 41; там же.
+
+⚠️ Решение исполнителя: дополнительно, не вместо пункта, прогнаны копии `navigator.sh`, `conformance.sh`, `appkit.sh`, `plugins.sh`, `layout.sh` и `keyboard.sh` без проверки оконного менеджера на бандле прогона `make e2e`, как в задачах 19, 26 и 32. Экран — только внешний «Redmi 27 NU» 60 Гц, встроенного нет: пиксельные поля сверки и снимки тёмной темы — `not_run` «нет встроенного экрана», а не `fail`; судится то, что даёт `ui.inspect`; там же, «Сверка копией».
+
+⚠️ Решение исполнителя: новые расхождения `root-taken` и `add-scan-results` по `ui.inspect` вне переданного задачами 35.2.2 и 35.2.3 и смена мира между ячейками `add-scan-results` вынесены задачей ➕ 37.1 по прецеденту задач 32 → 32.1, 32.2; там же.
+
+- [x] `make check` (код 2, не `pass`: отказ `coverage_subcommand_passes_the_recorded_p15_window` — расхождения только `status.hint.*`, коммит владельца `412016b7`; добор `cargo test --workspace --no-fail-fast` без проб — ещё только `shellio-theme --test icons` (значок `awake`); других отказов нет)
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–9 `pass` (код 2 цели, итог сценариев 1, не `pass`: AeroSpace запущен, `appkit.sh` остановился на предусловии; формальные пункты — `not_run`, перенос в задачу 41; ⚠️ выше. Дополнительно, не вместо: копия `navigator.sh` — код 0, все обязательные пункты этапов 4–9 `pass`, в том числе `picker-toggle`, `picker-limit`, `clone-unavailable`, `add-folders`, `scan-folder`, `root-taken-offer` (без «Перенести сюда»), `home`, `nav-show-hide`; копия `conformance.sh` — код 3: по `ui.inspect` у перенятых и этапов 4–8 расхождения вне `status.*` совпали с базой ключами и значениями задач 32.1.1, 32.2, 35.2.1, новые вне `root-taken` и `add-scan-results` — только пиксельные (внешний экран, `not_run`); `root-taken` и `add-scan-results` — переданное и новое (➕ 37.1); копия `appkit.sh` (дважды) — код 3: `single-instance`, `window-cycle` и прочие 21 `pass`, `fail` — тёмные снимки (внешний экран), `tabstrip-regimes` (бэклог `tabstrip-regimes-menu-deadline-includes-ax-walk`, этот монитор), `key-latency-60` на экране 60 Гц — p95 18,9–21 мс, известный исход этого монитора по правилу «Исход провала 16 мс» плана P1.3: тот же `fail` в планах P1.4, P1.5, `prototype-conformance` и `command-overlays` (p95 18–22 мс), передан владельцу планом P1.4; копия `plugins.sh` — код 3 только от тёмной ячейки `demo-snapshot` (внешний экран); копия `layout.sh` — код 3 только от тёмной ячейки `layout-snapshot` (внешний экран); копия `keyboard.sh` — код 3 без `fail`: 48 `pass`, в том числе `hot-reload`, `palette-latency` — `not_run` «нет встроенного экрана 120 Гц»)
+
+### Task 37.1: ➕ Сверка (этап 9): формы каталога по паспорту
+
+Передача задачи 37: копия `conformance.sh` на внешнем экране (`target/e2e/conformance/20261202-120254-69307/`, разбор — `target/runs/20261128-navigator-panel/task-37/judge-1.txt`, новые ключи — `new.keys`). Вне переданного задачами 35.2.2 и 35.2.3 по `ui.inspect`: у поля `sheet.body.content.folders.field` формы `root-taken` не читаются `color`, `font`, `line_height`, `truncated`; в `add-scan-results` `folders.row.N.show` — ребёнок строки 112×36, в паспорте — ребёнок `sheet.body.content` 112×18 по середине строки, «Найти» `folders.field.button` на 4 ниже (102 против 98); подписи кнопок sheet обеих форм высотой 15 против 18 (класс передачи задачи 30.2.2).
+Мир `add-scan-results` меняется между ячейками (наблюдалось): во второй–четвёртой находки «Уже есть в этом воркспейсе, вне списка» с `row.N.button.1` вместо `row.N.show`. Пиксельные поля на внешнем экране не судятся: сверка этой задачи — на встроенном экране, если его нет — `not_run` по пикселям с причиной.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/`, `scripts/e2e/conformance.sh`
+
+- [ ] причина каждого нового расхождения `root-taken` и `add-scan-results` установлена (продукт или мера) и устранена в продукте; прототип, паспорта, допуски и исключения не меняются; неустранённое — `fail` с передачей задаче 41
+- [ ] мир `add-scan-results` одинаков в четырёх ячейках (сброс находок после снимка ячейки в `conformance.sh` или запись пункта по правилу оракула)
+- [ ] сверка `root-taken` и `add-scan-results` копией `conformance.sh` во всех четырёх ячейках: вне `status.*` только переданное задачами 35.2.2 и 35.2.3 (нет «Перенести сюда», лишняя «Выбрать папки…» и сдвиг под ней; нет флажков `pick`, «Добавлен как», «Готово», счётчик навигатора)
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio shellio-e2e"`
 
 ### Task 38: Перенос (этап 10): модель sheet, «Забыть» и возврат
 
@@ -2378,6 +2399,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 41: Рубеж этапа 10
+
+Передача задачи 37: рубежи этапов 4–9 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): формальные `conform-*` и пункты этапов 4–9 судит этот рубеж. Копии задачи 37 (`target/runs/20261128-navigator-panel/task-37/`) шли на внешнем «Redmi 27 NU» 60 Гц без встроенного экрана: пиксельные поля сверки, тёмные снимки `appkit.sh` и `plugins.sh` не судились (`not_run`), их судит этот рубеж на встроенном экране; `tabstrip-regimes` и `key-latency-60` на этом мониторе — известные `fail` (бэклог `tabstrip-regimes-menu-deadline-includes-ax-walk`; `key-latency-60` — правило «Исход провала 16 мс», передан владельцу планом P1.4), на встроенном 120 Гц `key-latency-60` — `not_run`. `make check` наследует отказы коммита `412016b7`.
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–10 `pass`
