@@ -62,6 +62,78 @@ pub struct PopoverHint {
     pub text: String,
 }
 
+/// Группа подсказки шапки из нескольких групп: плашки клавиш подряд и текст после них.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PopoverMeterGroup {
+    /// Клавиши записью keymap.
+    pub keys: Vec<String>,
+    /// Текст после плашек вместе с пробелами вокруг, как в разметке прототипа.
+    pub text: String,
+}
+
+/// Промежуток перед плашкой клавиши после другой плашки (`kbd + kbd { margin-left: 3px }`):
+/// соседство считается по элементам, текст между ними его не снимает.
+const METER_KEY_GAP: f64 = 3.0;
+
+/// Часть подсказки шапки из нескольких групп по ширине.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MeterPart {
+    Key(f64),
+    /// Текст: ширина и высота набора.
+    Text(f64, f64),
+}
+
+/// Кадры частей подсказки шапки из нескольких групп в строке заголовка `title`: подряд у правого
+/// края строки, плашка после плашки — через 3; плашки и текст — по середине строки.
+fn meter_frames(title: Frame, parts: &[MeterPart]) -> Vec<Frame> {
+    let mut keys = 0;
+    let gaps: Vec<f64> = parts
+        .iter()
+        .map(|part| match part {
+            MeterPart::Key(_) => {
+                keys += 1;
+                if keys > 1 { METER_KEY_GAP } else { 0.0 }
+            }
+            MeterPart::Text(..) => 0.0,
+        })
+        .collect();
+    let total: f64 = parts
+        .iter()
+        .zip(&gaps)
+        .map(|(part, gap)| {
+            gap + match part {
+                MeterPart::Key(width) | MeterPart::Text(width, _) => width,
+            }
+        })
+        .sum();
+    let mut x = title.x + title.width - total;
+    parts
+        .iter()
+        .zip(&gaps)
+        .map(|(part, gap)| {
+            x += gap;
+            let frame = match *part {
+                MeterPart::Key(width) => Frame::new(
+                    x,
+                    title.y + (title.height - KEY_SIZE) / 2.0,
+                    width,
+                    KEY_SIZE,
+                ),
+                MeterPart::Text(width, height) => {
+                    Frame::new(x, title.y + (title.height - height) / 2.0, width, height)
+                }
+            };
+            x += frame.width;
+            frame
+        })
+        .collect()
+}
+
+/// Подсказка шапки из нескольких групп на главном потоке.
+struct Meter {
+    groups: Vec<(Vec<KeyBadge>, Retained<NSTextField>)>,
+}
+
 pub(crate) struct BoxIvars {
     _live: Live,
     /// Вид сам щелчков не принимает: щелчок мимо его подвидов уходит виду под ним.
@@ -181,6 +253,8 @@ pub struct Popover {
     title: Retained<NSTextField>,
     hint_key: KeyBadge,
     hint_text: Retained<NSTextField>,
+    /// Подсказка из нескольких групп (`.meter` переключателя); пусто — её нет.
+    meter: RefCell<Meter>,
     /// Видимая область тела: обрезает содержимое при прокрутке.
     clip: Retained<PopoverBox>,
     /// Содержимое тела во всю свою высоту.
@@ -243,6 +317,7 @@ impl Popover {
             title,
             hint_key,
             hint_text,
+            meter: RefCell::new(Meter { groups: Vec::new() }),
             clip,
             document,
             body: RefCell::new(None),
@@ -289,6 +364,34 @@ impl Popover {
         self.hint_text.setHidden(hint.is_none());
         *self.content.borrow_mut() = content;
         self.scroll.set(0.0);
+    }
+
+    /// Подсказка шапки из нескольких групп вместо [`PopoverHint`]; пусто — её нет. Видна только
+    /// с заголовком и без [`PopoverContent::hint`]; место ей даёт следующий показ.
+    pub fn set_meter(&self, groups: &[PopoverMeterGroup]) {
+        let mtm = MainThreadMarker::from(&*self.plate);
+        let mut meter = self.meter.borrow_mut();
+        for (keys, text) in meter.groups.drain(..) {
+            for key in keys {
+                key.view().removeFromSuperview();
+            }
+            text.removeFromSuperview();
+        }
+        for group in groups {
+            let keys = crate::status_line::key_badges(&group.keys)
+                .iter()
+                .map(|key| {
+                    let badge = KeyBadge::new(mtm, key);
+                    self.plate.addSubview(badge.view());
+                    badge
+                })
+                .collect();
+            let text = NSTextField::labelWithString(&NSString::from_str(&group.text), mtm);
+            self.plate.addSubview(&text);
+            meter.groups.push((keys, text));
+        }
+        drop(meter);
+        self.apply_theme();
     }
 
     /// Ставит компонент телом поповера вместо прежнего; место ему даёт следующий показ.
@@ -451,6 +554,19 @@ impl Popover {
         self.hint_text
             .setTextColor(Some(&layer::ns_color(colors.text_3)));
         self.hint_key.apply_theme(colors);
+        let meta = NSFont::systemFontOfSize_weight(theme.metrics.font.meta, regular);
+        let content = self.content.borrow();
+        let meter_shown = content.title.is_some() && content.hint.is_none();
+        drop(content);
+        for (keys, text) in &self.meter.borrow().groups {
+            text.setFont(Some(&meta));
+            text.setTextColor(Some(&layer::ns_color(colors.text_3)));
+            text.setHidden(!meter_shown);
+            for key in keys {
+                key.apply_theme(colors);
+                key.view().setHidden(!meter_shown);
+            }
+        }
     }
 
     fn place(&self, window: &MainWindow) {
@@ -518,6 +634,7 @@ impl Popover {
                     );
                     self.hint_key.place(key.x, key.y);
                 }
+                self.place_meter(title, content.hint.is_none());
             }
             self.clip.setFrame(inside(frames.body, plate).rect());
             let document = scrolled(frames.content, frames.body, scroll);
@@ -526,6 +643,44 @@ impl Popover {
                 body.setFrame(Frame::new(0.0, 0.0, document.width, document.height).rect());
             }
         });
+    }
+
+    /// Подсказка из нескольких групп в строке заголовка `title` в системе координат плашки.
+    fn place_meter(&self, title: Frame, shown: bool) {
+        let meter = self.meter.borrow();
+        let mut parts = Vec::new();
+        for (keys, text) in &meter.groups {
+            for key in keys {
+                key.view().setHidden(!shown);
+                parts.push(MeterPart::Key(key.width()));
+            }
+            text.setHidden(!shown);
+            let typeset =
+                NSAttributedStringNSStringDrawing::size(&*text.attributedStringValue()).width;
+            parts.push(MeterPart::Text(typeset, text.intrinsicContentSize().height));
+        }
+        if !shown || parts.is_empty() {
+            return;
+        }
+        let mut frames = meter_frames(title, &parts).into_iter();
+        for (keys, text) in &meter.groups {
+            for key in keys {
+                if let Some(frame) = frames.next() {
+                    key.place(frame.x, frame.y);
+                }
+            }
+            if let Some(frame) = frames.next() {
+                text.setFrame(
+                    Frame::new(
+                        frame.x - style::LABEL_INSET,
+                        frame.y,
+                        frame.width + 2.0 * style::LABEL_INSET,
+                        frame.height,
+                    )
+                    .rect(),
+                );
+            }
+        }
     }
 
     /// Узлы поповера для `ui.inspect` с ключами сверки; пусто, пока он скрыт. Тело ключа сверки
@@ -561,6 +716,19 @@ impl Popover {
                     inspect::typeset_node(&text, "Label", ck, &self.hint_text)
                         .with_ck(text.clone()),
                 );
+            } else {
+                for (at, (keys, text)) in self.meter.borrow().groups.iter().enumerate() {
+                    let group = format!("{ck}.meter.{at}");
+                    for (n, key) in keys.iter().enumerate() {
+                        nodes.push(key.node(&format!("{group}.key.{n}"), ck));
+                    }
+                    nodes.push(inspect::typeset_node(
+                        &format!("{group}.text"),
+                        "Label",
+                        ck,
+                        text,
+                    ));
+                }
             }
         }
         nodes.push(inspect::node(
@@ -675,6 +843,27 @@ mod tests {
         assert_eq!(text, Frame::new(187.0, 13.0, 180.0, 14.0));
         assert_eq!(key.x + key.width + HINT_GAP, text.x);
         assert_eq!(key.y, 11.0 + (18.0 - KEY_SIZE) / 2.0);
+    }
+
+    /// Подсказка из трёх групп: части подряд до правого края строки, плашка после плашки через 3,
+    /// в том числе через текст; всё по середине строки.
+    #[test]
+    fn meter_groups_end_at_the_right_of_the_title_line() {
+        let title = Frame::new(13.0, 11.0, 494.0, 18.0);
+        let parts = [
+            MeterPart::Key(17.0),
+            MeterPart::Key(17.0),
+            MeterPart::Text(50.0, 14.0),
+            MeterPart::Key(17.0),
+            MeterPart::Text(40.0, 14.0),
+        ];
+        let frames = meter_frames(title, &parts);
+        assert_eq!(frames[0].x + 17.0 + 3.0, frames[1].x);
+        assert_eq!(frames[1].x + 17.0, frames[2].x);
+        assert_eq!(frames[2].x + 50.0 + 3.0, frames[3].x);
+        assert_eq!(frames[4].x + frames[4].width, 13.0 + 494.0);
+        assert_eq!(frames[0].y, 11.0 + (18.0 - KEY_SIZE) / 2.0);
+        assert_eq!(frames[2].y, 13.0);
     }
 
     /// Содержимое тела начинается в начале видимой области и уходит вверх на прокрутку, не меняя

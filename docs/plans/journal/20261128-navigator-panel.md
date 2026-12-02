@@ -4152,3 +4152,38 @@
 
 - Первый прогон `make check-fast PKGS="shellio shellio-conformance shellio-appkit"` (`check-fast.log`) — код 2: `clippy::manual_clamp` в `switcher_body_layout`. Исправлено на `clamp(0.0, LIST_MAX)`.
 - Второй прогон (`check-fast-2.log`) — код 0: `fmt`, `clippy` всего workspace и 1000 тестов пакетов `shellio`, `shellio-conformance`, `shellio-appkit`.
+
+## Task 43.1
+
+Итерация 2026-12-02, с 17:33. Сырые данные — `target/runs/20261128-navigator-panel/task-43.1/`: `check-fast.log`, `check-fast-2.log`, `check-fast-3.log`, `bundle.log`, `bundle-2.log`, `smoke.sh`, `smoke-*`, `smoke-2-*`, `smoke-3-*`.
+
+### Вид
+
+- `SwitcherBody` (`crates/shellio-appkit/src/switcher_view.rs`) — по раскладке `switcher_body_layout` задачи 43: подписи строки «Сейчас» (`--t-sm`, `text_2`, имя проекта — вес 500 и `text`, усечение с «…», полное «проект · область» подсказкой), малая плоская «Вернуть», `TextField` запроса, две колонки — заголовок `.sec` (подпись прописными, вес 600, `SECTION_KERN`, `text_3`, как у разделов `overview` и `sheet_rows`), строки `PopoverRows` в своей видимой области с колёсиком и `reveal`, текст пустой колонки (раскладка `picker_empty_layout`), линия `.div-v`.
+- Выбранная строка колонки — курсор её `PopoverRows`: заливка `selection` (`--sel`) у обеих колонок, как `.row.on` и `.row.quiet.on` прототипа. Строки проектов — значок `folder` и число репозиториев, областей — значок `grid`.
+- `PopoverUi::open_switcher`/`set_switcher`: строки чтений `ui.overlay` прежние (`switcher_rows`, id `now`, `restore`, `p:<id>`, `w:<id>`), тело — новым составом; `set_rows` и `set_cursor` переключатель не трогают. После нового состава обе колонки прокручиваются к выбранной строке.
+- Окно: `on_workbench_switcher` открывает тело и слой `open_switcher` маршрутизатора; `sync_switcher` — `set_switcher`. Ввод — `set_query`, щелчок по строке и «Вернуть» — тем же `run_switcher_row` по id, что строки `ui.overlay`; `Enter` — `Switcher::go` (`go_switcher`), исход общий — `finish_switcher`.
+
+### Клавиши
+
+- Слой маршрутизатора — признак `switcher` у `PopoverLayer`-слоя (строк 0, курсора нет), исход `Decision::Switcher(SwitcherIntent)`. `Field` — `Pass`, `Pass` — таблице; автоповтор ведёт только шаг и фокус, `Cancel` снимает слой, `Cancel`/`Press`/`Open` защёлкивают клавишу, как строки поповера. Открытие другого поповера признак снимает. Общие `popover_key_intent` и `popover_list_key_intent` не менялись: прежние тесты маршрутизатора проходят без правок.
+- `Tab` — круг поля и «Вернуть» (`SwitcherBody::focus_step`), `Enter`/`Space` на «Вернуть» — `performClick`.
+
+### Шапка
+
+- ⚠️ Подсказка «↑↓ строка, ←→ колонка, ⏎ открыть» — `Popover::set_meter(&[PopoverMeterGroup])`: плашки `KeyBadge` и текст `.meter` (`--t-meta`, `text_3`). Текст групп — как в разметке прототипа, с пробелами и `&nbsp;` (« строка \u{a0} »), ширина — набором. Плашка после плашки — через 3 (`kbd + kbd { margin-left: 3px }`; соседство в CSS считается по элементам, текст между ними его не снимает, поэтому и `←` после « строка », и `⏎` после « колонка » — через 3). Части подряд до правого края строки заголовка (`justify-content: space-between`).
+- Вариант с новым полем `PopoverContent` отвергнут: менял бы все составы поповеров. `open` и `open_picker` снимают подсказку `set_meter(&[])`.
+
+### Подпись области
+
+- ⚠️ `S.switcher` подписывает область веткой (`sub: w.branch`), загрузчик сцены даёт `branch: 'main'`. У продукта ветки нет до P3.1, `workbench_lines` подписи не даёт: строка области в одну строку (26 против 36). По прецеденту задачи 41.2 (блок «Нет аккаунта…») данные не выдумываются; бэклог `prototype-switcher-workbench-branch-without-source`, решение по прототипу — задаче 43.2, которая снимает `workbench-switcher`.
+
+### Дымовой прогон
+
+- Первый прогон (`smoke-steps.log`) шёл в русской раскладке: набор в форме дал «ффффффф», а запрос переключателя остался пустым. Второй под `scripts/e2e/with-latin-input.sh` (`smoke-2-steps.log`): форма создала «feature», запрос переключателя по-прежнему пуст при `first_responder: true` у поля. Причина — `SwitcherBody` не держал `Rc` обработчика намерений: колбэки поля, строк и «Вернуть» держат его слабо (`Callback`), после `new` он освобождался. Исправлено полем `_on_intent`, как у `PickerBody`.
+- Третий прогон (`smoke-3-steps.log`, бандл `bundle-2.log`): CLI `ui switcher open` и `Space w w` открывают переключатель с выбором текущего места; `↓` выбирает billing и его первую область, `→`/`←` меняют колонку; ввод `bil` — заголовок «Проекты», одна строка, список 36; `Enter` — «Основной — billing / main»; `pay`, `→`, `Enter` — payments/main. AXPress строки «payments» — квитанция `workbench.switcher (button)` без ревизии, переключатель открыт (путь выбора проекта); AXPress «main» — область открыта, переключатель закрыт. Убранный текущий: «· Убран» после области, «Вернуть» у правого края (521,8 при правом крае 588), `Tab`, `Space` — квитанция `workbench.switcher (button)` ревизии 9, payments не убран. `Space w n`: форма `workbench`, «feature» + `Enter` — `workbench.new` и `workbench.open` новой области; занятое «main» — форма остаётся открытой.
+- Не наблюдалось: `project.open` проекта без областей из окна — в сцене у обоих проектов есть области, путь закреплён тестом модели `query_ranks_every_live_project_of_the_workspace`; прокрутка длинной колонки колёсиком — в сцене два проекта; сообщение строки статуса о занятом имени в `ui overlay` не читается, видно по оставшейся форме.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"`: первый прогон (`check-fast.log`) — код 2 на `cargo fmt`; второй (`check-fast-2.log`) — код 0, 1171 тест; после исправления `_on_intent` — третий (`check-fast-3.log`).

@@ -2598,11 +2598,21 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`
 
-- [ ] вид переключателя в окне по `S.switcher` прототипа: строка «Сейчас» с «Убран» и «Вернуть», поле запроса с фокусом при открытии (ввод — `set_query`), колонки проектов и областей со своей прокруткой и курсором по модели, подсказка шапки из трёх групп; клавиши по `switcher_key_intent`, `Tab` по полю и «Вернуть», щелчок по строке проекта выбирает, по строке области — открывает; кадры и исходы клавиш прочих поповеров не меняются
-- [ ] тесты; дымовой прогон бандла переключателя и формы задачи 42
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 43.1».
+
+⚠️ Решение исполнителя: строка области переключателя — в одну строку без подписи ветки: ветки у рабочей области до P3.1 нет, подпись из сцены прототипа (`branch: 'main'`) не выдумывается; расхождение высоты строк с будущим паспортом `workbench-switcher` — бэклог `prototype-switcher-workbench-branch-without-source`, решение по прототипу — задаче 43.2. Журнал, «Подпись области».
+
+⚠️ Решение исполнителя: подсказка шапки из трёх групп — отдельный путь `Popover::set_meter` (`PopoverMeterGroup`), видимый только при заголовке без `PopoverHint`; прочие поповеры его снимают при открытии, их кадры и `PopoverHint` не меняются. Журнал, «Шапка».
+
+⚠️ Правка вне списка файлов: `docs/ux.md` (поведение переключателя и строка «Проект и рабочая область…» поповера воркспейса).
+
+- [x] вид переключателя в окне по `S.switcher` прототипа: строка «Сейчас» с «Убран» и «Вернуть», поле запроса с фокусом при открытии (ввод — `set_query`), колонки проектов и областей со своей прокруткой и курсором по модели, подсказка шапки из трёх групп; клавиши по `switcher_key_intent`, `Tab` по полю и «Вернуть», щелчок по строке проекта выбирает, по строке области — открывает; кадры и исходы клавиш прочих поповеров не меняются (`SwitcherBody` в `crates/shellio-appkit/src/switcher_view.rs`, `PopoverUi::open_switcher`/`set_switcher`, слой маршрутизатора `open_switcher` с исходом `Decision::Switcher`, подсказка шапки `Popover::set_meter`; общие `popover_key_intent`, `popover_list_key_intent` и `PopoverHint` не менялись; `j`/`k`/`Space` вне поля и вид — в `docs/ux.md`)
+- [x] тесты; дымовой прогон бандла переключателя и формы задачи 42 (`switcher_takes_its_keys_from_the_field_and_esc_closes_it`, `switcher_body_follows_the_model`, `meter_groups_end_at_the_right_of_the_title_line`; дымовой прогон `smoke-3` под `with-latin-input.sh`: CLI и `Space w w` открывают, `↓`, `→`, `←`, ввод `bil` — выдача «Проекты», `Enter` открывает billing/main, `pay` + `→` + `Enter` — payments/main, AXPress строки проекта выбирает и оставляет открытым, строки области — открывает, убранный текущий — «· Убран» и «Вернуть», `Tab` + `Space` возвращает проект, `Space w n` создаёт «feature», занятое «main» оставляет форму; `project.open` проекта без областей из окна — `not_run`, в сцене у обоих проектов есть области, закреплён тестами модели; журнал, «Дымовой прогон»)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"` (код 0, 1171 тест, `task-43.1/check-fast-3.log`; первый прогон — код 2 на `cargo fmt`)
 
 ### Task 43.2: ➕ Переключатель и новая область (этап 11): форма, правка прототипа и пересъём
+
+Передача задачи 43.1: у частей тела переключателя и подсказки шапки ключей сверки нет (`SwitcherBody::inspect`, `Popover::inspect` — узлы `chrome.switcher.meter.<n>.*`): их ставит эта задача вместе с `data-ck` прототипа. Подпись ветки строки области прототипа без источника в P1.7 — бэклог `prototype-switcher-workbench-branch-without-source`. Курсор `ui.overlay.popover.cursor` у переключателя пуст: выбор читается из `ui.overlay.popover.switcher` (`project`, `workbench`, `column`).
 
 Передача задачи 43: форма новой рабочей области в окне — поле имени `SheetBodyContent::Form` (`workbench_content` в `window_ui.rs`) без «Начать с» и worktree; у прототипа (`S.newWorkbench`, `commands.js:252`–`:269`) их недоступности по `capabilities_absent` ещё нет — правка прототипа и вид продукта идут вместе. Названия which-key `workbench.new`/`workbench.switcher` — в `which_titles::HOST` и тестовых названиях `which_key.rs` вместе с паспортом `whichkey-leader` (ожидаемое изменение перенятого паспорта, «Сверка с прототипом»).
 

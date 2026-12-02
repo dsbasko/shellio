@@ -84,6 +84,7 @@ mod status_line;
 mod style;
 mod surface;
 mod switcher_body;
+mod switcher_view;
 mod table_model;
 mod table_view;
 mod theme_cell;
@@ -216,7 +217,7 @@ pub use popover_rows::{
     PopoverLead, PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsLayout, PopoverRowsState,
     popover_rows_layout, reveal as popover_reveal,
 };
-pub use popover_view::{Popover, PopoverContent, PopoverHint};
+pub use popover_view::{Popover, PopoverContent, PopoverHint, PopoverMeterGroup};
 pub use press::Pressable;
 pub use rule::Rule;
 pub use runloop::{
@@ -257,6 +258,9 @@ pub use surface::{
 pub use switcher_body::{
     SwitcherBodyLayout, SwitcherBodySpec, SwitcherColumn, SwitcherColumnLayout, SwitcherIntent,
     SwitcherNowLayout, SwitcherNowSpec, switcher_body_layout, switcher_key_intent,
+};
+pub use switcher_view::{
+    SwitcherBody, SwitcherBodyIntent, SwitcherBodyState, SwitcherColumnState, SwitcherNowState,
 };
 pub use table_model::{
     CellPart, ColumnSpan, TABLE_ACTION, TABLE_ACTION_ICON, TABLE_CELL_PAD, TABLE_HEAD_HEIGHT,

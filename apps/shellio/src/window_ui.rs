@@ -65,10 +65,12 @@ use shellio_appkit::{
     PickerBodyIntent, PickerBodyState, PopoverAnchor, PopoverContent, PopoverIntent, PopoverLead,
     PopoverRow, PopoverRowsIntent, Regime, SheetBodyContent, SheetButton, SheetContent, SheetForm,
     SheetFormButton, SheetFormIntent, SheetFormOrder, SheetIntent, SplitAxis, SplitDrag, Startup,
-    StatusHint, StatusLine, StatusToast, TabStatus, TabStripFacts, TextFieldIntent, TextFieldState,
-    ThemeSelection, ToastTone, Transition, TransitionPath, TreeListFacts, Verdict,
-    VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton,
-    ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
+    StatusHint, StatusLine, StatusToast, SwitcherBodyIntent, SwitcherBodyState,
+    SwitcherColumn as BodyColumn, SwitcherColumnState, SwitcherIntent, SwitcherNowState, TabStatus,
+    TabStripFacts, TextFieldIntent, TextFieldState, ThemeSelection, ToastTone, Transition,
+    TransitionPath, TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey,
+    WhichKeyItem, WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line,
+    late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -105,7 +107,7 @@ use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 use crate::catalog_ui;
 use crate::gallery_ui::{self, GalleryUi, InputHooks};
 use crate::layout_ui::{BodyLinks, LayoutUi, PanelAction, StripKeys};
-use crate::popover_ui::{PickerOpen, PopoverOpen, PopoverOwner, PopoverUi};
+use crate::popover_ui::{PickerOpen, PopoverOpen, PopoverOwner, PopoverUi, SwitcherOpen};
 use crate::sheet_ui::{Closing, Notice, SheetOpen, SheetOwner, SheetUi, Teller};
 
 thread_local! {
@@ -1287,7 +1289,10 @@ impl OwnerWindow {
                 let mut slot = slot.try_borrow_mut().ok()?;
                 let switcher = slot.as_mut()?;
                 switcher.refresh(state);
-                Some(Some(switcher_rows(state, switcher)))
+                Some(Some((
+                    switcher_body(state, switcher),
+                    switcher_rows(state, switcher),
+                )))
             })
         });
         match rows {
@@ -1296,10 +1301,8 @@ impl OwnerWindow {
                 self.close_popover();
                 SWITCHER.with(|slot| slot.borrow_mut().take());
             }
-            Some(Some(rows)) => {
-                if let Some(actions) = self.popover.set_rows(&self.window, rows) {
-                    with_router(|router| router.set_popover_rows(actions));
-                }
+            Some(Some((body, rows))) => {
+                self.popover.set_switcher(&self.window, body, rows);
             }
         }
     }
@@ -2846,6 +2849,9 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
         |intent| {
             defer(move |app| on_picker_body(app, intent));
         },
+        |intent| {
+            defer(move |app| on_switcher_body(app, intent));
+        },
     );
     let sheet = SheetUi::new(
         app,
@@ -3155,7 +3161,8 @@ fn on_key_event(app: &App, event: MonitorEvent) -> Verdict {
             | Decision::Overlay { .. }
             | Decision::Close(_)
             | Decision::Popover(_)
-            | Decision::Sheet(_),
+            | Decision::Sheet(_)
+            | Decision::Switcher(_),
         ) => Verdict::Swallow,
         Some(Decision::Pass | Decision::Run(_) | Decision::Replay { .. }) | None => Verdict::Pass,
     }
@@ -3375,6 +3382,13 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
             defer_measured(event, move |app| {
                 forget_status(seen);
                 on_sheet_key(app, intent);
+            });
+            Verdict::Swallow
+        }
+        Some(Decision::Switcher(intent)) => {
+            defer_measured(event, move |app| {
+                forget_status(seen);
+                on_switcher_key(app, intent);
             });
             Verdict::Swallow
         }
@@ -4799,9 +4813,72 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
     }
 }
 
-/// Строки переключателя: «Сейчас» (без действия) и «Вернуть» у убранного текущего, затем
-/// проекты колонки и рабочие области выбранного проекта. Вид двух колонок с полем запроса
-/// строится задачей видимого среза; до неё строки идут одним списком поповера.
+/// Тело переключателя по модели: строка «Сейчас», запрос и две колонки — проекты со значком
+/// папки и числом репозиториев, рабочие области выбранного проекта со значком сетки. Выбранная
+/// строка колонки — её курсор.
+fn switcher_body(state: &State, switcher: &Switcher) -> SwitcherBodyState {
+    fn column<Id: std::fmt::Display>(
+        title: &str,
+        prefix: &str,
+        icon: &str,
+        lines: Vec<switcher::Line<Id>>,
+        empty: &str,
+    ) -> SwitcherColumnState {
+        let selected = lines.iter().position(|line| line.on);
+        SwitcherColumnState {
+            title: title.to_owned(),
+            rows: lines
+                .into_iter()
+                .map(|line| PopoverRow {
+                    id: format!("{prefix}{}", line.id),
+                    title: line.title,
+                    sub: line.sub,
+                    trail: None,
+                    action: true,
+                    lead: Some(PopoverLead::Icon(icon.to_owned())),
+                    key: None,
+                    separated: false,
+                })
+                .collect(),
+            selected,
+            empty: empty.to_owned(),
+        }
+    }
+    let projects_title = if switcher.query().trim().is_empty() {
+        switcher::RECENT
+    } else {
+        switcher::PROJECTS
+    };
+    SwitcherBodyState {
+        now: switcher.now(state).map(|now| SwitcherNowState {
+            project: now.project_title,
+            area: now.workbench_title,
+            removed: now.removed,
+        }),
+        query: switcher.query().to_owned(),
+        placeholder: switcher::PLACEHOLDER.to_owned(),
+        columns: [
+            column(
+                projects_title,
+                SWITCHER_PROJECT,
+                "folder",
+                switcher.project_lines(state),
+                switcher::NOTHING_FOUND,
+            ),
+            column(
+                switcher::WORKBENCHES,
+                SWITCHER_WORKBENCH,
+                "grid",
+                switcher.workbench_lines(state),
+                switcher::FIRST_WORKBENCH,
+            ),
+        ],
+    }
+}
+
+/// Строки переключателя для `ui.overlay`: «Сейчас» (без действия) и «Вернуть» у убранного
+/// текущего, затем проекты колонки и рабочие области выбранного проекта. Вид показывает их телом
+/// [`switcher_body`].
 fn switcher_rows(state: &State, switcher: &Switcher) -> Vec<PopoverRow> {
     let row = |id: String, title: String, sub: Option<String>, on: bool| PopoverRow {
         id,
@@ -4893,10 +4970,11 @@ fn on_workbench_switcher(source: Option<ReceiptSource>) {
     let opened = with_mirror_state(|state| {
         let state = state?;
         let switcher = Switcher::open(state)?;
+        let body = switcher_body(state, &switcher);
         let rows = switcher_rows(state, &switcher);
-        Some((switcher, rows))
+        Some((switcher, body, rows))
     });
-    let Some((switcher, rows)) = opened else {
+    let Some((switcher, body, lines)) = opened else {
         return note_receipt(tag, Ending::NotApplicable);
     };
     if modal || shown != Some(true) {
@@ -4904,8 +4982,8 @@ fn on_workbench_switcher(source: Option<ReceiptSource>) {
     }
     let workspace = switcher.workspace();
     with_window(|owner| {
-        let open = PopoverOpen {
-            owner: PopoverOwner::Switcher(workspace),
+        let open = SwitcherOpen {
+            workspace,
             content: PopoverContent {
                 ck: switcher::CK.to_owned(),
                 title: Some(switcher::TITLE.to_owned()),
@@ -4913,22 +4991,132 @@ fn on_workbench_switcher(source: Option<ReceiptSource>) {
                 body: 0.0,
                 hint: None,
             },
-            keys: Vec::new(),
-            rows,
+            body,
+            lines,
             anchor: owner.window.chrome().workspace_anchor(),
         };
-        owner.open_popover(open);
+        owner.popover.open_switcher(&owner.window, open);
+        with_router(|router| router.open_switcher());
         SWITCHER.with(|slot| *slot.borrow_mut() = Some(switcher));
         owner.bump();
     });
     note_receipt(tag, Ending::Done);
 }
 
+/// Клавиша открытого переключателя (`onKey` прототипа): `Esc` слой уже снял, колонка и шаг
+/// меняют выбор модели, `Enter` открывает выбранное тем же путём, что щелчок; `Tab` ведёт фокус
+/// по полю и «Вернуть», `Enter` и `Space` на «Вернуть» нажимают её.
+fn on_switcher_key(app: &App, intent: SwitcherIntent) {
+    let opened = with_window(|owner| match owner.popover.owner() {
+        Some(PopoverOwner::Switcher(opened)) => Some(opened),
+        _ => None,
+    })
+    .flatten();
+    match intent {
+        SwitcherIntent::Cancel => {
+            with_window(|owner| owner.bump());
+        }
+        SwitcherIntent::FocusNext | SwitcherIntent::FocusPrevious => {
+            with_window(|owner| {
+                if owner
+                    .popover
+                    .switcher_focus_step(intent == SwitcherIntent::FocusNext)
+                {
+                    owner.bump();
+                }
+            });
+        }
+        SwitcherIntent::Press => {
+            with_window(|owner| owner.popover.switcher_press());
+        }
+        SwitcherIntent::Column(column) => {
+            let column = match column {
+                BodyColumn::Projects => Column::Projects,
+                BodyColumn::Workbenches => Column::Workbenches,
+            };
+            change_switcher(|state, switcher| switcher.set_column(state, column));
+        }
+        SwitcherIntent::Step(down) => {
+            change_switcher(|state, switcher| switcher.step(state, if down { 1 } else { -1 }));
+        }
+        SwitcherIntent::Open => {
+            if let Some(opened) = opened {
+                go_switcher(app, opened);
+            }
+        }
+        SwitcherIntent::Field | SwitcherIntent::Pass | SwitcherIntent::Swallow => {}
+    }
+}
+
+/// Меняет модель открытого переключателя по зеркалу; вид следует за ней.
+fn change_switcher(change: impl FnOnce(&State, &mut Switcher)) {
+    with_mirror_state(|state| {
+        let state = state?;
+        SWITCHER.with(|slot| {
+            let mut slot = slot.try_borrow_mut().ok()?;
+            change(state, slot.as_mut()?);
+            Some(())
+        })
+    });
+    with_window(|owner| owner.bump());
+}
+
+/// `Enter` переключателя (`go` прототипа): выбранная область — `workbench.open`, проект без
+/// областей — `project.open`; отказ — сообщение строки статуса без команды.
+fn go_switcher(app: &App, opened: WorkspaceId) {
+    let picked = with_mirror_state(|state| {
+        let state = state?;
+        if state.window.active_workspace != Some(opened) {
+            return Some(Err(switcher::Refused::Stale));
+        }
+        SWITCHER.with(|slot| Some(slot.try_borrow().ok()?.as_ref()?.go(state)))
+    });
+    finish_switcher(
+        app,
+        picked.map(|picked| picked.map(Some)),
+        ReceiptSource::Key,
+    );
+}
+
+/// Намерение тела переключателя: ввод — новый запрос модели, щелчок по строке и «Вернуть» — тем
+/// же путём, что строки `ui.overlay`.
+fn on_switcher_body(app: &App, intent: SwitcherBodyIntent) {
+    let opened = with_window(|owner| match owner.popover.owner() {
+        Some(PopoverOwner::Switcher(opened)) => Some(opened),
+        _ => None,
+    })
+    .flatten();
+    let Some(opened) = opened else {
+        return;
+    };
+    match intent {
+        SwitcherBodyIntent::Query(query) => {
+            change_switcher(|state, switcher| switcher.set_query(state, query));
+        }
+        SwitcherBodyIntent::Row(column, at) => {
+            let row = with_window(|owner| {
+                let body = owner.popover.switcher_state()?;
+                let column = match column {
+                    BodyColumn::Projects => 0,
+                    BodyColumn::Workbenches => 1,
+                };
+                body.columns[column].rows.get(at).map(|row| row.id.clone())
+            })
+            .flatten();
+            if let Some(row) = row {
+                run_switcher_row(app, opened, &row, ReceiptSource::Button);
+            }
+        }
+        SwitcherBodyIntent::Restore => {
+            run_switcher_row(app, opened, SWITCHER_RESTORE, ReceiptSource::Button);
+        }
+    }
+}
+
 /// Строка `row` переключателя, открытого в `opened`. Проект выбирается и показывает свои области,
 /// переключатель остаётся открытым; область открывается `workbench.open`, «Вернуть» —
 /// `project.restore` убранного текущего. Отказ — сообщение строки статуса без команды.
 fn run_switcher_row(app: &App, opened: WorkspaceId, row: &str, source: ReceiptSource) {
-    let name = UiCommand::WorkbenchSwitcher.keymap_name();
     let picked = with_mirror_state(|state| {
         let state = state?;
         if state.window.active_workspace != Some(opened) {
@@ -4952,6 +5140,17 @@ fn run_switcher_row(app: &App, opened: WorkspaceId, row: &str, source: ReceiptSo
             }
         })
     });
+    finish_switcher(app, picked, source);
+}
+
+/// Исход выбора переключателя: выбор проекта оставляет его открытым, команда закрывает его и
+/// уходит ядру, отказ закрывает его с сообщением строки статуса.
+fn finish_switcher(
+    app: &App,
+    picked: Option<Result<Option<Command>, switcher::Refused>>,
+    source: ReceiptSource,
+) {
+    let name = UiCommand::WorkbenchSwitcher.keymap_name();
     match picked {
         Some(Ok(None)) => {
             with_window(|owner| owner.bump());
@@ -8404,6 +8603,94 @@ mod tests {
         mark_status();
         assert!(!outlived(seen, status_serial()));
         assert!(outlived(status_serial(), status_serial()));
+    }
+
+    /// Тело переключателя по модели: «Сейчас», колонки со значками папки и сетки, выбранные строки
+    /// — курсоры колонок, id строк — те же, что у строк `ui.overlay`; запрос меняет заголовок
+    /// проектов, проект без областей — пустая колонка с подсказкой.
+    #[test]
+    fn switcher_body_follows_the_model() {
+        use shellio_core::{Project, Route, Title, UnixMillis, Workbench, Workspace};
+        let id = |kind: u32, n: u32| format!("00000000-0000-0000-{kind:04}-{n:012}");
+        let workspace: WorkspaceId = id(0, 1).parse().unwrap();
+        let mut state = State::default();
+        state.workspaces.insert(
+            workspace,
+            Workspace {
+                id: workspace,
+                title: Title::new("Работа").unwrap(),
+                position: 0,
+                last_workbench: None,
+                deleted_at: None,
+            },
+        );
+        for (n, title, opened) in [(1, "orbit", 30), (2, "atlas", 20)] {
+            let project = Project {
+                id: id(1, n).parse().unwrap(),
+                workspace,
+                title: Title::new(title).unwrap(),
+                list_position: None,
+                removed_at: None,
+                last_opened_at: Some(UnixMillis(opened)),
+                last_workbench: None,
+            };
+            state.projects.insert(project.id, project);
+        }
+        for (n, title) in [(1, "main"), (2, "feature-sso")] {
+            let workbench = Workbench {
+                id: id(2, n).parse().unwrap(),
+                project: id(1, 1).parse().unwrap(),
+                title: Title::new(title).unwrap(),
+                position: n,
+            };
+            state.workbenches.insert(workbench.id, workbench);
+        }
+        state.window.active_workspace = Some(workspace);
+        state.window.route = Route::Workbench(id(2, 2).parse().unwrap());
+        let mut model = Switcher::open(&state).unwrap();
+        let body = switcher_body(&state, &model);
+        assert_eq!(
+            body.now,
+            Some(SwitcherNowState {
+                project: "orbit".to_owned(),
+                area: "feature-sso".to_owned(),
+                removed: false,
+            })
+        );
+        assert_eq!(body.placeholder, "Найти проект");
+        let [projects, areas] = &body.columns;
+        assert_eq!(projects.title, "Недавние проекты");
+        assert_eq!(projects.selected, Some(0));
+        assert_eq!(
+            projects.rows[0].lead,
+            Some(PopoverLead::Icon("folder".to_owned()))
+        );
+        assert_eq!(projects.rows[0].sub.as_deref(), Some("0 репозиториев"));
+        assert_eq!(
+            (areas.title.as_str(), areas.selected),
+            ("Рабочая область", Some(1))
+        );
+        assert_eq!(
+            areas.rows[1].lead,
+            Some(PopoverLead::Icon("grid".to_owned()))
+        );
+        assert_eq!(areas.rows[1].sub, None);
+        let lines: Vec<String> = switcher_rows(&state, &model)
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        for row in projects.rows.iter().chain(&areas.rows) {
+            assert!(lines.contains(&row.id), "{}", row.id);
+        }
+        model.set_query(&state, "atl".to_owned());
+        let body = switcher_body(&state, &model);
+        let [projects, areas] = &body.columns;
+        assert_eq!(
+            (projects.title.as_str(), projects.rows.len()),
+            ("Проекты", 1)
+        );
+        assert!(areas.rows.is_empty());
+        assert_eq!(areas.empty, "Первая область создастся при открытии");
     }
 
     #[test]

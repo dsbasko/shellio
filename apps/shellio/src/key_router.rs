@@ -22,7 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use shellio_appkit::{
     PopoverFocus, PopoverIntent, PopoverKey, SheetAction, SheetFocus, SheetIntent, SheetKey,
-    popover_key_intent, popover_list_key_intent, sheet_key_intent,
+    SwitcherIntent, popover_key_intent, popover_list_key_intent, sheet_key_intent,
+    switcher_key_intent,
 };
 use shellio_core::OverlayKind;
 use shellio_keymap::{Cancel, Chord, Context, ExitChord, KeyCode, KeyDown, Keymap, Lookup, Mode};
@@ -126,6 +127,8 @@ pub enum Decision<R, E> {
     /// Клавиша открытого sheet. `Cancel` уже снял слой; `Run` его не снимает: закрывает ли
     /// действие sheet, решает владелец.
     Sheet(SheetIntent),
+    /// Клавиша открытого переключателя «Проект и рабочая область». `Cancel` уже снял слой.
+    Switcher(SwitcherIntent),
 }
 
 /// Открытый sheet: действия подвала в порядке кнопок.
@@ -181,6 +184,9 @@ pub struct KeyRouter<R, E> {
     popover: Option<PopoverLayer>,
     /// Свои клавиши открытого поповера (`onKey` прототипа).
     popover_keys: Vec<String>,
+    /// Открытый поповер — переключатель: клавиши разбирает [`switcher_key_intent`], курсор
+    /// держит его модель.
+    switcher: bool,
     sheet: Option<SheetLayer>,
 }
 
@@ -195,6 +201,7 @@ impl<R, E> Default for KeyRouter<R, E> {
             modal: None,
             popover: None,
             popover_keys: Vec::new(),
+            switcher: false,
             sheet: None,
         }
     }
@@ -457,6 +464,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             list: false,
         });
         self.popover_keys.clear();
+        self.switcher = false;
     }
 
     /// Открыть поповер со списком и полем запроса: `rows` строк списка, курсор `cursor`;
@@ -469,6 +477,25 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             list: true,
         });
         self.popover_keys.clear();
+        self.switcher = false;
+    }
+
+    /// Открыть переключатель «Проект и рабочая область»: курсор и колонки держит его модель,
+    /// слой только разбирает клавиши. Открытый поповер заменяется.
+    pub fn open_switcher(&mut self) {
+        self.cancel(Cancel::Overlay);
+        self.popover = Some(PopoverLayer {
+            rows: 0,
+            cursor: None,
+            list: false,
+        });
+        self.popover_keys.clear();
+        self.switcher = true;
+    }
+
+    /// Открытый поповер — переключатель.
+    pub fn switcher_open(&self) -> bool {
+        self.switcher && self.popover.is_some()
     }
 
     /// Новый состав и курсор открытого поповера, когда курсор держит его владелец.
@@ -575,6 +602,26 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         repeat: bool,
     ) -> Option<Decision<R, E>> {
         let layer = self.popover.as_mut()?;
+        if self.switcher {
+            let intent = switcher_key_intent(popover_focus(focus.responder), &popover_key(chord));
+            return Some(match intent {
+                SwitcherIntent::Pass => return None,
+                SwitcherIntent::Field => Decision::Pass,
+                // Автоповтор ведёт курсор и фокус и только их.
+                SwitcherIntent::Step(_)
+                | SwitcherIntent::FocusNext
+                | SwitcherIntent::FocusPrevious => Decision::Switcher(intent),
+                _ if repeat => Decision::Swallow,
+                SwitcherIntent::Cancel => {
+                    self.popover = None;
+                    Decision::Switcher(intent)
+                }
+                SwitcherIntent::Press
+                | SwitcherIntent::Open
+                | SwitcherIntent::Column(_)
+                | SwitcherIntent::Swallow => Decision::Switcher(intent),
+            });
+        }
         let intent = if layer.list {
             popover_list_key_intent(
                 layer.rows,
@@ -710,6 +757,8 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
                     | PopoverIntent::Press
                     | PopoverIntent::Activate(_)
                     | PopoverIntent::Key(_)
+            ) | Decision::Switcher(
+                SwitcherIntent::Cancel | SwitcherIntent::Press | SwitcherIntent::Open
             )
         );
         if !repeat
@@ -732,7 +781,8 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             | Decision::Overlay { .. }
             | Decision::Close(_)
             | Decision::Popover(_)
-            | Decision::Sheet(_) => {
+            | Decision::Sheet(_)
+            | Decision::Switcher(_) => {
                 self.held.insert(chord.key);
             }
         }
@@ -2142,6 +2192,69 @@ mod tests {
         assert_eq!(
             press(&mut router, &table, &body(LIST), "Tab"),
             popover(PopoverIntent::FocusNext)
+        );
+    }
+
+    fn switcher(intent: SwitcherIntent) -> Decision<u8, &'static str> {
+        Decision::Switcher(intent)
+    }
+
+    /// Переключатель: колонки, шаги и `Enter` действуют и из поля, буквы достаются полю; вне поля
+    /// `j` проглочен; автоповтор ведёт только шаг; `Esc` снимает слой. Другой поповер снимает
+    /// признак переключателя.
+    #[test]
+    fn switcher_takes_its_keys_from_the_field_and_esc_closes_it() {
+        use shellio_appkit::SwitcherColumn;
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.open_switcher();
+        assert!(router.switcher_open());
+        let field = focus(Responder::Field, LIST);
+        assert_eq!(
+            press(&mut router, &table, &field, "Right"),
+            switcher(SwitcherIntent::Column(SwitcherColumn::Workbenches))
+        );
+        assert_eq!(
+            press(&mut router, &table, &field, "Down"),
+            switcher(SwitcherIntent::Step(true))
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &field, "Down"),
+            switcher(SwitcherIntent::Step(true))
+        );
+        assert_eq!(
+            press(&mut router, &table, &field, "Ctrl-p"),
+            switcher(SwitcherIntent::Step(false))
+        );
+        assert_eq!(press(&mut router, &table, &field, "j"), Decision::Pass);
+        assert_eq!(
+            press(&mut router, &table, &field, "Enter"),
+            switcher(SwitcherIntent::Open)
+        );
+        assert_eq!(
+            repeated(&mut router, &table, &field, "Enter"),
+            Decision::Swallow
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "j"),
+            switcher(SwitcherIntent::Swallow)
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Tab"),
+            switcher(SwitcherIntent::FocusNext)
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Esc"),
+            switcher(SwitcherIntent::Cancel)
+        );
+        assert_eq!(router.popover(), None);
+        assert!(!router.switcher_open());
+        router.open_switcher();
+        router.open_popover(2);
+        assert!(!router.switcher_open());
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "j"),
+            popover(PopoverIntent::Cursor(0))
         );
     }
 

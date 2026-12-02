@@ -30,6 +30,7 @@ use crate::rule::Rule;
 use crate::split_view::{Pane, SplitView};
 use crate::status_line::StatusLine;
 use crate::surface::Surface;
+use crate::switcher_view::SwitcherBody;
 use crate::table_view::DataTable;
 use crate::window::MainWindow;
 
@@ -60,6 +61,7 @@ pub enum Piece<'a> {
     Overview(&'a ProjectOverview),
     PopoverRows(&'a PopoverRows),
     PickerBody(&'a PickerBody),
+    SwitcherBody(&'a SwitcherBody),
     Status(&'a StatusLine),
     Calibration(&'a CalibrationSheet),
     KeySink(&'a KeySink),
@@ -93,6 +95,7 @@ impl Piece<'_> {
             Piece::Overview(overview) => overview.ns_view(),
             Piece::PopoverRows(rows) => rows.ns_view(),
             Piece::PickerBody(body) => body.ns_view(),
+            Piece::SwitcherBody(body) => body.ns_view(),
             Piece::Status(line) => line.ns_view(),
             Piece::KeySink(sink) => sink.ns_view(),
         }
@@ -222,6 +225,12 @@ impl<'a> From<&'a ProjectOverview> for Piece<'a> {
 impl<'a> From<&'a PickerBody> for Piece<'a> {
     fn from(body: &'a PickerBody) -> Self {
         Piece::PickerBody(body)
+    }
+}
+
+impl<'a> From<&'a SwitcherBody> for Piece<'a> {
+    fn from(body: &'a SwitcherBody) -> Self {
+        Piece::SwitcherBody(body)
     }
 }
 

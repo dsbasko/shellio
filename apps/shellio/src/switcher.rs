@@ -16,6 +16,15 @@ pub const TITLE: &str = "Проект и рабочая область";
 pub const WIDTH: f64 = 520.0;
 /// Предел строк колонки проектов.
 pub const LIMIT: usize = 100;
+/// Подсказка поля запроса.
+pub const PLACEHOLDER: &str = "Найти проект";
+/// Заголовки колонок: проекты без запроса и с запросом, рабочие области.
+pub const RECENT: &str = "Недавние проекты";
+pub const PROJECTS: &str = "Проекты";
+pub const WORKBENCHES: &str = "Рабочая область";
+/// Пустые колонки.
+pub const NOTHING_FOUND: &str = "Ничего не найдено";
+pub const FIRST_WORKBENCH: &str = "Первая область создастся при открытии";
 
 /// Колонка курсора: `Left` и `Right` прототипа.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
