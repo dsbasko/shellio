@@ -352,6 +352,20 @@ impl TextArea {
             .with_shadow_layers(&[], &self.text.ivars().ring);
         node.facts.label = inspect::text(self.text.accessibilityLabel());
         node.facts.first_responder = self.is_editing();
+        // Набор поля — у текстового вида: шрифт, цвет и строка абзаца по умолчанию. Длинный текст
+        // прокручивается, а не обрезается многоточием, как `<textarea>` паспорта.
+        let style = node.style.get_or_insert_with(Default::default);
+        style.font = self.text.font().as_deref().map(crate::style::font_facts);
+        style.color = self
+            .text
+            .textColor()
+            .and_then(|color| crate::style::rgba(&color));
+        style.line_height = self
+            .text
+            .defaultParagraphStyle()
+            .map(|paragraph| paragraph.minimumLineHeight())
+            .filter(|line| *line > 0.0);
+        node.truncated = Some(false);
         node
     }
 }

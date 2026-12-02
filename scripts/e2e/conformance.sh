@@ -124,6 +124,8 @@ KEY_ESC=53
 # Срок ожидания следа клавиши шага рецепта: записи кольца квитанций и фокуса в поле без Tab.
 KEY_GRACE_MS=1000
 POLL=0.1
+# Срок ухода двух простых уведомлений сброса мира поверхности: PLAIN_TTL_MS (3,8 с) каждое и запас.
+RESET_TOAST_MS=10000
 CTL_TIMEOUT_MS=2000
 
 # Окно, в котором сняты паспорта, и масштаб экрана, на котором судятся снимки.
@@ -2376,6 +2378,101 @@ surface_close() {
   done
 }
 
+# Id проектов всех воркспейсов из ответа tree --all в <файл>, по одному на строку, по порядку.
+project_ids() {
+  /usr/bin/perl -MJSON::PP -e '
+    open my $fh, "<", $ARGV[0] or exit 2;
+    local $/;
+    my $tree = JSON::PP->new->utf8->decode(<$fh>)->{ok}{value} or exit 2;
+    print "$_->{id}\n" for sort { $a->{id} cmp $b->{id} } map { @{ $_->{projects} // [] } } @{ $tree->{workspaces} // [] };
+  ' "$1"
+}
+
+# Проекты до шагов поверхности ячейки — в SURFACE_PROJECTS, показ тоста строки статуса — в SURFACE_TOAST (1 —
+# есть). Иначе WHY.
+SURFACE_PROJECTS=""
+SURFACE_TOAST=0
+surface_world_mark() {
+  local dir="$1"
+  WHY=""
+  SURFACE_PROJECTS=""
+  SURFACE_TOAST=0
+  if ! ctl "$profile" "$dir/world-before" --json --timeout "$CTL_TIMEOUT_MS" tree --all ||
+    ! SURFACE_PROJECTS="$(project_ids "$dir/world-before.stdout")"; then
+    WHY="tree до шагов поверхности не прочитан: $(oneline "$dir/world-before.stderr")"
+    return 1
+  fi
+  ui_read "$profile" "$dir/world-before-ui" inspect || {
+    WHY="ui.inspect до шагов поверхности не прочитан"
+    return 1
+  }
+  ! toast_shown "$dir/world-before-ui.stdout" || SURFACE_TOAST=1
+}
+
+# Шаг поверхности может менять мир: «Найти» формы каталога регистрирует находки. Следующая ячейка судит тот же мир,
+# поэтому проекты, которых до шагов не было, после снятия поверхности убираются и забываются штатным CLI, окно
+# доходит до ревизии забывания, а уведомления сброса уходят: часы потока, остановленные сценой, на это время
+# пускаются. Уведомление, показанное до шагов, ушло бы вместе с ними — такой сброс не выполняется. Иначе WHY.
+surface_world_reset() {
+  local dir="$1" fresh deadline seen=""
+  WHY=""
+  ctl "$profile" "$dir/world-after" --json --timeout "$CTL_TIMEOUT_MS" tree --all || {
+    WHY="tree после снятия поверхности не прочитан: $(oneline "$dir/world-after.stderr")"
+    return 1
+  }
+  fresh="$(comm -13 <(printf '%s\n' "$SURFACE_PROJECTS") <(project_ids "$dir/world-after.stdout"))" || {
+    WHY="проекты после снятия поверхности не прочитаны"
+    return 1
+  }
+  [[ -n "$fresh" ]] || return 0
+  if ((SURFACE_TOAST)); then
+    WHY="до шагов поверхности строка статуса показывала уведомление: сброс мира снял бы и его"
+    return 1
+  fi
+  # shellcheck disable=SC2086
+  core_cmd "$profile" "$dir/world-remove" project remove $fresh --all || return 1
+  # shellcheck disable=SC2086
+  core_cmd "$profile" "$dir/world-forget" project forget $fresh --all || return 1
+  log "проекты, зарегистрированные шагами поверхности, убраны и забыты: $(wc -l <<<"$fresh" | tr -d ' ')"
+  deadline=$(($(now_ms) + MIRROR_MS))
+  until ui_read "$profile" "$dir/world-settled" window &&
+    seen="$(jv "$dir/world-settled.stdout" ok.ui.window.mirror_revision)" &&
+    [[ "$seen" =~ ^[0-9]+$ ]] && ((seen >= REV)); do
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс ui.window не показал ревизию забывания $REV: ревизия зеркала ${seen:-?}"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+  # Уведомления сброса («Убрать из каталога», «Забыто») — простые, команды закрытия у них нет.
+  ctl "$profile" "$dir/world-run" --json --timeout "$CTL_TIMEOUT_MS" ui notifications hold off || {
+    WHY="ui notifications hold off: $(oneline "$dir/world-run.stdout") $(oneline "$dir/world-run.stderr")"
+    return 1
+  }
+  deadline=$(($(now_ms) + RESET_TOAST_MS))
+  until ui_read "$profile" "$dir/world-quiet" inspect && ! toast_shown "$dir/world-quiet.stdout"; do
+    if (($(now_ms) >= deadline)); then
+      WHY="за $RESET_TOAST_MS мс строка статуса не сняла уведомления сброса мира"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+  ctl "$profile" "$dir/world-hold" --json --timeout "$CTL_TIMEOUT_MS" ui notifications hold on || {
+    WHY="ui notifications hold on: $(oneline "$dir/world-hold.stdout") $(oneline "$dir/world-hold.stderr")"
+    return 1
+  }
+}
+
+# Видимый тост строки статуса в чтении ui.inspect <файл>: код 0 — есть.
+toast_shown() {
+  /usr/bin/perl -MJSON::PP -e '
+    open my $fh, "<", $ARGV[0] or exit 2;
+    local $/;
+    my @c = @{ JSON::PP->new->utf8->decode(<$fh>)->{ok}{ui}{inspect}{components} // [] };
+    exit((grep { $_->{visible} && ($_->{ck} // "") eq "status.toast" } @c) ? 0 : 1);
+  ' "$1"
+}
+
 # --- снимок композиции палитры ---
 
 # Окна экрана спереди назад: CGWindowListCopyWindowInfo, только показанные, без рабочего стола.
@@ -3248,6 +3345,10 @@ item_conform() {
       fi
       break
     fi
+    if [[ -s "$SURFACE_STEPS" ]] && ! surface_world_mark "$dir"; then
+      broken="${broken:+$broken; }$cell: $WHY"
+      break
+    fi
     if [[ -s "$SURFACE_STEPS" ]] && ! surface_open "$dir" "$(state_recipe "$state")" "$SURFACE_STEPS"; then
       # Окно без нажатого контрола и набранного поля — не состояние рецепта: остальные ячейки не судятся.
       if [[ "$STEP_KIND" == fail ]]; then
@@ -3333,7 +3434,7 @@ item_conform() {
         broken="${broken:+$broken; }$cell: $snap_reason"
         ;;
     esac
-    if [[ -s "$SURFACE_STEPS" ]] && ! surface_close "$dir"; then
+    if [[ -s "$SURFACE_STEPS" ]] && ! { surface_close "$dir" && surface_world_reset "$dir"; }; then
       broken="${broken:+$broken; }$cell: $WHY"
       break
     fi

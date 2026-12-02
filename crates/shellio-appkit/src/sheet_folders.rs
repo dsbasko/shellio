@@ -200,17 +200,12 @@ pub fn sheet_folders_layout(width: f64, spec: &SheetFoldersSpec) -> SheetFolders
             let label = Frame::new(0.0, y, width, spec.label_line);
             y += spec.label_line + LABEL_BOTTOM;
             let (field, button) = match spec.field_button {
+                // Строка `display: flex` без `align-items`: у кнопки своя высота, и она стоит у
+                // верха строки, а не по её середине.
                 Some(button) => {
                     let field = Frame::new(0.0, y, (width - FIELD_GAP - button).max(0.0), height);
-                    let row = height.max(BUTTON_HEIGHT);
-                    let button = Frame::new(
-                        width - button,
-                        y + (row - BUTTON_HEIGHT) / 2.0,
-                        button,
-                        BUTTON_HEIGHT,
-                    );
-                    let field = Frame::new(field.x, y + (row - height) / 2.0, field.width, height);
-                    y += row;
+                    let button = Frame::new(width - button, y, button, BUTTON_HEIGHT);
+                    y += height.max(BUTTON_HEIGHT);
                     (field, Some(button))
                 }
                 None => {
@@ -266,10 +261,17 @@ pub fn sheet_folders_layout(width: f64, spec: &SheetFoldersSpec) -> SheetFolders
                 })
                 .collect();
             buttons.reverse();
+            // `.scan-show` — строка подписи по середине строки (`.scan-row { align-items: center }`).
             let show = row.show.zip(show_width).map(|(label, show)| {
                 let x = width - show;
                 let check = Frame::new(x, y + (height - CHECK_SIDE) / 2.0, CHECK_SIDE, CHECK_SIDE);
-                let text = Frame::new(x + CHECK_SIDE + CHECK_GAP, y, label, height);
+                let line = spec.label_line.max(CHECK_SIDE);
+                let text = Frame::new(
+                    x + CHECK_SIDE + CHECK_GAP,
+                    y + (height - line) / 2.0,
+                    label,
+                    line,
+                );
                 (check, text)
             });
             y += height;
@@ -1004,12 +1006,8 @@ impl SheetFoldersView {
                     place_small(button, ButtonKind::Plain, button.title_size(), &[]);
                 }
                 if let Some((check, text)) = placed.show {
-                    let whole = Frame::new(
-                        check.x,
-                        placed.row.y,
-                        text.x + text.width - check.x,
-                        placed.row.height,
-                    );
+                    let whole =
+                        Frame::new(check.x, text.y, text.x + text.width - check.x, text.height);
                     views.show.setFrame(aligned(whole));
                     views.check.place(0.0, (whole.height - CHECK_SIDE) / 2.0);
                     let label = Frame::new(CHECK_SIDE + CHECK_GAP, 0.0, text.width, whole.height);
@@ -1164,10 +1162,11 @@ impl SheetFoldersView {
             if let Some(show) = &row.show {
                 let show_id = format!("{id}.show");
                 let show_ck = format!("{ck}.show");
+                // Галочка стоит рядом со строкой, а не в ней (`.scan-row`): её предок — содержимое.
                 let mut node = inspect::node(
                     &show_id,
                     "SheetShow",
-                    Some(&id),
+                    Some(parent),
                     &views.show,
                     Some(true),
                     None,
@@ -1277,7 +1276,7 @@ mod tests {
         assert_eq!(frames.height, 124.0);
     }
 
-    /// «Найти в папке»: кнопка обычной высоты справа от поля через 8, обе по середине строки.
+    /// «Найти в папке»: кнопка обычной высоты справа от поля через 8, обе у верха строки.
     #[test]
     fn find_button_sits_right_of_the_field() {
         let mut spec = spec();
@@ -1288,7 +1287,7 @@ mod tests {
         assert_eq!(frames.field, Some(Frame::new(0.0, 56.0, 484.0, 32.0)));
         assert_eq!(
             frames.field_button,
-            Some(Frame::new(492.0, 59.0, 60.0, 26.0))
+            Some(Frame::new(492.0, 56.0, 60.0, 26.0))
         );
         assert_eq!(frames.note, Some(Frame::new(0.0, 96.0, 552.0, 18.0)));
         assert_eq!(frames.height, 114.0);
@@ -1328,7 +1327,7 @@ mod tests {
     }
 
     /// Итоги поиска без вкладок и поля: список с самого верха, галочка «Показать слева» справа
-    /// от строки через 8, её подпись через 6.
+    /// от строки через 8, её подпись через 6; подпись — строка 18 по середине строки.
     #[test]
     fn show_check_follows_the_row() {
         let spec = SheetFoldersSpec {
@@ -1352,7 +1351,7 @@ mod tests {
             row.show,
             Some((
                 Frame::new(432.0, 11.0, 14.0, 14.0),
-                Frame::new(452.0, 0.0, 100.0, 36.0),
+                Frame::new(452.0, 9.0, 100.0, 18.0),
             ))
         );
         assert_eq!(frames.height, 36.0);
