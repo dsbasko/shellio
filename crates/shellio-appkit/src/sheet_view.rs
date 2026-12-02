@@ -541,6 +541,19 @@ impl Sheet {
         if !self.shown.get() {
             return false;
         }
+        let focused = self.focus_field();
+        // Тело без поля, сменившее тело с полем: спрятанное поле унесло ввод, плашка берёт его
+        // назад, иначе клавиши sheet ушли бы окну.
+        if !focused
+            && !self.holds_focus()
+            && let Some(window) = self.root.window()
+        {
+            window.makeFirstResponder(Some(&self.plate));
+        }
+        focused
+    }
+
+    fn focus_field(&self) -> bool {
         match self.content.borrow().body {
             SheetBodyContent::Form(_) => self
                 .form

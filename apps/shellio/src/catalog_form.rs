@@ -336,6 +336,8 @@ pub struct Add {
     pub root: String,
     /// `project.scan` подан и ещё не ответил.
     pub scanning: bool,
+    /// `project.add` подан и ещё не ответил: главное действие недоступно.
+    pub adding: bool,
 }
 
 impl Add {
@@ -348,6 +350,7 @@ impl Add {
             paths: String::new(),
             root: SCAN_ROOT.to_owned(),
             scanning: false,
+            adding: false,
         }
     }
 }
@@ -438,7 +441,7 @@ pub fn add_view(state: &State, form: &Add, home: Option<&Path>) -> Option<AddVie
             Tab::Folders | Tab::Scan => "Добавить",
         },
         kind: Kind::Primary,
-        enabled: form.tab == Tab::Folders && addable > 0,
+        enabled: form.tab == Tab::Folders && addable > 0 && !form.adding,
         key: Some("Enter"),
     };
     Some(AddView {
@@ -606,6 +609,8 @@ pub struct Taken {
     pub workspace: WorkspaceId,
     /// Занятые пути и владельцы по ответу ядра.
     pub paths: Vec<(PathBuf, ProjectId)>,
+    /// Пути, отказанные другим кодом, и причина.
+    pub failed: Vec<(PathBuf, String)>,
     /// Добавленные той же командой.
     pub added: usize,
 }
@@ -629,8 +634,8 @@ pub fn add_reply(
     match reply {
         Ok(CommandValue::Project { project, .. }) => Next::Open(*project),
         Ok(CommandValue::Added { added }) => {
-            let mut taken = Vec::new();
-            let (mut count, mut restored, mut refused) = (0, 0, None);
+            let (mut taken, mut failed) = (Vec::new(), Vec::new());
+            let (mut count, mut restored) = (0, 0);
             for result in added {
                 match result {
                     FolderResult::Added(folder) => {
@@ -640,26 +645,28 @@ pub fn add_reply(
                     FolderResult::Refused(FolderRefusal { path, error }) => {
                         match taken_owner(error) {
                             Some(owner) => taken.push((path.clone(), owner)),
-                            None => refused = refused.or(Some(error.message().to_owned())),
+                            None => failed.push((path.clone(), error.message().to_owned())),
                         }
                     }
                 }
             }
-            match (taken.is_empty(), refused) {
-                (false, _) => Next::Taken(Taken {
-                    workspace,
-                    paths: taken,
-                    added: count,
-                }),
-                (true, Some(message)) if count == 0 => Next::Refused(message),
-                (true, _) => Next::Added { count, restored },
+            // Отказ любой папки показывается строкой формы: иначе он пропал бы за числом.
+            if taken.is_empty() && failed.is_empty() {
+                return Next::Added { count, restored };
             }
+            Next::Taken(Taken {
+                workspace,
+                paths: taken,
+                failed,
+                added: count,
+            })
         }
         Ok(_) => Next::Refused("Ядро ответило не так, как ожидалось".to_owned()),
         Err(error) => match (taken_owner(error), roots) {
             (Some(owner), [path]) => Next::Taken(Taken {
                 workspace,
                 paths: vec![(path.clone(), owner)],
+                failed: Vec::new(),
                 added: 0,
             }),
             _ => Next::Refused(error.message().to_owned()),
@@ -685,6 +692,7 @@ pub fn open_reply(
                 Next::Taken(Taken {
                     workspace,
                     paths: vec![(path.to_path_buf(), *project)],
+                    failed: Vec::new(),
                     added: 0,
                 })
             }
@@ -719,6 +727,7 @@ pub fn taken_view(state: &State, taken: &Taken) -> Option<TakenView> {
         title: format!("Добавить проект в «{}»", workspace.title.as_str()),
         width: WIDTH,
         rows,
+        failed: taken.failed.clone(),
         note: (taken.added > 0).then(|| format!("Добавлено: {}.", projects_word(taken.added))),
         actions: vec![Action {
             title: "Закрыть",
@@ -735,6 +744,7 @@ pub struct TakenView {
     pub title: String,
     pub width: f64,
     pub rows: Vec<PathRow>,
+    pub failed: Vec<(PathBuf, String)>,
     pub note: Option<String>,
     pub actions: Vec<Action>,
 }
@@ -947,6 +957,283 @@ pub fn results_run(
         },
         TreeScope::Workspace(results.workspace),
     )))
+}
+
+/// Этап открытой формы каталога: окно держит его в ячейке с номером поколения.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Add(Add),
+    Taken(Taken),
+    Results(Results),
+}
+
+impl Stage {
+    /// Воркспейс формы.
+    #[must_use]
+    pub const fn workspace(&self) -> WorkspaceId {
+        match self {
+            Stage::Add(form) => form.workspace,
+            Stage::Taken(taken) => taken.workspace,
+            Stage::Results(results) => results.workspace,
+        }
+    }
+
+    /// Идущий поиск в папке: его отменяет закрытие формы.
+    #[must_use]
+    pub const fn scanning(&self) -> bool {
+        matches!(self, Stage::Add(form) if form.scanning)
+    }
+}
+
+/// Поле формы: подпись, значение, строки и кнопка справа.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub label: &'static str,
+    pub value: String,
+    pub placeholder: &'static str,
+    /// Больше одной — многострочное поле (`textarea` в три строки).
+    pub lines: usize,
+    pub button: Option<Find>,
+}
+
+/// Строка формы: путь, подпись, предложения или галочка «Показать слева».
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// Id строки в намерениях: [`PATH_ROW`], [`FOUND_ROW`] или [`FAILED_ROW`] с путём или проектом.
+    pub id: String,
+    pub title: String,
+    pub sub: Option<String>,
+    pub buttons: Vec<&'static str>,
+    /// Галочка «Показать слева»: `Some` — есть, значение — отмечена.
+    pub show: Option<bool>,
+}
+
+/// Кнопка подвала: подпись и доступность. Подпись главного действия — полная (`view.primary`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub title: String,
+    pub kind: Kind,
+    pub enabled: bool,
+    pub key: Option<&'static str>,
+}
+
+/// Состав формы любого этапа без интерфейса.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub title: String,
+    pub width: f64,
+    pub tabs: Vec<TabView>,
+    pub field: Option<Field>,
+    /// «Выбрать папки…» под полем.
+    pub choose: bool,
+    pub note: Option<String>,
+    pub rows: Vec<Row>,
+    pub buttons: Vec<Button>,
+}
+
+/// Подпись кнопки системного выбора папок.
+pub const CHOOSE: &str = "Выбрать папки…";
+/// Подпись галочки находки.
+pub const SHOW: &str = "Показать слева";
+/// Префикс id строки пути с предложениями.
+pub const PATH_ROW: &str = "path:";
+/// Префикс id строки находки.
+pub const FOUND_ROW: &str = "found:";
+/// Префикс id строки пути, отказанного другим кодом.
+pub const FAILED_ROW: &str = "failed:";
+
+fn path_row(row: &PathRow) -> Row {
+    Row {
+        id: format!("{PATH_ROW}{}", row.path.display()),
+        title: row.path.display().to_string(),
+        sub: Some(row.status.sub()),
+        buttons: row
+            .status
+            .offers()
+            .iter()
+            .map(|offer| offer.title())
+            .collect(),
+        show: None,
+    }
+}
+
+fn failed_row((path, reason): &(PathBuf, String)) -> Row {
+    Row {
+        id: format!("{FAILED_ROW}{}", path.display()),
+        title: path.display().to_string(),
+        sub: Some(reason.clone()),
+        buttons: Vec::new(),
+        show: None,
+    }
+}
+
+fn buttons(actions: &[Action], primary: &str) -> Vec<Button> {
+    actions
+        .iter()
+        .enumerate()
+        .map(|(index, action)| Button {
+            title: if index == PRIMARY {
+                primary.to_owned()
+            } else {
+                action.title.to_owned()
+            },
+            kind: action.kind,
+            enabled: action.enabled,
+            key: action.key,
+        })
+        .collect()
+}
+
+/// Состав формы этапа `stage` по зеркалу. `None` — воркспейса формы больше нет.
+#[must_use]
+pub fn view(state: &State, stage: &Stage, home: Option<&Path>) -> Option<View> {
+    match stage {
+        Stage::Add(form) => {
+            let view = add_view(state, form, home)?;
+            let field = Field {
+                label: view.label,
+                value: match form.tab {
+                    Tab::Folders => form.paths.clone(),
+                    Tab::Clone => String::new(),
+                    Tab::Scan => form.root.clone(),
+                },
+                placeholder: view.placeholder,
+                lines: if form.tab == Tab::Folders { 3 } else { 1 },
+                button: view.find.clone(),
+            };
+            Some(View {
+                buttons: buttons(&view.actions, &view.primary),
+                title: view.title,
+                width: view.width,
+                tabs: view.tabs,
+                field: Some(field),
+                choose: view.choose,
+                note: None,
+                rows: view.rows.iter().map(path_row).collect(),
+            })
+        }
+        Stage::Taken(taken) => {
+            let view = taken_view(state, taken)?;
+            let mut rows: Vec<Row> = view.rows.iter().map(path_row).collect();
+            rows.extend(view.failed.iter().map(failed_row));
+            Some(View {
+                buttons: buttons(&view.actions, ""),
+                title: view.title,
+                width: view.width,
+                tabs: Vec::new(),
+                field: None,
+                choose: false,
+                note: view.note,
+                rows,
+            })
+        }
+        Stage::Results(results) => {
+            let view = results_view(state, results)?;
+            let mut rows: Vec<Row> = view
+                .found
+                .iter()
+                .map(|found| Row {
+                    id: format!("{FOUND_ROW}{}", found.project),
+                    title: found.path.display().to_string(),
+                    sub: Some(format!("Добавлен как «{}»", found.title)),
+                    buttons: Vec::new(),
+                    show: (!found.listed).then_some(found.show),
+                })
+                .collect();
+            rows.extend(view.taken.iter().map(path_row));
+            rows.extend(view.failed.iter().map(failed_row));
+            Some(View {
+                buttons: buttons(&view.actions, &view.primary),
+                title: view.title,
+                width: view.width,
+                tabs: Vec::new(),
+                field: None,
+                choose: false,
+                note: Some(view.note),
+                rows,
+            })
+        }
+    }
+}
+
+/// Текст поля формы изменён: папки или папка поиска по вкладке. `false` — у этапа поля нет.
+pub fn set_text(stage: &mut Stage, text: String) -> bool {
+    let Stage::Add(form) = stage else {
+        return false;
+    };
+    match form.tab {
+        Tab::Folders => form.paths = text,
+        Tab::Scan => form.root = text,
+        Tab::Clone => return false,
+    }
+    true
+}
+
+/// Вкладка номер `index`: недоступная, текущая и вкладка во время поиска не переключаются.
+pub fn set_tab(stage: &mut Stage, index: usize) -> bool {
+    let (Stage::Add(form), Some(&tab)) = (stage, Tab::ALL.get(index)) else {
+        return false;
+    };
+    if !tab.enabled() || tab == form.tab || form.scanning {
+        return false;
+    }
+    form.tab = tab;
+    true
+}
+
+/// Предложение номер `button` строки `row` этапа `stage`, проверенное по зеркалу в момент
+/// нажатия: команда, область и закрывает ли оно форму.
+pub fn row_offer(
+    state: &State,
+    stage: &Stage,
+    home: Option<&Path>,
+    row: &str,
+    button: usize,
+) -> Result<(Offer, Command, TreeScope), Refused> {
+    let workspace = stage.workspace();
+    let rows: Vec<PathRow> = match stage {
+        Stage::Add(form) => add_view(state, form, home).ok_or(Refused::Gone)?.rows,
+        Stage::Taken(taken) => taken_view(state, taken).ok_or(Refused::Gone)?.rows,
+        Stage::Results(results) => results_view(state, results).ok_or(Refused::Gone)?.taken,
+    };
+    let path = row.strip_prefix(PATH_ROW).ok_or(Refused::Changed)?;
+    let row = rows
+        .iter()
+        .find(|candidate| candidate.path == Path::new(path))
+        .ok_or(Refused::Changed)?;
+    let offer = *row.status.offers().get(button).ok_or(Refused::Changed)?;
+    let (command, scope) = offer_run(state, workspace, row, offer)?;
+    Ok((offer, command, scope))
+}
+
+/// Галочка «Показать слева» строки `row` итогов. `false` — галочки у строки нет.
+pub fn toggle_row(state: &State, stage: &mut Stage, row: &str) -> bool {
+    let Stage::Results(results) = stage else {
+        return false;
+    };
+    let Some(project) = row
+        .strip_prefix(FOUND_ROW)
+        .and_then(|id| id.parse::<ProjectId>().ok())
+    else {
+        return false;
+    };
+    toggle_show(state, results, project)
+}
+
+/// Этап после ответа `project.scan`: итоги вместо формы добавления. Сообщение отказа — `Err`;
+/// отказ отменённого поиска молчит (`None`).
+pub fn after_scan(stage: &mut Stage, next: Next, cancelled: bool) -> Result<(), Option<String>> {
+    if let Stage::Add(form) = stage {
+        form.scanning = false;
+    }
+    match next {
+        Next::Scanned(results) if !cancelled => {
+            *stage = Stage::Results(results);
+            Ok(())
+        }
+        Next::Refused(message) if !cancelled => Err(Some(message)),
+        _ => Err(None),
+    }
 }
 
 #[cfg(test)]
@@ -1296,6 +1583,7 @@ mod tests {
             Next::Taken(Taken {
                 workspace: ws(1),
                 paths: vec![("/src/blog".into(), pr(4))],
+                failed: Vec::new(),
                 added: 1,
             })
         );
@@ -1306,9 +1594,33 @@ mod tests {
                 error: missing.clone(),
             })],
         };
+        // Отказ другого кода — строка формы с причиной, а не только сообщение.
         assert_eq!(
             add_reply(ws(1), &[], Ok(&none)),
-            Next::Refused(missing.message().to_owned())
+            Next::Taken(Taken {
+                workspace: ws(1),
+                paths: Vec::new(),
+                failed: vec![("/nope".into(), missing.message().to_owned())],
+                added: 0,
+            })
+        );
+        let partly = CommandValue::Added {
+            added: vec![
+                folder(7, false),
+                FolderResult::Refused(FolderRefusal {
+                    path: "/nope".into(),
+                    error: missing.clone(),
+                }),
+            ],
+        };
+        let Next::Taken(taken) = add_reply(ws(1), &[], Ok(&partly)) else {
+            panic!("форма с отказом");
+        };
+        let view = taken_view(&world(), &taken).unwrap();
+        assert_eq!(view.note.as_deref(), Some("Добавлено: 1 проект."));
+        assert_eq!(
+            view.failed,
+            [("/nope".into(), missing.message().to_owned())]
         );
     }
 
@@ -1544,5 +1856,177 @@ mod tests {
             open_reply(ws(1), path, Ok(&opened(ProjectOpenOutcome::OtherWorkspace))),
             Next::Opened
         );
+    }
+
+    #[test]
+    fn the_add_stage_view_carries_the_field_rows_and_the_full_primary_title() {
+        let state = world();
+        let mut stage = Stage::Add(Add::new(ws(1), Tab::Folders));
+        assert!(set_text(
+            &mut stage,
+            "/src/new\n/src/other\n/src/blog".to_owned()
+        ));
+        let view = view(&state, &stage, None).unwrap();
+        let field = view.field.as_ref().unwrap();
+        assert_eq!((field.label, field.lines), ("Папки, по одной на строку", 3));
+        assert_eq!(field.value, "/src/new\n/src/other\n/src/blog");
+        assert!(view.choose);
+        assert_eq!(view.note, None);
+        assert_eq!(
+            view.buttons
+                .iter()
+                .map(|button| (button.title.as_str(), button.enabled))
+                .collect::<Vec<_>>(),
+            [("Отменить", true), ("Добавить 2 проекта", true)]
+        );
+        let blog = &view.rows[2];
+        assert_eq!(blog.id, "path:/src/blog");
+        assert_eq!(blog.buttons, ["Открыть там"]);
+        assert_eq!(blog.show, None);
+        // Поданное добавление держит главное действие до ответа.
+        let Stage::Add(mut form) = stage.clone() else {
+            unreachable!()
+        };
+        form.adding = true;
+        let busy = super::view(&state, &Stage::Add(form), None).unwrap();
+        assert!(!busy.buttons[PRIMARY].enabled);
+        assert_eq!(
+            row_offer(&state, &stage, None, "path:/src/blog", 0),
+            Ok((
+                Offer::OpenThere(pr(4)),
+                Command::ProjectOpen { project: pr(4) },
+                TreeScope::All
+            ))
+        );
+        assert_eq!(
+            row_offer(&state, &stage, None, "path:/src/blog", 1),
+            Err(Refused::Changed),
+            "второго предложения нет"
+        );
+        assert_eq!(
+            row_offer(&state, &stage, None, "path:/src/gone", 0),
+            Err(Refused::Changed)
+        );
+    }
+
+    #[test]
+    fn tabs_switch_only_to_an_enabled_other_tab_and_the_text_follows_the_tab() {
+        let state = world();
+        let mut stage = Stage::Add(Add::new(ws(1), Tab::Folders));
+        assert!(!set_tab(&mut stage, 0), "текущая");
+        assert!(!set_tab(&mut stage, 1), "клонирование недоступно");
+        assert!(!set_tab(&mut stage, 7));
+        assert!(set_tab(&mut stage, 2));
+        assert!(set_text(&mut stage, "~/work".to_owned()));
+        let view = view(&state, &stage, None).unwrap();
+        let field = view.field.unwrap();
+        assert_eq!(
+            (field.label, field.lines, field.value.as_str()),
+            ("Папка", 1, "~/work")
+        );
+        assert_eq!(field.button.map(|find| find.title), Some("Найти"));
+        assert!(!view.choose);
+        let Stage::Add(form) = &mut stage else {
+            unreachable!()
+        };
+        form.scanning = true;
+        assert!(stage.scanning());
+        assert!(!set_tab(&mut stage, 0), "во время поиска вкладка стоит");
+        let mut taken = Stage::Taken(Taken {
+            workspace: ws(1),
+            paths: Vec::new(),
+            failed: Vec::new(),
+            added: 0,
+        });
+        assert!(!set_text(&mut taken, "x".to_owned()));
+        assert!(!set_tab(&mut taken, 2));
+    }
+
+    #[test]
+    fn scan_results_replace_the_add_stage_and_a_cancelled_scan_is_silent() {
+        let state = world();
+        let mut form = Add::new(ws(1), Tab::Scan);
+        form.scanning = true;
+        let mut stage = Stage::Add(form.clone());
+        let next = scan_reply(ws(1), Path::new("/src"), Ok(&scanned()));
+        assert_eq!(after_scan(&mut stage, next.clone(), false), Ok(()));
+        let view = view(&state, &stage, None).unwrap();
+        assert_eq!(view.note.as_deref(), Some("Найдено: 3 репозитория"));
+        assert_eq!(
+            view.rows
+                .iter()
+                .map(|row| (row.title.as_str(), row.show, row.buttons.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("/src/web", Some(false), vec![]),
+                ("/src/api", None, vec![]),
+                ("/src/blog", None, vec!["Открыть там"]),
+                ("/src/locked", None, vec![]),
+            ]
+        );
+        assert_eq!(view.rows[0].sub.as_deref(), Some("Добавлен как «web»"));
+        let found = view.rows[0].id.clone();
+        assert!(toggle_row(&state, &mut stage, &found));
+        assert!(
+            !toggle_row(&state, &mut stage, &view.rows[1].id),
+            "уже в списке"
+        );
+        assert!(!toggle_row(&state, &mut stage, "path:/src/blog"));
+        let shown = super::view(&state, &stage, None).unwrap();
+        assert_eq!(shown.rows[0].show, Some(true));
+        assert_eq!(shown.buttons[PRIMARY].title, "Показать 1 проект");
+        assert_eq!(
+            row_offer(&state, &stage, None, "path:/src/blog", 0).map(|(offer, ..)| offer),
+            Ok(Offer::OpenThere(pr(4)))
+        );
+        // Отменённый поиск итогов не даёт и сообщения тоже.
+        let mut cancelled = Stage::Add(form.clone());
+        assert_eq!(after_scan(&mut cancelled, next, true), Err(None));
+        assert!(!cancelled.scanning());
+        let mut refused = Stage::Add(form);
+        assert_eq!(
+            after_scan(&mut refused, Next::Refused("нет доступа".to_owned()), false),
+            Err(Some("нет доступа".to_owned()))
+        );
+        assert!(matches!(refused, Stage::Add(_)));
+    }
+
+    #[test]
+    fn the_taken_stage_lists_offers_and_refused_paths_with_one_close_button() {
+        let state = world();
+        let stage = Stage::Taken(Taken {
+            workspace: ws(1),
+            paths: vec![("/src/legacy".into(), pr(6))],
+            failed: vec![("/nope".into(), "Папки нет".to_owned())],
+            added: 2,
+        });
+        let view = view(&state, &stage, None).unwrap();
+        assert_eq!(view.note.as_deref(), Some("Добавлено: 2 проекта."));
+        assert_eq!(view.field, None);
+        assert_eq!(
+            view.rows
+                .iter()
+                .map(|row| (row.id.as_str(), row.sub.as_deref(), row.buttons.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "path:/src/legacy",
+                    Some("Принадлежит удалённому воркспейсу «Архив»"),
+                    vec!["Вернуть воркспейс"]
+                ),
+                ("failed:/nope", Some("Папки нет"), vec![]),
+            ]
+        );
+        assert_eq!(
+            view.buttons
+                .iter()
+                .map(|button| button.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Закрыть"]
+        );
+        let (offer, command, _) = row_offer(&state, &stage, None, "path:/src/legacy", 0).unwrap();
+        assert!(!offer.closes());
+        assert_eq!(command, Command::WorkspaceRestore { workspace: ws(3) });
+        assert_eq!(stage.workspace(), ws(1));
     }
 }

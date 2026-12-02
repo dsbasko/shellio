@@ -26,6 +26,9 @@ pub enum SheetOwner {
     Workspace(Form),
     /// Sheet тела вида Home своего поколения: любое действие закрывает его и уходит телу.
     Home(HomeSheet),
+    /// Форма каталога окна своего поколения: этап формы держит окно, что делает действие, решает
+    /// оно же.
+    Catalog(u64),
 }
 
 /// Тело-владелец sheet, которому уходит исход: тело панели или тело Home.
@@ -42,20 +45,21 @@ impl SheetOwner {
             Self::Panel(_) => SheetOwnerView::Panel,
             Self::Workspace(_) => SheetOwnerView::Workspace,
             Self::Home(_) => SheetOwnerView::Home,
+            Self::Catalog(_) => SheetOwnerView::Catalog,
         }
     }
 
     fn panel(self) -> Option<SheetBody> {
         match self {
-            Self::Gallery | Self::Workspace(_) | Self::Home(_) => None,
+            Self::Gallery | Self::Workspace(_) | Self::Home(_) | Self::Catalog(_) => None,
             Self::Panel(body) => Some(body),
         }
     }
 
-    /// Тело, которому уходит исход sheet; у пробного sheet и формы воркспейса его нет.
+    /// Тело, которому уходит исход sheet; у пробного sheet и форм окна его нет.
     fn teller(self) -> Option<Teller> {
         match self {
-            Self::Gallery | Self::Workspace(_) => None,
+            Self::Gallery | Self::Workspace(_) | Self::Catalog(_) => None,
             Self::Panel(body) => Some(Teller::Panel(body)),
             Self::Home(body) => Some(Teller::Home(body)),
         }
@@ -210,6 +214,13 @@ impl SheetUi {
         self.owners.owner().is_some()
     }
 
+    /// Отдаёт ввод полю формы тела: вкладка формы сменилась, а поле прежней спрятано.
+    pub fn focus_form(&self) {
+        if self.is_open() {
+            self.view.focus_form();
+        }
+    }
+
     /// Переводит фокус по кругу контролов sheet.
     pub fn focus_step(&self, forward: bool) -> bool {
         self.is_open() && self.view.focus_step(forward)
@@ -356,6 +367,26 @@ mod tests {
         let owner = body(3, 1);
         assert_eq!(SheetOwner::Panel(owner).view(), SheetOwnerView::Panel);
         assert_eq!(SheetOwner::Panel(owner).panel(), Some(owner));
+    }
+
+    /// Форма каталога никому не сообщает: её этап и действия ведёт окно. Новое поколение формы —
+    /// другой владелец, и поле получает ввод заново.
+    #[test]
+    fn catalog_form_is_a_window_form_of_its_generation() {
+        let form = SheetOwner::Catalog(4);
+        assert_eq!(form.view(), SheetOwnerView::Catalog);
+        assert_eq!(form.panel(), None);
+        assert_eq!(form.teller(), None);
+        let mut owners = Owners::default();
+        assert_eq!(owners.open(SheetOwner::Panel(body(1, 7))), None);
+        assert_eq!(
+            owners.open(form),
+            notice(body(1, 7), SheetEvent::Dismissed),
+            "форма вместо sheet тела"
+        );
+        assert_eq!(owners.open(SheetOwner::Catalog(5)), None);
+        assert_eq!(owners.owner(), Some(SheetOwner::Catalog(5)));
+        assert_eq!(owners.close(Closing::Action(1)), None);
     }
 
     /// Sheet тела Home: исход получает тело того же вида и части; sheet нового вида Home — другой

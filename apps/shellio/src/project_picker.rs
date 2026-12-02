@@ -13,6 +13,8 @@ use shellio_core::{
     ProjectId, Query, SnapshotId, State, TreeScope, WorkspaceId,
 };
 
+use crate::catalog_form::Tab;
+
 /// Ключ сверки выбора.
 pub const CK: &str = "chrome.picker";
 /// Заголовок поповера (`title` прототипа).
@@ -245,7 +247,7 @@ impl Picker {
                 sub: sub.map(str::to_owned),
                 checked: None,
                 separated: at == 0,
-                action: false,
+                action: add_tab(id).is_some(),
             });
         }
         lines
@@ -282,6 +284,17 @@ pub enum Pick {
     Hide(ProjectId),
     /// «Показано 100 из N»: каталог проектов, `projects.manage`.
     Catalog,
+    /// «Добавить папку…» и «Найти в папке…»: форма добавления на своей вкладке.
+    Add(Tab),
+}
+
+/// Вкладка формы добавления строки подвала `id`; у клонирования действия нет.
+fn add_tab(id: &str) -> Option<Tab> {
+    match id {
+        "add.folders" => Some(Tab::Folders),
+        "add.scan" => Some(Tab::Scan),
+        _ => None,
+    }
 }
 
 /// Почему строка ничего не делает.
@@ -324,6 +337,9 @@ pub fn pick(state: &State, picker: &Picker, row: &str) -> Result<Pick, Refused> 
         } else {
             Pick::Show(project.id)
         });
+    }
+    if let Some(tab) = add_tab(row) {
+        return Ok(Pick::Add(tab));
     }
     match row {
         MORE_ROW => Ok(Pick::Catalog),
@@ -497,9 +513,9 @@ mod tests {
         assert_eq!(
             tail,
             [
-                ("add.folders", true, false),
+                ("add.folders", true, true),
                 ("add.clone", false, false),
-                ("add.scan", false, false),
+                ("add.scan", false, true),
             ]
         );
         assert_eq!(
@@ -628,14 +644,13 @@ mod tests {
         state.projects.get_mut(&pr(2)).unwrap().workspace = ws(2);
         assert_eq!(pick(&state, &picker, &row(2)), Err(Refused::Gone));
         assert_eq!(titles(&picker.lines(&state)), Vec::<&str>::new());
-        for row in [
-            "add.folders",
-            "add.clone",
-            "add.scan",
-            "none",
-            "pr.x",
-            "other",
-        ] {
+        // Добавление открывает форму на своей вкладке, клонирование действия не несёт.
+        assert_eq!(
+            pick(&state, &picker, "add.folders"),
+            Ok(Pick::Add(Tab::Folders))
+        );
+        assert_eq!(pick(&state, &picker, "add.scan"), Ok(Pick::Add(Tab::Scan)));
+        for row in ["add.clone", "none", "pr.x", "other"] {
             assert_eq!(pick(&state, &picker, row), Err(Refused::NoAction), "{row}");
         }
         state.window.active_workspace = Some(ws(2));

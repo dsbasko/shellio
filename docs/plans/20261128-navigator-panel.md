@@ -2049,11 +2049,35 @@
 **Files:**
 - Modify: `apps/shellio/src/`
 
-- [ ] владелец sheet `SheetOwner::Catalog`, тело sheet из `catalog_form` (`add_view`, `taken_view`, `results_view` → `SheetFolders`); `FolderPanel` по «Выбрать папки…»; команды форм после `finish_sheet`, отмена `project.scan` при закрытии формы
-- [ ] строки `add.folders` и `add.scan` выбора открывают форму, пустой воркспейс — сразу добавление; одна добавленная папка открывается, несколько — уведомление; исходы `folder_missing`, `choice_required` и `workspace_deleted` из ответов открытия — `open_reply`; дымовой прогон бандла
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 34.3».
+
+⚠️ Решение исполнителя: `project.scan` формы идёт `CoreHandle::request_cancellable` (вход `Entry::SOCKET`) — у подачи интерфейса флага отмены нет, а вход поиску безразличен (`sheet_open` судится по смене воркспейса, `observe` различает вход только у переноса); там же, «Поиск в папке».
+
+⚠️ Решение исполнителя: отказы `add_reply` другого кода — строки формы (`Taken::failed`), любой отказ папки даёт форму; там же, «Окно».
+
+⚠️ Решение исполнителя: задача поделена по прецеденту 34 → 34.1. Ответы открытия папок запуском (`Launcher`, `owner.rs`) открывают папки вне главного потока и окну не доходят; маршрут к окну через порт `Ui` — задача ➕ 34.4; там же, «Вход из выбора и ответы открытия».
+
+⚠️ Решение исполнителя: `~` полей формы — `std::env::home_dir()` окна, а не профиль: профиль домашний каталог не хранит; под изолированным профилем папка поиска по умолчанию `~/src` — настоящий домашний каталог; там же, «Окно».
+
+⚠️ Решение исполнителя: `Sheet::focus_form` (`shellio-appkit`, вне списка файлов) отдаёт ввод плашке, когда этап без поля сменил этап с полем, — иначе форма предложений и итоги теряли ввод; там же, «`Sheet::focus_form`».
+
+- [x] владелец sheet `SheetOwner::Catalog`, тело sheet из `catalog_form` (`add_view`, `taken_view`, `results_view` → `SheetFolders`); `FolderPanel` по «Выбрать папки…»; команды форм после `finish_sheet`, отмена `project.scan` при закрытии формы (`SheetOwner::Catalog(поколение)`, этап `catalog_form::Stage` в ячейке `CATALOG`, одна точка согласования `sync_catalog_form`; состав — `catalog_form::view`, перевод — `catalog_ui.rs`; клавиши при `NSOpenPanel` идут панели; тесты `catalog_form::tests` (+4), `catalog_ui`, `sheet_ui`, `notifications`)
+- [x] строки `add.folders` и `add.scan` выбора открывают форму, пустой воркспейс — сразу добавление; одна добавленная папка открывается, несколько — уведомление; исходы `folder_missing`, `choice_required` и `workspace_deleted` из ответов открытия — `open_reply`; дымовой прогон бандла (`Pick::Add`, `open_outcome` в `send_in` и `dispatch` окна, запуск — ➕ 34.4; дымовой прогон — журнал, «Дымовой прогон»: несколько папок с уведомлением, предложение, одна папка, поиск, отмена поиска кнопкой и закрытием, показ, `NSOpenPanel` с `Esc`, `folder_missing` из «Открыть» строки, `Esc`, пустой воркспейс — наблюдались; `choice_required` и `workspace_deleted` окна — `not_run`: окно подаёт `folder.open` только действием с аргументами, сценарий его не вызывает)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"` (код 0, `check-fast.log`)
+
+### Task 34.4: ➕ Формы каталога (этап 9): ответы открытия запуском
+
+Передача задачи 34.3: `open_outcome` (`window_ui.rs`) разбирает ответы `project.open` и `folder.open` окна; запуск (`Launcher::launch`, `owner.rs`) получает ответы `folder.open` вне главного потока (`launch::open_folders`) и окну их не передаёт. Порт `Ui` (`owner.rs`, реализация — `app_ui.rs`) нового вызова не имеет.
+
+**Files:**
+- Modify: `apps/shellio/src/owner.rs`, `apps/shellio/src/app_ui.rs`, `apps/shellio/src/window_ui.rs`
+
+- [ ] исходы `choice_required`, `workspace_deleted` и `folder_missing` папок запуска доходят до окна через порт `Ui` и разбираются `open_outcome`: форма предложений по пути аргумента, уведомление; квитанция запуска не меняется; тесты порта; дымовой прогон бандла с аргументом-папкой убранного проекта другого воркспейса
+- [ ] рубеж `make check-fast PKGS="shellio"`
 
 ### Task 35: Выбор и формы (этап 9): видимый срез
+
+Передача задачи 34.3: формы каталога открываются в окне (выбор, пустой воркспейс, ответы открытия). Тексты продукта без эталона для правки прототипа: «Добавлен как «…»» находки итогов, «Выбрать папки…» и подпись кнопки `NSOpenPanel` «Выбрать», «Готово», «Показать N проектов», «Найдено в «…»», строки отказов `failed:`. Узлы — `sheet.body.content.folders.*`, id строки в имени узла.
 
 Передача задачи 33: поповер выбора — общие строки с местом галочки, ключ сверки `chrome.picker`, якорь — кнопка воркспейса; поле запроса (новая выдача — `Picker::set_query` и `read_picker`), подсказка `Enter`, кнопки подвала, число сессий справа и якорь у «+» навигатора не сделаны; «Показано 100 из N» открывает каталог `projects.manage` без запроса.
 
@@ -2069,6 +2093,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance"`
 
 ### Task 36: Выбор и формы (этап 9): пункты
+
+Передача задачи 34.3: `choice_required` и `workspace_deleted` из ответов открытия окна живьём не наблюдались (`not_run`), `folder_missing` из «Открыть» строки и `NSOpenPanel` с `Esc` — наблюдались. Под изолированным профилем папка поиска по умолчанию `~/src` — настоящий домашний каталог: пункт `scan-folder` вводит свою папку. Текст в поля набирается `keystroke`: `Cmd-V` не вставляет (бэклог `text-fields-have-no-paste`).
 
 Передача задачи 31: пункт `home` судит перенос раздела и сортировки Home в первую панель `projects`, но не запроса `/` Home (строка фильтра панели — узел хоста; перенос запроса судит только тест `first_panel_starts_from_the_browse_left_by_home`); остаток пункта — кнопки Home и запрос.
 

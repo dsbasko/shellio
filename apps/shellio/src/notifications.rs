@@ -551,6 +551,13 @@ impl Notifications {
         Some(self.post(record.workspace, draft))
     }
 
+    /// Несколько папок добавлены формой каталога без открытия (`projects.js:529` прототипа):
+    /// уведомление с числом в воркспейсе формы.
+    pub fn added(&mut self, workspace: WorkspaceId, count: usize) -> NotificationId {
+        let title = format!("Добавлено {}", projects_word(count));
+        self.post(workspace, Draft::new(Tone::Ok, title))
+    }
+
     /// Скрытие проектов галочкой выбора «Проекты в списке»: его отклик уведомления не даёт, как
     /// `projHide(id, {silent: true})` прототипа. Исход команды окно отдаёт в [`Self::settle`].
     pub fn quiet_hide(&mut self, workspace: WorkspaceId, projects: Vec<ProjectId>) -> Run {
@@ -1352,6 +1359,22 @@ mod tests {
         assert_eq!(stream.run(id, &state).unwrap_err().reason, "stale");
         assert_eq!(titles(&stream, ws(1)), ["Проект «orbit» возвращён"]);
         assert_eq!(stream.run(id, &state).unwrap_err().reason, "stale");
+    }
+
+    #[test]
+    fn several_added_folders_are_counted_in_the_workspace_of_the_form() {
+        let mut stream = Notifications::default();
+        let id = stream.added(ws(1), 3);
+        let item = stream.get(id).unwrap();
+        assert_eq!(
+            (
+                item.workspace,
+                item.tone,
+                item.title.as_str(),
+                item.action_label()
+            ),
+            (ws(1), Tone::Ok, "Добавлено 3 проекта", None)
+        );
     }
 
     /// Исход `folder_missing`: уведомление с путём первого корня и «Убрать из каталога», которое

@@ -12,6 +12,7 @@
 //! выходит.
 
 mod app_ui;
+mod catalog_ui;
 mod gallery_ui;
 mod home_ui;
 mod layout_ui;

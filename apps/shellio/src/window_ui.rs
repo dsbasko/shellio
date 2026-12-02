@@ -19,6 +19,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::mem::ManuallyDrop;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,6 +27,7 @@ use std::time::{Duration, Instant};
 use shellio::bodies::{
     self, Failure, Holder, KeyOutcome, KeyRefusal, PageTicket, SheetBody, Ticket,
 };
+use shellio::catalog_form::{self, Next, Stage};
 use shellio::causes_cache::{self, CausesCache};
 use shellio::empty_workbench;
 use shellio::gallery::{self, Changed, Effect, Generation, Intent};
@@ -52,10 +54,10 @@ use shellio::workspace_form::{self, Form};
 use shellio::workspace_popover::{self, Pick};
 use shellio_appkit::{
     App, ButtonKind, ChromeIntent, ChromeState, CommandLine, CommandPalette, CommandPaletteState,
-    CountKind, DisplayTicks, FieldFocus, Frame, HintItem, HintOverlay, HintOverlayState,
-    InspectNode, KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor, MENU_ACTIONS,
-    MainMenu, MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys, MenuState,
-    MonitorEvent, NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow,
+    CountKind, DisplayTicks, FieldFocus, FolderPanel, Frame, HintItem, HintOverlay,
+    HintOverlayState, InspectNode, KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor,
+    MENU_ACTIONS, MainMenu, MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys,
+    MenuState, MonitorEvent, NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow,
     PopoverContent, PopoverIntent, PopoverLead, PopoverRow, PopoverRowsIntent, Regime,
     SheetBodyContent, SheetButton, SheetContent, SheetForm, SheetFormButton, SheetFormIntent,
     SheetFormOrder, SheetIntent, SplitAxis, SplitDrag, Startup, StatusHint, StatusLine,
@@ -79,10 +81,11 @@ use shellio_control::{
     UiReply, UiRequest, VirtualListView, WhichItemView, WhichKeyView, WindowView,
 };
 use shellio_core::{
-    AppearanceChoice, CatalogView, Command, CommandValue, CoreError, CoreHandle, Delivery,
-    HistoryStep, ListAction, Mirror, MirrorStep, ModeAction, OverlayKind, PanelId, ProjectId,
-    Query, Reply, ReplyValue, SheetMarker, SnapshotId, SnapshotOwner, State, ToggleTarget,
-    TreeScope, UiCommand, WorkbenchId, WorkspaceId, open_workbench,
+    AppearanceChoice, Cancel as ScanCancel, CatalogView, Command, CommandValue, CoreError,
+    CoreHandle, Delivery, HistoryStep, ListAction, Mirror, MirrorStep, ModeAction, OverlayKind,
+    PanelId, ProjectId, ProjectOpenOutcome, Query, Reply, ReplyValue, SheetMarker, SnapshotId,
+    SnapshotOwner, State, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
+    open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
@@ -94,6 +97,7 @@ use shellio_plugin_view::{Answer, Handled, PanelRequest, SheetEvent, ViewIntent}
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 
+use crate::catalog_ui;
 use crate::gallery_ui::{self, GalleryUi, InputHooks};
 use crate::layout_ui::{BodyLinks, LayoutUi, PanelAction, StripKeys};
 use crate::popover_ui::{PopoverOpen, PopoverOwner, PopoverUi};
@@ -158,6 +162,21 @@ thread_local! {
     static LATENCY: RefCell<LatencySeries> = RefCell::new(LatencySeries::default());
     /// Выбор «Проекты в списке» (`project.picker`): открытый или ждущий первой выдачи.
     static PICKER: RefCell<Option<PickerSlot>> = const { RefCell::new(None) };
+    /// Форма каталога окна (`SheetOwner::Catalog`): поколение, этап и отмена идущего поиска.
+    static CATALOG: RefCell<Option<CatalogSlot>> = const { RefCell::new(None) };
+    /// Номер последней открытой формы каталога.
+    static CATALOG_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// Системный выбор папок на экране: события ввода идут ему, а не маршрутизатору.
+    static FOLDER_PANEL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Открытая форма каталога: этап не `Copy`, поэтому живёт здесь, а владелец sheet несёт только
+/// номер поколения. Поздний ответ сверяет номер.
+struct CatalogSlot {
+    generation: u64,
+    stage: Stage,
+    /// Отмена поданного `project.scan`.
+    scan: Option<ScanCancel>,
 }
 
 /// Серия измерителя задержки палитры обычного окна. Строки пишутся только после `ui.latency`:
@@ -330,6 +349,10 @@ impl CoreLink {
                                 }
                             });
                         }
+                        Ok(Ok(reply)) if opens(&sent) => defer(move |_| {
+                            note_receipt(tag, Ending::Reply(&reply));
+                            open_outcome(&sent, &reply);
+                        }),
                         Ok(Ok(reply)) if tag.is_some() => {
                             defer(move |_| note_receipt(tag, Ending::Reply(&reply)));
                         }
@@ -467,6 +490,7 @@ fn dispatch<T: Asker>(
         }
     };
     let name = command.name();
+    let opened = opens(&command).then(|| command.clone());
     let keyed_tag = keyed.is_some();
     // Запрос вида плагина — нажатие в теле панели или клавиша, на которую вид ответил запросом.
     let sent = keyed.unwrap_or_else(|| Sent::requested(&command, intent, ReceiptSource::Button));
@@ -484,6 +508,9 @@ fn dispatch<T: Asker>(
             // Отказ ядра на клавишу виден в строке статуса, как у запроса, которым ответил вид.
             if keyed_tag && let Err(Failure::Core(error)) = &outcome {
                 with_window(|owner| owner.show_status(Some(error.message())));
+            }
+            if let (Some(sent), Ok(reply)) = (&opened, &outcome) {
+                open_outcome(sent, reply);
             }
             let outcome = outcome
                 .as_ref()
@@ -873,6 +900,7 @@ impl OwnerWindow {
         self.sync_workspace_popover();
         self.sync_project_picker();
         self.sync_workspace_form();
+        self.sync_catalog_form();
         self.sync_which_view();
         self.sync_hint_view();
         self.sync_cmdline_view();
@@ -946,6 +974,7 @@ impl OwnerWindow {
     /// Уход окна с Home закрывает вид Home, и его sheet закрывается молча.
     fn sync_sheet_owner(&mut self) {
         self.sync_workspace_form();
+        self.sync_catalog_form();
         let layout = self.layout.as_ref();
         let holder = match self.sheet.owner() {
             Some(SheetOwner::Panel(body)) => {
@@ -954,7 +983,10 @@ impl OwnerWindow {
             Some(SheetOwner::Home(body)) => {
                 layout.map_or(Holder::Gone, |layout| layout.home_sheet_holder(body))
             }
-            Some(SheetOwner::Gallery | SheetOwner::Workspace(_)) | None => return,
+            Some(SheetOwner::Gallery | SheetOwner::Workspace(_) | SheetOwner::Catalog(_))
+            | None => {
+                return;
+            }
         };
         match holder {
             Holder::Shown => {}
@@ -1072,6 +1104,43 @@ impl OwnerWindow {
             None => self.finish_sheet(Closing::Dismiss),
             Some(view) => {
                 if let Some(actions) = self.sheet.update(&self.window, form_content(&view, &name)) {
+                    with_router(|router| router.set_sheet_actions(actions));
+                }
+            }
+        }
+    }
+
+    /// Форма каталога следует за sheet и зеркалом. Ячейка формы, чей sheet уже не открыт любым
+    /// путём (`Esc`, действие, замена, закрытие окна), освобождается и отменяет идущий поиск;
+    /// воркспейса формы больше нет — форма закрывается без действия; иначе состав обновляется на
+    /// месте: строки путей, доступность кнопок, галочки.
+    fn sync_catalog_form(&mut self) {
+        let open = match self.sheet.owner() {
+            Some(SheetOwner::Catalog(generation)) => Some(generation),
+            _ => None,
+        };
+        let stale = CATALOG.with(|slot| {
+            let mut slot = slot.try_borrow_mut().ok()?;
+            let generation = slot.as_ref()?.generation;
+            (open != Some(generation)).then(|| slot.take()).flatten()
+        });
+        if let Some(stale) = stale {
+            forget_catalog(stale);
+        }
+        if open.is_none() {
+            return;
+        }
+        match catalog_view() {
+            // Зеркало или ячейка заняты: состав обновит следующий оборот.
+            None => {}
+            Some(None) => {
+                self.finish_sheet(Closing::Dismiss);
+                if let Some(slot) = CATALOG.with(|slot| slot.borrow_mut().take()) {
+                    forget_catalog(slot);
+                }
+            }
+            Some(Some(view)) => {
+                if let Some(actions) = self.sheet.update(&self.window, catalog_ui::content(&view)) {
                     with_router(|router| router.set_sheet_actions(actions));
                 }
             }
@@ -2716,6 +2785,10 @@ pub fn resigned() {
 /// Событие монитора клавиш. Вызывается изнутри AppKit до доставки события: решение принимает
 /// маршрутизатор по своей ячейке, действие исполняется следующим оборотом очереди главного потока.
 fn on_key_event(app: &App, event: MonitorEvent) -> Verdict {
+    // Системный выбор папок держит ввод сам: `Esc`, `Enter` и буквы идут ему, а не sheet под ним.
+    if FOLDER_PANEL.with(Cell::get) {
+        return Verdict::Pass;
+    }
     let decision = match event {
         MonitorEvent::KeyDown(stroke) => return on_key_down(app, stroke),
         MonitorEvent::KeyUp { key_code } => with_router(|router| router.key_up(KeyCode(key_code))),
@@ -4465,8 +4538,8 @@ struct PickerSlot {
 /// Действие `project.picker` (`S.projPick` прототипа): выбор «Проекты в списке» активного
 /// воркспейса. Открытие берёт снимок порядка, поповер показывается с первой выдачей. Повтор при
 /// открытом выборе закрывает его, запрос `query` при открытом выборе — новая выдача на том же
-/// снимке. Скрытое окно, галерея, открытое модальное наложение, окно без воркспейса и воркспейс
-/// без проектов — показывать нечего (добавление папки — задача 34).
+/// снимке. Воркспейс без проектов сразу открывает форму добавления папок. Скрытое окно, галерея,
+/// открытое модальное наложение и окно без воркспейса — показывать нечего.
 fn on_project_picker(query: Option<String>, source: Option<ReceiptSource>) {
     let tag = source.map(|source| Sent::action(UiCommand::ProjectPicker.keymap_name(), source));
     let open = with_window(|owner| owner.popover.owner() == Some(PopoverOwner::Picker));
@@ -4494,15 +4567,31 @@ fn on_project_picker(query: Option<String>, source: Option<ReceiptSource>) {
     }
     let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
     let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
-    let workspace = with_mirror_state(|state| {
+    let active = with_mirror_state(|state| {
         let state = state?;
-        let workspace = state.window.active_workspace?;
-        state
+        let workspace = state.live_workspace(state.window.active_workspace?)?.id;
+        let any = state
             .projects
             .values()
-            .any(|project| project.workspace == workspace && !project.is_removed())
-            .then_some(workspace)
+            .any(|project| project.workspace == workspace && !project.is_removed());
+        Some((workspace, any))
     });
+    // Воркспейс без проектов выбирать не из чего: сразу форма добавления (`projPick` прототипа).
+    if let Some((workspace, false)) = active {
+        let opened = !modal
+            && shown == Some(true)
+            && open_catalog(Stage::Add(catalog_form::Add::new(
+                workspace,
+                catalog_form::Tab::Folders,
+            )));
+        let ending = if opened {
+            Ending::Done
+        } else {
+            Ending::NotApplicable
+        };
+        return note_receipt(tag, ending);
+    }
+    let workspace = active.map(|(workspace, _)| workspace);
     let owner = CORE.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -4725,8 +4814,9 @@ fn release_snapshots(owner: SnapshotOwner) {
 
 /// Строка `row` открытого выбора: галочка переключается по зеркалу в момент нажатия, поповер
 /// остаётся открытым. Показ — `project.show`, скрытие — `project.hide` без уведомления, обе в
-/// области воркспейса выбора; «Показано 100 из N» — каталог тем же обработчиком, что меню и CLI.
-/// Отказ — сообщение строки статуса без команды.
+/// области воркспейса выбора; «Показано 100 из N» — каталог тем же обработчиком, что меню и CLI;
+/// «Добавить папку…» и «Найти в папке…» — форма каталога на своей вкладке вместо выбора. Отказ —
+/// сообщение строки статуса без команды.
 fn run_picker_row(app: &App, row: &str, source: ReceiptSource) {
     let name = UiCommand::ProjectPicker.keymap_name();
     let picked = with_mirror_state(|state| {
@@ -4753,6 +4843,16 @@ fn run_picker_row(app: &App, row: &str, source: ReceiptSource) {
             let run = NOTIFICATIONS
                 .with(|stream| stream.borrow_mut().quiet_hide(workspace, vec![project]));
             send_run(name, run, Some(source));
+        }
+        Some((workspace, Ok(project_picker::Pick::Add(tab)))) => {
+            // Форма заменяет выбор: открытие sheet снимает поповер.
+            let opened = open_catalog(Stage::Add(catalog_form::Add::new(workspace, tab)));
+            let ending = if opened {
+                Ending::Done
+            } else {
+                Ending::NotApplicable
+            };
+            note_receipt(Some(Sent::action(name, source)), ending);
         }
         Some((_, Ok(project_picker::Pick::Catalog))) => {
             with_window(|owner| {
@@ -5218,6 +5318,10 @@ fn on_sheet_key(app: &App, intent: SheetIntent) {
 
 /// Действие номер `index` открытого sheet: что оно делает, решает его владелец.
 fn run_sheet_action(app: &App, index: usize) {
+    enum Window {
+        Workspace(Form, String),
+        Catalog(u64),
+    }
     let form = with_window(|owner| {
         let kind = owner.sheet.owner()?;
         match kind {
@@ -5227,14 +5331,19 @@ fn run_sheet_action(app: &App, index: usize) {
             SheetOwner::Panel(_) | SheetOwner::Home(_) => {
                 owner.finish_sheet(Closing::Action(index));
             }
-            SheetOwner::Workspace(form) => return Some((form, owner.sheet.form_name().to_owned())),
+            SheetOwner::Workspace(form) => {
+                return Some(Window::Workspace(form, owner.sheet.form_name().to_owned()));
+            }
+            SheetOwner::Catalog(generation) => return Some(Window::Catalog(generation)),
         }
         owner.bump();
         None
     })
     .flatten();
-    if let Some((form, name)) = form {
-        run_form_action(app, form, &name, index);
+    match form {
+        Some(Window::Workspace(form, name)) => run_form_action(app, form, &name, index),
+        Some(Window::Catalog(generation)) => run_catalog_action(app, generation, index),
+        None => {}
     }
 }
 
@@ -5330,16 +5439,14 @@ fn open_workspace_form(form: Form, source: ReceiptSource) {
     note_receipt(tag, Ending::Done);
 }
 
-/// Намерение формы воркспейса: ввод имени пересобирает форму, «Выше» и «Ниже» сразу меняют порядок
-/// (`workspace.order`), форма остаётся открытой.
+/// Намерение формы окна. Форма воркспейса: ввод имени пересобирает форму, «Выше» и «Ниже» сразу
+/// меняют порядок (`workspace.order`), форма остаётся открытой. Форма каталога — [`on_catalog_intent`].
 fn on_form_intent(app: &App, intent: SheetFormIntent) {
-    let form = with_window(|owner| match owner.sheet.owner() {
-        Some(SheetOwner::Workspace(form)) => Some(form),
-        Some(SheetOwner::Gallery | SheetOwner::Panel(_) | SheetOwner::Home(_)) | None => None,
-    })
-    .flatten();
-    let Some(form) = form else {
-        return;
+    let owner = with_window(|owner| owner.sheet.owner()).flatten();
+    let form = match owner {
+        Some(SheetOwner::Workspace(form)) => form,
+        Some(SheetOwner::Catalog(generation)) => return on_catalog_intent(app, generation, intent),
+        Some(SheetOwner::Gallery | SheetOwner::Panel(_) | SheetOwner::Home(_)) | None => return,
     };
     let up = match intent {
         SheetFormIntent::Changed(name) => {
@@ -5440,6 +5547,517 @@ fn run_form_action(app: &App, form: Form, name: &str, index: usize) {
             with_window(|owner| owner.show_status(Some("Ядро не ответило")));
         }
     });
+}
+
+/// Домашний каталог для `~` полей формы каталога.
+fn home_dir() -> Option<PathBuf> {
+    std::env::home_dir()
+}
+
+/// Состав открытой формы каталога по зеркалу. `None` — зеркала или формы нет либо они заняты;
+/// `Some(None)` — воркспейса формы больше нет.
+fn catalog_view() -> Option<Option<catalog_form::View>> {
+    let home = home_dir();
+    with_mirror_state(|state| {
+        let state = state?;
+        CATALOG.with(|slot| {
+            let slot = slot.try_borrow().ok()?;
+            Some(catalog_form::view(
+                state,
+                &slot.as_ref()?.stage,
+                home.as_deref(),
+            ))
+        })
+    })
+}
+
+/// Форма каталога закрыта: идущий поиск отменяется, его поздний ответ отбросит поколение.
+fn forget_catalog(slot: CatalogSlot) {
+    if let Some(scan) = slot.scan {
+        scan.cancel();
+    }
+}
+
+/// Открывает форму каталога этапа `stage` новым поколением вместо открытого sheet: поле
+/// получает ввод, признак sheet ставится в акторе. `false` — окно скрыто, в галерее, под
+/// модальным наложением или воркспейса формы уже нет.
+fn open_catalog(stage: Stage) -> bool {
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    if modal || shown != Some(true) {
+        return false;
+    }
+    let home = home_dir();
+    let Some(view) = with_mirror_state(|state| catalog_form::view(state?, &stage, home.as_deref()))
+    else {
+        with_window(|owner| owner.show_status(Some(catalog_form::Refused::Gone.message())));
+        return false;
+    };
+    let generation = CATALOG_GENERATION.with(|last| {
+        last.set(last.get() + 1);
+        last.get()
+    });
+    let replaced = CATALOG.with(|slot| {
+        slot.borrow_mut().replace(CatalogSlot {
+            generation,
+            stage,
+            scan: None,
+        })
+    });
+    if let Some(replaced) = replaced {
+        forget_catalog(replaced);
+    }
+    with_window(|owner| {
+        owner.open_sheet(SheetOpen {
+            owner: SheetOwner::Catalog(generation),
+            content: catalog_ui::content(&view),
+        });
+        owner.bump();
+    });
+    true
+}
+
+/// Этап открытой формы поколения `generation` меняет `edit`. `None` — форма уже другая или
+/// закрыта.
+fn edit_catalog<R>(generation: u64, edit: impl FnOnce(&mut CatalogSlot) -> R) -> Option<R> {
+    CATALOG.with(|slot| {
+        let mut slot = slot.try_borrow_mut().ok()?;
+        slot.as_mut()
+            .filter(|slot| slot.generation == generation)
+            .map(edit)
+    })
+}
+
+/// Читает этап открытой формы поколения `generation` вместе с зеркалом.
+fn read_catalog<R>(generation: u64, read: impl FnOnce(&State, &Stage) -> R) -> Option<R> {
+    with_mirror_state(|state| {
+        let state = state?;
+        CATALOG.with(|slot| {
+            let slot = slot.try_borrow().ok()?;
+            let slot = slot.as_ref().filter(|slot| slot.generation == generation)?;
+            Some(read(state, &slot.stage))
+        })
+    })
+}
+
+/// Закрывает форму каталога поколения `generation` без действия, если она ещё открыта: ячейку
+/// освободит синхронизация.
+fn close_catalog(generation: u64) {
+    with_window(|owner| {
+        if owner.sheet.owner() == Some(SheetOwner::Catalog(generation)) {
+            owner.close_sheet();
+        }
+        owner.bump();
+    });
+}
+
+/// Отказ действия формы каталога: сообщение строки статуса; воркспейса формы нет — форма
+/// закрывается.
+fn refuse_catalog(refused: catalog_form::Refused) {
+    with_window(|owner| {
+        if refused == catalog_form::Refused::Gone {
+            owner.close_sheet();
+        }
+        owner.show_status(Some(refused.message()));
+        owner.bump();
+    });
+}
+
+/// Действие номер `index` формы каталога поколения `generation`, проверенное по зеркалу в момент
+/// нажатия. Добавление ждёт ответа с открытой формой: занятые и отказанные папки она показывает
+/// строками. Показ отмеченных находок идёт после закрытия формы.
+fn run_catalog_action(app: &App, generation: u64, index: usize) {
+    enum Act {
+        Add(Result<catalog_form::Run, catalog_form::Refused>),
+        Show(Result<Option<(Command, TreeScope)>, catalog_form::Refused>),
+        Close,
+    }
+    let home = home_dir();
+    let act = read_catalog(generation, |state, stage| match stage {
+        Stage::Add(form) => Act::Add(catalog_form::add_run(state, form, home.as_deref(), index)),
+        Stage::Taken(_) => Act::Close,
+        Stage::Results(results) => Act::Show(catalog_form::results_run(state, results, index)),
+    });
+    match act {
+        None | Some(Act::Close | Act::Add(Ok(catalog_form::Run::Cancel)) | Act::Show(Ok(None))) => {
+            close_catalog(generation);
+        }
+        Some(Act::Add(Err(refused)) | Act::Show(Err(refused))) => refuse_catalog(refused),
+        Some(Act::Show(Ok(Some((command, scope))))) => {
+            close_catalog(generation);
+            let tag = Sent::command(command.name(), &command, ReceiptSource::Button);
+            send_ui_in(app, scope, command, Some(tag));
+        }
+        Some(Act::Add(Ok(catalog_form::Run::Command { command, scope }))) => {
+            add_folders(generation, command, scope);
+        }
+        // «Отменить поиск» — кнопка поля, а не подвала.
+        Some(Act::Add(Ok(catalog_form::Run::CancelScan))) => {}
+    }
+}
+
+/// `project.add` формы поколения `generation`: главное действие недоступно до ответа, ответ
+/// разбирает [`catalog_form::add_reply`].
+fn add_folders(generation: u64, command: Command, scope: TreeScope) {
+    let Command::ProjectAdd {
+        workspace, roots, ..
+    } = &command
+    else {
+        return;
+    };
+    let (workspace, roots) = (*workspace, roots.clone());
+    edit_catalog(generation, |slot| {
+        if let Stage::Add(form) = &mut slot.stage {
+            form.adding = true;
+        }
+    });
+    with_window(OwnerWindow::bump);
+    let tag = Some(Sent::command(
+        command.name(),
+        &command,
+        ReceiptSource::Button,
+    ));
+    let sent = CORE.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let link = slot.as_ref()?;
+        link.request(scope, command, move |outcome| {
+            defer(move |app| added(app, generation, workspace, &roots, tag, outcome));
+        });
+        Some(())
+    });
+    if sent.is_none() {
+        defer(move |app| {
+            added(app, generation, workspace, &[], None, Err(Failure::NoCore));
+        });
+    }
+}
+
+/// Ответ `project.add` формы поколения `generation`: одна папка открывается, несколько —
+/// уведомление, занятые и отказанные — строки той же формы, отказ — сообщение строки статуса.
+fn added(
+    app: &App,
+    generation: u64,
+    workspace: WorkspaceId,
+    roots: &[PathBuf],
+    tag: Option<Sent>,
+    outcome: Result<Reply, Failure>,
+) {
+    let current = edit_catalog(generation, |slot| {
+        if let Stage::Add(form) = &mut slot.stage {
+            form.adding = false;
+        }
+    })
+    .is_some();
+    let next = match &outcome {
+        Ok(reply) => {
+            note_receipt(tag, Ending::Reply(reply));
+            match &reply.value {
+                ReplyValue::Command(value) => catalog_form::add_reply(workspace, roots, Ok(value)),
+                _ => Next::Refused("Ядро ответило не так, как ожидалось".to_owned()),
+            }
+        }
+        Err(Failure::Core(error)) => {
+            note_receipt(tag, Ending::Refused(error));
+            catalog_form::add_reply(workspace, roots, Err(error))
+        }
+        Err(Failure::NoReply | Failure::NoCore) => {
+            note_receipt(tag, Ending::NoReply);
+            Next::Refused("Ядро не ответило".to_owned())
+        }
+    };
+    match next {
+        Next::Open(project) => {
+            if current {
+                close_catalog(generation);
+            }
+            let command = Command::ProjectOpen { project };
+            let tag = Sent::command(command.name(), &command, ReceiptSource::Button);
+            send_ui(app, command, Some(tag));
+        }
+        Next::Added { count, .. } => {
+            if current {
+                close_catalog(generation);
+            }
+            NOTIFICATIONS.with(|stream| stream.borrow_mut().added(workspace, count));
+            with_window(OwnerWindow::bump);
+        }
+        Next::Taken(taken) => {
+            let added = taken.added;
+            let shown = edit_catalog(generation, |slot| slot.stage = Stage::Taken(taken)).is_some();
+            if !shown && added > 0 {
+                NOTIFICATIONS.with(|stream| stream.borrow_mut().added(workspace, added));
+            }
+            with_window(|owner| {
+                owner.bump();
+                owner.sheet.focus_form();
+            });
+        }
+        Next::Refused(message) => {
+            with_window(|owner| {
+                owner.show_status(Some(&message));
+                owner.bump();
+            });
+        }
+        Next::Scanned(_) | Next::Missing(_) | Next::Opened => {
+            with_window(OwnerWindow::bump);
+        }
+    }
+}
+
+/// Намерение формы каталога поколения `generation`: ввод, вкладка, «Найти» и «Отменить поиск»,
+/// системный выбор папок, предложения строк и галочки «Показать слева». Предложение, которое
+/// закрывает форму, подаёт команду после закрытия: признак sheet снят и переход не держит.
+fn on_catalog_intent(app: &App, generation: u64, intent: SheetFormIntent) {
+    let home = home_dir();
+    match intent {
+        SheetFormIntent::Changed(text) => {
+            if edit_catalog(generation, |slot| {
+                catalog_form::set_text(&mut slot.stage, text)
+            }) == Some(true)
+            {
+                with_window(OwnerWindow::bump);
+            }
+        }
+        SheetFormIntent::Tab(index) => {
+            if edit_catalog(generation, |slot| {
+                catalog_form::set_tab(&mut slot.stage, index)
+            }) == Some(true)
+            {
+                // Поле прежней вкладки спрятано: ввод получает поле новой (`data-autofocus`).
+                with_window(|owner| {
+                    owner.bump();
+                    owner.sheet.focus_form();
+                });
+            }
+        }
+        SheetFormIntent::FieldButton => {
+            let run = read_catalog(generation, |state, stage| match stage {
+                Stage::Add(form) => catalog_form::find_run(state, form, home.as_deref()),
+                Stage::Taken(_) | Stage::Results(_) => Err(catalog_form::Refused::Disabled),
+            });
+            match run {
+                Some(Ok(catalog_form::Run::Command { command, scope })) => {
+                    scan_folder(generation, command, scope);
+                }
+                Some(Ok(catalog_form::Run::CancelScan)) => {
+                    edit_catalog(generation, |slot| {
+                        if let Some(scan) = &slot.scan {
+                            scan.cancel();
+                        }
+                    });
+                }
+                Some(Ok(catalog_form::Run::Cancel)) | None => {}
+                Some(Err(refused)) => refuse_catalog(refused),
+            }
+        }
+        SheetFormIntent::Choose => choose_folders(generation),
+        SheetFormIntent::RowButton { row, button } => {
+            let offer = read_catalog(generation, |state, stage| {
+                catalog_form::row_offer(state, stage, home.as_deref(), &row, button)
+            });
+            match offer {
+                Some(Ok((offer, command, scope))) => {
+                    if offer.closes() {
+                        close_catalog(generation);
+                    }
+                    let tag = Sent::command(command.name(), &command, ReceiptSource::Button);
+                    send_ui_in(app, scope, command, Some(tag));
+                }
+                Some(Err(refused)) => refuse_catalog(refused),
+                None => {}
+            }
+        }
+        SheetFormIntent::Show { row } => {
+            let toggled = with_mirror_state(|state| {
+                let state = state?;
+                edit_catalog(generation, |slot| {
+                    catalog_form::toggle_row(state, &mut slot.stage, &row)
+                })
+            });
+            if toggled == Some(true) {
+                with_window(OwnerWindow::bump);
+            }
+        }
+        SheetFormIntent::Up | SheetFormIntent::Down => {}
+    }
+}
+
+/// `project.scan` формы поколения `generation` вне главного потока с флагом отмены: «Отменить
+/// поиск» и закрытие формы ставят его, ядро проверяет его в обходе и перед записью.
+fn scan_folder(generation: u64, command: Command, scope: TreeScope) {
+    let Command::ProjectScan { workspace, path } = &command else {
+        return;
+    };
+    let (workspace, root) = (*workspace, path.clone());
+    let link = CORE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|link| (link.core.clone(), link.runtime.clone()))
+    });
+    let Some((core, runtime)) = link else {
+        return with_window(|owner| owner.show_status(Some("Ядро не ответило")))
+            .unwrap_or_default();
+    };
+    let cancel = ScanCancel::new();
+    let started = edit_catalog(generation, |slot| {
+        let Stage::Add(form) = &mut slot.stage else {
+            return false;
+        };
+        form.scanning = true;
+        slot.scan = Some(cancel.clone());
+        true
+    });
+    if started != Some(true) {
+        return;
+    }
+    with_window(|owner| {
+        owner.show_status(None);
+        owner.bump();
+    });
+    let tag = Some(Sent::command(
+        command.name(),
+        &command,
+        ReceiptSource::Button,
+    ));
+    runtime.spawn(async move {
+        let outcome = core.request_cancellable(scope, command, cancel).await;
+        defer(move |_| scanned(generation, workspace, &root, tag, outcome));
+    });
+}
+
+/// Ответ `project.scan` формы поколения `generation`: итоги вместо формы добавления; отказ —
+/// сообщение строки статуса, отменённый поиск молчит. Ответ закрытой формы отбрасывается.
+fn scanned(
+    generation: u64,
+    workspace: WorkspaceId,
+    root: &std::path::Path,
+    tag: Option<Sent>,
+    outcome: Result<Reply, CoreError>,
+) {
+    match &outcome {
+        Ok(reply) => note_receipt(tag, Ending::Reply(reply)),
+        Err(error) => note_receipt(tag, Ending::Refused(error)),
+    }
+    let next = match &outcome {
+        Ok(Reply {
+            value: ReplyValue::Command(value),
+            ..
+        }) => catalog_form::scan_reply(workspace, root, Ok(value)),
+        Ok(_) => Next::Refused("Ядро ответило не так, как ожидалось".to_owned()),
+        Err(error) => catalog_form::scan_reply(workspace, root, Err(error)),
+    };
+    let after = edit_catalog(generation, |slot| {
+        let cancelled = slot.scan.take().is_some_and(|scan| scan.is_cancelled());
+        catalog_form::after_scan(&mut slot.stage, next, cancelled)
+    });
+    let Some(after) = after else {
+        return;
+    };
+    with_window(|owner| {
+        if let Err(Some(message)) = &after {
+            owner.show_status(Some(message));
+        }
+        owner.bump();
+        if after.is_ok() {
+            owner.sheet.focus_form();
+        }
+    });
+}
+
+/// «Выбрать папки…»: системный выбор каталогов sheet окна. Пока он на экране, события ввода
+/// идут ему; выбранные пути дописываются в поле формы того же поколения.
+fn choose_folders(generation: u64) {
+    let panel = FolderPanel {
+        multiple: true,
+        prompt: catalog_ui::CHOOSE_PROMPT.to_owned(),
+    };
+    FOLDER_PANEL.with(|open| open.set(true));
+    let shown = with_window(|owner| {
+        panel.show(&owner.window, move |paths| {
+            FOLDER_PANEL.with(|open| open.set(false));
+            defer(move |_| chose(generation, &paths));
+        });
+    });
+    if shown.is_none() {
+        FOLDER_PANEL.with(|open| open.set(false));
+    }
+}
+
+/// Пути из системного выбора в поле папок формы поколения `generation`.
+fn chose(generation: u64, paths: &[PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    let changed = edit_catalog(generation, |slot| match &mut slot.stage {
+        Stage::Add(form) if form.tab == catalog_form::Tab::Folders => {
+            form.paths = catalog_form::with_chosen(&form.paths, paths);
+            true
+        }
+        _ => false,
+    });
+    if changed == Some(true) {
+        with_window(|owner| {
+            owner.bump();
+            owner.sheet.focus_form();
+        });
+    }
+}
+
+/// Исход открытия проекта или папки без пути вперёд: убранный проект другого воркспейса
+/// (`choice_required`) и проект удалённого воркспейса (`workspace_deleted`) открывают форму
+/// предложений, `folder_missing` — уведомление с «Убрать из каталога». Источник открытия не
+/// важен: навигатор, каталог, Home, палитра или CLI окна разбираются одинаково.
+fn open_outcome(sent: &Command, reply: &Reply) {
+    let ReplyValue::Command(value @ CommandValue::ProjectOpened { outcome, .. }) = &reply.value
+    else {
+        return;
+    };
+    if !matches!(
+        outcome,
+        ProjectOpenOutcome::ChoiceRequired
+            | ProjectOpenOutcome::WorkspaceDeleted
+            | ProjectOpenOutcome::FolderMissing
+    ) {
+        return;
+    }
+    let next = with_mirror_state(|state| {
+        let state = state?;
+        let workspace = state.window.active_workspace?;
+        let path = match sent {
+            Command::ProjectOpen { project } => state
+                .roots
+                .values()
+                .filter(|root| root.project == *project)
+                .min_by_key(|root| root.id)?
+                .path
+                .clone(),
+            Command::FolderOpen { path, .. } => path.clone(),
+            _ => return None,
+        };
+        Some(catalog_form::open_reply(workspace, &path, Ok(value)))
+    });
+    match next {
+        Some(Next::Taken(taken)) => {
+            open_catalog(Stage::Taken(taken));
+        }
+        Some(Next::Missing(project)) => {
+            let posted = with_mirror_state(|state| {
+                NOTIFICATIONS.with(|stream| stream.borrow_mut().folder_missing(state?, project))
+            });
+            if posted.is_some() {
+                with_window(OwnerWindow::bump);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Команда открывает проект или папку: её ответ разбирает [`open_outcome`].
+const fn opens(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::ProjectOpen { .. } | Command::FolderOpen { .. }
+    )
 }
 
 /// Признак открытого sheet в акторе без набора проектов. Очередь ядра занята или ядра нет — sheet
