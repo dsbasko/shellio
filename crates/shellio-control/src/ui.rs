@@ -117,32 +117,60 @@ pub enum UiRequest {
     NotificationsHold { on: bool },
 }
 
-/// Категория выдачи палитры на проводе и в CLI.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Категория выдачи палитры на проводе и в CLI: `all` или id группы выдачи. Группы открыты:
+/// известные носят id прототипа (`sess`, `prj`, `cmd`, `proj`, `ws`, `panel`, `file`, `mr`),
+/// новые группы провайдеров — свой стабильный id. Имя группы — строчные латинские буквы, цифры и
+/// `-`, первой идёт буква; группу, которой у палитры нет, хост показывает пустой.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub enum PaletteCategory {
-    #[serde(rename = "all")]
     All,
-    #[serde(rename = "cmd")]
-    Commands,
-    #[serde(rename = "panel")]
-    Panels,
+    Group(String),
 }
 
 impl PaletteCategory {
-    pub const ALL: [Self; 3] = [Self::All, Self::Commands, Self::Panels];
+    /// Группа «Команды».
+    #[must_use]
+    pub fn commands() -> Self {
+        Self::Group("cmd".to_owned())
+    }
 
-    pub const fn as_str(self) -> &'static str {
+    /// Группа «Панели».
+    #[must_use]
+    pub fn panels() -> Self {
+        Self::Group("panel".to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
         match self {
             Self::All => "all",
-            Self::Commands => "cmd",
-            Self::Panels => "panel",
+            Self::Group(id) => id,
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|category| category.as_str() == value)
+        if value == "all" {
+            return Some(Self::All);
+        }
+        let mut chars = value.chars();
+        let head = chars.next()?;
+        (head.is_ascii_lowercase()
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .then(|| Self::Group(value.to_owned()))
+    }
+}
+
+impl TryFrom<String> for PaletteCategory {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value).ok_or_else(|| format!("категория палитры: «{value}»"))
+    }
+}
+
+impl From<PaletteCategory> for String {
+    fn from(category: PaletteCategory) -> Self {
+        category.as_str().to_owned()
     }
 }
 
@@ -2831,7 +2859,7 @@ mod tests {
             (
                 UiRequest::PaletteOpen {
                     query: Some("тема".into()),
-                    category: Some(PaletteCategory::Commands),
+                    category: Some(PaletteCategory::commands()),
                 },
                 "palette.open",
                 true,
@@ -2839,7 +2867,7 @@ mod tests {
             (
                 UiRequest::PaletteOpen {
                     query: None,
-                    category: Some(PaletteCategory::Panels),
+                    category: Some(PaletteCategory::panels()),
                 },
                 "palette.open",
                 true,
@@ -3565,11 +3593,20 @@ mod tests {
             .unwrap(),
             UiRequest::PaletteOpen {
                 query: Some("тема".into()),
-                category: Some(PaletteCategory::Panels),
+                category: Some(PaletteCategory::panels()),
+            }
+        );
+        assert_eq!(
+            serde_json::from_value::<UiRequest>(json!({"palette.open": {"category": "demo"}}))
+                .unwrap(),
+            UiRequest::PaletteOpen {
+                query: None,
+                category: Some(PaletteCategory::Group("demo".into())),
             }
         );
         for bad in [
-            json!({"palette.open": {"category": "files"}}),
+            json!({"palette.open": {"category": "Файлы"}}),
+            json!({"palette.open": {"category": ""}}),
             json!({"hints.open": {"x": 1}}),
             json!({"cmdline.run": {}}),
             json!({"palette.close": {"query": ""}}),
@@ -3579,8 +3616,17 @@ mod tests {
                 "{bad}"
             );
         }
-        for category in PaletteCategory::ALL {
-            assert_eq!(PaletteCategory::parse(category.as_str()), Some(category));
+        for category in [
+            PaletteCategory::All,
+            PaletteCategory::commands(),
+            PaletteCategory::panels(),
+            PaletteCategory::Group("demo-2".into()),
+        ] {
+            assert_eq!(
+                PaletteCategory::parse(category.as_str()),
+                Some(category.clone())
+            );
+            assert_eq!(json!(category), json!(category.as_str()));
         }
 
         let closed = OverlayView {

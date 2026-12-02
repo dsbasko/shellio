@@ -4,7 +4,10 @@
 
 use serde_json::{Value, json};
 use shellio_core::PanelId;
-use shellio_keymap::{Args, Axis, Candidate, Keymap, Mode, PaletteSource};
+use shellio_keymap::{
+    Args, Axis, Candidate, Group, Keymap, Mode, PALETTE_COMMANDS, PALETTE_PANELS, PaletteSource,
+    Section,
+};
 use shellio_layout::{Hideable, Location, Zone};
 use shellio_plugin_api::{CommandView, Manifest, PanelView, Registry, UiCommand};
 
@@ -67,6 +70,7 @@ fn candidate(id: &str, title: String, detail: String, action: &str, args: Args) 
         args,
         key_action: None,
         usual: None,
+        quiet: false,
     }
 }
 
@@ -375,9 +379,47 @@ pub fn search_commands(facts: &Facts<'_>) -> Vec<CommandView> {
         .collect()
 }
 
+/// Списки кандидатов P1.6 в порядке прототипа: закреплённые команды, действия панели с фокусом,
+/// остальные действия; открытые панели, затем плагины реестра.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lists {
+    pub pinned: Vec<Candidate>,
+    pub panel: Vec<Candidate>,
+    pub commands: Vec<Candidate>,
+    pub open: Vec<Candidate>,
+    pub plugins: Vec<Candidate>,
+    pub split_axis: Option<Axis>,
+    pub contexts: Vec<shellio_keymap::Context>,
+}
+
+impl Lists {
+    /// Две группы P1.6: «Команды» и «Панели».
+    pub fn into_source(self) -> PaletteSource {
+        PaletteSource {
+            sections: vec![
+                Section {
+                    group: Group::new(PALETTE_COMMANDS, "Команды"),
+                    rows: [self.pinned, self.panel, self.commands].concat(),
+                },
+                Section {
+                    group: Group::new(PALETTE_PANELS, "Панели"),
+                    rows: [self.open, self.plugins].concat(),
+                },
+            ],
+            split_axis: self.split_axis,
+            contexts: self.contexts,
+        }
+    }
+}
+
 /// Кандидаты палитры. Закреплённые строки носят id действий, которые они заменяют: модель
 /// отбрасывает такие же строки остальных действий.
 pub fn source(facts: &Facts<'_>) -> PaletteSource {
+    lists(facts).into_source()
+}
+
+/// Списки кандидатов палитры по сцене и реестру.
+pub fn lists(facts: &Facts<'_>) -> Lists {
     let bench = bench(facts);
     let location = location(facts);
     let plugin = facts
@@ -431,7 +473,7 @@ pub fn source(facts: &Facts<'_>) -> PaletteSource {
             )
         })
         .collect();
-    PaletteSource {
+    Lists {
         pinned: pinned(facts),
         panel,
         commands: titled(facts),
@@ -463,7 +505,7 @@ mod tests {
             dark,
             resolve: &|_| None,
         };
-        let light = source(&facts(Mode::Navigation, false));
+        let light = lists(&facts(Mode::Navigation, false));
         assert_eq!(titles(&light.pinned), ["Режим «Ввод»", "Тёмная тема"]);
         assert_eq!(light.pinned[1].action, "ui.appearance.dark");
         // Закреплённые носят id заменённых действий: модель отбросит «Сменить тему» и «Переключить режим».
@@ -476,7 +518,7 @@ mod tests {
                 .any(|row| row.id == "ui.appearance.cycle")
         );
 
-        let dark = source(&facts(Mode::Input, true));
+        let dark = lists(&facts(Mode::Input, true));
         assert_eq!(titles(&dark.pinned), ["Режим «Навигация»", "Светлая тема"]);
         assert_eq!(dark.pinned[0].detail, "клавиши управляют окном");
         assert_eq!(dark.pinned[1].action, "ui.appearance.light");
@@ -486,8 +528,9 @@ mod tests {
             Some("mode.navigation")
         );
         let keymap = Keymap::defaults(&[]).unwrap();
-        let key = |source: &PaletteSource| {
-            shellio_keymap::Palette::new(source, &keymap, "", shellio_keymap::Category::All).rows()
+        let key = |lists: &Lists| {
+            let source = lists.clone().into_source();
+            shellio_keymap::Palette::new(&source, &keymap, "", shellio_keymap::Category::All).rows()
                 [0]
             .keys
             .clone()
@@ -500,7 +543,7 @@ mod tests {
     #[test]
     fn plugins_become_open_rows_and_no_workbench_means_no_split_axis() {
         let registry = crate::plugins::registry().unwrap();
-        let source = source(&Facts {
+        let source = lists(&Facts {
             scene: None,
             registry: &registry,
             panel: None,
@@ -584,7 +627,7 @@ mod tests {
         let mut fixture = fixture();
         let source_of = |fixture: &crate::scene::tests::Fixture, panel| {
             let scene = Scene::of(&fixture.state, &registry, SMALL, layout_metrics());
-            source(&Facts {
+            lists(&Facts {
                 scene: Some(&scene),
                 registry: &registry,
                 panel: Some(panel),

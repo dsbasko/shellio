@@ -3,7 +3,7 @@
 //! палитры. `go` — переход в рабочую область активного воркспейса (план `navigator-panel`).
 
 use crate::fuzzy::score;
-use crate::palette::{Axis, Group, PaletteRow};
+use crate::palette::{Axis, COMMANDS, PaletteRow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Theme {
@@ -71,7 +71,7 @@ pub fn resolve<'a>(text: &str, rows: &'a [PaletteRow]) -> Cmdline<'a> {
         return Cmdline::Go(target.trim().to_owned());
     }
     let mut best: Option<(u32, &PaletteRow)> = None;
-    for row in rows.iter().filter(|row| row.group == Group::Commands) {
+    for row in rows.iter().filter(|row| row.group == COMMANDS) {
         let found = score(&format!("{} {}", row.title, row.action), text);
         if found > 0 && best.is_none_or(|(top, _)| found > top) {
             best = Some((found, row));
@@ -185,48 +185,46 @@ pub fn unknown_message(text: &str, key: Option<&str>) -> String {
 mod tests {
     use super::*;
 
-    fn row(id: &str, group: Group, title: &str, action: &str) -> PaletteRow {
+    use crate::palette::PANELS;
+
+    fn row(id: &str, group: &str, title: &str, action: &str) -> PaletteRow {
         PaletteRow {
             id: id.to_owned(),
-            group,
+            group: group.to_owned(),
             icon: "cmd".to_owned(),
             title: title.to_owned(),
             detail: String::new(),
             keys: None,
             action: action.to_owned(),
             args: None,
+            quiet: false,
         }
     }
 
     fn rows() -> Vec<PaletteRow> {
         vec![
-            row(
-                "mode.toggle",
-                Group::Commands,
-                "Режим «Ввод»",
-                "mode.toggle",
-            ),
+            row("mode.toggle", COMMANDS, "Режим «Ввод»", "mode.toggle"),
             row(
                 "ui.appearance.cycle",
-                Group::Commands,
+                COMMANDS,
                 "Тёмная тема",
                 "ui.appearance.cycle",
             ),
             row(
                 "layout.toggle.bottom",
-                Group::Commands,
+                COMMANDS,
                 "Скрыть нижнюю зону",
                 "layout.toggle.bottom",
             ),
             row(
                 "layout.equal",
-                Group::Commands,
+                COMMANDS,
                 "Выровнять размеры",
                 "layout.equal",
             ),
             row(
                 "open:terminal",
-                Group::Panels,
+                PANELS,
                 "Открыть: Терминал",
                 "panel.open.terminal",
             ),
@@ -313,8 +311,8 @@ mod tests {
     #[test]
     fn equal_scores_keep_the_earlier_row() {
         let rows = vec![
-            row("a", Group::Commands, "Развернуть", "a"),
-            row("b", Group::Commands, "Развернуть", "b"),
+            row("a", COMMANDS, "Развернуть", "a"),
+            row("b", COMMANDS, "Развернуть", "b"),
         ];
         assert_eq!(resolve("развернуть", &rows), Cmdline::Fallback(&rows[0]));
     }

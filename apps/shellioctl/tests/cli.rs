@@ -2900,7 +2900,7 @@ impl UiHandler for OverlayUi {
                 *open = Some((
                     OverlayKind::Palette,
                     query.clone().unwrap_or_default(),
-                    category.unwrap_or(PaletteCategory::All),
+                    category.clone().unwrap_or(PaletteCategory::All),
                 ));
                 accepted(&request)
             }
@@ -2921,7 +2921,7 @@ impl UiHandler for OverlayUi {
                 palette: open.as_ref().and_then(|(kind, query, category)| {
                     (*kind == OverlayKind::Palette).then(|| PaletteStateView {
                         query: query.clone(),
-                        category: *category,
+                        category: category.clone(),
                         groups: Vec::new(),
                         selected: None,
                         matched: 0,
@@ -3005,7 +3005,7 @@ async fn ui_overlay_calls_reach_the_owner() -> TestResult {
     assert_eq!(view.kind, Some(OverlayViewKind::Palette));
     let palette = view.palette.ok_or("нет состава палитры")?;
     assert_eq!(palette.query, "тема");
-    assert_eq!(palette.category, PaletteCategory::Panels);
+    assert_eq!(palette.category, PaletteCategory::panels());
     let text = dir.run(&["ui", "overlay"]).await?.expect(0)?;
     assert!(
         text.stdout.starts_with("наложение: palette, PID "),

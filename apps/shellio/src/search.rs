@@ -202,6 +202,153 @@ pub fn results(
     })
 }
 
+/// Сколько недавно открытых проектов палитра показывает в «Всё» без запроса (прототип
+/// `overlays.js:219`).
+const NEAR_PROJECTS: usize = 5;
+
+/// Id категории палитры группы выдачи: у известных — id прототипа (`overlays.js:136`), у новых —
+/// их стабильный id.
+fn category_id(section: &str) -> &str {
+    match KnownGroup::ALL
+        .into_iter()
+        .find(|group| group.id() == section)
+    {
+        Some(KnownGroup::Sessions) => "sess",
+        Some(KnownGroup::Projects) => "prj",
+        Some(KnownGroup::Commands) => shellio_keymap::PALETTE_COMMANDS,
+        Some(KnownGroup::Workbenches) => "proj",
+        Some(KnownGroup::Workspaces) => "ws",
+        Some(KnownGroup::Panels) => shellio_keymap::PALETTE_PANELS,
+        Some(KnownGroup::Files) => "file",
+        Some(KnownGroup::Reviews) => "mr",
+        None => section,
+    }
+}
+
+/// Действие keymap и аргументы строки выдачи: тот же обработчик, что клавиша. `Core` — имя
+/// намерения, `Ui` — имя UI-команды, `OpenPanel` — `panel.open.<плагин>` с контекстом.
+pub fn row_action(action: &SearchAction) -> (String, Option<Value>) {
+    match action {
+        SearchAction::Core { intent, args } => (intent.name().to_owned(), Some(args.clone())),
+        SearchAction::Ui { command, args } => (command.name().to_owned(), args.clone()),
+        SearchAction::OpenPanel { plugin, args } => (format!("panel.open.{plugin}"), args.clone()),
+    }
+}
+
+/// Строки, которые «Всё» без запроса не показывает (прототип `near` и `QUIET`, `overlays.js:219`,
+/// `:222`, `:230`): проекты, кроме пяти недавно открытых, другие воркспейсы, файлы, ревью и новые
+/// группы провайдеров. Запрос и категория группы их находят.
+fn quiet_rows(
+    results: &SearchResults,
+    projections: &Projections,
+) -> std::collections::HashSet<String> {
+    let mut recent: Vec<(i64, &str)> = projections
+        .projects
+        .iter()
+        .filter_map(|project| Some((project.last_opened_at?, project.id.as_str())))
+        .collect();
+    recent.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let near: std::collections::HashSet<String> = recent
+        .into_iter()
+        .take(NEAR_PROJECTS)
+        .map(|(_, id)| format!("{PROJECT}:{id}"))
+        .collect();
+    let loud = [
+        KnownGroup::Sessions,
+        KnownGroup::Commands,
+        KnownGroup::Workbenches,
+        KnownGroup::Panels,
+    ];
+    results
+        .sections
+        .iter()
+        .flat_map(|section| {
+            let projects = section.id == KnownGroup::Projects.id();
+            let quiet = !projects && loud.iter().all(|group| group.id() != section.id);
+            section
+                .rows
+                .iter()
+                .filter(|row| {
+                    if projects {
+                        !near.contains(&row.id)
+                    } else {
+                        quiet
+                    }
+                })
+                .map(|row| row.id.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Источник палитры из выдачи провайдеров `results`: группы выдачи в её порядке, строки с id
+/// пространства провайдера. Строки команд хоста берут подпись клавиши у списков P1.6 `lists`
+/// по своему местному id; действия панели с фокусом идут в «Команды» после закреплённых, как
+/// `own` прототипа (`overlays.js:205`): они не строки провайдера.
+pub fn palette_source(
+    results: &SearchResults,
+    projections: &Projections,
+    lists: palette_source::Lists,
+) -> shellio_keymap::PaletteSource {
+    let quiet = quiet_rows(results, projections);
+    let pinned: Vec<&str> = lists.pinned.iter().map(|row| row.id.as_str()).collect();
+    let keyed = |local: &str| {
+        lists
+            .pinned
+            .iter()
+            .chain(&lists.commands)
+            .find(|candidate| candidate.id == local)
+    };
+    let sections = results
+        .sections
+        .iter()
+        .map(|section| {
+            let mut rows: Vec<shellio_keymap::Candidate> = section
+                .rows
+                .iter()
+                .map(|row| {
+                    let (action, args) = row_action(&row.action);
+                    let local = (row.provider == COMMAND)
+                        .then(|| row.id.strip_prefix(&format!("{COMMAND}:")))
+                        .flatten();
+                    let key = local.and_then(keyed);
+                    shellio_keymap::Candidate {
+                        id: row.id.clone(),
+                        icon: row.icon.clone(),
+                        title: row.title.clone(),
+                        detail: row.detail.clone(),
+                        action,
+                        args: args.map_or(shellio_keymap::Args::None, shellio_keymap::Args::Fixed),
+                        key_action: key.and_then(|key| key.key_action.clone()),
+                        usual: key.and_then(|key| key.usual.clone()),
+                        quiet: quiet.contains(&row.id),
+                    }
+                })
+                .collect();
+            if section.id == KnownGroup::Commands.id() {
+                let head = rows
+                    .iter()
+                    .take_while(|row| {
+                        row.id
+                            .strip_prefix(&format!("{COMMAND}:"))
+                            .is_some_and(|local| pinned.contains(&local))
+                    })
+                    .count();
+                rows.splice(head..head, lists.panel.iter().cloned());
+            }
+            shellio_keymap::Section {
+                group: shellio_keymap::Group::new(category_id(&section.id), &section.title),
+                rows,
+            }
+        })
+        .collect();
+    shellio_keymap::PaletteSource {
+        sections,
+        split_axis: lists.split_axis,
+        contexts: lists.contexts,
+    }
+}
+
 /// Рабочие области, в которые ведёт `:go`: строки группы «Рабочие области» с действием
 /// `workbench.open` в выдаче провайдеров по проекциям активного воркспейса `projections`, в её
 /// порядке. Подпись строки области — имя её проекта. Id кандидата — id области проводной формы,
@@ -394,6 +541,155 @@ mod tests {
 
     fn sections(results: &SearchResults) -> Vec<&str> {
         results.sections.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    /// Палитра из выдачи провайдеров: группы в порядке прототипа под id его категорий, клавиши
+    /// закреплённых строк, действия панели после закреплённых, тихие строки «Всё» без запроса,
+    /// порядок групп по лучшему совпадению и `Tab` по непустым категориям.
+    #[test]
+    fn palette_takes_the_groups_of_the_providers() {
+        use shellio_keymap::{Args, Candidate, Category, Keymap, Palette};
+
+        let registry = crate::plugins::registry().unwrap();
+        let mut state = world();
+        state.projects.get_mut(&pr(1)).unwrap().last_opened_at = Some(UnixMillis(10));
+        let projections = projections(&state, 5);
+        let facts = Facts {
+            scene: None,
+            registry: &registry,
+            panel: None,
+            mode: Mode::Navigation,
+            dark: false,
+            resolve: &|_| None,
+        };
+        let results = results(&registry, &projections, &facts);
+        let mut lists = palette_source::lists(&facts);
+        lists.panel = vec![Candidate {
+            id: "demo-native.set".to_owned(),
+            icon: "cmd".to_owned(),
+            title: "Применить поле".to_owned(),
+            detail: "в панели «Демо: поле»".to_owned(),
+            action: "demo-native.set".to_owned(),
+            args: Args::View(Some(json!({"value": "черновик"}))),
+            key_action: None,
+            usual: None,
+            quiet: false,
+        }];
+        let source = palette_source(&results, &projections, lists);
+        let groups: Vec<(&str, &str)> = source
+            .sections
+            .iter()
+            .map(|section| (section.group.id.as_str(), section.group.title.as_str()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("prj", "Проекты"),
+                ("cmd", "Команды"),
+                ("proj", "Рабочие области"),
+                ("ws", "Воркспейсы"),
+                ("panel", "Панели"),
+                ("demo", "Демо"),
+            ]
+        );
+        let keymap = Keymap::defaults(&[]).unwrap();
+        let mut palette = Palette::new(&source, &keymap, "", Category::All);
+        let shown = |palette: &Palette| -> Vec<(String, Vec<String>)> {
+            palette
+                .view()
+                .groups
+                .iter()
+                .map(|group| {
+                    let rows = group
+                        .rows
+                        .iter()
+                        .map(|&index| palette.rows()[index].id.clone())
+                        .collect();
+                    (group.group.id.clone(), rows)
+                })
+                .collect()
+        };
+        let view = shown(&palette);
+        // Без запроса: недавно открытый `shellio`, без `notes`, воркспейсов и «Демо».
+        assert_eq!(
+            view.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+            ["prj", "cmd", "proj", "panel"]
+        );
+        assert_eq!(view[0].1, [format!("project:{}", wire(pr(1)))]);
+        // Закреплённые строки с прежней клавишей, затем действие панели, затем остальные.
+        let commands = &view[1].1;
+        assert_eq!(commands[0], "command:mode.toggle");
+        assert_eq!(commands[1], "command:ui.appearance.cycle");
+        assert_eq!(commands[2], "demo-native.set");
+        let key = |id: &str| {
+            palette
+                .rows()
+                .iter()
+                .find(|row| row.id == id)
+                .and_then(|row| row.keys.clone())
+        };
+        assert_eq!(key("command:mode.toggle").as_deref(), Some("Ctrl-\\"));
+        assert_eq!(
+            key("command:ui.appearance.cycle").as_deref(),
+            Some("Cmd-Alt-t")
+        );
+        let theme = palette
+            .rows()
+            .iter()
+            .find(|row| row.id == "command:ui.appearance.cycle")
+            .unwrap();
+        assert_eq!(theme.action, "ui.appearance.dark");
+        let open = |id: &str| {
+            let row = palette.rows().iter().find(|row| row.id == id).unwrap();
+            (row.action.clone(), row.args.clone())
+        };
+        assert_eq!(
+            open(&format!("project:{}", wire(pr(2)))),
+            (
+                Intent::ProjectOpen.name().to_owned(),
+                Some(json!({"project": wire(pr(2))}))
+            )
+        );
+        let demo = palette
+            .rows()
+            .iter()
+            .find(|row| row.group == "demo")
+            .unwrap();
+        assert_eq!(demo.action, "panel.open.demo-list");
+        assert!(
+            demo.args
+                .as_ref()
+                .is_some_and(|args| args.get("key").is_some())
+        );
+
+        // `Tab` без запроса: «Всё» и все непустые группы, в том числе группы тихих строк.
+        let names: Vec<String> = palette
+            .categories()
+            .iter()
+            .map(|category| category.name().to_owned())
+            .collect();
+        assert_eq!(names, ["all", "prj", "cmd", "proj", "ws", "panel", "demo"]);
+
+        // Запрос находит тихие строки; группы по лучшему совпадению.
+        palette.set_query("Личное");
+        assert_eq!(shown(&palette)[0].0, "ws");
+        palette.set_query("notes");
+        assert_eq!(
+            shown(&palette)[0],
+            ("prj".to_owned(), vec![format!("project:{}", wire(pr(2)))])
+        );
+        palette.set_query("shellio");
+        let order: Vec<String> = shown(&palette).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(order[..2], ["prj", "proj"]);
+        // «Выйти из shellio» — команда с совпадением; «Воркспейсы» без совпадения пропущены.
+        palette.next_category();
+        assert_eq!(palette.category().name(), "prj");
+        palette.next_category();
+        assert_eq!(palette.category().name(), "cmd");
+        palette.next_category();
+        assert_eq!(palette.category().name(), "proj");
+        palette.next_category();
+        assert_eq!(*palette.category(), Category::All);
     }
 
     #[test]
@@ -749,8 +1045,8 @@ mod tests {
         assert_eq!(commands[5].args, Some(json!({"axis": "row"})));
 
         // Каждое действие палитры P1.6 с названием — UI-команда закрытого списка.
-        let source = palette_source::source(&facts);
-        for candidate in source.pinned.iter().chain(&source.commands) {
+        let lists = palette_source::lists(&facts);
+        for candidate in lists.pinned.iter().chain(&lists.commands) {
             assert!(
                 UiCommand::from_name(&candidate.action).is_some(),
                 "{}",

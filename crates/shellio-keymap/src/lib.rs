@@ -33,8 +33,8 @@ pub use hints::{HINT_ALPHABET, HintLabels, HintStep, MAX_HINT_TARGETS, hint_labe
 pub use jump_list::{JUMP_DEPTH, JumpList};
 pub use keymap::{Binding, Context, Diagnostic, DiagnosticKind, Keymap, Lookup, Mode, Source};
 pub use palette::{
-    Args, Axis, Candidate, Category, Group, PALETTE_LIMIT, Palette, PaletteRow, PaletteSource,
-    PaletteView, ViewGroup,
+    Args, Axis, COMMANDS as PALETTE_COMMANDS, Candidate, Category, Group, PALETTE_LIMIT,
+    PANELS as PALETTE_PANELS, Palette, PaletteRow, PaletteSource, PaletteView, Section, ViewGroup,
 };
 pub use sequence::{MAX_SEQUENCE, Match, Overlap, Sequence, SequenceError, SequenceTree};
 pub use status_hints::{Hint, HintQuery, PanelHint, StatusText, status_hints};

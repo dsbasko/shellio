@@ -2723,9 +2723,31 @@
 **Files:**
 - Modify: `crates/shellio-keymap/src/palette.rs`, `apps/shellio/src/palette_source.rs`, `scripts/e2e/keyboard.sh`, `prototype/js/core/overlays.js`, `conformance/registry.toml`
 
-- [ ] выдача палитры из провайдеров: группы и категории, порядок групп по совпадению, `Tab` по непустым категориям; цикл категорий `keyboard.sh` вместо цикла двух групп
-- [ ] правка прототипа «Палитра мира P1.7», состояние `palette-providers`, пересъём `palette-*`, полный `make passports`
-- [ ] тест порядка групп
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 48».
+
+⚠️ Решение исполнителя: задача не помещается в итерацию и делится по правилу плана: здесь — невидимые части (модель палитры с открытыми группами, категория на проводе и в CLI, источник палитры из выдачи провайдеров за функцией хоста); окно палитры, `keyboard.sh`, правка прототипа, `palette-providers` и `make passports` — задача ➕ 48.1, чтобы видимая смена палитры шла вместе с прототипом и паспортами; журнал, «Task 48».
+
+⚠️ Решение исполнителя: «непустая категория» `Tab` — группа, у которой есть строки, совпавшие с текущим запросом (без запроса — любые, включая тихие); круг идёт в порядке групп источника, пустые пропускаются. Так `palette-tab-narrowed` («скрыть», `Tab`) остаётся сужением до «Команды», а не пустыми «Проектами»; журнал, «Категории».
+
+⚠️ Решение исполнителя: правила прототипа, которых нет в `SearchItem`, ставит хост флагом строки `quiet` («Всё» без запроса её не показывает): проекты, кроме пяти недавно открытых (`near`), другие воркспейсы, «Файлы», «Ревью» и новые группы провайдеров (`QUIET`). `projScore` не переносится: проекты ранжируются тем же `score` по «название подпись», что все строки; журнал, «Тихие строки и `projScore`».
+
+⚠️ Правка вне списка файлов: категория палитры на проводе открыта (`PaletteCategory::{All, Group(id)}` в `crates/shellio-control/src/ui.rs`, имена групп — id категорий прототипа `sess`, `prj`, `cmd`, `proj`, `ws`, `panel`, `file`, `mr` и id новых групп); `shellioctl ui palette open --category` принимает их; `cmdline.rs` отбирает строки отката по id группы `cmd`; адаптер — `search::palette_source` в `apps/shellio/src/search.rs`. Рубеж расширен пакетами `shellio-control`, `shellioctl`.
+
+- [x] выдача палитры из провайдеров: группы и категории, порядок групп по совпадению, `Tab` по непустым категориям; цикл категорий `keyboard.sh` вместо цикла двух групп (в итерацию вошло: модель `Palette` по группам источника `Section {group, rows}` с id и подписью, `Category::{All, Group(id)}`, порядок групп по лучшему совпадению, `Tab` и `Shift-Tab` по непустым категориям, тихие строки; `search::palette_source` — выдача провайдеров в группы палитры с клавишами закреплённых строк по местному id, действиями панели после закреплённых и `row_action` для `Core`, `Ui`, `OpenPanel`; окно по-прежнему строит две группы P1.6 через `palette_source::lists(..).into_source()`; окно на провайдерах, `search::recheck` перед исполнением и цикл категорий `keyboard.sh` — задача ➕ 48.1)
+- [x] правка прототипа «Палитра мира P1.7», состояние `palette-providers`, пересъём `palette-*`, полный `make passports` (перенесено целиком в задачу ➕ 48.1: прототип и паспорта идут вместе с видимой сменой палитры окна)
+- [x] тест порядка групп (`groups_follow_the_source_and_order_by_their_best_match_under_a_query`, `tab_steps_over_the_categories_with_matches`, `sections_of_one_group_merge_in_the_first` в `shellio-keymap`; хост — `palette_takes_the_groups_of_the_providers`: группы `prj`, `cmd`, `proj`, `ws`, `panel`, `demo`, тихие строки, клавиши закреплённых, порядок по совпадению и `Tab` по выдаче провайдеров)
+- [x] рубеж `make check-fast PKGS="shellio-keymap shellio shellio-conformance"` (с `shellio-control` и `shellioctl` из-за открытой категории: код 0, 967 тестов, `task-48/check-fast-4.log`; прогоны 1–3 — код 2: копия категории в тесте `cli.rs`, затем два ожидания тестов разбора `--category` в `args.rs`)
+
+### Task 48.1: ➕ Поиск (этап 12): палитра окна на провайдерах, прототип и пересъём
+
+Передача задачи 48: модель и адаптер готовы — окно меняет в `new_palette` (`apps/shellio/src/window_ui.rs`) `palette_source::source(&facts)` на `search::palette_source(&search::results(&registry, projections, &facts), projections, palette_source::lists(&facts))`; проекции — из кэша `Bodies::projections_of(frame, <активный воркспейс>)`, не `projections::build` (как `go_candidates`), `palette-latency` уже выше бюджета. Выдачу (`SearchResults`) держать в `OVERLAY` рядом с палитрой: перед исполнением строки провайдера — `search::recheck` по свежей выдаче и `results.row(id)`; устаревшая — сообщение в строке статуса без действия; строки действий панели (`demo-native.set`) — не строки провайдера, проверки нет. `OpenPanel` с контекстом идёт действием `panel.open.<плагин>` с `args` (`search::row_action`): проверить, что обработчик клавиши принимает аргументы (строки «Демо» несут `{"key"}`). Home: сцены нет (`Facts.scene` — `None`), выдача провайдеров есть.
+Id строк меняются: `command:mode.toggle`, `command:layout.split.row`, `panel:open.<плагин>`, `panel:<uuid>`; `keyboard.sh` читает старые (`:3995`, `:4063`, `:4065`, `:4095`, `:4116`, `:4147`) и цикл трёх категорий (`:3958`–`:4010`). Откат `:` (`resolve_cmdline`) смотрит только группу `cmd` — проекты и области в него не попадают; после смены id проверить `cmdline-*` `keyboard.sh`. `docs/ux.md:58` называет `--category all|cmd|panel` — поправить в задаче 55.
+
+**Files:**
+- Modify: `apps/shellio/src/window_ui.rs`, `scripts/e2e/keyboard.sh`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/scenes/`
+
+- [ ] палитра окна из выдачи провайдеров с проверкой строки перед исполнением (`search::recheck`), сообщение устаревшей строки; цикл непустых категорий и новые id строк в `keyboard.sh` вместо цикла двух групп
+- [ ] правка прототипа «Палитра мира P1.7» (группы провайдеров, `Tab` по непустым категориям тем же правилом, тихие строки тем же правилом, группа «Демо» со строками сцены, `:go` с уточнением `проект/область` — сообщения задачи 47), состояние `palette-providers`, пересъём `palette-*`, полный `make passports`
 - [ ] рубеж `make check-fast PKGS="shellio-keymap shellio shellio-conformance"`
 
 ### Task 49: Поиск (этап 12): пункты

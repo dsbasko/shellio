@@ -97,7 +97,7 @@ pub const USAGE: &str = "\
   ui mode <navigation|input|toggle|get>
   ui history <back|forward|get>
   ui overlay
-  ui palette open [--query <текст>] [--category <all|cmd|panel>]
+  ui palette open [--query <текст>] [--category <all|группа>]
   ui palette close
   ui hints <open|close>
   ui cmdline <open|close>
@@ -1681,7 +1681,7 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 .map(|value| {
                     PaletteCategory::parse(value).ok_or_else(|| {
                         usage(format!(
-                            "--category: ожидается all, cmd или panel, получено «{value}»"
+                            "--category: ожидается all или id группы (cmd, panel, prj…), получено «{value}»"
                         ))
                     })
                 })
@@ -3933,7 +3933,7 @@ mod tests {
             ]),
             Action::Ui(UiRequest::PaletteOpen {
                 query: Some("тема".into()),
-                category: Some(PaletteCategory::Commands),
+                category: Some(PaletteCategory::commands()),
             })
         );
         assert_eq!(
@@ -4083,8 +4083,8 @@ mod tests {
             (&["ui", "palette"], "ui palette"),
             (&["ui", "palette", "toggle"], "open или close"),
             (
-                &["ui", "palette", "open", "--category", "files"],
-                "all, cmd или panel",
+                &["ui", "palette", "open", "--category", "Файлы"],
+                "all или id группы",
             ),
             (&["ui", "palette", "close", "--query", "x"], "не применимы"),
             (&["ui", "hints", "open", "--query", "x"], "не применим"),

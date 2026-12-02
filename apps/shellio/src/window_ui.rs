@@ -7835,13 +7835,12 @@ fn palette_spec(palette: &Palette) -> CommandPaletteState {
     let view = palette.view();
     CommandPaletteState {
         query: palette.query().to_owned(),
-        category: (palette.category() != Category::All)
-            .then(|| palette.category().title().to_owned()),
+        category: palette.category_title().map(str::to_owned),
         groups: view
             .groups
             .iter()
             .map(|group| PaletteGroupSpec {
-                title: group.group.title().to_owned(),
+                title: group.group.title.clone(),
                 rows: group
                     .rows
                     .iter()
@@ -8093,16 +8092,14 @@ fn new_palette(panel: Option<PanelId>, mode: Mode) -> Option<Palette> {
 fn model_category(category: PaletteCategory) -> Category {
     match category {
         PaletteCategory::All => Category::All,
-        PaletteCategory::Commands => Category::Commands,
-        PaletteCategory::Panels => Category::Panels,
+        PaletteCategory::Group(id) => Category::Group(id),
     }
 }
 
-fn wire_category(category: Category) -> PaletteCategory {
+fn wire_category(category: &Category) -> PaletteCategory {
     match category {
         Category::All => PaletteCategory::All,
-        Category::Commands => PaletteCategory::Commands,
-        Category::Panels => PaletteCategory::Panels,
+        Category::Group(id) => PaletteCategory::Group(id.clone()),
     }
 }
 
@@ -8162,7 +8159,7 @@ fn palette_view(palette: Option<&Palette>) -> PaletteStateView {
             .groups
             .iter()
             .map(|group| PaletteGroupView {
-                title: group.group.title().to_owned(),
+                title: group.group.title.clone(),
                 rows: group
                     .rows
                     .iter()
@@ -8523,7 +8520,10 @@ mod tests {
     }
     #[test]
     fn palette_spec_follows_the_model() {
-        use shellio_keymap::{Args, Candidate, Keymap, PaletteSource};
+        use shellio_keymap::{
+            Args, Candidate, Group, Keymap, PALETTE_COMMANDS, PALETTE_PANELS, PaletteSource,
+            Section,
+        };
         let candidate = |id: &str, icon: &str, title: &str, action: &str| Candidate {
             id: id.to_owned(),
             icon: icon.to_owned(),
@@ -8533,20 +8533,29 @@ mod tests {
             args: Args::None,
             key_action: None,
             usual: None,
+            quiet: false,
         };
         let source = PaletteSource {
-            pinned: vec![candidate(
-                "mode.toggle",
-                "cmd",
-                "Режим «Ввод»",
-                "mode.toggle",
-            )],
-            plugins: vec![candidate(
-                "panel.open.terminal",
-                "term",
-                "Открыть: Терминал",
-                "panel.open.terminal",
-            )],
+            sections: vec![
+                Section {
+                    group: Group::new(PALETTE_COMMANDS, "Команды"),
+                    rows: vec![candidate(
+                        "mode.toggle",
+                        "cmd",
+                        "Режим «Ввод»",
+                        "mode.toggle",
+                    )],
+                },
+                Section {
+                    group: Group::new(PALETTE_PANELS, "Панели"),
+                    rows: vec![candidate(
+                        "panel.open.terminal",
+                        "term",
+                        "Открыть: Терминал",
+                        "panel.open.terminal",
+                    )],
+                },
+            ],
             contexts: Keymap::contexts(Mode::Navigation, None),
             ..PaletteSource::default()
         };

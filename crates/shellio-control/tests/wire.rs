@@ -451,7 +451,7 @@ fn requests() -> Vec<Request> {
             58,
             RequestBody::Ui(UiRequest::PaletteOpen {
                 query: Some("тема".into()),
-                category: Some(PaletteCategory::Commands),
+                category: Some(PaletteCategory::commands()),
             }),
         ),
         request(
@@ -1595,7 +1595,7 @@ fn overlay_view() -> OverlayView {
         }),
         palette: Some(PaletteStateView {
             query: "тема".into(),
-            category: PaletteCategory::Commands,
+            category: PaletteCategory::commands(),
             groups: vec![PaletteGroupView {
                 title: "Команды".into(),
                 rows: vec![
@@ -2896,7 +2896,7 @@ fn ui_replies_answer_only_their_request() {
         (
             UiRequest::PaletteOpen {
                 query: None,
-                category: Some(PaletteCategory::Panels),
+                category: Some(PaletteCategory::panels()),
             },
             "accepted",
         ),
