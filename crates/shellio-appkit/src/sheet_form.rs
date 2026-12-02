@@ -1,6 +1,6 @@
-//! Форма в теле sheet — разметка форм воркспейса прототипа (`S.wsNew`, `S.wsEdit`): подпись
-//! `.form-l`, поле `.field`, строка порядка с клавишей `kbd` и малыми кнопками `.btn.small`,
-//! примечание `.add-note`. Чистая часть — раскладка [`sheet_form_layout`], вид — [`SheetFormView`]
+//! Форма в теле sheet — разметка форм воркспейса и рабочей области прототипа (`S.wsNew`,
+//! `S.wsEdit`, `S.newWorkbench`): подпись `.form-l`, поле `.field`, подпись и выборы `.opt` под
+//! полем, строка порядка с клавишей `kbd` и малыми кнопками `.btn.small`, примечание `.add-note`. Чистая часть — раскладка [`sheet_form_layout`], вид — [`SheetFormView`]
 //! в содержимом тела sheet.
 
 use std::cell::{Cell, RefCell};
@@ -28,6 +28,7 @@ use crate::layer;
 use crate::own::{Callback, Detach, bind_target};
 use crate::panel_stub::lined_text;
 use crate::piece::place;
+use crate::sheet_rows::SheetPart;
 use crate::status_line::key_badges;
 use crate::style;
 
@@ -58,13 +59,22 @@ pub struct SheetFormOrder {
     pub down: SheetFormButton,
 }
 
-/// Форма тела sheet: поле с подписью, строка порядка и примечание.
+/// Подпись и выборы под полем. Выборы рисуют и нажимают строки тела sheet
+/// ([`crate::SheetPart`]) в месте, которое им отводит раскладка формы.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetFormChoices {
+    pub label: String,
+    pub parts: Vec<SheetPart>,
+}
+
+/// Форма тела sheet: поле с подписью, выборы, строка порядка и примечание.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SheetForm {
     pub label: String,
     /// Значение поля у владельца. Поле его не перебивает, пока оно совпадает с введённым.
     pub value: String,
     pub placeholder: String,
+    pub choices: Option<SheetFormChoices>,
     pub order: Option<SheetFormOrder>,
     pub note: Option<String>,
 }
@@ -97,6 +107,8 @@ pub struct SheetFormSpec {
     pub label_line: f64,
     /// Высота поля.
     pub field: f64,
+    /// Высота выборов; `None` — выборов нет.
+    pub choices: Option<f64>,
     /// Ширины клавиши, «Выше» и «Ниже»; `None` — строки порядка нет.
     pub order: Option<[f64; 3]>,
     /// Высота набора примечания; `None` — примечания нет.
@@ -108,6 +120,8 @@ pub struct SheetFormSpec {
 pub struct SheetFormLayout {
     pub label: Frame,
     pub field: Frame,
+    /// Подпись выборов и их место.
+    pub choices: Option<(Frame, Frame)>,
     pub order_label: Option<Frame>,
     /// Клавиша, «Выше» и «Ниже».
     pub order: Option<[Frame; 3]>,
@@ -115,7 +129,7 @@ pub struct SheetFormLayout {
     pub height: f64,
 }
 
-/// Раскладка формы шириной `width`: подпись, поле во всю ширину, подпись и строка порядка
+/// Раскладка формы шириной `width`: подпись, поле во всю ширину, подпись и выборы, подпись и строка порядка
 /// (`display: flex; align-items: center; gap: 6px`), примечание. Верхнее поле первой подписи —
 /// [`FORM_LEAD`] вне формы.
 #[must_use]
@@ -126,6 +140,14 @@ pub fn sheet_form_layout(width: f64, spec: &SheetFormSpec) -> SheetFormLayout {
     y += spec.label_line + LABEL_BOTTOM;
     let field = Frame::new(0.0, y, width, spec.field);
     y += spec.field;
+    let choices = spec.choices.map(|height| {
+        y += LABEL_TOP;
+        let label = Frame::new(0.0, y, width, spec.label_line);
+        y += spec.label_line + LABEL_BOTTOM;
+        let place = Frame::new(0.0, y, width, height);
+        y += height;
+        (label, place)
+    });
     let (order_label, order) = match spec.order {
         Some([key, up, down]) => {
             y += LABEL_TOP;
@@ -155,6 +177,7 @@ pub fn sheet_form_layout(width: f64, spec: &SheetFormSpec) -> SheetFormLayout {
     SheetFormLayout {
         label,
         field,
+        choices,
         order_label,
         order,
         note,
@@ -169,6 +192,7 @@ pub(crate) struct SheetFormView {
     targets: RefCell<Detach>,
     field: TextField,
     label: Retained<NSTextField>,
+    choices_label: Retained<NSTextField>,
     order_label: Retained<NSTextField>,
     key: RefCell<Option<KeyBadge>>,
     up: Retained<PushButton>,
@@ -197,6 +221,7 @@ impl SheetFormView {
         });
         place(&host, field.ns_view(), Frame::new(0.0, 0.0, 0.0, 0.0), None);
         let label = text(mtm, &host);
+        let choices_label = text(mtm, &host);
         let order_label = text(mtm, &host);
         let note = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
         host.addSubview(&note);
@@ -224,6 +249,7 @@ impl SheetFormView {
             targets: RefCell::new(targets),
             field,
             label,
+            choices_label,
             order_label,
             key: RefCell::new(None),
             up,
@@ -247,6 +273,7 @@ impl SheetFormView {
             placeholder: form.placeholder.clone(),
             editable: true,
         });
+        self.choices_label.setHidden(form.choices.is_none());
         let order = form.order.as_ref();
         self.order_label.setHidden(order.is_none());
         self.up.setHidden(order.is_none());
@@ -294,7 +321,7 @@ impl SheetFormView {
         self.field.focus()
     }
 
-    fn spec(&self, width: f64) -> SheetFormSpec {
+    fn spec(&self, width: f64, choices: f64) -> SheetFormSpec {
         let theme = self.theme.get();
         let form = self.form.borrow();
         let order = form.as_ref().and_then(|form| form.order.as_ref()).map(|_| {
@@ -311,23 +338,41 @@ impl SheetFormView {
         SheetFormSpec {
             label_line: theme.metrics.line_height.body,
             field: preferred_height(&theme),
+            choices: form
+                .as_ref()
+                .and_then(|form| form.choices.as_ref())
+                .map(|_| choices),
             order,
             note,
         }
     }
 
-    /// Высота формы шириной `width`.
-    pub(crate) fn height(&self, width: f64) -> f64 {
-        sheet_form_layout(width, &self.spec(width)).height
+    /// Выборы под полем.
+    pub(crate) fn choices(&self) -> Option<Vec<SheetPart>> {
+        self.form
+            .borrow()
+            .as_ref()
+            .and_then(|form| form.choices.as_ref())
+            .map(|choices| choices.parts.clone())
     }
 
-    /// Ставит части формы во всю ширину хоста.
-    pub(crate) fn place(&self) {
+    /// Высота формы шириной `width` с выборами высотой `choices`.
+    pub(crate) fn height(&self, width: f64, choices: f64) -> f64 {
+        sheet_form_layout(width, &self.spec(width, choices)).height
+    }
+
+    /// Ставит части формы во всю ширину хоста с выборами высотой `choices`; место выборов в
+    /// хосте.
+    pub(crate) fn place(&self, choices: f64) -> Option<Frame> {
         let width = self.host.frame().size.width;
-        let frames = sheet_form_layout(width, &self.spec(width));
+        let frames = sheet_form_layout(width, &self.spec(width, choices));
         self.label
             .setFrame(style::label_field_rect(&self.host, frames.label));
         self.field.ns_view().setFrame(frames.field.rect());
+        if let Some((label, _)) = frames.choices {
+            self.choices_label
+                .setFrame(style::label_field_rect(&self.host, label));
+        }
         if let Some(frame) = frames.order_label {
             self.order_label
                 .setFrame(style::label_field_rect(&self.host, frame));
@@ -345,6 +390,7 @@ impl SheetFormView {
             self.note
                 .setFrame(style::label_field_rect(&self.host, note));
         }
+        frames.choices.map(|(_, place)| place)
     }
 
     fn apply_theme(&self) {
@@ -359,8 +405,10 @@ impl SheetFormView {
         let label_font = NSFont::systemFontOfSize_weight(theme.metrics.font.small, medium);
         let ink = layer::ns_color(colors.text_2);
         let order_label = form.order.as_ref().map(|order| order.label.as_str());
+        let choices_label = form.choices.as_ref().map(|choices| choices.label.as_str());
         for (field, value) in [
             (&self.label, Some(form.label.as_str())),
+            (&self.choices_label, choices_label),
             (&self.order_label, order_label),
         ] {
             field.setFont(Some(&label_font));
@@ -424,6 +472,13 @@ impl SheetFormView {
                     }
                 }),
         );
+        if form.choices.is_some() {
+            let label = format!("{parent}.form.choices.label");
+            nodes.push(
+                inspect::typeset_node(&label, "Label", parent, &self.choices_label)
+                    .with_ck(label.clone()),
+            );
+        }
         if form.order.is_some() {
             let order = format!("{parent}.form.order");
             let order_label = format!("{order}.label");
@@ -486,6 +541,7 @@ mod tests {
         SheetFormSpec {
             label_line: 18.0,
             field: 32.0,
+            choices: None,
             order: order.then_some([34.0, 50.0, 48.0]),
             note,
         }
@@ -498,6 +554,7 @@ mod tests {
         let frames = sheet_form_layout(382.0, &spec(false, None));
         assert_eq!(frames.label, Frame::new(0.0, 0.0, 382.0, 18.0));
         assert_eq!(frames.field, Frame::new(0.0, 22.0, 382.0, 32.0));
+        assert_eq!(frames.choices, None);
         assert_eq!(frames.order_label, None);
         assert_eq!(frames.order, None);
         assert_eq!(frames.note, None);
@@ -520,5 +577,25 @@ mod tests {
         );
         assert_eq!(frames.note, Some(Frame::new(0.0, 116.0, 402.0, 32.0)));
         assert_eq!(frames.height, 148.0);
+    }
+
+    /// «Новая рабочая область»: под полем через 10 подпись выборов, через 4 — их место высотой
+    /// выборов.
+    #[test]
+    fn choices_follow_the_field_under_their_label() {
+        let spec = SheetFormSpec {
+            choices: Some(224.0),
+            ..spec(false, None)
+        };
+        let frames = sheet_form_layout(442.0, &spec);
+        assert_eq!(frames.field, Frame::new(0.0, 22.0, 442.0, 32.0));
+        assert_eq!(
+            frames.choices,
+            Some((
+                Frame::new(0.0, 64.0, 442.0, 18.0),
+                Frame::new(0.0, 86.0, 442.0, 224.0)
+            ))
+        );
+        assert_eq!(frames.height, 310.0);
     }
 }

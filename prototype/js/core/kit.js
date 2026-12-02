@@ -102,7 +102,7 @@ window.K = {};
 
   K.radio = (on, o = {}) => `<span class="${cx('radio', on && 'on')}"${data(o)}></span>`;
 
-  K.toggle = (on, o = {}) => `<span class="${cx('toggle', on && 'on')}"${data(o)}><i></i></span>`;
+  K.toggle = (on, o = {}) => `<span class="${cx('toggle', on && 'on')}"${data(o)}><i${o.ck ? ` data-ck="${o.ck}.knob"` : ''}></i></span>`;
 
   // ck — ключ сверки сегментов; у сегмента с `it.ck` подпись `<ck>.label` и счётчик `<ck>.count`.
   // Недоступный сегмент (`it.disabled`) объясняет себя подсказкой `it.tip`, как кнопка.

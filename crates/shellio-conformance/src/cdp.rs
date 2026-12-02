@@ -85,6 +85,11 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "span" if ck.starts_with("sheet.body.content.opt.") && last == "radio" => {
             ElementKind::Plate
         }
+        // Переключатель выбора тела sheet (`.toggle`) и его ручка (`i`) — плитки без своего текста.
+        "span" if ck.starts_with("sheet.body.content.opt.") && last == "toggle" => {
+            ElementKind::Plate
+        }
+        "i" if ck.starts_with("sheet.body.content.opt.") && last == "knob" => ElementKind::Plate,
         // Флажок строки выбора проектов (`.check`) — плитка с рамкой и радиусом, знак — без ключа.
         "span" if ck.starts_with("chrome.picker.row.") && last == "check" => ElementKind::Plate,
         // Строка крошек, точка статуса строки тела и правая часть строки списка каталога (число

@@ -2640,11 +2640,21 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/commands.js`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] форма новой рабочей области по прототипу: «Название», «Начать с» — «Терминал», «Агент», «Ревью» недоступны с объяснением по `workbench_templates`, «Новый worktree» недоступен с объяснением по `worktree`
-- [ ] правка прототипа «`Space w n` — переключатель worktree и выбор шаблонов недоступны каждый по своему признаку» с `data-ck` частей формы, состояние `workbench-new` с рецептом, полный `make passports`
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 43.2.1».
+
+⚠️ Решение исполнителя: объяснения `CAP_LATER` — «Шаблоны рабочей области появятся позже» и «Рабочая область в новом worktree появится позже». Подпись выключенного worktree — «Работа в каталоге проекта» без пути: корни сцены в `/private/tmp/…`, а пути `~/src/…` у продукта нет. «Терминал» без worktree — «…в каталоге проекта…». Журнал, «Прототип».
+
+⚠️ Решение исполнителя: продукт показывает шаблоны и worktree недоступными всегда, без чтения признака сцены, по прецеденту «Клонировать» задачи 24.1. Журнал, «Продукт».
+
+⚠️ Правка вне списка файлов: `prototype/js/core/kit.js` (ключ ручки `K.toggle` при `ck`), `prototype/css/app.css` (`.opt.dis`), `crates/shellio-conformance/src/cdp.rs` и `keys.rs` (виды и шаблоны `.toggle`, `.toggle.knob`, `form.choices.label`), `docs/ux.md` (поток 3).
+
+- [x] форма новой рабочей области по прототипу: «Название», «Начать с» — «Терминал», «Агент», «Ревью» недоступны с объяснением по `workbench_templates`, «Новый worktree» недоступен с объяснением по `worktree` (`SheetFormChoices` в `SheetForm`, выбор `SheetOption` с `OptionControl::Radio|Toggle`, `enabled`, `help`, `spaced`, перенос подписи выбора; `workbench_choices` в `window_ui.rs`; дымовой прогон бандла: `Space w n`, четыре выбора `enabled=false` со своим `help`, кадры по предпросмотру, «feature» + `Enter` создаёт область)
+- [x] правка прототипа «`Space w n` — переключатель worktree и выбор шаблонов недоступны каждый по своему признаку» с `data-ck` частей формы, состояние `workbench-new` с рецептом, полный `make passports` (`S.newWorkbench` с `ck: 'sheet'`, `.opt.dis`, рецепт `key Space w n`, пять исключений распространены; `make passports` — код 0, 232 ячейки, 228 перенятых паспортов без `validity` совпадают с HEAD, новые — только `workbench-new`)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (код 0, 1008 тестов, `task-43.2.1/check-fast-2.log` — после подсказки выбора под указателем)
 
 ### Task 44: Переключатель и новая область (этап 11): пункты
+
+Передача задачи 43.2.1: выборы формы новой области в `ui.inspect` — `sheet.body.content.opt.<id>` (`template.terminal|agent|review`, `worktree`), все `enabled=false` с `help`; `ui.overlay.sheet.owner` — `workbench`.
 
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
@@ -2655,6 +2665,8 @@
 ### Task 45: Рубеж этапа 11
 
 Передача задачи 41.1: встроенного экрана не было в задачах 37, 41 и 41.1 — тёмные снимки `appkit.sh`, `layout.sh`, `plugins.sh`, пиксельные поля сверки, `key-latency-120` и `palette-latency` судит этот рубеж на встроенном дисплее 120 Гц; без него — снова `not_run` «нет встроенного экрана» с передачей. База ключей сверки вне `status.*` — `target/runs/20261128-navigator-panel/task-41.1/cur.keys`.
+
+Передача задачи 43.2.1: у `workbench-new` подписи выборов продукта высотой 16 против 18 прототипа — так же, как у выборов `ws-move-block`; заголовок sheet продукта 19 против 18, поэтому sheet 461 против 460, а подзаголовок и тело начинаются на 1 ниже.
 
 Передача задачи 43.2: ожидаемый `fail` `workbench-switcher` — подпись ветки строк области прототипа (`feature/sso-login`, `main`; строка 36 против 26 продукта, бэклог `prototype-switcher-workbench-branch-without-source`); текст групп подсказки шапки ключа не несёт.
 

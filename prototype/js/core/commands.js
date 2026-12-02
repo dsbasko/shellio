@@ -5,7 +5,7 @@
   const need = (id, fn) => (...args) => { if (!S.plugins[id]) { S.notify({ title: 'Панель пока недоступна', text: id, tone: 'wait' }); return; } fn(...args); };
   const anchor = (sel) => document.querySelector(sel);
   // Возможность, которой в версии сцены ещё нет (`capabilities_absent`): объяснение для подсказки контрола, иначе пусто.
-  const CAP_LATER = { 'plugin.agent': 'Агенты появятся позже', 'plugin.nvim': 'Встроенный nvim появится позже', clone: 'Клонирование по URL пока не поддерживается' };
+  const CAP_LATER = { 'plugin.agent': 'Агенты появятся позже', 'plugin.nvim': 'Встроенный nvim появится позже', clone: 'Клонирование по URL пока не поддерживается', worktree: 'Рабочая область в новом worktree появится позже', workbench_templates: 'Шаблоны рабочей области появятся позже' };
   S.capLater = (cap) => (S.st.sceneInputs && S.st.sceneInputs.capabilitiesAbsent.includes(cap) ? CAP_LATER[cap] || '' : '');
   const capable = (cap, fn) => (...args) => { const later = S.capLater(cap); if (later) { S.notify({ title: 'Пока недоступно', text: later, tone: 'wait' }); return; } fn(...args); };
 
@@ -253,13 +253,23 @@
     });
   }, { pal: false, hidden: true });
 
+  // Ключи сверки формы — `<ck>.form.label|field`, подпись выборов — `<ck>.form.choices.label`, выборы —
+  // `<ck>.opt.<n>` с `.radio` или `.toggle` и `.knob`, `.label`, `.sub`. Возможность без признака версии
+  // (`capabilities_absent`) видна недоступной с объяснением, её выбор не меняется.
   S.newWorkbench = () => {
+    const tplLater = S.capLater('workbench_templates'); const wtLater = S.capLater('worktree');
+    const choice = (on, act, arg, control, title, sub, later, ck, style = '') => { const mark = (part) => (ck ? ` data-ck="${ck}${part}"` : ''); return `<div class="${S.cx('opt', on && 'on', later && 'dis')}"${later ? ` aria-disabled="true" aria-description="${later}"` : ` data-do="${act}"${arg ? ` data-arg="${arg}"` : ''}`}${mark('')}${style}>${control}<div><b${mark('.label')}>${title}</b><span class="s"${mark('.sub')}>${sub}</span></div></div>`; };
     S.sheet({
-      icon: 'grid', title: 'Новая рабочая область', sub: `В проекте ${S.project().title}. Панели откроются сразу, настройки агента берутся из профиля проекта.`, width: 480,
-      state: { name: '', tpl: 'empty', worktree: true },
-      body: (o) => `<label class="form-l">Название</label>${K.field({ bind: 'name', value: o.state.name, placeholder: 'sso-refresh' }).replace('<input', '<input data-autofocus')}
-        <label class="form-l">Начать с</label>${[['empty', 'Терминал', 'Один терминал в каталоге worktree. Остальные панели откроются по мере работы'], ['agent', 'Агент', 'Агент в центре и панель изменений справа'], ['review', 'Ревью', 'Список MR и PR проекта']].map(([id, t, s]) => `<div class="${S.cx('opt', o.state.tpl === id && 'on')}" data-do="tpl" data-arg="${id}">${K.radio(o.state.tpl === id)}<div><b>${t}</b><span class="s">${s}</span></div></div>`).join('')}
-        <div class="${S.cx('opt')}" data-do="wt" style="margin-top:8px">${K.toggle(o.state.worktree)}<div><b>Новый worktree</b><span class="s">${o.state.worktree ? `Ветка <span class="mono">feature/${o.state.name || 'имя'}</span> от main, папка ~/src/${S.wb().repo}-${o.state.name || 'имя'}` : 'Работа в текущем каталоге ~/src/orbit-api'}</span></div></div>`,
+      ck: 'sheet', icon: 'grid', title: 'Новая рабочая область', sub: `В проекте ${S.project().title}. Панели откроются сразу, настройки агента берутся из профиля проекта.`, width: 480,
+      state: { name: '', tpl: 'empty', worktree: !wtLater },
+      body: (o, ck) => {
+        const k = (part) => (ck ? ` data-ck="${ck}.form.${part}"` : '');
+        let opts = 0; const opt = () => ck && `${ck}.opt.${opts += 1}`;
+        const wt = o.state.worktree ? `Ветка <span class="mono">feature/${o.state.name || 'имя'}</span> от main, папка ~/src/${S.wb().repo}-${o.state.name || 'имя'}` : wtLater ? 'Работа в каталоге проекта' : 'Работа в текущем каталоге ~/src/orbit-api';
+        return `<label class="form-l"${k('label')}>Название</label>${K.field({ bind: 'name', value: o.state.name, placeholder: 'sso-refresh', ck: ck && `${ck}.form.field` }).replace('<input', '<input data-autofocus')}
+        <label class="form-l"${k('choices.label')}>Начать с</label>${[['empty', 'Терминал', `Один терминал в каталоге ${wtLater ? 'проекта' : 'worktree'}. Остальные панели откроются по мере работы`], ['agent', 'Агент', 'Агент в центре и панель изменений справа'], ['review', 'Ревью', 'Список MR и PR проекта']].map(([id, t, s]) => { const c = opt(); return choice(o.state.tpl === id, 'tpl', id, K.radio(o.state.tpl === id, { ck: c && `${c}.radio` }), t, s, tplLater, c); }).join('')}
+        ${(() => { const c = opt(); return choice(false, 'wt', '', K.toggle(o.state.worktree, { ck: c && `${c}.toggle` }), 'Новый worktree', wt, wtLater, c, ' style="margin-top:8px"'); })()}`;
+      },
       on: { tpl: (a, o) => { o.state.tpl = a; }, wt: (_, o) => { o.state.worktree = !o.state.worktree; } },
       onBind: () => S.render(),
       actions: [

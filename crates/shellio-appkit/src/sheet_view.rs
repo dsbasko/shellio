@@ -348,14 +348,15 @@ impl Sheet {
         skin.addSubview(&clip);
         let document = SheetBox::document(mtm);
         clip.addSubview(&document);
+        // Форма ниже строк: выборы формы — строки в её месте и получают щелчки над ней.
+        let form_host = SheetBox::document(mtm);
+        form_host.setHidden(true);
+        document.addSubview(&form_host);
         let rows_host = SheetBox::document(mtm);
         rows_host.setHidden(true);
         document.addSubview(&rows_host);
         let on_form: Rc<Box<dyn Fn(SheetFormIntent)>> = Rc::new(Box::new(on_form));
         let rows = SheetRows::new(Retained::into_super(rows_host.clone()), theme, &on_form);
-        let form_host = SheetBox::document(mtm);
-        form_host.setHidden(true);
-        document.addSubview(&form_host);
         let folders_host = SheetBox::document(mtm);
         folders_host.setHidden(true);
         document.addSubview(&folders_host);
@@ -430,15 +431,13 @@ impl Sheet {
         self.icon.setHidden(content.icon.is_none());
         self.sub.setHidden(content.sub.is_none());
         self.note.setHidden(content.note.is_none());
-        let parts: &[SheetPart] = match &content.body {
-            SheetBodyContent::Parts(parts) => parts,
-            SheetBodyContent::Blank(_)
-            | SheetBodyContent::Form(_)
-            | SheetBodyContent::Folders(_) => &[],
+        let parts: Option<&[SheetPart]> = match &content.body {
+            SheetBodyContent::Parts(parts) => Some(parts),
+            SheetBodyContent::Form(form) => form.choices.as_ref().map(|choices| &choices.parts[..]),
+            SheetBodyContent::Blank(_) | SheetBodyContent::Folders(_) => None,
         };
-        self.rows_host
-            .setHidden(!matches!(content.body, SheetBodyContent::Parts(_)));
-        self.rows.set_parts(parts);
+        self.rows_host.setHidden(parts.is_none());
+        self.rows.set_parts(parts.unwrap_or_default());
         self.form_host
             .setHidden(!matches!(content.body, SheetBodyContent::Form(_)));
         if let SheetBodyContent::Form(form) = &content.body {
@@ -893,17 +892,17 @@ impl Sheet {
             title_line: self.title.intrinsicContentSize().height,
             sub,
             body: match &content.body {
-                SheetBodyContent::Form(_) => self
-                    .form
-                    .borrow()
-                    .as_ref()
-                    .map_or(0.0, |form| form.height(sub_width(sheet_width))),
+                SheetBodyContent::Form(_) => self.form.borrow().as_ref().map_or(0.0, |form| {
+                    let width = sub_width(sheet_width);
+                    form.height(width, self.rows.height(width))
+                }),
                 SheetBodyContent::Folders(_) => self
                     .folders
                     .borrow()
                     .as_ref()
                     .map_or(0.0, |folders| folders.height(sub_width(sheet_width))),
-                SheetBodyContent::Blank(_) | SheetBodyContent::Parts(_) => {
+                SheetBodyContent::Parts(_) => self.rows.height(sub_width(sheet_width)),
+                SheetBodyContent::Blank(_) => {
                     content.body.height(sheet_lines(&theme)).unwrap_or(0.0)
                 }
             },
@@ -980,12 +979,15 @@ impl Sheet {
             if let Some(body) = self.body.borrow().as_deref() {
                 body.setFrame(whole);
             }
-            self.rows_host.setFrame(whole);
-            self.rows.place();
             self.form_host.setFrame(whole);
-            if let Some(form) = self.form.borrow().as_ref() {
-                form.place();
-            }
+            let choices = match (&content.body, self.form.borrow().as_ref()) {
+                (SheetBodyContent::Form(_), Some(form)) => {
+                    form.place(self.rows.height(document.width))
+                }
+                _ => None,
+            };
+            self.rows_host.setFrame(choices.map_or(whole, Frame::rect));
+            self.rows.place();
             self.folders_host.setFrame(whole);
             if let Some(folders) = self.folders.borrow().as_ref() {
                 folders.place();
@@ -1092,6 +1094,9 @@ impl Sheet {
             SheetBodyContent::Form(_) => {
                 if let Some(form) = self.form.borrow().as_ref() {
                     nodes.extend(form.inspect(&document));
+                    if form.choices().is_some() {
+                        nodes.extend(self.rows.inspect(&document));
+                    }
                 }
             }
             SheetBodyContent::Folders(_) => {

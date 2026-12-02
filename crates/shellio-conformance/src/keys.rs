@@ -284,6 +284,7 @@ pub const TEMPLATES: &[&str] = &[
     "sheet.body.content.form.order.down",
     "sheet.body.content.form.order.down.label",
     "sheet.body.content.form.note",
+    "sheet.body.content.form.choices.label",
     // Строки тела sheet по `bodyKeys` прототипа: заголовки разделов с правой частью, строки со
     // значком, подписью, пояснением, текстом справа и малыми кнопками по порядку, выборы с радио.
     "sheet.body.content.section.{n}.title",
@@ -297,6 +298,8 @@ pub const TEMPLATES: &[&str] = &[
     "sheet.body.content.row.{n}.button.{n}.label",
     "sheet.body.content.opt.{n}",
     "sheet.body.content.opt.{n}.radio",
+    "sheet.body.content.opt.{n}.toggle",
+    "sheet.body.content.opt.{n}.toggle.knob",
     "sheet.body.content.opt.{n}.label",
     "sheet.body.content.opt.{n}.sub",
     // Форма папок каталога: вкладки, подпись и поле с кнопкой, выбор папок, примечание, строки путей
@@ -860,6 +863,21 @@ mod tests {
             ("span", "sheet.body.content.opt.1.radio", ElementKind::Plate),
             ("b", "sheet.body.content.opt.1.label", ElementKind::Text),
             ("span", "sheet.body.content.opt.1.sub", ElementKind::Text),
+            (
+                "span",
+                "sheet.body.content.opt.4.toggle",
+                ElementKind::Plate,
+            ),
+            (
+                "i",
+                "sheet.body.content.opt.4.toggle.knob",
+                ElementKind::Plate,
+            ),
+            (
+                "label",
+                "sheet.body.content.form.choices.label",
+                ElementKind::Text,
+            ),
         ] {
             assert_eq!(check_key(key), Ok(()), "{key}");
             assert_eq!(kind_of(tag, key), kind, "{tag} {key}");

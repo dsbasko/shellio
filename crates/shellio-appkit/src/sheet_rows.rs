@@ -1,7 +1,7 @@
 //! Строки тела sheet — `.sec`, `.row.quiet` и `.opt` прототипа в `.sheet-b` (`K.sec`, `K.row`,
-//! `K.radio`): заголовок раздела с числом справа, строка со значком, названием, подписью под ним и
-//! текстом или малой кнопкой справа, выбор с радио. Курсора строки не держат: нажимаются выбор и
-//! малая кнопка строки. Чистая часть — раскладка [`sheet_rows_layout`] и намерение
+//! `K.radio`, `K.toggle`): заголовок раздела с числом справа, строка со значком, названием,
+//! подписью под ним и текстом или малой кнопкой справа, выбор с радио или переключателем. Курсора
+//! строки не держат: нажимаются выбор и малая кнопка строки. Чистая часть — раскладка [`sheet_rows_layout`] и намерение
 //! [`rows_intent`], вид — [`SheetRows`] в содержимом тела sheet.
 
 use std::cell::{Cell, RefCell};
@@ -10,9 +10,9 @@ use std::rc::Rc;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityRadioButtonRole, NSAccessibilityStaticTextRole, NSControl,
-    NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSImageView,
-    NSTextField, NSView,
+    NSAccessibility, NSAccessibilityCheckBoxRole, NSAccessibilityRadioButtonRole,
+    NSAccessibilityStaticTextRole, NSControl, NSFont, NSFontWeightMedium, NSFontWeightRegular,
+    NSFontWeightSemibold, NSImageView, NSLineBreakMode, NSTextAlignment, NSTextField, NSView,
 };
 use objc2_foundation::{NSRect, NSString};
 use shellio_theme::AppTheme;
@@ -28,7 +28,7 @@ use crate::overview::{
     SECTION_PAD, overview_row_slots,
 };
 use crate::own::{Callback, Detach, bind_target};
-use crate::panel_stub::layered;
+use crate::panel_stub::{layered, lined_text};
 use crate::piece::ns_rect;
 use crate::popover_rows::{ROW_MARGIN, ROW_PAD_Y, put_in, typeset};
 use crate::sheet_folders::SheetFolders;
@@ -41,10 +41,19 @@ const OPT_PAD_Y: f64 = 8.0;
 const OPT_PAD_X: f64 = 10.0;
 const OPT_GAP: f64 = 10.0;
 const OPT_RADIUS: f64 = 8.0;
+/// Поле над отделённым выбором.
+const OPT_SPACE: f64 = 8.0;
 /// `.radio`: круг 14 с внутренней линией 1,25 цветом `text-3`, выбранный — 4,5 цветом `nav-chip`.
 const RADIO: f64 = 14.0;
 const RADIO_LINE: f64 = 1.25;
 const RADIO_LINE_ON: f64 = 4.5;
+/// `.toggle`: дорожка 30 × 18 с радиусом 9, ручка 14 в 2 от края, включённая сдвинута на 12.
+const TOGGLE: (f64, f64) = (30.0, 18.0);
+const KNOB: f64 = 14.0;
+const KNOB_INSET: f64 = 2.0;
+const KNOB_SHIFT: f64 = 12.0;
+/// Недоступный выбор приглушён, как недоступная кнопка (`.opt.dis { opacity: .45 }`).
+const OPTION_DISABLED_ALPHA: f64 = 0.45;
 
 /// Строка `.row.quiet` тела sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,16 +72,49 @@ pub struct SheetRow {
     pub button: Option<SheetFormButton>,
 }
 
-/// Выбор `.opt` тела sheet: радио, название `b` и подпись `.s` под ним. Нажатие —
-/// [`SheetFormIntent::RowButton`] с id выбора и номером 0.
+/// Контрол выбора слева от названия.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionControl {
+    /// `.radio`: один из группы.
+    Radio,
+    /// `.toggle`: включено или выключено.
+    Toggle,
+}
+
+impl OptionControl {
+    /// Ширина и высота контрола.
+    #[must_use]
+    pub fn size(self) -> (f64, f64) {
+        match self {
+            Self::Radio => (RADIO, RADIO),
+            Self::Toggle => TOGGLE,
+        }
+    }
+}
+
+/// Выбор `.opt` тела sheet: радио или переключатель, название `b` и подпись `.s` под ним, которая
+/// переносится по ширине. Нажатие доступного — [`SheetFormIntent::RowButton`] с id выбора и номером 0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetOption {
     /// Id выбора в имени узла `ui.inspect`.
     pub id: String,
     pub title: String,
     pub sub: Option<String>,
-    /// Выбран ли (`.opt.on`, `.radio.on`).
+    /// Выбран или включён (`.opt.on`, `.radio.on`, `.toggle.on`).
     pub on: bool,
+    pub control: OptionControl,
+    /// Недоступный выбор (`.opt.dis`) приглушён, не нажимается и объясняет себя подсказкой `help`.
+    pub enabled: bool,
+    pub help: Option<String>,
+    /// Выбор отделён от предыдущего полем 8 (`margin-top: 8px`).
+    pub spaced: bool,
+}
+
+impl SheetOption {
+    /// Поле над выбором.
+    fn space(&self) -> f64 {
+        if self.spaced { OPT_SPACE } else { 0.0 }
+    }
 }
 
 /// Часть тела sheet сверху вниз.
@@ -111,7 +153,7 @@ impl SheetBodyContent {
     pub fn height(&self, lines: SheetLines) -> Option<f64> {
         match self {
             Self::Blank(height) => Some(*height),
-            Self::Parts(parts) => Some(sheet_rows_layout(0.0, parts, lines).1),
+            Self::Parts(parts) => Some(sheet_rows_layout(0.0, parts, lines, &[]).1),
             Self::Form(_) | Self::Folders(_) => None,
         }
     }
@@ -123,19 +165,27 @@ impl SheetBodyContent {
 pub fn sheet_rows_lead(parts: &[SheetPart]) -> f64 {
     match parts.first() {
         Some(SheetPart::Section { .. }) => SECTION_MARGIN,
-        Some(SheetPart::Row(_) | SheetPart::Option(_)) | None => 0.0,
+        Some(SheetPart::Option(option)) => option.space(),
+        Some(SheetPart::Row(_)) | None => 0.0,
     }
 }
 
 /// Кадры частей шириной `width` в точках с началом сверху слева и высота всех частей. Заголовок —
 /// во всю ширину ниже отступа `margin-top: 4px`; у первого заголовка отступ схлопнут за край
 /// содержимого ([`sheet_rows_lead`]). Строка — без полей по краям (`margin: 0 4px`),
-/// высотой не меньше `--row`; строка с подписью выше на строку подписи. Выбор — во всю ширину,
-/// высотой полей и текста: название и подпись `--lh-sm` под ним.
+/// высотой не меньше `--row`; строка с подписью выше на строку подписи. Выбор — во всю ширину
+/// ниже своего поля, высотой полей и текста, но не ниже контрола с полями: название и подпись под
+/// ним. Высота подписи `n`-го выбора — `subs[n]`, без неё — одна строка `--lh-sm`.
 #[must_use]
-pub fn sheet_rows_layout(width: f64, parts: &[SheetPart], lines: SheetLines) -> (Vec<Frame>, f64) {
+pub fn sheet_rows_layout(
+    width: f64,
+    parts: &[SheetPart],
+    lines: SheetLines,
+    subs: &[f64],
+) -> (Vec<Frame>, f64) {
     let width = width.max(0.0);
     let small = lines.small;
+    let mut option_at = 0;
     let lines = lines.rows;
     let mut y = -sheet_rows_lead(parts);
     let frames = parts
@@ -159,8 +209,12 @@ pub fn sheet_rows_layout(width: f64, parts: &[SheetPart], lines: SheetLines) -> 
                 frame
             }
             SheetPart::Option(option) => {
-                let text = lines.body + if option.sub.is_some() { small } else { 0.0 };
-                let height = (2.0 * OPT_PAD_Y + text).max(2.0 * OPT_PAD_Y + RADIO);
+                let sub = subs.get(option_at).copied().unwrap_or(small);
+                option_at += 1;
+                y += option.space();
+                let text = lines.body + if option.sub.is_some() { sub } else { 0.0 };
+                let control = option.control.size().1;
+                let height = (2.0 * OPT_PAD_Y + text).max(2.0 * OPT_PAD_Y + control);
                 let frame = Frame::new(0.0, y, width, height);
                 y += height;
                 frame
@@ -170,21 +224,28 @@ pub fn sheet_rows_layout(width: f64, parts: &[SheetPart], lines: SheetLines) -> 
     (frames, y)
 }
 
-/// Места частей выбора высотой `height` от его верха слева: радио у верхнего поля, название и
-/// подпись правее через зазор.
+/// Ширина места текста выбора шириной `width` с контролом `control`: без полей, контрола и зазора.
+#[must_use]
+pub fn option_text_room(width: f64, control: OptionControl) -> f64 {
+    (width - 2.0 * OPT_PAD_X - control.size().0 - OPT_GAP).max(0.0)
+}
+
+/// Места частей выбора шириной `width` от его верха слева: контрол у верхнего поля, название и
+/// подпись высотой `sub` правее через зазор.
 #[must_use]
 pub fn sheet_option_slots(
-    size: (f64, f64),
+    width: f64,
+    control: OptionControl,
     lines: SheetLines,
-    sub: bool,
+    sub: Option<f64>,
 ) -> (Frame, Frame, Option<Frame>) {
-    let (width, _) = size;
-    let x = OPT_PAD_X + RADIO + OPT_GAP;
-    let text = (width - x - OPT_PAD_X).max(0.0);
+    let (control_width, control_height) = control.size();
+    let x = OPT_PAD_X + control_width + OPT_GAP;
+    let text = option_text_room(width, control);
     (
-        Frame::new(OPT_PAD_X, OPT_PAD_Y, RADIO, RADIO),
+        Frame::new(OPT_PAD_X, OPT_PAD_Y, control_width, control_height),
         Frame::new(x, OPT_PAD_Y, text, lines.rows.body),
-        sub.then(|| Frame::new(x, OPT_PAD_Y + lines.rows.body, text, lines.small)),
+        sub.map(|sub| Frame::new(x, OPT_PAD_Y + lines.rows.body, text, sub)),
     )
 }
 
@@ -205,7 +266,7 @@ pub enum RowControl {
 }
 
 /// Намерение нажатия `control` в составе `parts`: id выбора или строки с номером кнопки 0.
-/// Недоступная кнопка и часть, которой в составе нет, намерения не дают.
+/// Недоступные выбор и кнопка и часть, которой в составе нет, намерения не дают.
 #[must_use]
 pub fn rows_intent(parts: &[SheetPart], control: RowControl) -> Option<SheetFormIntent> {
     let id = match control {
@@ -216,6 +277,7 @@ pub fn rows_intent(parts: &[SheetPart], control: RowControl) -> Option<SheetForm
                 SheetPart::Section { .. } | SheetPart::Row(_) => None,
             })
             .nth(at)
+            .filter(|option| option.enabled)
             .map(|option| option.id.clone()),
         RowControl::Button(at) => parts
             .iter()
@@ -262,11 +324,12 @@ struct RowViews {
     button: Retained<PushButton>,
 }
 
-/// Виды выбора: кнопка во весь выбор без переворота оси, внутри — радио и тексты. Элемент
-/// доступности и нажатие — сама кнопка.
+/// Виды выбора: кнопка во весь выбор без переворота оси, внутри — контрол (радио или дорожка
+/// переключателя с ручкой) и тексты. Элемент доступности и нажатие — сама кнопка.
 struct OptionViews {
     fill: Retained<PushButton>,
     radio: Retained<NSView>,
+    knob: Retained<NSView>,
     title: Retained<NSTextField>,
     sub: Retained<NSTextField>,
 }
@@ -414,8 +477,24 @@ impl SheetRows {
                     let views = &options[option_at];
                     views.fill.setHidden(false);
                     let title = NSString::from_str(&option.title);
+                    // SAFETY: роли доступности — неизменяемые константы AppKit.
+                    let role = unsafe {
+                        match option.control {
+                            OptionControl::Radio => NSAccessibilityRadioButtonRole,
+                            OptionControl::Toggle => NSAccessibilityCheckBoxRole,
+                        }
+                    };
+                    views.fill.setAccessibilityRole(Some(role));
                     views.fill.setAccessibilityLabel(Some(&title));
                     views.fill.setAccessibilitySelected(option.on);
+                    views.fill.setEnabled(option.enabled);
+                    // Объяснение недоступного — под указателем и в `accessibilityHelp`, как у кнопки.
+                    let help = option.help.as_deref().map(NSString::from_str);
+                    views.fill.setToolTip(help.as_deref());
+                    views.fill.setAccessibilityHelp(help.as_deref());
+                    views
+                        .knob
+                        .setHidden(option.control != OptionControl::Toggle);
                     views.title.setStringValue(&title);
                     views.sub.setHidden(option.sub.is_none());
                     views
@@ -486,18 +565,21 @@ impl SheetRows {
 
     fn option_views(&self, mtm: MainThreadMarker, at: usize) -> OptionViews {
         let fill = PushButton::new(mtm, "");
-        // SAFETY: роль доступности — неизменяемая константа AppKit.
-        fill.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
         let radio = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
         layered(&radio);
         radio.setAccessibilityElement(false);
+        let knob = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+        layered(&knob);
+        knob.setAccessibilityElement(false);
         let views = OptionViews {
             fill,
             radio,
+            knob,
             title: single(mtm),
             sub: single(mtm),
         };
         views.fill.addSubview(&views.radio);
+        views.radio.addSubview(&views.knob);
         for label in [&views.title, &views.sub] {
             views.fill.addSubview(label);
             label.setAccessibilityElement(false);
@@ -582,7 +664,8 @@ impl SheetRows {
                     set(views.fill.label(), &body, colors.text, 0.0);
                     set(&views.title, &body_medium, colors.text, 0.0);
                     set(&views.sub, &small, colors.text_2, 0.0);
-                    // `.opt.on` — заливка выбора, `.opt:hover` — заливка под указателем.
+                    // `.opt.on` — заливка выбора, `.opt:hover` — заливка под указателем,
+                    // недоступный указатель не замечает.
                     views.fill.track_hover_fill(HoverFill {
                         rest: option.on.then_some(colors.selection),
                         hover: if option.on {
@@ -591,20 +674,44 @@ impl SheetRows {
                             colors.hover
                         },
                     });
+                    views.fill.setAlphaValue(if option.enabled {
+                        1.0
+                    } else {
+                        OPTION_DISABLED_ALPHA
+                    });
                     without_actions(|| {
                         if let Some(fill) = views.fill.layer() {
                             layer::set_line(&fill, None);
                             layer::set_radius(&fill, OPT_RADIUS);
                         }
                         if let Some(radio) = views.radio.layer() {
-                            let line = if option.on {
-                                (colors.accent_nav, RADIO_LINE_ON)
-                            } else {
-                                (colors.text_3, RADIO_LINE)
-                            };
-                            radio.setBackgroundColor(None);
-                            layer::set_line(&radio, Some(line));
-                            layer::set_radius(&radio, RADIO / 2.0);
+                            match option.control {
+                                OptionControl::Radio => {
+                                    let line = if option.on {
+                                        (colors.accent_nav, RADIO_LINE_ON)
+                                    } else {
+                                        (colors.text_3, RADIO_LINE)
+                                    };
+                                    radio.setBackgroundColor(None);
+                                    layer::set_line(&radio, Some(line));
+                                    layer::set_radius(&radio, RADIO / 2.0);
+                                }
+                                OptionControl::Toggle => {
+                                    // `.toggle` — `--chrome-press`, включённый — `--nav-chip`.
+                                    let track = if option.on {
+                                        colors.accent_nav
+                                    } else {
+                                        colors.chrome_press
+                                    };
+                                    layer::set_line(&radio, None);
+                                    layer::set_fill(&radio, track);
+                                    layer::set_radius(&radio, TOGGLE.1 / 2.0);
+                                }
+                            }
+                        }
+                        if let Some(knob) = views.knob.layer() {
+                            layer::set_fill(&knob, colors.accent_nav_ink);
+                            layer::set_radius(&knob, KNOB / 2.0);
                         }
                     });
                 }
@@ -623,6 +730,69 @@ impl SheetRows {
         }
     }
 
+    /// Подпись выбора в месте текста шириной `room`: одной строкой, если набор помещается, иначе
+    /// с переносом строками `--lh-sm`. Высота подписи.
+    fn fit_sub(&self, views: &OptionViews, room: f64) -> f64 {
+        let theme = self.theme.get();
+        let line = theme.metrics.line_height.small;
+        let field = &views.sub;
+        let wraps = typeset(field) > room;
+        if wraps == (field.maximumNumberOfLines() == 1) {
+            field.setMaximumNumberOfLines(if wraps { 0 } else { 1 });
+            field.setLineBreakMode(if wraps {
+                NSLineBreakMode::ByWordWrapping
+            } else {
+                NSLineBreakMode::ByClipping
+            });
+            if let Some(cell) = field.cell() {
+                cell.setWraps(wraps);
+            }
+        }
+        if !wraps {
+            return line;
+        }
+        // SAFETY: вес шрифта — неизменяемая константа AppKit.
+        let regular = unsafe { NSFontWeightRegular };
+        let font = NSFont::systemFontOfSize_weight(theme.metrics.font.small, regular);
+        let text = field.stringValue().to_string();
+        field.setAttributedStringValue(&lined_text(
+            &text,
+            &font,
+            &layer::ns_color(theme.colors.text_2),
+            line,
+            NSTextAlignment::Natural,
+        ));
+        style::wrapped_height(field, room + 2.0 * style::LABEL_INSET)
+    }
+
+    /// Высоты подписей выборов шириной `width` по порядку выборов; у выбора без подписи — строка.
+    fn subs(&self, width: f64, parts: &[SheetPart], options: &[OptionViews]) -> Vec<f64> {
+        let small = self.theme.get().metrics.line_height.small;
+        parts
+            .iter()
+            .zip(self.slots.borrow().iter())
+            .filter_map(|(part, slot)| match (part, slot) {
+                (SheetPart::Option(option), Slot::Option(at)) => {
+                    Some(match (option.sub.is_some(), options.get(*at)) {
+                        (true, Some(views)) => {
+                            self.fit_sub(views, option_text_room(width, option.control))
+                        }
+                        _ => small,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Высота частей шириной `width` с переносом подписей выборов.
+    pub(crate) fn height(&self, width: f64) -> f64 {
+        let parts = self.press.parts.borrow();
+        let options = self.options.borrow();
+        let subs = self.subs(width, &parts, &options);
+        sheet_rows_layout(width, &parts, sheet_lines(&self.theme.get()), &subs).1
+    }
+
     /// Части по [`sheet_rows_layout`] на ширине хоста.
     pub(crate) fn place(&self) {
         let theme = self.theme.get();
@@ -630,10 +800,11 @@ impl SheetRows {
         let lines = sheet.rows;
         let width = self.host.frame().size.width;
         let parts = self.press.parts.borrow();
-        let (frames, _) = sheet_rows_layout(width, &parts, sheet);
         let sections = self.sections.borrow();
         let rows = self.rows.borrow();
         let options = self.options.borrow();
+        let subs = self.subs(width, &parts, &options);
+        let (frames, _) = sheet_rows_layout(width, &parts, sheet, &subs);
         let host: &NSView = &self.host;
         without_actions(|| {
             for ((part, slot), frame) in parts.iter().zip(self.slots.borrow().iter()).zip(&frames) {
@@ -730,13 +901,22 @@ impl SheetRows {
                             continue;
                         };
                         views.fill.setFrame(ns_rect(*frame));
-                        let (radio, title, sub) = sheet_option_slots(
-                            (frame.width, frame.height),
+                        let (control, title, sub) = sheet_option_slots(
+                            frame.width,
+                            option.control,
                             sheet,
-                            option.sub.is_some(),
+                            option
+                                .sub
+                                .as_ref()
+                                .map(|_| subs.get(*at).copied().unwrap_or(sheet.small)),
                         );
                         // Кнопка с перевёрнутой осью (`NSButton`): место ставится от её верха как есть.
-                        views.radio.setFrame(ns_rect(radio));
+                        views.radio.setFrame(ns_rect(control));
+                        // Ручка — в дорожке без переворота оси, по середине её высоты.
+                        let knob_x = KNOB_INSET + if option.on { KNOB_SHIFT } else { 0.0 };
+                        views
+                            .knob
+                            .setFrame(ns_rect(Frame::new(knob_x, KNOB_INSET, KNOB, KNOB)));
                         views.fill.label().setFrame(NSRect::ZERO);
                         let column = option_column(
                             title.width,
@@ -745,10 +925,12 @@ impl SheetRows {
                         );
                         let place = |field: &NSTextField, slot: Frame| {
                             let slot = Frame::new(slot.x, slot.y, column, slot.height);
-                            field.setFrame(style::label_field_rect(
-                                &views.fill,
-                                centered(field, slot),
-                            ));
+                            let slot = if field.maximumNumberOfLines() == 1 {
+                                centered(field, slot)
+                            } else {
+                                slot
+                            };
+                            field.setFrame(style::label_field_rect(&views.fill, slot));
                         };
                         place(&views.title, title);
                         if let Some(sub) = sub {
@@ -764,7 +946,7 @@ impl SheetRows {
     /// Узлы частей для `ui.inspect` под узлом `parent`: заголовки `<parent>.section.<n>` с
     /// `.title` (имя узла — название как есть) и `.detail`, строки `<parent>.row.<id>` с `.icon`,
     /// `.title`, `.sub`, `.trail` и кнопкой `.button.1` с `.label`, выборы `<parent>.opt.<id>` с
-    /// `.radio`, `.title` и `.sub`. Пустой текст справа узла не даёт. Ключи сверки — как у
+    /// `.radio` или `.toggle` и его `.knob`, `.title` и `.sub`. Пустой текст справа узла не даёт. Ключи сверки — как у
     /// `bodyKeys` прототипа: заголовки, строки и выборы нумеруются по порядку тела, подпись —
     /// `<ключ>.label`.
     pub(crate) fn inspect(&self, parent: &str) -> Vec<InspectNode> {
@@ -877,24 +1059,37 @@ impl SheetRows {
                         "SheetOption",
                         Some(parent),
                         &views.fill,
-                        Some(true),
+                        Some(option.enabled),
                         None,
                     )
                     .with_ck(ck.clone());
                     node.facts.label = Some(option.title.clone());
                     node.facts.selected = Some(option.on);
                     nodes.push(node);
-                    let mut radio = inspect::node(
-                        &format!("{id}.radio"),
-                        "Radio",
-                        Some(&id),
-                        &views.radio,
-                        None,
-                        None,
-                    )
-                    .with_ck(format!("{ck}.radio"));
-                    radio.facts.selected = Some(option.on);
-                    nodes.push(radio);
+                    let (name, class) = match option.control {
+                        OptionControl::Radio => ("radio", "Radio"),
+                        OptionControl::Toggle => ("toggle", "Toggle"),
+                    };
+                    let control_id = format!("{id}.{name}");
+                    let control_ck = format!("{ck}.{name}");
+                    let mut control =
+                        inspect::node(&control_id, class, Some(&id), &views.radio, None, None)
+                            .with_ck(control_ck.clone());
+                    control.facts.selected = Some(option.on);
+                    nodes.push(control);
+                    if option.control == OptionControl::Toggle {
+                        nodes.push(
+                            inspect::node(
+                                &format!("{control_id}.knob"),
+                                "ToggleKnob",
+                                Some(&control_id),
+                                &views.knob,
+                                None,
+                                None,
+                            )
+                            .with_ck(format!("{control_ck}.knob")),
+                        );
+                    }
                     nodes.push(
                         inspect::typeset_node(&format!("{id}.title"), "Label", &id, &views.title)
                             .with_ck(format!("{ck}.label")),
@@ -975,6 +1170,23 @@ mod tests {
             title: id.to_owned(),
             sub: sub.map(str::to_owned),
             on,
+            control: OptionControl::Radio,
+            enabled: true,
+            help: None,
+            spaced: false,
+        })
+    }
+
+    fn toggle(id: &str, enabled: bool, spaced: bool) -> SheetPart {
+        SheetPart::Option(SheetOption {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            sub: Some("Работа в каталоге проекта".to_owned()),
+            on: false,
+            control: OptionControl::Toggle,
+            enabled,
+            help: (!enabled).then(|| "Позже".to_owned()),
+            spaced,
         })
     }
 
@@ -1001,7 +1213,7 @@ mod tests {
             option("a", Some("2 проекта"), true),
             option("b", None, false),
         ];
-        let (frames, height) = sheet_rows_layout(482.0, &parts, LINES);
+        let (frames, height) = sheet_rows_layout(482.0, &parts, LINES, &[]);
         assert_eq!(
             frames,
             vec![
@@ -1011,10 +1223,64 @@ mod tests {
             ]
         );
         assert_eq!(height, 114.0);
-        let (radio, title, sub) = sheet_option_slots((482.0, 50.0), LINES, true);
+        let (radio, title, sub) =
+            sheet_option_slots(482.0, OptionControl::Radio, LINES, Some(16.0));
         assert_eq!(radio, Frame::new(10.0, 8.0, 14.0, 14.0));
         assert_eq!(title, Frame::new(34.0, 8.0, 438.0, 18.0));
         assert_eq!(sub, Some(Frame::new(34.0, 26.0, 438.0, 16.0)));
+    }
+
+    /// Форма новой рабочей области: три выбора с радио (у первого подпись в две строки), выбор с
+    /// переключателем 30 × 18 через поле 8; текст переключателя правее него через 10.
+    #[test]
+    fn toggle_option_sits_below_its_margin_with_the_text_past_the_track() {
+        let parts = [
+            option("empty", Some("Один терминал"), true),
+            option("agent", Some("Агент"), false),
+            option("review", Some("Ревью"), false),
+            toggle("worktree", false, true),
+        ];
+        let (frames, height) = sheet_rows_layout(442.0, &parts, LINES, &[32.0, 16.0, 16.0, 16.0]);
+        assert_eq!(
+            frames,
+            vec![
+                Frame::new(0.0, 0.0, 442.0, 66.0),
+                Frame::new(0.0, 66.0, 442.0, 50.0),
+                Frame::new(0.0, 116.0, 442.0, 50.0),
+                Frame::new(0.0, 174.0, 442.0, 50.0),
+            ]
+        );
+        assert_eq!(height, 224.0);
+        assert_eq!(option_text_room(442.0, OptionControl::Radio), 398.0);
+        assert_eq!(option_text_room(442.0, OptionControl::Toggle), 382.0);
+        let (track, title, sub) =
+            sheet_option_slots(442.0, OptionControl::Toggle, LINES, Some(16.0));
+        assert_eq!(track, Frame::new(10.0, 8.0, 30.0, 18.0));
+        assert_eq!(title, Frame::new(50.0, 8.0, 382.0, 18.0));
+        assert_eq!(sub, Some(Frame::new(50.0, 26.0, 382.0, 16.0)));
+        // Без подписи выбор не ниже дорожки с полями; поле первого выбора уходит за край.
+        let mut bare = toggle("worktree", true, true);
+        if let SheetPart::Option(option) = &mut bare {
+            option.sub = None;
+        }
+        assert_eq!(sheet_rows_lead(std::slice::from_ref(&bare)), 8.0);
+        let (frames, height) = sheet_rows_layout(442.0, &[bare], LINES, &[]);
+        assert_eq!(frames, vec![Frame::new(0.0, 0.0, 442.0, 34.0)]);
+        assert_eq!(height, 34.0);
+    }
+
+    /// Недоступный выбор не нажимается; доступный переключатель нажимается с id выбора.
+    #[test]
+    fn disabled_options_give_no_intent() {
+        let parts = [toggle("off", false, false), toggle("on", true, false)];
+        assert_eq!(rows_intent(&parts, RowControl::Option(0)), None);
+        assert_eq!(
+            rows_intent(&parts, RowControl::Option(1)),
+            Some(SheetFormIntent::RowButton {
+                row: "on".to_owned(),
+                button: 0,
+            })
+        );
     }
 
     /// Название и подпись выбора — столбец шириной большего набора, не шире места текста.
@@ -1063,7 +1329,7 @@ mod tests {
             section("Будут забыты", None),
             row("c", None),
         ];
-        let (frames, height) = sheet_rows_layout(442.0, &parts, LINES);
+        let (frames, height) = sheet_rows_layout(442.0, &parts, LINES, &[]);
         assert_eq!(
             frames,
             vec![
@@ -1090,7 +1356,8 @@ mod tests {
         );
         assert_eq!(sheet_rows_lead(&[option("a", None, true)]), 0.0);
         assert_eq!(sheet_rows_lead(&[]), 0.0);
-        let (frames, _) = sheet_rows_layout(442.0, &[row("a", None), section("Б", None)], LINES);
+        let (frames, _) =
+            sheet_rows_layout(442.0, &[row("a", None), section("Б", None)], LINES, &[]);
         assert_eq!(frames[1], Frame::new(0.0, 30.0, 442.0, 30.0));
     }
 
@@ -1114,7 +1381,7 @@ mod tests {
             },
             small: 16.0,
         };
-        let (frames, height) = sheet_rows_layout(100.0, &[row("a", None)], lines);
+        let (frames, height) = sheet_rows_layout(100.0, &[row("a", None)], lines, &[]);
         assert_eq!(frames, vec![Frame::new(4.0, 0.0, 92.0, 28.0)]);
         assert_eq!(height, 28.0);
     }

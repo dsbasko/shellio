@@ -233,12 +233,12 @@ pub use sheet_folders::{
     folder_row_text, folders_intent, folders_keys, sheet_folders_layout,
 };
 pub use sheet_form::{
-    SheetForm, SheetFormButton, SheetFormIntent, SheetFormLayout, SheetFormOrder, SheetFormSpec,
-    sheet_form_layout,
+    SheetForm, SheetFormButton, SheetFormChoices, SheetFormIntent, SheetFormLayout, SheetFormOrder,
+    SheetFormSpec, sheet_form_layout,
 };
 pub use sheet_rows::{
-    RowControl, SheetBodyContent, SheetLines, SheetOption, SheetPart, SheetRow, rows_intent,
-    sheet_option_slots, sheet_rows_layout, sheet_rows_lead,
+    OptionControl, RowControl, SheetBodyContent, SheetLines, SheetOption, SheetPart, SheetRow,
+    option_text_room, rows_intent, sheet_option_slots, sheet_rows_layout, sheet_rows_lead,
 };
 pub use sheet_view::{Sheet, SheetButton, SheetContent};
 pub use split_view::{

@@ -6,8 +6,9 @@ use shellio::move_sheet;
 use shellio::restore_sheet;
 use shellio::workspace_form::Kind;
 use shellio_appkit::{
-    ButtonKind, SheetBodyContent, SheetButton, SheetContent, SheetFolderField, SheetFolderRow,
-    SheetFolders, SheetFormButton, SheetOption, SheetPart, SheetRow, SheetShow, SheetTab,
+    ButtonKind, OptionControl, SheetBodyContent, SheetButton, SheetContent, SheetFolderField,
+    SheetFolderRow, SheetFolders, SheetFormButton, SheetOption, SheetPart, SheetRow, SheetShow,
+    SheetTab,
 };
 
 /// Подпись кнопки системного выбора папок.
@@ -128,6 +129,10 @@ pub fn move_content(face: &move_sheet::Face) -> SheetContent {
             title: target.title.clone(),
             sub: Some(target.count.clone()),
             on: target.on,
+            control: OptionControl::Radio,
+            enabled: true,
+            help: None,
+            spaced: false,
         })
     }));
     if !face.peers.is_empty() {

@@ -389,9 +389,10 @@ impl PushButton {
         let Some(layer) = self.layer() else {
             return;
         };
+        // Недоступная кнопка указатель не замечает (`pointer-events: none`).
         let color = match self.ivars().press.get() {
-            ButtonPress::Rest => fill.rest,
-            ButtonPress::Hover | ButtonPress::Pressed => Some(fill.hover),
+            ButtonPress::Hover | ButtonPress::Pressed if self.isEnabled() => Some(fill.hover),
+            ButtonPress::Rest | ButtonPress::Hover | ButtonPress::Pressed => fill.rest,
         };
         without_actions(|| match color {
             Some(color) => layer::set_fill(&layer, color),

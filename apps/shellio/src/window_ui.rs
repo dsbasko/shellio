@@ -61,16 +61,16 @@ use shellio_appkit::{
     CountKind, DisplayTicks, FieldFocus, FolderPanel, Frame, HintItem, HintOverlay,
     HintOverlayState, InspectNode, KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor,
     MENU_ACTIONS, MainMenu, MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys,
-    MenuState, MonitorEvent, NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow,
-    PickerBodyIntent, PickerBodyState, PopoverAnchor, PopoverContent, PopoverIntent, PopoverLead,
-    PopoverRow, PopoverRowsIntent, Regime, SheetBodyContent, SheetButton, SheetContent, SheetForm,
-    SheetFormButton, SheetFormIntent, SheetFormOrder, SheetIntent, SplitAxis, SplitDrag, Startup,
-    StatusHint, StatusLine, StatusToast, SwitcherBodyIntent, SwitcherBodyState,
-    SwitcherColumn as BodyColumn, SwitcherColumnState, SwitcherIntent, SwitcherNowState, TabStatus,
-    TabStripFacts, TextFieldIntent, TextFieldState, ThemeSelection, ToastTone, Transition,
-    TransitionPath, TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey,
-    WhichKeyItem, WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line,
-    late_callbacks,
+    MenuState, MonitorEvent, NodeState, OptionControl, PaletteGroupSpec, PaletteIntent,
+    PaletteRowSpec, PanelRow, PickerBodyIntent, PickerBodyState, PopoverAnchor, PopoverContent,
+    PopoverIntent, PopoverLead, PopoverRow, PopoverRowsIntent, Regime, SheetBodyContent,
+    SheetButton, SheetContent, SheetForm, SheetFormButton, SheetFormChoices, SheetFormIntent,
+    SheetFormOrder, SheetIntent, SheetOption, SheetPart, SplitAxis, SplitDrag, Startup, StatusHint,
+    StatusLine, StatusToast, SwitcherBodyIntent, SwitcherBodyState, SwitcherColumn as BodyColumn,
+    SwitcherColumnState, SwitcherIntent, SwitcherNowState, TabStatus, TabStripFacts,
+    TextFieldIntent, TextFieldState, ThemeSelection, ToastTone, Transition, TransitionPath,
+    TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem,
+    WhichKeyState, ZoneButton, ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -5176,6 +5176,51 @@ fn finish_switcher(
     }
 }
 
+/// Выборы формы новой рабочей области: шаблоны с выбранным «Терминал» и выключенный переключатель
+/// worktree, все недоступны с объяснением до P3.1.
+fn workbench_choices() -> SheetFormChoices {
+    let option = |id: &str, title: &str, sub: &str, on, control, help: &str, spaced| {
+        SheetPart::Option(SheetOption {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            sub: Some(sub.to_owned()),
+            on,
+            control,
+            enabled: false,
+            help: Some(help.to_owned()),
+            spaced,
+        })
+    };
+    let mut parts: Vec<SheetPart> = workbench_form::TEMPLATES
+        .iter()
+        .enumerate()
+        .map(|(at, (id, title, sub))| {
+            option(
+                id,
+                title,
+                sub,
+                at == 0,
+                OptionControl::Radio,
+                workbench_form::TEMPLATES_LATER,
+                false,
+            )
+        })
+        .collect();
+    parts.push(option(
+        workbench_form::WORKTREE,
+        workbench_form::WORKTREE_TITLE,
+        workbench_form::WORKTREE_SUB,
+        false,
+        OptionControl::Toggle,
+        workbench_form::WORKTREE_LATER,
+        true,
+    ));
+    SheetFormChoices {
+        label: workbench_form::START_LABEL.to_owned(),
+        parts,
+    }
+}
+
 /// Состав sheet формы новой рабочей области с именем `name` в поле.
 fn workbench_content(view: &workbench_form::View, name: &str) -> SheetContent {
     SheetContent {
@@ -5189,6 +5234,7 @@ fn workbench_content(view: &workbench_form::View, name: &str) -> SheetContent {
             label: workbench_form::NAME_LABEL.to_owned(),
             value: name.to_owned(),
             placeholder: workbench_form::PLACEHOLDER.to_owned(),
+            choices: Some(workbench_choices()),
             order: None,
             note: None,
         }),
@@ -6330,6 +6376,7 @@ fn form_content(view: &workspace_form::View, name: &str) -> SheetContent {
             label: workspace_form::NAME_LABEL.to_owned(),
             value: name.to_owned(),
             placeholder: view.placeholder.to_owned(),
+            choices: None,
             order: view.order.as_ref().map(|order| SheetFormOrder {
                 label: workspace_form::ORDER_LABEL.to_owned(),
                 key: order.key(),
@@ -8716,6 +8763,65 @@ mod tests {
             assert_eq!(
                 command_of(MenuAction::Appearance(theme_choice(choice))),
                 Some(UiCommand::AppearanceSet(choice))
+            );
+        }
+    }
+
+    /// Форма новой рабочей области по `S.newWorkbench` в мире P1.7: под полем «Начать с» с
+    /// выбранным «Терминал», три шаблона и переключатель worktree через поле 8, все недоступны со
+    /// своим объяснением и нажатием ничего не дают.
+    #[test]
+    fn workbench_form_shows_templates_and_worktree_unavailable() {
+        let choices = workbench_choices();
+        assert_eq!(choices.label, "Начать с");
+        let options: Vec<&SheetOption> = choices
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                SheetPart::Option(option) => Some(option),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(options.len(), choices.parts.len());
+        let titles: Vec<(&str, bool, OptionControl, bool)> = options
+            .iter()
+            .map(|option| {
+                (
+                    option.title.as_str(),
+                    option.on,
+                    option.control,
+                    option.spaced,
+                )
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                ("Терминал", true, OptionControl::Radio, false),
+                ("Агент", false, OptionControl::Radio, false),
+                ("Ревью", false, OptionControl::Radio, false),
+                ("Новый worktree", false, OptionControl::Toggle, true),
+            ]
+        );
+        assert!(options.iter().all(|option| !option.enabled));
+        let helps: Vec<Option<&str>> = options
+            .iter()
+            .map(|option| option.help.as_deref())
+            .collect();
+        assert_eq!(
+            helps,
+            [
+                Some(workbench_form::TEMPLATES_LATER),
+                Some(workbench_form::TEMPLATES_LATER),
+                Some(workbench_form::TEMPLATES_LATER),
+                Some(workbench_form::WORKTREE_LATER),
+            ]
+        );
+        assert_eq!(options[3].sub.as_deref(), Some("Работа в каталоге проекта"));
+        for at in 0..options.len() {
+            assert_eq!(
+                shellio_appkit::rows_intent(&choices.parts, shellio_appkit::RowControl::Option(at)),
+                None
             );
         }
     }
