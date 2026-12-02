@@ -1,6 +1,6 @@
 # Журнал плана `navigator-panel`
 
-Подробные записи исполнителя к [плану](../20261128-navigator-panel.md) ([ADR-0041](../../adr/0041-execution-pace.md)). В плане остаётся строка решения со ссылкой сюда.
+Подробные записи исполнителя к [плану](../completed/20261128-navigator-panel.md) ([ADR-0041](../../adr/0041-execution-pace.md)). В плане остаётся строка решения со ссылкой сюда.
 
 Записи задач 1–4 перенесены из плана при его перестройке 2026-11-30 без правок. В них «задача N» — номер до перестройки: задачи 1–3 те же, задача N от 4 — этап N плана (таблица «Этапы и задачи»). Пути `target/` в записях — сырые выводы на машине исполнителя.
 
@@ -4948,3 +4948,34 @@
 ### Итог
 
 Формальный рубеж кода 0 не дал: `make check` — код 2, `make e2e` — код 2. Все отказы — унаследованные классы, совпавшие с задачей 54 по статусам, ключам и значениям: тесты `status.hint.*` и значка `awake` коммита `412016b7`, 58 `conform-*` и `ck-coverage` (`status.*` коммита `412016b7` у 41 состояния, переданные классы у 16 состояний, постусловие `ws-cli-move` задачи 40) и `palette-latency` без регрессии. Нового отказа нет; все обязательные пункты `single-instance.sh`, `appkit.sh`, `layout.sh`, `plugins.sh`, `navigator.sh` и все обязательные пункты `keyboard.sh`, кроме `palette-latency`, — `pass`. Задача ➕ не заводится: устранение — вне объёма плана (план `status-line-v2` и бэклог). Критерий «Готово, когда» о `conform-*` и коде 0 не выполнен — передача задаче 58.
+
+## Task 58: [Final] Документы и дорожная карта (этап 16)
+
+Итерация 2026-12-03. Сырые данные — `target/runs/20261128-navigator-panel/task-58/`: `repo-dry.log` (пробная отметка строки P1.7), `conformance-tests.log`, `check.log`, `test-rest.log`, выборки решений плана по темам ADR (`dec-*.txt`) и черновики разделов (`sec/`).
+
+### Проверка покрытия до документов
+
+Первым шагом строка P1.7 дорожной карты отмечена ✅ и прогнан `cargo test -p shellio-conformance --test repo` (`repo-dry.log`): `registry_is_complete` и `unassigned_scenario_breaks_completeness` упали на «шаг P1.7 готов, а назначение Scenario("ws-cli-move") без состояния» и то же для `ws-move-block`. Состояния с этими рецептами в реестре есть, назначениям не хватало поля `recipes`. Назначения получили `recipes = ["ws-cli-move"]` и `recipes = ["ws-move-block"]`, после чего все цели `shellio-conformance` прошли (`conformance-tests.log`, `repo` — 9 из 9). Реестр в штамп паспортов не входит: `registry_passports_are_valid` прошёл.
+
+### Разделы ADR
+
+- Разделы «Уточнено в P1.7: навигатор» записаны в ADR-0007, 0008, 0010, 0021, 0024, 0025, 0026 и 0037 перед «Условием пересмотра». ADR-0007 и ADR-0026 сверх пункта задачи — по передачам задач 51, 36.1 и 35.1. Имя раздела выбрано отличным от «Уточнено в P1.7» плана `project-catalog`: на тот раздел в ADR-0007 и ADR-0025 ссылаются по имени.
+- Содержание взято из строк ⚠️ плана и передач задачи 58, факты рубежа — из записей задач 56 и 57. Утверждения о коде проверены по файлам: методы `PluginView` (`crates/shellio-plugin-view/src/lib.rs`), владельцы sheet провода (`SheetOwnerView` в `crates/shellio-control/src/ui.rs`: `gallery`, `panel`, `workspace`, `home`, `catalog`, `move`, `restore`, `workbench`), флаги `shellioctl ui projects manage`, `workspace_route` ядра и `S.landing` прототипа. Черновая фраза «sheet окна от тела Home не открывается» (решение задачи 28) снята: задача 30.1.3 добавила владельца `home`.
+- Строки индекса `docs/adr/README.md` восьми ADR получили «в навигаторе P1.7» в списке уточнений и краткий исход.
+
+### Готовность при коде 3
+
+Раздел «Сверка с прототипом» плана и ADR-0037 «Пункты и готовность» снимают правило только при `pass` у `conform-layout-empty-workbench` и коде 0 цели. На рубеже задачи 57 пункт — `fail` только по `status.*` строки статуса v2 (коммит владельца `412016b7`), цель — код 2. Поэтому ADR-0021 и ADR-0037 записывают: расхождение пустой рабочей области закрыто, правило не снято, критерий Overview не выполнен; новое правило не вводится, вопрос передан планированию `status-line-v2` (строка таблицы открытых вопросов фазы). Строка P1.7 дорожной карты отмечена по правилу дорожной карты (последний план шага отмечает строку), невыполненный критерий называют ADR-0021, ADR-0025, ADR-0037 и `docs/phase-1-shell.md`.
+
+### Получатели отказов
+
+Проверено, что у каждого класса отказов формального рубежа есть получатель после закрытия плана: `status.*`, `ck-coverage` и тесты записи окна и значка `awake` — план `status-line-v2` и `.backlog/status-line-v2-breaks-recorded-window-coverage.md`; `palette-latency` — `.backlog/palette-close-latency-over-budget.md`; сдвиг поповера — `workspace-popover-shifted-with-the-workspace-button`; линия вкладки и шеврон под наложением — `conform-overlay-covers-the-tab-underline`, `conform-overlay-shadow-darkens-chrome-ink`; кнопки зон Home — `home-zone-buttons-prototype-vs-ux`; «Открыт» и «Папка» — `prototype-when-opened-ignores-scene-offsets`, `prototype-folder-span-measured-past-cell-clip`; выбор итогов поиска — `prototype-scan-results-pick-before-registration`; этап занятых корней — `catalog-taken-stage-has-no-prototype`; маски значков — `icon-mask-shell-background-at-fg-threshold`; край палитры — `palette-edge-row-parts-only-when-whole`; «Отменить» строки препятствия — поставщики причин P2.5, P2.6, P4.x. Без получателя были постусловие `ws-cli-move` (задача 40) и «Выбрать папки…» (задача 35.2.2): заведены `.backlog/ws-cli-move-lands-on-home-prototype-on-last-area.md` и `.backlog/catalog-add-form-choose-folders-has-no-prototype.md`.
+
+### Перенос и ссылки
+
+`git mv` плана в `docs/plans/completed/`. Внутри плана: `journal/` → `../journal/`, `../adr/` и `../` → на уровень выше, ссылка на `project-catalog` — соседняя. Вне плана: ссылки ADR-0006, 0007, 0008, 0010, 0021, 0024, 0025, 0026, 0037, журнала, плана `project-catalog` (строка 5) и `docs/phase-1-shell.md` (статус фазы, строка «План» шага, «Зависит от» плана `status-line-v2`). Упоминания пути в записях ⚠️ задачи 12 плана `project-catalog` — история, не переписаны. Проверка скриптом: все относительные ссылки плана, журнала, `project-catalog`, обзора фазы, дорожной карты и всех ADR разрешаются в существующие файлы.
+
+### `make check`
+
+- `make check` после отметки (`check.log`) — код 2: `--verify`, `fmt`, `clippy` прошли, `registry_is_complete` — `ok`; тесты остановил унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`status.hint.*` коммита `412016b7`).
+- Добор `cargo test --locked --workspace --no-fail-fast` без семи пакетов проб (`test-rest.log`) — код 101 ровно от `shellio-e2e --test conform` и `shellio-theme --test icons`, 89 целей прошли — база задач 54 и 57. `make check-spikes` не повторялся: задача не меняет `spikes/`, `shellio-sys-ghostty`, `Cargo.lock` и `rust-toolchain.toml`, его код 0 записан задачей 57.

@@ -576,7 +576,7 @@ P1.2 наблюдал отказ передачи при владельце бе
 - Первый `make check` задачи открытия папки уронил тест `plain_second_launch_keeps_gallery_owner` (`apps/shellio/tests/mode_race.rs`): срок ожидания 30 с истёк, причина не установлена. После того как запуск без папок перестал ходить в ядро, шесть прогонов подряд зелёные. Запись — `.backlog/mode-race-gallery-owner-hang-under-load.md`.
 - Настоящее перетаскивание папки из Finder автоматика не наблюдает: `folder-drop-hid` — `not_run`. Пункт `folder-drop` подаёт путь служебной `ui drop` через тот же разбор pasteboard и тот же обработчик.
 
-Передачи: формы добавления папок, предложение для занятого корня и исходы `choice_required`, `workspace_deleted` и `folder_missing` в окне — план [`navigator-panel`](../plans/20261128-navigator-panel.md).
+Передачи: формы добавления папок, предложение для занятого корня и исходы `choice_required`, `workspace_deleted` и `folder_missing` в окне — план [`navigator-panel`](../plans/completed/20261128-navigator-panel.md).
 
 ## Условие пересмотра
 

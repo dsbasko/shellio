@@ -731,10 +731,12 @@ recipes = ["ws-other-wait", "ws-other-wait-on"]
 [[assignment]]
 scenario = "ws-cli-move"
 step = "P1.7"
+recipes = ["ws-cli-move"]
 
 [[assignment]]
 scenario = "ws-move-block"
 step = "P1.7"
+recipes = ["ws-move-block"]
 
 # Сценарии, которые переключают ось ячейки, а не задают отдельное состояние.
 
