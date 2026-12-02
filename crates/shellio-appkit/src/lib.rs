@@ -234,7 +234,10 @@ pub use sheet_form::{
     SheetForm, SheetFormButton, SheetFormIntent, SheetFormLayout, SheetFormOrder, SheetFormSpec,
     sheet_form_layout,
 };
-pub use sheet_rows::{SheetBodyContent, SheetPart, SheetRow, sheet_rows_layout};
+pub use sheet_rows::{
+    RowControl, SheetBodyContent, SheetLines, SheetOption, SheetPart, SheetRow, rows_intent,
+    sheet_option_slots, sheet_rows_layout,
+};
 pub use sheet_view::{Sheet, SheetButton, SheetContent};
 pub use split_view::{
     Insets, Pane, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, drag_end,

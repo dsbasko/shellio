@@ -42,7 +42,7 @@ use crate::sheet::{
 };
 use crate::sheet_folders::SheetFoldersView;
 use crate::sheet_form::{FORM_LEAD, SheetFormIntent, SheetFormView};
-use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, lines};
+use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, sheet_lines};
 use crate::status_line::key_badges;
 use crate::style::{self, Side};
 use crate::window::MainWindow;
@@ -351,7 +351,8 @@ impl Sheet {
         let rows_host = SheetBox::document(mtm);
         rows_host.setHidden(true);
         document.addSubview(&rows_host);
-        let rows = SheetRows::new(Retained::into_super(rows_host.clone()), theme);
+        let on_form: Rc<Box<dyn Fn(SheetFormIntent)>> = Rc::new(Box::new(on_form));
+        let rows = SheetRows::new(Retained::into_super(rows_host.clone()), theme, &on_form);
         let form_host = SheetBox::document(mtm);
         form_host.setHidden(true);
         document.addSubview(&form_host);
@@ -388,7 +389,7 @@ impl Sheet {
             form: RefCell::new(None),
             folders_host,
             folders: RefCell::new(None),
-            on_form: Rc::new(Box::new(on_form)),
+            on_form,
             app: *app,
             footer,
             footer_line,
@@ -902,7 +903,7 @@ impl Sheet {
                     .as_ref()
                     .map_or(0.0, |folders| folders.height(sub_width(sheet_width))),
                 SheetBodyContent::Blank(_) | SheetBodyContent::Parts(_) => {
-                    content.body.height(lines(&theme)).unwrap_or(0.0)
+                    content.body.height(sheet_lines(&theme)).unwrap_or(0.0)
                 }
             },
             lead: match &content.body {

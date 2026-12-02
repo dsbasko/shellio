@@ -124,6 +124,7 @@ fn project_row(id: &str, title: &impl Fn(&str) -> String, icon: bool) -> SheetPa
         sub: None,
         // Справа прототип пишет число сессий проекта; до сессий (P2.1) текст пуст и держит место.
         trail: icon.then(String::new),
+        button: None,
     })
 }
 
@@ -154,6 +155,7 @@ fn cause_row(project: &str, cause: &CauseView) -> SheetPart {
         title: cause.title.clone(),
         sub: Some(cause_kind(cause.kind).to_owned()),
         trail: None,
+        button: None,
     })
 }
 
@@ -226,6 +228,7 @@ mod tests {
                         .as_deref()
                         .map_or("-", |trail| if trail.is_empty() { "''" } else { trail }),
                 ),
+                SheetPart::Option(option) => format!("( ) {}: {}", option.id, option.title),
             })
             .collect()
     }

@@ -6,7 +6,7 @@ use shellio::move_sheet;
 use shellio::workspace_form::Kind;
 use shellio_appkit::{
     ButtonKind, SheetBodyContent, SheetButton, SheetContent, SheetFolderField, SheetFolderRow,
-    SheetFolders, SheetFormButton, SheetPart, SheetRow, SheetShow, SheetTab,
+    SheetFolders, SheetFormButton, SheetOption, SheetPart, SheetRow, SheetShow, SheetTab,
 };
 
 /// Подпись кнопки системного выбора папок.
@@ -84,21 +84,21 @@ pub fn content(view: &View) -> SheetContent {
     }
 }
 
-/// Sheet переноса с составом `face` (`S.projMove` прототипа): «В воркспейс», «Вместе с ним»,
-/// «Сначала разберите» со счётчиком, примечание и кнопки «Отменить» и «Перенести». Строка цели
-/// несёт id `target.<воркспейс>`, строка «Вместе с ним» — `peer.<проект>`.
+/// Sheet переноса с составом `face` (`S.projMove` прототипа): цели «В воркспейс» выбором с радио,
+/// «Вместе с ним», «Сначала разберите» со счётчиком и малой кнопкой «Вместе с …» у причины со
+/// связанным проектом, примечание и кнопки «Отменить» и «Перенести». Выбор цели несёт id
+/// `target.<воркспейс>`, строка «Вместе с ним» — `peer.<проект>`.
 pub fn move_content(face: &move_sheet::Face) -> SheetContent {
     let mut parts = vec![SheetPart::Section {
         title: "В воркспейс".to_owned(),
         count: None,
     }];
     parts.extend(face.targets.iter().map(|target| {
-        SheetPart::Row(SheetRow {
+        SheetPart::Option(SheetOption {
             id: format!("{}{}", move_sheet::TARGET_ROW, target.workspace),
-            icon: None,
             title: target.title.clone(),
             sub: Some(target.count.clone()),
-            trail: target.on.then(|| "✓".to_owned()),
+            on: target.on,
         })
     }));
     if !face.peers.is_empty() {
@@ -113,6 +113,7 @@ pub fn move_content(face: &move_sheet::Face) -> SheetContent {
                 title: peer.title.clone(),
                 sub: None,
                 trail: None,
+                button: None,
             })
         }));
     }
@@ -127,10 +128,11 @@ pub fn move_content(face: &move_sheet::Face) -> SheetContent {
                 icon: None,
                 title: row.title.clone(),
                 sub: row.sub.clone(),
-                trail: row
-                    .peer
-                    .as_ref()
-                    .map(|(_, title)| format!("Вместе с {title}")),
+                trail: None,
+                button: row.peer.as_ref().map(|(_, title)| SheetFormButton {
+                    title: format!("Вместе с {title}"),
+                    enabled: true,
+                }),
             })
         }));
     }
@@ -167,7 +169,7 @@ mod tests {
 
     use super::*;
 
-    /// Sheet переноса: цели с отметкой выбранной, «Сначала разберите» со счётчиком и
+    /// Sheet переноса: цели выбором с радио, «Сначала разберите» со счётчиком и малой кнопкой
     /// «Вместе с …», примечание и недоступное «Перенести» при препятствиях.
     #[test]
     fn the_move_face_becomes_rows_and_the_footer() {
@@ -204,16 +206,22 @@ mod tests {
             .iter()
             .map(|part| match part {
                 SheetPart::Section { title, count } => format!("{title} {count:?}"),
-                SheetPart::Row(row) => format!("{} {:?}", row.id, row.trail),
+                SheetPart::Row(row) => format!(
+                    "{} {:?} {:?}",
+                    row.id,
+                    row.trail,
+                    row.button.as_ref().map(|button| &button.title)
+                ),
+                SheetPart::Option(option) => format!("({}) {}", option.on, option.id),
             })
             .collect();
         assert_eq!(
             titles,
             [
                 "В воркспейс None",
-                "target.00000000-0000-0000-0000-0000000000a2 Some(\"✓\")",
+                "(true) target.00000000-0000-0000-0000-0000000000a2",
                 "Сначала разберите Some(\"1\")",
-                "task Some(\"Вместе с billing-core\")",
+                "task None Some(\"Вместе с billing-core\")",
             ]
         );
         let buttons: Vec<(&str, bool)> = content

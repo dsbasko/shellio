@@ -3814,3 +3814,35 @@
 - Тесты: `move_sheet::a_pressed_row_grows_the_set_or_chooses_the_target`, `catalog_ui::the_move_face_becomes_rows_and_the_footer`, `intents::host_intents_stay_in_the_window_with_their_source` (перенос без цели), `ask` навигатора (`m` в `ROW_KEYS`, намерение без цели), `sheet_ui` (`move` без тела-получателя), провод `SheetOwnerView::Move`.
 - Рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance shellio-control"` — код 0 (`check-fast-2.log`); первый прогон — код 2 только на `cargo fmt` (`check-fast.log`).
 - Бандл не собирался, sheet переноса живым окном не наблюдался: дымовой прогон — задача ➕ 39.1 вместе с нажимаемым телом.
+
+## Task 39.1
+
+Итерация 2026-12-02. Сырые выводы — `target/runs/20261128-navigator-panel/task-39.1/`.
+
+### Деление задачи
+
+- В итерацию вошли оба дымовых прогона и тело sheet переноса с ключами сверки. Входы sheet из пункта меню и массовой панели каталога, «Вернуть и открыть» в окне, правка прототипа с фикстурой причин, три состояния и полный `make passports` — задача ➕ 39.2: прототип идёт одной задачей с последними видимыми правками продукта и не уходит вперёд.
+
+### Дымовой прогон до тела
+
+- `smoke.sh` на бандле задачи 39 (`bundle.log`), изолированный `SHELLIO_STATE_DIR` в `/tmp`. Первые два прогона (`smoke-steps.log`, `smoke-2-steps.log`): `m` не дошёл — `keystroke "m"` не дал квитанции (вероятно, набор по текущей раскладке, она не проверялась), квитанций 0. Третий (`smoke-3-steps.log`) шлёт `key code 46`: квитанция `navigator.move (key): выполнено`, `ui.overlay` — sheet `owner: move`, «Перенести проект «payments»»; CLI `project move` — отказ, `reason: move_sheet_open` (код `invalid_argument`); после `Esc` sheet нет, тот же CLI-перенос прошёл.
+
+### Тело
+
+- `crates/shellio-appkit/src/sheet_rows.rs`: часть `SheetPart::Option(SheetOption)` — `.opt` с `K.radio`. Вид — `PushButton` во всю ширину с ролью `AXRadioButton`, внутри радио (слой: круг 14, линия 1,25 `text_3`, выбранный — 4,5 `accent_nav`), название весом medium и подпись `small` цветом `text_2`; выбранный — заливка `selection`. Раскладка: без полей строки, высота 8 + `body` + `--lh-sm` + 8, радио у верхнего поля, текст через 10 (`sheet_option_slots`). Межстрочные интервалы тела — `SheetLines` (строки обзора и `small`).
+- Радиус `.opt` 8 в токенах темы нет (5, 6, 7, 10): постоянная `OPT_RADIUS` со ссылкой на правило CSS, как `CLOSE_RADIUS` полосы вкладок.
+- `SheetRow::button` — малая кнопка `K.btn({small})` в `.row-r` на месте текста справа, тем же `small_width`/`place_small`, что строки формы папок.
+- Нажатия: цели контролов читают состав в момент нажатия (`Press`, как у формы папок), `rows_intent` даёт `SheetFormIntent::RowButton { row: <id>, button: 0 }`; окно уже ведёт его в `MoveSheet::press` (`on_move_intent`). `Sheet::new` теперь отдаёт `on_form` и строкам.
+- Ключи сверки: выбор — `<parent>.opt.<n>` с `.radio`, `.label`, `.sub`, `selected` у выбора и радио; кнопка строки — `<parent>.row.<n>.button.1` с `.label`, текст справа тогда узла не даёт. Прототип ключей у `S.projMove` пока не несёт — задача ➕ 39.2.
+- `catalog_ui::move_content`: цели — выбор вместо строки с «✓», «Вместе с …» — кнопка строки препятствия.
+
+### Дымовой прогон после тела
+
+- `smoke-body.sh` на пересобранном бандле (`bundle-2.log`), три воркспейса, причина `assignment` у payments со связанным billing (`causes set`). Шаги (`body-steps.log`): `m` — две цели, первая `selected`, строка «Поручение billing» с кнопкой «Вместе с billing»; CLI-перенос — `move_sheet_open`; `AXPress` «Песочница» — выбор перешёл на неё; `AXPress` «Вместе с billing» — препятствие ушло, появился раздел «Вместе с ним» с billing; CLI-перенос billing — `move_sheet_open` (замок расширен); `Enter` — sheet закрыт, payments и billing в «Песочнице».
+- Окраска по `ui.inspect` (`body-target2.inspect.json`, тёмная тема): выбранный выбор — заливка `#2E2C29` (`--sel`) и радиус 8, невыбранный — без заливки; радио выбранного — линия 4,5 `#4E6E96`, невыбранного — 1,25 `#8F897E`; название — вес 500, подпись — 12 цветом `text_2`.
+- Не сделано: `.opt:hover` (`prototype/css/app.css:511`) и доступ к выбору и кнопке тела с клавиатуры (`Tab`, метки `f`) — не проверялся; передача задаче ➕ 39.2.
+
+### Проверки
+
+- Тесты: `sheet_rows::options_take_the_whole_width_at_the_prototype_heights`, `options_and_row_buttons_press_with_their_ids`, `keys_number_sections_and_rows_in_body_order` (выборы), `catalog_ui::the_move_face_becomes_rows_and_the_footer`.
+- Рубеж `make check-fast PKGS="shellio-appkit shellio plugin-navigator plugin-projects shellio-conformance"` — код 0 (`check-fast.log`); `plugin-projects` добавлен из-за нового поля строки.

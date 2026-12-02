@@ -2424,9 +2424,28 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/`, `plugins/navigator/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] сначала дымовой прогон бандла с изолированным `SHELLIO_STATE_DIR` на сделанном задачей 39: `m` открывает sheet, CLI `project move` — `move_sheet_open`, после `Esc` CLI-перенос проходит; затем тело sheet переноса по прототипу: цели `.opt` с радио нажатием, «Вместе с …» малой кнопкой строки препятствия, ключи сверки; «Перенести» пункта меню и массовой панели каталога (`ProjectAction::Move`, `Action::Move` плагина `projects`) открывает тот же sheet окна; «Вернуть и открыть» в окне (`Enter` на «Убран», область убранного проекта); тот же прогон после тела: «Перенести вместе» снимает поручение
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 39.1».
+
+⚠️ Решение исполнителя: задача не помещается в итерацию и делится по правилу плана: здесь — оба дымовых прогона и тело sheet переноса с ключами сверки; «Перенести» меню и массовой панели каталога, «Вернуть и открыть» в окне, правка прототипа, состояния и `make passports` — задача ➕ 39.2; журнал, «Task 39.1».
+
+⚠️ Решение исполнителя: выбор `.opt` — своя часть тела `SheetPart::Option` (кнопка с ролью радио, `selected` в `ui.inspect`), «Вместе с …» — поле `button` строки; радиус 8 `.opt` — постоянная вида по прецеденту `CLOSE_RADIUS`, токена 8 нет; журнал, «Тело».
+
+- [x] сначала дымовой прогон бандла с изолированным `SHELLIO_STATE_DIR` на сделанном задачей 39: `m` открывает sheet, CLI `project move` — `move_sheet_open`, после `Esc` CLI-перенос проходит; затем тело sheet переноса по прототипу: цели `.opt` с радио нажатием, «Вместе с …» малой кнопкой строки препятствия, ключи сверки; «Перенести» пункта меню и массовой панели каталога (`ProjectAction::Move`, `Action::Move` плагина `projects`) открывает тот же sheet окна; «Вернуть и открыть» в окне (`Enter` на «Убран», область убранного проекта); тот же прогон после тела: «Перенести вместе» снимает поручение (в итерацию вошло: прогон до тела — `m` открыл sheet `owner: move`, CLI-перенос — отказ с `reason: move_sheet_open`, после `Esc` прошёл, `task-39.1/smoke-3-steps.log`; тело — цели `SheetPart::Option` с радио, `selected` и `AXPress`, «Вместе с …» — малая кнопка строки, нажатия — `SheetFormIntent::RowButton`, ключи `opt.<n>` с `.radio`, `.label`, `.sub` и `row.<n>.button.1` с `.label`; прогон после тела — `AXPress` второй цели переключил радио, «Вместе с billing» снял поручение и добавил «Вместе с ним», CLI-перенос billing — `move_sheet_open`, `Enter` перенёс оба, `body-steps.log`; «Перенести» меню и каталога и «Вернуть и открыть» — задача ➕ 39.2)
+- [x] правка прототипа «`data-ck` sheet переноса, "Забыть" и возврата», фикстура причин сцены, состояния `ws-move-block`, `ws-cli-move`, `project-forget`, полный `make passports`; рецепт с причинами готовит профиль штатным CLI, останавливает владельца, пишет `fixtures/causes.json` с полученными id и запускает тот же профиль, наблюдаемая причина проверяется `query.causes` до снимка (перенесено целиком в задачу ➕ 39.2: прототип идёт вместе с входами sheet из каталога и возвратом)
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio plugin-navigator shellio-conformance"` (с `plugin-projects` из-за поля `button` строки: код 0, `task-39.1/check-fast.log`)
+
+### Task 39.2: ➕ Перенос (этап 10): входы sheet, возврат и сверка
+
+Передача задачи 39.1: тело sheet переноса по прототипу (`SheetPart::Option`, `SheetRow::button` в `crates/shellio-appkit/src/sheet_rows.rs`), ключи сверки тела — `sheet.body.content.opt.<n>` с `.radio`, `.label`, `.sub` и `sheet.body.content.row.<n>.button.1` с `.label`: правка `data-ck` прототипа (`S.projMove`, `bodyKeys`) повторяет эту схему. Выбор и малая кнопка нажимаются мышью и `AXPress`; доступ с клавиатуры (`Tab` по телу sheet) не проверен.
+Дымовой рецепт — `target/runs/20261128-navigator-panel/task-39.1/smoke-body.sh`: клавиши кодом (`key code 46` для `m`), `keystroke "m"` квитанции не дал; `ax_press.inc` рядом ищет и `AXRadioButton`.
+Не сделано из передачи задач 38 и 39: «Перенести» пункта меню и массовой панели каталога (`ProjectAction::Move`, `Action::Move` плагина `projects`) sheet окна не открывает; `RestorePrompt` (`restore_sheet.rs`) в окне не вызывается — `Enter` на «Убран» и область убранного проекта, тихий возврат требует `Notifications::settle` при любом исходе.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/`, `plugins/projects/src/`, `plugins/navigator/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`
+
+- [ ] «Перенести» пункта меню и массовой панели каталога (`ProjectAction::Move`, `Action::Move` плагина `projects`) открывает тот же sheet окна; «Вернуть и открыть» в окне (`Enter` на «Убран», область убранного проекта); `.opt:hover` выбора тела (`prototype/css/app.css:511`); доступ к выбору и «Вместе с …» с клавиатуры в открытом sheet (`Tab`, метки `f`, правило `docs/ux.md`); дымовой прогон бандла обоих входов, возврата и клавиатуры тела
 - [ ] правка прототипа «`data-ck` sheet переноса, "Забыть" и возврата», фикстура причин сцены, состояния `ws-move-block`, `ws-cli-move`, `project-forget`, полный `make passports`; рецепт с причинами готовит профиль штатным CLI, останавливает владельца, пишет `fixtures/causes.json` с полученными id и запускает тот же профиль, наблюдаемая причина проверяется `query.causes` до снимка
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio plugin-navigator shellio-conformance"`
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio plugin-projects plugin-navigator shellio-conformance"`
 
 ### Task 40: Перенос (этап 10): пункты
 
