@@ -4915,3 +4915,36 @@
 ### Рубеж
 
 `make check-fast PKGS="shellio"` — код 0, 537 тестов (`task-56/check-fast-1.log`). Владельцев бандла после прогонов нет.
+
+## Task 57: Приёмка (этап 15): формальный рубеж
+
+Итерация 2026-12-03, с 03:35. Сырые данные — `target/runs/20261128-navigator-panel/task-57/`: `check.log`, `check-spikes.log`, `test-rest.log`, `e2e-1.log`, `power.txt`, ключи сверки (`keys.sh` задачи 54, `cur.keys`, `cur.vals`, `new.keys`, `gone.keys`, `changed.keys`). Код — `b6759f1b` (задача 56), бандл собран `make e2e` в 03:40. AeroSpace не запущен, питание от сети с 00:20:32 (`pmset -g log`), тепловых предупреждений нет. Экран — встроенный Liquid Retina XDR (120 Гц), внешнего нет.
+
+### `make check` и `make check-spikes`
+
+- `make check` (`check.log`, 03:35–03:35:54) — код 2: `--verify`, `fmt`, `clippy` всего workspace прошли; тесты остановил унаследованный `shellio-e2e --test conform`, `coverage_subcommand_passes_the_recorded_p15_window` (14 узлов `status.hint.*` у `layout-all-zones`, коммит владельца `412016b7`, бэклог `status-line-v2-breaks-recorded-window-coverage`).
+- `make check-spikes` (`check-spikes.log`, 03:36–03:37:56) — код 0, все цели тестов проб `spikes/` прошли.
+- Добор (`test-rest.log`) — `cargo test --locked --workspace --no-fail-fast` с исключением семи пакетов `SPIKE_PACKAGES` отдельными аргументами — код 101 ровно от `shellio-e2e --test conform` (`coverage_subcommand_passes_the_recorded_p15_window`) и `shellio-theme --test icons` (`every_prototype_icon_has_contours`, `product_icons_equal_prototype_icons`, значок `awake` того же коммита), 89 целей прошли. Ровно база задач 45, 50 и 54.
+
+### `make e2e`
+
+Один прогон (`e2e-1.log`, 03:40–04:14), запуск фоновым режимом инструмента; ошибок исполнения нет. Код цели 2: «single-instance.sh — код 0, appkit.sh — код 0, layout.sh — код 0, plugins.sh — код 0, conformance.sh — код 3, keyboard.sh — код 3, navigator.sh — код 0».
+
+- `single-instance.sh` (`target/e2e/single-instance/20261203-034006-94122/`) — код 0: 12 `pass`, 1 необязательный `not_run`.
+- `appkit.sh` (`target/e2e/appkit/20261203-034040-97849/`) — код 0: 26 `pass`, в том числе тёмные снимки и `key-latency-120` (блоки B — p95 12,38 и 12,47 мс); 4 необязательных `not_run`.
+- `layout.sh` (`target/e2e/layout/20261203-034346-11784/`) — код 0: 20 `pass`, 2 необязательных `not_run`. `plugins.sh` (`target/e2e/plugins/20261203-034631-17582/`) — код 0: 26 `pass`, 1 необязательный `not_run`.
+- `conformance.sh` (`target/e2e/conformance/20261203-034907-24285/`) — код 3: `pass` 5 (`cell-override`, `fonts-bundled`, `conform-chrome-titlebar`, `conform-palette-tab-narrowed`, `conform-palette-no-results`), `voiceover-speech` — `not_run`, `fail` 59: 58 `conform-*` и `ck-coverage` (те же 14 `status.hint.*`), среди них `conform-layout-empty-workbench` (только `status.*`). Строка итога цели: «… conformance.sh — код 3, keyboard.sh — код 3, navigator.sh — код 0, итог 3». Статусы всех 65 пунктов совпали с прогоном задачи 54 (`20261203-023727-17670`).
+- `keyboard.sh` (`target/e2e/keyboard/20261203-040016-86254/`) — код 3: 49 `pass`, `fail` 1 — `palette-latency`; `exit-chord-hid`, `folder-drop-hid` — необязательные `not_run` (наблюдает человек).
+- `navigator.sh` (`target/e2e/navigator/20261203-041139-30312/`) — код 0: 35 `pass` — все обязательные пункты этапов 4–13; `nav-collapse` — необязательный `not_run` (передача задачи 9).
+
+### Сверка
+
+База — `task-54/cur.keys`, тот же `keys.sh`. 1386 ключей вне `status.*` в обоих прогонах; `new.keys`, `gone.keys` и `changed.keys` пусты: ни одного нового, ушедшего или изменённого значения. Ключи вне `status.*` есть у 16 состояний (`ws-move-block`, `workbench-switcher`, `projects-center`, `projects-bulk`, `ws-other-wait-on`, `workspace-popover`, `add-scan-results`, `root-taken`, `project-forget`, `navigator-list-empty`, `palette-groups`, `ws-empty`, `workbench-new`, `palette-providers`, `project-picker`, `projects-bottom`) — переданные классы задач 32–54 и бэклога. `conform-ws-cli-move` отчётов ячеек не имеет: постусловие рецепта «Home: вкладки части 1 зоны center — projects, постусловие — terminal», переданное задачей 40 (ядро ведёт окно на Home, прототип — в последнюю открытую область), как в задаче 54. У остальных 41 состояния отчёты во всех четырёх ячейках, расхождения только в `status.*` коммита `412016b7` (проверено обратным фильтром `keys.sh`).
+
+### `palette-latency`
+
+Блоки B — открытие p95 17,76 и 18,38 мс, закрытие 25,71 и 27,09 мс; блок a1 — открытие 23,15, закрытие 24,80. По правилу задачи 50.1 (база 22,71 мс, порог роста 4 мс): среднее закрытия 26,40, рост +3,69 мс — в разбросе, у верхней границы; закрытие 27,09 — в прежнем размахе прогонов одного кода (23,19–27,49). Перенятый `fail` бэклога `palette-close-latency-over-budget` без регрессии.
+
+### Итог
+
+Формальный рубеж кода 0 не дал: `make check` — код 2, `make e2e` — код 2. Все отказы — унаследованные классы, совпавшие с задачей 54 по статусам, ключам и значениям: тесты `status.hint.*` и значка `awake` коммита `412016b7`, 58 `conform-*` и `ck-coverage` (`status.*` коммита `412016b7` у 41 состояния, переданные классы у 16 состояний, постусловие `ws-cli-move` задачи 40) и `palette-latency` без регрессии. Нового отказа нет; все обязательные пункты `single-instance.sh`, `appkit.sh`, `layout.sh`, `plugins.sh`, `navigator.sh` и все обязательные пункты `keyboard.sh`, кроме `palette-latency`, — `pass`. Задача ➕ не заводится: устранение — вне объёма плана (план `status-line-v2` и бэклог). Критерий «Готово, когда» о `conform-*` и коде 0 не выполнен — передача задаче 58.

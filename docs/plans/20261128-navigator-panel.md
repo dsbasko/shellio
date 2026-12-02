@@ -2948,10 +2948,16 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 
 Передача задачи 54: на коде задачи 53 `make check` — код 2 от унаследованных `shellio-e2e --test conform` и `shellio-theme --test icons`; `make e2e` — код 2 от перенятых `fail` `conform-*` (известные классы, в том числе новые `conform-ws-other-wait*`) и `palette-latency` (правило вердикта задачи 50.1, база 22,71 мс); `navigator.sh` — 35 обязательных `pass`. `make e2e` запускать фоновым режимом инструмента, не `( … ) &`: без терминала-предка отказывает предусловие. Журнал, «Task 54».
 
-- [ ] `make check` и `make check-spikes`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: все обязательные пункты всех семи сценариев `pass`, код цели 0
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 57: Приёмка (этап 15): формальный рубеж».
+
+⚠️ Решение исполнителя: рубеж записан с кодом 2 у `make check` и `make e2e`, задача ➕ не заводится: все отказы — унаследованные классы, совпавшие с задачей 54 по статусам пунктов и всем 1386 ключам сверки вне `status.*` (тесты и `status.*` коммита `412016b7`, переданные классы 16 состояний, постусловие `ws-cli-move` задачи 40, `palette-latency` без регрессии по правилу задачи 50.1), их устранение — вне объёма плана; журнал, «Task 57».
+
+- [x] `make check` и `make check-spikes` (`make check` — код 2, не `pass`: `fmt` и `clippy` прошли, тесты остановил унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`status.hint.*` коммита `412016b7`); добор `--no-fail-fast` без проб — код 101 ровно от унаследованных `shellio-e2e --test conform` и `shellio-theme --test icons`, 89 целей прошли; `make check-spikes` — код 0; `task-57/check.log`, `test-rest.log`, `check-spikes.log`)
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: все обязательные пункты всех семи сценариев `pass`, код цели 0 (не `pass`: код цели 2, итог сценариев 3, ошибок исполнения нет; `single-instance.sh`, `appkit.sh`, `layout.sh`, `plugins.sh`, `navigator.sh` — код 0, все обязательные пункты `pass`, у `navigator.sh` — 35; `keyboard.sh` — 49 `pass`, `palette-latency` — перенятый `fail` без регрессии (закрытие блоков B 25,71 и 27,09 мс, рост +3,69 при пороге 4); `conformance.sh` — код 3: `pass` 5, `fail` 59 (58 `conform-*` и `ck-coverage`), включая `conform-layout-empty-workbench` (только `status.*`) и `conform-ws-cli-move` (постусловие задачи 40), статусы и ключи сверки совпали с задачей 54, новых, ушедших и изменённых нет; ⚠️ выше; `task-57/e2e-1.log`)
 
 ### Task 58: [Final] Документы и дорожная карта (этап 16)
+
+Передача задачи 57: формальный рубеж — код 2 у `make check` (тесты коммита `412016b7`) и у `make e2e` (58 `conform-*` и `ck-coverage`, в том числе `conform-layout-empty-workbench` по `status.*`, и `palette-latency`); нового отказа нет, база ключей — `target/runs/20261128-navigator-panel/task-57/cur.keys`. Критерий Overview «все `conform-*` — `pass`, код цели 0» не выполнен: итог «Уточнено в P1.7» и отметка строки P1.7 называют это; снятие правила «Готовность при коде 3» привязано к `pass` у `conform-layout-empty-workbench` (раздел «Сверка с прототипом», `layout-empty-workbench`). Журнал, «Task 57».
 
 Передача задачи 56 (открытая, не блокирует): краска нажатия кнопки sheet живьём не наблюдалась — в `ui.inspect` её нет, наблюдение требует удержания кнопки мыши со снимком окна; в итог «Уточнено в P1.7» как `not_run` с причиной. Журнал, «Task 56».
 
