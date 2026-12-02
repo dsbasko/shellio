@@ -4852,3 +4852,30 @@
 ### Итог
 
 Вне известных классов нового нет; обязательные пункты этапов 4–13 `navigator.sh` — `pass`; `palette-latency` — перенятый `fail` без регрессии. Наблюдение `ws-other-wait-on` дописано в бэклог сдвига поповера.
+
+## Task 55: Документы поведения (этап 14)
+
+### Источники
+
+Тексты и поведение взяты из кода, а не из правил плана: где они разошлись, верен код. Пример — пустое состояние навигатора без проектов: «Добавить проект» (`plugins/navigator/src/face.rs`), в правиле плана «Навигатор» — «Добавить папку». Модули: `plugins/navigator/src/{face,zones,ask,outline}.rs`, `plugins/projects/src/{model,face,sheet}.rs`, `apps/shellio/src/{search,notifications,attention,empty_workbench,workbench_form,workspace_form,catalog_form,move_sheet,restore_sheet,home_ui}.rs`, `crates/shellio-keymap/src/cmdline.rs`, `apps/shellioctl/src/args.rs`, `apps/shellio/src/owner.rs` (`admit_ui`), `scripts/e2e/navigator.sh` и `conformance.sh` (заголовки и комментарии шагов), `Makefile` (цель `e2e`), `conformance/scenes/p17.json`.
+
+### `docs/ux.md`
+
+- Поток 2: провайдеры и порядок групп, тихие строки без запроса (пять недавних проектов, `quiet_rows`), `Tab` по группам с совпадениями, проверка строки перед исполнением и сообщение устаревшей строки, точка `Ctrl-o` только внутри воркспейса, категории CLI (`prj` — проекты, `proj` — рабочие области, id прототипа; передача задачи 48 о `docs/ux.md:58`).
+- Поток 3: занятое имя и отсутствие проекта (`workbench_form::Refused::Taken`, `NO_PROJECT`), «+» крошек, `ui workbench new`.
+- Поток 14: скрытие нескольких, фильтр навигатора с «Не в списке» и пределом 100, `D` с уведомлением, sheet переноса, массовые действия каталога.
+- «Адаптация панелей к зонам»: навигатор сбоку, в центре и внизу, его клавиши и пустые состояния, каталог «Все проекты».
+- «Режимы и клавиши»: линия курсора строки — только навигатор (`set_keyboard` реализует один `plugins/navigator/src/view.rs`), фильтр панели у трёх плагинов (`filter: true` манифестов), `:go`.
+- «Заголовок окна»: формы воркспейса, «Управление проектами…», внимание других воркспейсов. Строку кнопок зон на Home не правил: расхождение с прототипом — передача задачи 30.1.6 владельцу.
+- «Раскладка по умолчанию»: главная воркспейса, пустая рабочая область, «Все проекты» в меню и кардинальность `PerWorkspace`, навигатор больше не карточка.
+- «Строка статуса»: поток уведомлений (`PLAIN_TTL_MS` 3,8 с, `ACTION_TTL_MS` 8 с в слоте), CLI `ui notifications list|open|run`.
+- «Пограничные пути»: уточнены «Проекты есть, список пуст» и «Папки проекта больше нет», добавлены пустой воркспейс, устаревшая строка палитры, неоднозначный `:go`, занятый корень формы, перенос под открытым sheet.
+
+### `docs/build.md` и `docs/architecture.md`
+
+- `make e2e`: семь сценариев, `navigator.sh` седьмым (после кода 0 или 3 `keyboard.sh`), его подготовка, свидетели, перезапуски, `STAGE`/`DONE_STAGE`, выход; сцена рецепта (`p15` или `p17`), мир `p17` и подготовка `stamp_world`, шаги мира и поверхности, снимок окна `-l` у sheet и поповеров (решение задачи 3, передача в задаче 21); `ui notifications hold` и `ui prefs` — только явный профиль (`admit_ui`), рядом с `ui drop` и `ui move-lock`.
+- `docs/architecture.md`: `plugins/projects` в списке, навигатор не заполнитель, контракт провайдера в `shellio-plugin-api` (`SearchProvider`, `Entry::with_search`, `Registry::build_with`, `HostSearch`), провайдеры хоста `apps/shellio/src/search.rs`.
+
+### Рубеж
+
+`make check-fast PKGS="shellio-conformance"` — код 0 (`target/runs/20261128-navigator-panel/task-55/check-fast-1.log`). Новые ссылки документов ведут на существующие ADR-0008 и ADR-0010.
