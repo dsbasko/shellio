@@ -3849,6 +3849,32 @@ pal_groups() {
     binmode STDOUT, ":utf8"; print join("+", map { $_->{title} } @{ $p->{groups} }), "\n"' <"$1"
 }
 
+# Подпись строки id в любой группе открытой палитры; «нет» — строки нет.
+pal_title() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $p = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{overlay}{palette} or exit 1;
+    binmode STDOUT, ":utf8"; my ($r) = grep { $_->{id} eq $ARGV[0] } map { @{ $_->{rows} } } @{ $p->{groups} };
+    print defined $r ? $r->{title} : "нет", "\n"' "$2" <"$1"
+}
+
+# Круг Tab по группам открытой палитры: строки «категория|заголовок» в порядке источника — известные группы по
+# порядку прототипа (KnownGroup), новые группы провайдеров после них («Демо» — группа плагина demo-list).
+# Заголовок без известной категории — «?|заголовок».
+pal_ring() {
+  /usr/bin/perl -Mutf8 -MJSON::PP -e 'local $/; my $p = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{overlay}{palette} or exit 1;
+    binmode STDOUT, ":utf8";
+    my @known = (["sess", "Сессии"], ["prj", "Проекты"], ["cmd", "Команды"], ["proj", "Рабочие области"],
+      ["ws", "Воркспейсы"], ["panel", "Панели"], ["file", "Файлы"], ["mr", "Ревью"], ["demo", "Демо"]);
+    my %shown = map { $_->{title} => 1 } @{ $p->{groups} };
+    my %named = map { $_->[1] => 1 } @known;
+    print "$_->[0]|$_->[1]\n" for grep { $shown{ $_->[1] } } @known;
+    print "?|$_->{title}\n" for grep { !$named{ $_->{title} } } @{ $p->{groups} }' <"$1"
+}
+
+# Строк во всех группах открытой палитры.
+pal_rows() {
+  pal_ids "$1" 2>/dev/null | wc -w | tr -d ' '
+}
+
 # Номер строки id в выдаче (с нуля); пусто — строки нет.
 pal_pos() {
   local i=0 x
@@ -3958,13 +3984,14 @@ pal_key() {
   done
 }
 
-# Запрос, Tab по категориям, стрелки и Ctrl-n/Ctrl-p: запрос «т» кириллицей задаёт ui palette open --query у открытой
-# клавишей палитры, остальное — клавиши. Ожидания считает сценарий: Tab идёт все → команды → панели → все, Shift-Tab
-# назад; в категории одна группа, выбор с первой строки; ↓, Ctrl-n, Ctrl-p, ↑ двигают выбор на одну строку; строки
-# «Панелей» — только панели (panel:…) и плагины (panel.open.…); совпадений во всех — сумма команд и панелей; запрос
-# не меняется; клавиши управления палитрой записей кольца не дают.
+# Запрос, Tab по непустым категориям, стрелки и Ctrl-n/Ctrl-p: запрос «т» кириллицей задаёт ui palette open --query у
+# открытой клавишей палитры, остальное — клавиши. Ожидания считает сценарий по группам категории all: Tab идёт по кругу
+# all → группы с совпадениями в порядке источника (pal_ring) → all, Shift-Tab назад; в категории одна группа, выбор с
+# первой строки; в «Командах» ↓, Ctrl-n, Ctrl-p, ↑ двигают выбор на одну строку; строки «Панелей» — только строки
+# провайдера панелей (panel:…); совпадений в all — сумма по категориям; запрос не меняется; клавиши управления палитрой
+# записей кольца не дают.
 item_palette_filter_tab() {
-  local item=palette-filter-tab dir="$run/palette-filter-tab" all cmd panel ids x
+  local item=palette-filter-tab dir="$run/palette-filter-tab" all groups ring=() line cat title n=0 sum=0 x ids last=""
   log "== $item"
   failures=()
   fresh_bench "$item" "$dir"
@@ -3975,29 +4002,49 @@ item_palette_filter_tab() {
     if ui_cmd "$profile" "$dir/query" ui palette open --query "т" && ov_wait "$dir/typed" palette.query "т"; then
       pal_state "$dir/typed.stdout"
       all="$(cut -d '|' -f 5 <<<"$PAL_STATE")"
-      [[ "$(cut -d '|' -f 1,4 <<<"$PAL_STATE")" == all\|0 &&
-        "$(pal_groups "$dir/typed.stdout")" == *Команды* && "$(pal_groups "$dir/typed.stdout")" == *Панели* ]] ||
-        failures+=("запрос «т»: «${PAL_STATE}», ожидались категория all, обе группы и выбор первой строки")
+      groups="$(pal_groups "$dir/typed.stdout" 2>/dev/null || echo "?")"
+      [[ "$(cut -d '|' -f 1,4 <<<"$PAL_STATE")" == all\|0 && "+$groups+" == *+Команды+* && "+$groups+" == *+Панели+* ]] ||
+        failures+=("запрос «т»: «${PAL_STATE}», ожидались категория all, группы «Команды» и «Панели» и выбор первой строки")
+      [[ "$all" =~ ^[0-9]+$ && "$(pal_rows "$dir/typed.stdout")" == "$all" ]] ||
+        failures+=("запрос «т»: в all $(pal_rows "$dir/typed.stdout") строк при $all совпадениях — группы за пределом строк не видны, круг Tab не выводится")
+      while IFS= read -r line; do
+        ring+=("$line")
+      done < <(pal_ring "$dir/typed.stdout" 2>/dev/null || true)
       receipts_last "$profile" "$dir/keys.before" || failures+=("ui.receipts: $WHY")
       BEFORE="$LAST"
-      pal_key "$dir" tab1 "Tab" "cmd|Команды|0" "$K_TAB"
-      cmd="$(ov "$dir/tab1.stdout" palette.matched)"
-      [[ "$(pal_ids "$dir/tab1.stdout" | wc -w | tr -d ' ')" -ge 3 ]] ||
-        failures+=("в категории «Команды» по запросу «т» меньше трёх строк: $(pal_ids "$dir/tab1.stdout")")
-      pal_key "$dir" down "↓" "cmd|Команды|1" "$K_DOWN"
-      pal_key "$dir" ctrl-n "Ctrl-n" "cmd|Команды|2" "$K_N" control
-      pal_key "$dir" ctrl-p "Ctrl-p" "cmd|Команды|1" "$K_P" control
-      pal_key "$dir" up "↑" "cmd|Команды|0" "$K_UP"
-      pal_key "$dir" tab2 "второй Tab" "panel|Панели|0" "$K_TAB"
-      panel="$(ov "$dir/tab2.stdout" palette.matched)"
-      ids="$(pal_ids "$dir/tab2.stdout" 2>/dev/null || true)"
-      for x in $ids; do
-        [[ "$x" == panel:* || "$x" == panel.open.* ]] || failures+=("в категории «Панели» строка $x")
+      for line in ${ring[@]+"${ring[@]}"}; do
+        cat="${line%%|*}"
+        title="${line#*|}"
+        n=$((n + 1))
+        last="$cat|$title|0"
+        pal_key "$dir" "tab$n" "Tab $n («${title}»)" "$last" "$K_TAB"
+        x="$(ov "$dir/tab$n.stdout" palette.matched)"
+        if [[ "$x" =~ ^[0-9]+$ && "$sum" =~ ^[0-9]+$ ]]; then
+          sum=$((sum + x))
+        else
+          sum="?"
+        fi
+        ids="$(pal_ids "$dir/tab$n.stdout" 2>/dev/null || true)"
+        case "$cat" in
+          cmd)
+            [[ "$(wc -w <<<"$ids" | tr -d ' ')" -ge 3 ]] ||
+              failures+=("в категории «Команды» по запросу «т» меньше трёх строк: $ids")
+            pal_key "$dir" down "↓" "cmd|Команды|1" "$K_DOWN"
+            pal_key "$dir" ctrl-n "Ctrl-n" "cmd|Команды|2" "$K_N" control
+            pal_key "$dir" ctrl-p "Ctrl-p" "cmd|Команды|1" "$K_P" control
+            pal_key "$dir" up "↑" "cmd|Команды|0" "$K_UP"
+            ;;
+          panel)
+            for x in $ids; do
+              [[ "$x" == panel:* ]] || failures+=("в категории «Панели» строка $x")
+            done
+            ;;
+        esac
       done
-      pal_key "$dir" tab3 "третий Tab" "all|$(pal_groups "$dir/typed.stdout")|0" "$K_TAB"
-      pal_key "$dir" shift-tab "Shift-Tab" "panel|Панели|0" "$K_TAB" shift
-      [[ "$all" =~ ^[0-9]+$ && "$cmd" =~ ^[0-9]+$ && "$panel" =~ ^[0-9]+$ ]] && ((all == cmd + panel)) ||
-        failures+=("совпадений во всех $all, в командах $cmd, в панелях $panel: сумма не сходится")
+      pal_key "$dir" back "Tab после «${title:-?}»" "all|$groups|0" "$K_TAB"
+      pal_key "$dir" shift-tab "Shift-Tab" "$last" "$K_TAB" shift
+      [[ "$all" =~ ^[0-9]+$ && "$sum" =~ ^[0-9]+$ ]] && ((all == sum)) ||
+        failures+=("совпадений в all $all, сумма по категориям $sum: не сходится")
       [[ "$(ov "$dir/shift-tab.stdout" palette.query)" == "т" ]] ||
         failures+=("запрос после клавиш «$(ov "$dir/shift-tab.stdout" palette.query)», ожидался «т»")
       if receipts_get "$profile" "$dir/keys.after" "$BEFORE"; then
@@ -4013,10 +4060,10 @@ item_palette_filter_tab() {
     pal_closed "$dir" esc Esc "$PANEL"
   fi
   ov_clear "$dir" "$item"
-  conclude "$item" "у «Демо: список» Cmd-k и запрос «т» — категория all, группы «Команды» и «Панели», выбрана первая строка; Tab — категория cmd, одна группа «Команды»; ↓, Ctrl-n, Ctrl-p, ↑ — выбор 1, 2, 1, 0; Tab — panel, одна группа «Панели» только из панелей и плагинов; Tab — all, Shift-Tab — panel; совпадений во всех $all = $cmd + $panel; запрос «т» на месте, записей кольца от клавиш палитры нет; Esc закрывает"
+  conclude "$item" "у «Демо: список» Cmd-k и запрос «т» — категория all, группы «${groups:-?}», выбрана первая строка; Tab по кругу ${#ring[@]} непустых категорий ($(IFS=,; echo "${ring[*]:-?}" | sed 's/|[^,]*//g')) — в каждой одна группа и выбор первой строки, в «Командах» ↓, Ctrl-n, Ctrl-p, ↑ — выбор 1, 2, 1, 0, в «Панелях» только строки panel:…; Tab — all, Shift-Tab — последняя категория; совпадений в all $all = сумма по категориям $sum; запрос «т» на месте, записей кольца от клавиш палитры нет; Esc закрывает"
 }
 
-# Выполнение строк: «Тёмная тема» (строка ui.appearance.cycle выполняет ui.appearance.dark), «Скрыть нижнюю зону»,
+# Выполнение строк: «Тёмная тема» (строка command:ui.appearance.cycle выполняет ui.appearance.dark), «Скрыть нижнюю зону»,
 # «Режим «Ввод»» у «Демо: поле» в Navigation. Каждая — одна запись кольца действия строки с источником key после
 # записи palette.open и исход действия: оформление, layout.hidden.bottom, режим input с вводом в поле.
 item_palette_run() {
@@ -4030,9 +4077,9 @@ item_palette_run() {
   wait_appearance "$dir/light.window" light || fatal "$item: подготовка: $WHY"
   to_front "$dir" "$item"
   if pal_cmdk "$dir" theme "Cmd-k (тема)"; then
-    [[ "$(jv "$dir/theme.overlay.stdout" 'ok.ui.overlay.palette.groups[0].rows[id=ui.appearance.cycle].title' || echo нет)" == "Тёмная тема" ]] ||
-      failures+=("строка ui.appearance.cycle в светлой теме не «Тёмная тема»")
-    if pal_run "$dir" theme-run ui.appearance.cycle ui.appearance.dark; then
+    [[ "$(pal_title "$dir/theme.overlay.stdout" command:ui.appearance.cycle)" == "Тёмная тема" ]] ||
+      failures+=("строка command:ui.appearance.cycle в светлой теме не «Тёмная тема»")
+    if pal_run "$dir" theme-run command:ui.appearance.cycle ui.appearance.dark; then
       [[ "$OUTCOME" == ok ]] || failures+=("«Тёмная тема»: отказ $OUTCOME")
       wait_appearance "$dir/theme-run.window" dark || failures+=("«Тёмная тема»: $WHY")
       ov_wait "$dir/theme-run.overlay" kind null || failures+=("«Тёмная тема»: $WHY")
@@ -4043,7 +4090,7 @@ item_palette_run() {
   fi
   ov_clear "$dir" "$item"
   if pal_cmdk "$dir" bottom "Cmd-k (нижняя зона)"; then
-    if pal_run "$dir" bottom-run layout.toggle.bottom layout.toggle.bottom; then
+    if pal_run "$dir" bottom-run command:layout.toggle.bottom layout.toggle.bottom; then
       [[ "$OUTCOME" == ok ]] || failures+=("«Скрыть нижнюю зону»: отказ $OUTCOME")
       wait_layout "$dir/bottom-run.layout" "нижняя зона скрыта" '$l->{hidden}{bottom}' ||
         failures+=("«Скрыть нижнюю зону»: $WHY")
@@ -4060,9 +4107,9 @@ item_palette_run() {
   fkey "$dir" leave-field "$K_ESC"
   wait_mode "$dir/leave-field.mode" navigation || failures+=("Esc из поля: $WHY")
   if pal_cmdk "$dir" mode "Cmd-k (режим)"; then
-    [[ "$(jv "$dir/mode.overlay.stdout" 'ok.ui.overlay.palette.groups[0].rows[id=mode.toggle].title' || echo нет)" == "Режим «Ввод»" ]] ||
-      failures+=("строка mode.toggle в Navigation не «Режим «Ввод»»")
-    if pal_run "$dir" mode-run mode.toggle mode.toggle; then
+    [[ "$(pal_title "$dir/mode.overlay.stdout" command:mode.toggle)" == "Режим «Ввод»" ]] ||
+      failures+=("строка command:mode.toggle в Navigation не «Режим «Ввод»»")
+    if pal_run "$dir" mode-run command:mode.toggle mode.toggle; then
       [[ "$OUTCOME" == ok ]] || failures+=("«Режим «Ввод»»: отказ $OUTCOME")
       wait_mode "$dir/mode-run.mode" input || failures+=("«Режим «Ввод»»: $WHY")
       wait_inspect "$profile" "$dir/mode-run.field" "layout.panel.$demo.field" state.text_field.editing true ||
@@ -4092,7 +4139,7 @@ item_palette_open_panel() {
   [[ -z "$(panels_of "$dir/start.stdout" demo-native)" ]] || fatal "$item: подготовка: «Демо: поле» уже в области B"
   to_front "$dir" "$item"
   if pal_cmdk "$dir" field "Cmd-k (поле)"; then
-    if pal_run "$dir" field-run panel.open.demo-native panel.open; then
+    if pal_run "$dir" field-run panel:open.demo-native panel.open; then
       [[ "$OUTCOME" == ok ]] || failures+=("«Открыть: Демо: поле»: отказ $OUTCOME")
       wait_layout "$dir/field-run.layout" "«Демо: поле» $demo в области B" \
         'grep { $_->{id} eq $ARGV[0] && $_->{plugin} eq "demo-native" } @{$v->{panels}}' "$demo" ||
@@ -4113,7 +4160,7 @@ item_palette_open_panel() {
   layout_get "$profile" "$dir/terms" "$wb_a" || fatal "$item: query.layout не прочитан"
   terms="$(panels_of "$dir/terms.stdout" terminal)"
   if pal_cmdk "$dir" term "Cmd-k (терминал)"; then
-    if pal_run "$dir" term-run panel.open.terminal panel.open; then
+    if pal_run "$dir" term-run panel:open.terminal panel.open; then
       [[ "$OUTCOME" == ok ]] || failures+=("«Открыть: Терминал»: отказ $OUTCOME")
       if wait_layout "$dir/term-run.layout" "пятый терминал" \
         '(grep { $_->{plugin} eq "terminal" } @{$v->{panels}}) == 5'; then
@@ -4135,7 +4182,8 @@ item_palette_open_panel() {
   conclude "$item" "в области B Cmd-k, «Открыть: Демо: поле» и Enter — одна запись panel.open с источником key, панель $demo из области A в B с тем же PanelId, в A её нет, фокус на ней; «Открыть: Терминал» — одна запись panel.open, пятый терминал создан и получил фокус"
 }
 
-# Деление в палитре — только ось зоны с фокусом: в центре строка layout.split.row без stack, справа — stack без row.
+# Деление в палитре — только ось зоны с фокусом: в центре строка command:layout.split.row без stack, справа — stack
+# без row.
 item_palette_split_axis() {
   local item=palette-split-axis dir="$run/palette-split-axis" ids
   log "== $item"
@@ -4144,8 +4192,8 @@ item_palette_split_axis() {
   to_front "$dir" "$item"
   if pal_cmdk "$dir" center "Cmd-k в центре"; then
     ids=" $(pal_ids "$dir/center.overlay.stdout" 2>/dev/null || true) "
-    [[ "$ids" == *" layout.split.row "* && "$ids" != *" layout.split.stack "* ]] ||
-      failures+=("в центре строки деления не по оси row: $(tr ' ' '\n' <<<"$ids" | grep '^layout.split' | tr '\n' ' ')")
+    [[ "$ids" == *" command:layout.split.row "* && "$ids" != *" command:layout.split.stack "* ]] ||
+      failures+=("в центре строки деления не по оси row: $(tr ' ' '\n' <<<"$ids" | grep '^command:layout.split' | tr '\n' ' ')")
     fkey "$dir" center-esc "$K_ESC"
     pal_closed "$dir" center-esc "Esc в центре" "$p_center"
   fi
@@ -4154,13 +4202,13 @@ item_palette_split_axis() {
   wait_focus "$dir/focus-right.layout" "$p_right" || fatal "$item: $WHY"
   if pal_cmdk "$dir" right "Cmd-k справа"; then
     ids=" $(pal_ids "$dir/right.overlay.stdout" 2>/dev/null || true) "
-    [[ "$ids" == *" layout.split.stack "* && "$ids" != *" layout.split.row "* ]] ||
-      failures+=("справа строки деления не по оси stack: $(tr ' ' '\n' <<<"$ids" | grep '^layout.split' | tr '\n' ' ')")
+    [[ "$ids" == *" command:layout.split.stack "* && "$ids" != *" command:layout.split.row "* ]] ||
+      failures+=("справа строки деления не по оси stack: $(tr ' ' '\n' <<<"$ids" | grep '^command:layout.split' | tr '\n' ' ')")
     fkey "$dir" right-esc "$K_ESC"
     pal_closed "$dir" right-esc "Esc справа" "$p_right"
   fi
   ov_clear "$dir" "$item"
-  conclude "$item" "фокус в центре — среди строк ui.overlay layout.split.row без layout.split.stack; фокус справа — layout.split.stack без layout.split.row"
+  conclude "$item" "фокус в центре — среди строк ui.overlay command:layout.split.row без command:layout.split.stack; фокус справа — command:layout.split.stack без command:layout.split.row"
 }
 
 # Строка с аргументами вида: «Применить поле» у «Демо: поле» с черновиком — одна запись demo-native.set, сохранённое
@@ -4240,7 +4288,7 @@ item_palette_run_focus() {
   if pal_cmdk "$dir" open "Cmd-k у поля"; then
     [[ "$(ov "$dir/open.overlay.stdout" source.panel)|$(ov "$dir/open.overlay.stdout" source.field)" == "$demo|true" ]] ||
       failures+=("источник: «$(ov "$dir/open.overlay.stdout" source)»")
-    if pal_run "$dir" list-run panel.open.demo-list panel.open; then
+    if pal_run "$dir" list-run panel:open.demo-list panel.open; then
       [[ "$OUTCOME" == ok ]] || failures+=("«Открыть: Демо: список»: отказ $OUTCOME")
       if wait_layout "$dir/list-run.layout" "«Демо: список» открыт" \
         'grep { $_->{plugin} eq "demo-list" } @{$v->{panels}}'; then

@@ -4579,3 +4579,23 @@
 - `make check-fast PKGS="shellio-conformance shellio"` — код 0, 625 тестов (`check-fast-1.log`).
 - Живое окно на `palette-providers` не сверялось: `conform-palette-providers` судит `make e2e` задачи 50.
 
+
+## Task 48.4
+
+Итерация 2026-12-02: пункты палитры `keyboard.sh` на выдаче провайдеров.
+
+### Правки
+
+- Id строк: `command:ui.appearance.cycle`, `command:layout.toggle.bottom`, `command:mode.toggle` (`palette-run`), `panel:open.demo-native`, `panel:open.terminal` (`palette-open-panel`), `panel:open.demo-list` (`palette-run-focus`), `command:layout.split.row|stack` (`palette-split-axis`). Действие панели с фокусом `demo-native.set` — не строка провайдера, id прежний (`palette-args`). Записи кольца прежние: строка команды исполняет то же действие keymap (`ui.appearance.dark`, `layout.toggle.bottom`, `mode.toggle`, `panel.open`).
+- Подпись строки читает `pal_title` по id во всех группах вместо `groups[0].rows[id=…]`. `pal_select` и `pal_run` и раньше искали строку по id во всей выдаче (`pal_ids` идёт по всем группам), выбор по умолчанию — первая строка выдачи, стрелки считаются от неё, поэтому «Проекты» первой группой выбор не ломают.
+- `palette-filter-tab`: круг `Tab` выводится из групп категории `all` под запросом «т» (`pal_ring`): известные группы в порядке `KnownGroup` с id категорий прототипа, новые после них («Демо» — `demo`), заголовок без известной категории — `?` и `fail`. Сценарий проходит круг до `all`, в каждой категории ждёт одну группу и выбор первой строки, в «Командах» — ↓, Ctrl-n, Ctrl-p, ↑, в «Панелях» — только `panel:…`; затем `Shift-Tab` из `all` — последняя категория круга, сумма `matched` категорий равна `matched` в `all`. Условие вывода круга — все совпадения `all` видны (строк столько же, сколько `matched`), иначе `fail` с причиной.
+- Perl-помощник `pal_ring` сравнивает кириллические заголовки — нужен `-Mutf8`; без него в прогоне 1 все заголовки ушли в `?`, при этом продукт шёл по кругу `prj → cmd → ws → panel → demo`, как ожидается.
+- `palette-latency` строк не выбирает (только Cmd-k и Esc) и не менялся; его база — задача 50. `cmdline-*` id строк палитры не читают.
+
+### Прогоны
+
+- `make bundle` на рабочем дереве (`task-48.4/bundle.log`).
+- Прогон только пунктов палитры и `cmdline-*`: временная копия `keyboard.sh` с урезанным списком пунктов после `setup_main` (запуск из `scripts/e2e/`, чтобы `root` сценария сошёлся; после прогонов удалена), через `scripts/e2e/with-latin-input.sh`. Код копии 3 — обязательные пункты вне выборки не записаны и считаются `not_run`.
+  - Прогон 1 (`target/e2e/keyboard/20261202-232930-92606/`, `task-48.4/kb-1.log`): `palette-open`, `palette-no-results`, `palette-space-text`, `palette-return`, `overlay-keys-blocked`, `palette-run`, `palette-open-panel`, `palette-split-axis`, `palette-args`, `palette-run-focus`, `palette-shadow-click`, `cmdline-run`, `cmdline-unknown` — `pass`; `palette-filter-tab` — `fail` от `pal_ring` без `-Mutf8`.
+  - Прогон 2 после правки (`target/e2e/keyboard/20261202-233111-1648/`, `task-48.4/kb-2.log`): `palette-filter-tab` — `pass` (группы `all` «Команды+Демо+Панели+Воркспейсы+Проекты», круг `prj, cmd, ws, panel, demo`, `matched` 24 = 24), `palette-run` — `pass`.
+- `make check-fast PKGS="shellio-e2e"` — код 2 (`check-fast-1.log`): `fmt` и `clippy` workspace прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (14 ключей `status.hint.*`, коммит `412016b7`, бэклог `status-line-v2-breaks-recorded-window-coverage`). Добор `cargo test --locked -p shellio-e2e --no-fail-fast` — 170 прошли, тот же единственный отказ (`test-e2e-nff.log`).

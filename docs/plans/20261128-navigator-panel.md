@@ -2804,8 +2804,12 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 **Files:**
 - Modify: `scripts/e2e/keyboard.sh`
 
-- [ ] новые id строк (`:3995`, `:4063`, `:4065`, `:4095`, `:4116`, `:4147`), выбор строки по id во всех группах (`pal_run`, `palette-latency`), цикл непустых категорий вместо цикла двух групп (`:3958`–`:4010`); проверка `cmdline-*` после смены id; прогон пунктов палитры `keyboard.sh`: `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 48.4».
+
+⚠️ Решение исполнителя: пункты палитры и `cmdline-*` прогнаны временной копией `keyboard.sh` с урезанным списком пунктов (удалена после прогона), а не полным сценарием: полный прогон — рубеж задачи 50; `palette-latency` строк не выбирает и не менялся; журнал, «Task 48.4».
+
+- [x] новые id строк (`:3995`, `:4063`, `:4065`, `:4095`, `:4116`, `:4147`), выбор строки по id во всех группах (`pal_run`, `palette-latency`), цикл непустых категорий вместо цикла двух групп (`:3958`–`:4010`); проверка `cmdline-*` после смены id; прогон пунктов палитры `keyboard.sh`: `pass` (id `command:…`, `panel:open.<плагин>`; подпись строки — `pal_title` по всем группам; круг `Tab` `palette-filter-tab` выводится из групп `all` (`pal_ring`); 12 пунктов палитры и `cmdline-run`, `cmdline-unknown` — `pass`, `target/e2e/keyboard/20261202-232930-92606/` и `20261202-233111-1648/`)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2: `fmt` и `clippy` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, `status.hint.*` коммита `412016b7`; добор `--no-fail-fast` — 170 прошли, тот же отказ; `task-48.4/check-fast-1.log`, `test-e2e-nff.log`)
 
 ### Task 49: Поиск (этап 12): пункты
 
