@@ -4490,3 +4490,31 @@
 - `shellio`: `palette_takes_the_groups_of_the_providers` — шесть групп мира теста (`prj`, `cmd`, `proj`, `ws`, `panel`, `demo`), «Всё» без запроса — недавно открытый проект, команды, области, панели; клавиши `Ctrl-\` и `Cmd-Alt-t` у `command:mode.toggle` и `command:ui.appearance.cycle`; действие панели третьим; `Core` и `OpenPanel` строк; `Tab` по выдаче с запросом «shellio» пропускает «Воркспейсы».
 - `shellio-control`: провод категории (`demo`, отказ кириллицы и пустого имени).
 - `make check-fast PKGS="shellio-keymap shellio shellio-conformance shellio-control shellioctl"` — код 0, 967 тестов (`task-48/check-fast-4.log`). Прогоны 1–3 — код 2: `category` без `Copy` в заглушке владельца `cli.rs`, затем тест ошибок использования `args.rs` ждал отказа `--category files` (теперь это имя группы, отказ — у `Файлы`) и прежнего текста «all, cmd или panel».
+
+## Task 48.1
+
+Итерация 2026-12-02: невидимые части перед сменой окна палитры — открытие панели с аргументами строки поиска и проекции активного воркспейса из кэша тел окна. Окно на провайдерах, `search::recheck`, `keyboard.sh`, прототип, `palette-providers` и `make passports` — задача ➕ 48.2.
+
+### Разделение
+
+- Видимая смена палитры неделима по правилу плана: окно на провайдерах меняет группы и id строк, поэтому оно идёт одним коммитом с правкой прототипа сцен `p15` и `p17`, новым состоянием, `keyboard.sh` и полным `make passports` (около 9 минут).
+- Разделение — прогноз, а не исчерпанное время: итерация началась в 22:16, решение принято в 22:20 после разведки окна, прототипа и `keyboard.sh`, невидимая часть закоммичена около 22:25. Оценка остатка: прототип сцены P1.7, рецепт и сцена нового состояния, окно с `recheck`, переписанные пункты `keyboard.sh`, полный `make passports` и рубеж — больше оставшихся ~50 минут; прерванная итерация оставила бы незакоммиченное окно без прототипа. ➕ 48.2 начинает с полной итерации.
+- Граница: на коммите вид продукта и id строк палитры прежние, `keyboard.sh` и паспорта `palette-*` с продуктом не расходятся.
+
+### Открытие с аргументами
+
+- Строки группы «Демо» несут `SearchAction::OpenPanel {plugin: "demo-list", args: {"key"}}`, `search::row_action` даёт `panel.open.demo-list` с этими аргументами. До задачи `key_actions::recognize` отвергал любые `args` у `panel.open.<плагин>` (`plain`), а `scene::open_panel_command` ставил `args: None`.
+- Теперь `KeyAction::Open {plugin, args}`: аргументы — таблица или их нет, содержимое разбирает модель плагина (`init`, `reopen`), отказ модели приходит обычным путём `panel.open`. Окно строит команду через `scene::open_panel_command_with(state, plugin, args)`; `open_panel_command` — тот же путь без аргументов для меню и Home.
+- Файл keymap по-прежнему отвергает `args` у `panel.open.<плагин>` (`keymap_service::check`, тест `("panel.open.demo-list", Some(json!({})))`): аргументы открытия даёт строка поиска, у привязки их нет. Отвергнуто: разрешить их и в файле — это новое правило keymap без строки в ADR-0010 и без потребителя.
+
+### Проекции из кэша тел
+
+- `LayoutUi::projections_of(state, revision, causes, workspace)` — `Bodies::projections_of` с кадром без сцены (`bench: None`, `visible: false`, `held: None`): кэш использует только состояние, ревизию и причины. Снимок тот же, что у панелей, ревизия каталога — из `CatalogStamps`, а не ревизия зеркала.
+- `window_ui::active_projections()` — проекции активного воркспейса зеркала через это чтение; `:go` (`go_candidates`) берёт их вместо `projections::build` на каждый запуск. Палитра ➕ 48.2 берёт их же. Окно галереи (`WindowMode::Gallery`) раскладки не имеет — там проекции собираются заново, как до задачи.
+- Чтение вне `Bodies::sync` кэш не портит: `sync` доставляет телу проекции по `Rc::ptr_eq` с тем, что тело уже держит, затем по `same_data`; построенный чтением снимок той же ревизии `sync` просто переиспользует, сброс на новой ревизии даёт телу новый `Rc` с той же проверкой данных.
+
+### Проверки
+
+- `key_actions::tests::binding_args_are_parsed_strictly`: `panel.open.demo-list {"key": "c"}` — `Open` с аргументами, массив и строка — отказ; `every_action_of_the_table_and_of_the_registry_has_a_path` — `Open` без аргументов у каждого плагина; `scene::tests::open_panel_item_targets_the_workbench_open_at_the_press` — `PanelOpen` с аргументами; `empty_workbench` — «Терминал» тем же `Open`.
+- `make check-fast PKGS="shellio-keymap shellio shellio-conformance"` — код 0, 707 тестов (`target/runs/20261128-navigator-panel/task-48.1/check-fast-2.log`); прогон 1 — код 0 до отката галереи (`check-fast-1.log`).
+- Живое окно чтение ещё не исполняло: `:go` на живом владельце судит пункт `cmdline-go` задачи 49, палитру — ➕ 48.2.

@@ -31,6 +31,7 @@ use shellio_layout::{
 };
 
 use crate::home::HomePart;
+use serde_json::Value;
 use shellio_plugin_api::Registry;
 use shellio_plugin_view::ViewIntent;
 
@@ -1337,12 +1338,21 @@ pub fn open_rows(registry: &Registry) -> Vec<OpenRow> {
 /// Пункт меню «Открыть панель»: `panel.open` плагина `plugin` в рабочую область, открытую в момент
 /// нажатия; экземпляр ищет актор. `None` — рабочая область не открыта.
 pub fn open_panel_command(state: &State, plugin: &str) -> Option<Command> {
+    open_panel_command_with(state, plugin, None)
+}
+
+/// [`open_panel_command`] с аргументами открытия `args`: их разбирает модель плагина.
+pub fn open_panel_command_with(
+    state: &State,
+    plugin: &str,
+    args: Option<Value>,
+) -> Option<Command> {
     let workbench = open_workbench(state)?;
     Some(Command::PanelOpen {
         plugin: plugin.to_owned(),
         workbench: Some(workbench),
         zone: None,
-        args: None,
+        args,
     })
 }
 
@@ -2834,6 +2844,16 @@ pub(crate) mod tests {
                 workbench: Some(fixture.workbench),
                 zone: None,
                 args: None,
+            })
+        );
+        let key = serde_json::json!({ "key": "c" });
+        assert_eq!(
+            open_panel_command_with(&fixture.state, "demo-list", Some(key.clone())),
+            Some(Command::PanelOpen {
+                plugin: "demo-list".to_owned(),
+                workbench: Some(fixture.workbench),
+                zone: None,
+                args: Some(key),
             })
         );
         fixture.state.window.route = Route::WorkspaceHome;

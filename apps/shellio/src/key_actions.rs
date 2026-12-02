@@ -76,8 +76,12 @@ pub enum KeyAction {
     /// `panel.filter` с текстом привязки.
     Filter(String),
     Layout(LayoutAction),
-    /// `panel.open.<plugin>`: панель плагина в открытой рабочей области.
-    Open(String),
+    /// `panel.open.<plugin>`: панель плагина в открытой рабочей области. `args` — аргументы
+    /// открытия, их разбирает модель плагина; их даёт строка поиска, привязка keymap — нет.
+    Open {
+        plugin: String,
+        args: Option<Value>,
+    },
     /// Действие плагина панели с фокусом. Без `args` аргументы даёт вид панели.
     Plugin {
         name: String,
@@ -244,7 +248,14 @@ pub fn recognize(
         let known = registry
             .iter()
             .find(|known| known.id().as_str() == plugin)?;
-        return plain(KeyAction::Open(known.id().as_str().to_owned()));
+        let plugin = known.id().as_str().to_owned();
+        return Some(match args {
+            Some(args) if !args.is_object() => Err("аргументы — таблица".to_owned()),
+            args => Ok(KeyAction::Open {
+                plugin,
+                args: args.cloned(),
+            }),
+        });
     }
     registry
         .iter()
@@ -639,7 +650,10 @@ mod tests {
             let open = format!("{PANEL_OPEN}{}", plugin.id().as_str());
             assert_eq!(
                 known(&registry, &open, None),
-                KeyAction::Open(plugin.id().as_str().to_owned())
+                KeyAction::Open {
+                    plugin: plugin.id().as_str().to_owned(),
+                    args: None,
+                }
             );
             for spec in plugin.manifest().commands {
                 assert_eq!(
@@ -732,7 +746,20 @@ mod tests {
             known(&registry, "panel.filter", None),
             KeyAction::Ui(UiCommand::PanelFilter)
         );
+        assert_eq!(
+            known(
+                &registry,
+                "panel.open.demo-list",
+                Some(json!({ "key": "c" }))
+            ),
+            KeyAction::Open {
+                plugin: "demo-list".to_owned(),
+                args: Some(json!({ "key": "c" })),
+            }
+        );
         for (name, args) in [
+            ("panel.open.demo-list", json!(["c"])),
+            ("panel.open.demo-list", json!("c")),
             ("layout.split", json!({ "axis": "up" })),
             ("layout.split", json!({ "axis": "row", "open": "x" })),
             ("tab.select", json!({ "index": 0 })),

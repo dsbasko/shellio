@@ -46,7 +46,7 @@ use shellio_core::{
     CausesView, Command, PanelId, PluginId, Revision, State, WorkspaceId, layout_metrics,
 };
 use shellio_layout::{Point, Rect, Viewport, Zone, ZoneMap};
-use shellio_plugin_api::{PageRequest, Registry};
+use shellio_plugin_api::{PageRequest, Projections, Registry};
 use shellio_plugin_view::{
     Body, Done, Handled, PageDone, PanelRequest, PluginView, SheetEvent, ViewIntent,
 };
@@ -1064,6 +1064,28 @@ impl LayoutUi {
     /// Последняя применённая сцена.
     pub fn scene(&self) -> Option<&Scene> {
         self.scene.as_ref()
+    }
+
+    /// Проекции воркспейса `workspace` из кэша тел по зеркалу `state` ревизии `revision` и
+    /// причинам `causes`: тот же снимок, что получают панели, без новой сборки на той же ревизии.
+    /// `None` — воркспейса нет или он удалён.
+    pub fn projections_of(
+        &mut self,
+        state: &State,
+        revision: Revision,
+        causes: &CausesView,
+        workspace: WorkspaceId,
+    ) -> Option<Rc<Projections>> {
+        let frame = bodies::Frame {
+            state,
+            revision,
+            causes,
+            registry: &self.registry,
+            bench: None,
+            visible: false,
+            held: None,
+        };
+        self.bodies.projections_of(&frame, workspace)
     }
 
     /// Вкладку панели `panel` тянут через точку `point`: подсветка цели на её плитке, вне цели

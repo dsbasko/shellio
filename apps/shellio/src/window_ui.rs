@@ -3595,11 +3595,11 @@ fn run_action_with(
                 None => not_applicable(),
             }
         }
-        KeyAction::Open(plugin) => {
+        KeyAction::Open { plugin, args } => {
             let visible = with_window(|owner| owner.window.is_visible()) == Some(true);
             let command = MIRROR.with(|mirror| {
                 let mirror = mirror.borrow();
-                scene::open_panel_command(mirror.as_ref()?.state(), &plugin)
+                scene::open_panel_command_with(mirror.as_ref()?.state(), &plugin, args)
             });
             match command.filter(|_| visible) {
                 Some(command) => {
@@ -8277,7 +8277,14 @@ fn go_candidates() -> Vec<shellio_keymap::GoCandidate> {
     let Ok(registry) = plugins::shared_registry() else {
         return Vec::new();
     };
-    let built = MIRROR.with(|mirror| {
+    active_projections().map_or_else(Vec::new, |built| search::go_candidates(&registry, &built))
+}
+
+/// Проекции активного воркспейса зеркала из кэша тел окна: на той же ревизии и тех же причинах
+/// повторной сборки нет. Окно без раскладки (галерея) собирает их заново. Без зеркала или
+/// активного воркспейса — `None`.
+fn active_projections() -> Option<Rc<shellio_plugin_api::Projections>> {
+    MIRROR.with(|mirror| {
         let mirror = mirror.try_borrow().ok()?;
         let mirror = mirror.as_ref()?;
         let state = mirror.state();
@@ -8285,10 +8292,17 @@ fn go_candidates() -> Vec<shellio_keymap::GoCandidate> {
         let revision = mirror.revision();
         CAUSES.with(|causes| {
             let causes = causes.try_borrow().ok()?;
-            projections::build(state, revision, causes.view(), workspace, revision)
+            let causes = causes.view();
+            let cached = with_window(|owner| {
+                let layout = owner.layout.as_mut()?;
+                Some(layout.projections_of(state, revision, causes, workspace))
+            })
+            .flatten();
+            cached.unwrap_or_else(|| {
+                projections::build(state, revision, causes, workspace, revision).map(Rc::new)
+            })
         })
-    });
-    built.map_or_else(Vec::new, |built| search::go_candidates(&registry, &built))
+    })
 }
 
 /// Клавиша палитры для сообщения о неизвестной команде по правилу `S.keyFor('palette', 'Cmd-k')`

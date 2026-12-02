@@ -131,7 +131,10 @@ mod tests {
         assert_eq!(name, OPEN_TERMINAL);
         assert_eq!(
             recognize(&registry(), name, None),
-            Some(Ok(KeyAction::Open(TERMINAL_PLUGIN.to_owned())))
+            Some(Ok(KeyAction::Open {
+                plugin: TERMINAL_PLUGIN.to_owned(),
+                args: None,
+            }))
         );
         let keymap = defaults();
         let key = keymap.key_for(&[Context::Navigation, Context::Global], name, None);

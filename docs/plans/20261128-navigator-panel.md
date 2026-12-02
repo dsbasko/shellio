@@ -2746,6 +2746,26 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 **Files:**
 - Modify: `apps/shellio/src/window_ui.rs`, `scripts/e2e/keyboard.sh`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/scenes/`
 
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 48.1».
+
+⚠️ Решение исполнителя: задача делится по правилу плана: здесь — невидимые части, которых ждёт окно (открытие панели с аргументами строки поиска, проекции активного воркспейса из кэша тел); окно на провайдерах, `search::recheck`, `keyboard.sh`, прототип, `palette-providers` и `make passports` — задача ➕ 48.2 одним коммитом, вид продукта на этом коммите прежний; журнал, «Task 48.1».
+
+⚠️ Решение исполнителя: аргументы `panel.open.<плагин>` принимает только путь действия (`KeyAction::Open {plugin, args}`, таблица, содержимое судит модель плагина); файл keymap их по-прежнему отвергает — у привязки аргументов открытия нет; журнал, «Открытие с аргументами».
+
+⚠️ Правка вне списка файлов: `apps/shellio/src/key_actions.rs`, `scene.rs` (`open_panel_command_with`), `empty_workbench.rs` (тест), `layout_ui.rs` (`LayoutUi::projections_of`); `:go` берёт проекции из кэша тел вместо `projections::build`.
+
+- [x] палитра окна из выдачи провайдеров с проверкой строки перед исполнением (`search::recheck`), сообщение устаревшей строки; цикл непустых категорий и новые id строк в `keyboard.sh` вместо цикла двух групп (в итерацию вошло: `panel.open.<плагин>` с аргументами строки поиска — `KeyAction::Open {plugin, args}`, `scene::open_panel_command_with`; `LayoutUi::projections_of` и `window_ui::active_projections` — проекции активного воркспейса из кэша тел (окно галереи без раскладки собирает их заново), на них `:go`; окно на провайдерах, `recheck` и `keyboard.sh` — задача ➕ 48.2)
+- [x] правка прототипа «Палитра мира P1.7» (группы провайдеров, `Tab` по непустым категориям тем же правилом, тихие строки тем же правилом, группа «Демо» со строками сцены, `:go` с уточнением `проект/область` — сообщения задачи 47), состояние `palette-providers`, пересъём `palette-*`, полный `make passports` (перенесено целиком в задачу ➕ 48.2 вместе с видимой сменой окна)
+- [x] рубеж `make check-fast PKGS="shellio-keymap shellio shellio-conformance"` (код 0, 707 тестов, `task-48.1/check-fast-2.log`; прогон 1 — код 0 до отката галереи)
+
+### Task 48.2: ➕ Поиск (этап 12): видимая смена палитры окна
+
+Передача задачи 48.1: проекции активного воркспейса — `window_ui::active_projections()` (кэш тел, `None` без зеркала или активного воркспейса — тогда `Projections::default()`); `panel.open.<плагин>` принимает аргументы-таблицу, строки «Демо» открывают список на своём ключе. Остальное — передача задачи 48 выше: `new_palette` → `search::palette_source(&search::results(..), projections, palette_source::lists(&facts))`, выдачу держать в `OverlayState`, `recheck` в `run_palette_row` (единый путь `Enter` и щелчка) по `Facts` той же панели и режима, прочитанным до `KeyRouter::close`; `cmdline_run` тоже зовёт `new_palette`.
+`keyboard.sh`: `groups[0].rows[id=…]` (`:4063`, `:4095`) предполагает «Команды» первой группой — при недавно открытом проекте первыми идут «Проекты»; выбранная по умолчанию строка может быть не `mode.toggle` (`pal_run`, `palette-latency`). Если итерации не хватает, от неё отделяются состояние `palette-providers` с его рецептом и паспортом и пункты `keyboard.sh` (пункты `scripts/e2e/` поверхности — своей задачей), а окно, правка прототипа и пересъём `palette-*` остаются одним коммитом.
+
+**Files:**
+- Modify: `apps/shellio/src/window_ui.rs`, `scripts/e2e/keyboard.sh`, `prototype/js/core/overlays.js`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/scenes/`
+
 - [ ] палитра окна из выдачи провайдеров с проверкой строки перед исполнением (`search::recheck`), сообщение устаревшей строки; цикл непустых категорий и новые id строк в `keyboard.sh` вместо цикла двух групп
 - [ ] правка прототипа «Палитра мира P1.7» (группы провайдеров, `Tab` по непустым категориям тем же правилом, тихие строки тем же правилом, группа «Демо» со строками сцены, `:go` с уточнением `проект/область` — сообщения задачи 47), состояние `palette-providers`, пересъём `palette-*`, полный `make passports`
 - [ ] рубеж `make check-fast PKGS="shellio-keymap shellio shellio-conformance"`
