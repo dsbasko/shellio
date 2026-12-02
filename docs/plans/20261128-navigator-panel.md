@@ -2688,9 +2688,17 @@
 **Files:**
 - Modify: `crates/shellio-plugin-api/src/`, `apps/shellio/src/palette_source.rs`, `apps/shellio/src/plugins.rs`, `plugins/demo-list/`
 
-- [ ] закрытый список UI-команд провайдера, сборка `SearchCtx` из проекций, провайдеры хоста (проекты, рабочие области, воркспейсы, панели, команды) и провайдер демо-плагина как данные; палитра их ещё не показывает
-- [ ] тесты: область, устаревший id, новая группа, объединение группы, пространство id, 345 проектов; замер цены пересборки проекций на мире `ws-300` в журнал
-- [ ] рубеж `make check-fast PKGS="shellio-plugin-api shellio plugin-demo-list"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 46».
+
+⚠️ Решение исполнителя: `SearchCtx` кроме проекций несёт открытые панели окна (`PanelView`) и команды хоста (`CommandView`) — провайдеры живут в общем `Arc<Registry>` и сцену не захватывают; в `Projections` их нет, чтобы `same_data` не менялась от фокуса и темы. Журнал, «Контракт».
+
+⚠️ Решение исполнителя: действия плагина панели с фокусом (`Args::View`) — не строки провайдера, ни один вид `SearchAction` их не выражает; они остаются собственным списком палитры после закреплённых команд, как `own` прототипа. Подпись строки области — имя проекта без ветки. Журнал, «Контракт», «Провайдеры хоста».
+
+⚠️ Правка вне списка файлов: новый `apps/shellio/src/search.rs` (провайдеры хоста, сборка выдачи, `recheck`) с объявлением в `lib.rs`, `switcher::repos_word` открыт крейту.
+
+- [x] закрытый список UI-команд провайдера, сборка `SearchCtx` из проекций, провайдеры хоста (проекты, рабочие области, воркспейсы, панели, команды) и провайдер демо-плагина как данные; палитра их ещё не показывает (`UiCommand` — 15 действий keymap, `SearchAction::Ui {command, args}`; провайдеры `project`, `workbench`, `workspace`, `panel`, `command` в `product_registry` через `Registry::build_with`; `search::results` собирает `SearchCtx` по проекциям и `Facts` палитры, `search::recheck` — устаревшая строка; `DemoSearch` — восемь строк группы «Демо», `OpenPanel` `demo-list` с `{"key"}`; `palette_source::source` отдаёт прежний `PaletteSource`)
+- [x] тесты: область, устаревший id, новая группа, объединение группы, пространство id, 345 проектов; замер цены пересборки проекций на мире `ws-300` в журнал (7 тестов `apps/shellio/src/search.rs`, `ui_commands_are_a_closed_list_of_keymap_names`, `rows_open_the_list_on_their_key_in_the_demo_group`; замер, среднее из 50, release: `projections::build` 0,40 мс, `catalog_key` 0,039 мс, `registry.search` 0,17 мс — журнал, «Замер `ws-300`», `task-46/ws300-release.log`)
+- [x] рубеж `make check-fast PKGS="shellio-plugin-api shellio plugin-demo-list"` (код 0, `task-46/check-fast-1.log`)
 
 ### Task 47: Поиск (этап 12): `:go`
 
@@ -2702,6 +2710,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-keymap shellio"`
 
 ### Task 48: Поиск (этап 12): видимый срез палитры
+
+Передача задачи 46: выдача — `search::results(registry, projections, facts)`, проекции брать из кэша `Bodies::projections_of(frame, <активный воркспейс>)`; перед исполнением — `search::recheck`; действия панели с фокусом (`palette_source::panel_rows`) ставить в «Команды» после закреплённых. Id строк получают префикс провайдера (`command:mode.toggle`, `panel:open.<плагин>`), а `keyboard.sh` читает старые; подписи клавиш закреплённых строк (`key_action`, `usual`) контракт не несёт; отбора `near` и `projScore` у `SearchItem` нет — журнал, «Для задачи 48».
 
 **Files:**
 - Modify: `crates/shellio-keymap/src/palette.rs`, `apps/shellio/src/palette_source.rs`, `scripts/e2e/keyboard.sh`, `prototype/js/core/overlays.js`, `conformance/registry.toml`

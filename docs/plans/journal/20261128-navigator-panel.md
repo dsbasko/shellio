@@ -4362,3 +4362,55 @@
 ### Итог
 
 Вне известных классов нового нет, задача ➕ не нужна. Обязательство встроенного экрана задач 37 → 41 → 41.1 выполнено: тёмные снимки, `key-latency-120`, пиксельные поля сверки — судимы; `palette-latency` судим и даёт перенятый `fail`.
+
+## Task 46
+
+Итерация 2026-12-02, 21:31–22:00: провайдеры хоста, закрытый список UI-команд, `SearchCtx` с панелями и командами, провайдер демо-плагина. Палитра выдачу провайдеров ещё не показывает: `palette_source::source` отдаёт прежний `PaletteSource`.
+
+### Контракт
+
+- `SearchAction::Ui { command: UiCommand, args: Option<Value> }` вместо строки имени: `UiCommand` (`crates/shellio-plugin-api/src/search.rs`) — закрытый список из 15 действий keymap, которые палитра P1.6 исполняет как команды хоста: `mode.toggle`, `ui.appearance.cycle|dark|light`, `layout.toggle.navigator|bottom|side`, `layout.split`, `panel.move_part.next`, `panel.close`, `layout.only`, `layout.equal`, `layout.zoom`, `panel.select`, `app.quit`. Имя совпадает с именем действия keymap: задача 48 исполняет строку тем же обработчиком, что клавишу. Подпись клавиши по одному имени не берётся: строка темы исполняет `ui.appearance.dark|light`, а клавиша у `ui.appearance.cycle`; строка режима во `Input` подписана `mode.navigation`; пять закреплённых строк несут привычную клавишу (`usual`). `CommandView` и `SearchItem` не несут ни `key_action`, ни `usual`: задаче 48 нужна таблица хоста по id строки и режиму или поле контракта. «Открыть: <плагин>» — `SearchAction::OpenPanel`, не UI-команда.
+- `SearchCtx` кроме `projections` несёт `panels: &[PanelView]` (открытые панели окна с хромом в порядке создания: id проводной формы, плагин, заголовок, подпись места, значок) и `commands: &[CommandView]` (команды хоста: местный id, заголовок, подпись, `UiCommand`, аргументы). `SearchCtx::new(projections)` — без них.
+  - Основание: провайдеры живут в общем `Arc<Registry>` процесса (`Send + Sync + 'static`) и сцену захватить не могут — всё, что они читают, приходит через `SearchCtx`. Панелей окна и команд в проекциях нет.
+  - Отвергнуто: класть панели и команды в `Projections`. `Projections::same_data` тогда менялась бы от фокуса, режима и темы, и каждое тело получало бы новую проекцию без изменения каталога.
+  - Отвергнуто: оставить провайдеры панелей и команд вне реестра. ADR-0008 требует, чтобы хост регистрировал свои провайдеры тем же способом.
+- Действия плагина панели с фокусом (`palette_source::panel_rows`, аргументы даёт вид, `Args::View`) не строки провайдера. Ни один из трёх видов `SearchAction` их не выражает: `Core` — закрытый список намерений, `Ui` — закрытый список хоста, а имя действия плагина в закрытый список хоста не входит. Они остаются собственным списком палитры: задача 48 ставит их в «Команды» после закреплённых строк, как `own` прототипа (`overlays.js:205`).
+- `Entry::manifest()` — манифест записи до сборки реестра: провайдер панелей хоста берёт строки «Открыть: <плагин>» из манифестов продуктового списка.
+
+### Провайдеры хоста
+
+`apps/shellio/src/search.rs`, регистрация в `plugins::product_registry` через `Registry::build_with`. Порядок провайдеров: `project`, `workbench`, `workspace`, `panel`, `command`, затем плагины (`demo-list`). Id провайдера — первая часть id строки: `project:<uuid>`, `workbench:<uuid>`, `workspace:<uuid>`, `panel:<uuid>`, `panel:open.<плагин>`, `command:<id действия>`.
+
+- Проекты — `projections.projects`: участники списка и вне списка в порядке `query.tree`, убранных нет (прототип `shown = listed + outside`). Подпись — число корней словом (`switcher::repos_word`) и «, вне списка». Действие — `Core { ProjectOpen, {project} }`.
+- Рабочие области — области проектов дерева. Подпись — имя проекта: ветки у продукта P1.7 нет (у прототипа `проект / ветка`). Действие — `Core { WorkbenchOpen, {workbench} }`.
+- Воркспейсы — `projections.workspaces` без воркспейса проекций, подпись «перейти в воркспейс». Действие — `Core { WorkspaceFocus, {workspace} }`.
+- Панели — `ctx.panels` без `SESSION_PLUGINS`, подпись «панель · <место>», действие `Ui { PanelSelect, {panel} }`; затем «Открыть: <плагин>» каждого плагина реестра, действие `OpenPanel`.
+- Команды — `ctx.commands`. Их собирает `palette_source::search_commands` из тех же закреплённых строк и действий с названием, что `source`: без повторов id и только строка деления оси зоны источника.
+- Сборка: `search::results(registry, projections, facts)` строит панели и команды по `Facts` палитры и зовёт `Registry::search`. Окно её пока не вызывает: в задаче 48 проекции берутся из кэша `Bodies::projections_of(frame, <активный воркспейс>)`, а не отдельным `projections::build`.
+- Устаревшая строка: `search::recheck(fresh, row)` исполняет строку, только если в свежей выдаче есть строка с тем же id и тем же действием. Иначе — сообщение ««<заголовок>» больше нет: строка поиска устарела» без действия. Проверка общая для провайдеров хоста и плагинов.
+
+### Демо-плагин
+
+`plugins/demo-list/src/search.rs`: провайдер `DemoSearch` новой группы `demo` «Демо» с восемью строками списка (`ITEMS`). Подпись — «Демо: список», значок `list`, действие — `OpenPanel { demo-list, {"key": <ключ>} }`: модель принимает этот контекст и открывает панель на этой строке. Это эффект, который наблюдает пункт `search-provider-public` задачи 49.
+
+### Замер `ws-300`
+
+Мир теста `world_of_345_projects_gives_every_project_and_prints_the_cost`: в «Работе» 345 зарегистрированных проектов (4 в списке), один убранный, по корню на проект, 39 областей. Среднее из 50 прогонов, время не проверяется:
+
+| Профиль | `projections::build` | `catalog_key` | `registry.search` |
+| --- | --- | --- | --- |
+| test (debug) | 6,10 мс | 0,25 мс | 0,47 мс |
+| release | 0,40 мс | 0,039 мс | 0,17 мс |
+
+Сырые выводы: `target/runs/20261128-navigator-panel/task-46/ws300-debug.log`, `ws300-release.log`. Пересборка проекций с ключом каталога и снимок всех провайдеров в release занимают около 0,6 мс — малая доля бюджета 16 мс правила ADR-0002. Пункт `palette-latency-345` судит открытие палитры целиком.
+
+### Проверки
+
+- Тесты: `search.rs` хоста, 7 — `host_providers_are_registered_with_the_product_registry`, `scope_is_the_active_workspace_and_names_of_the_others` (область и Home), `core_actions_of_host_rows_are_commands_of_their_intent` (каждое `Core` проходит `catalog_command`), `stale_row_gives_a_message_and_no_action`, `new_group_follows_the_known_and_merges_rows_of_providers` (новая группа, объединение группы, пространство id), `panels_and_commands_come_from_the_scene_of_the_palette`, `world_of_345_projects_gives_every_project_and_prints_the_cost`. `shellio-plugin-api` — `ui_commands_are_a_closed_list_of_keymap_names`. `plugin-demo-list` — `rows_open_the_list_on_their_key_in_the_demo_group`.
+- `make check-fast PKGS="shellio-plugin-api shellio plugin-demo-list"` — код 0 (`task-46/check-fast-1.log`).
+
+### Для задачи 48
+
+- Id строк меняются пространством провайдера: `mode.toggle` → `command:mode.toggle`, `layout.split.row` → `command:layout.split.row`, `panel.open.<плагин>` → `panel:open.<плагин>`, `panel:<uuid>` → `panel:<uuid>` (тот же вид). Старые id читают `scripts/e2e/keyboard.sh` (`:3995` — фильтр категории «Панели» по `panel:*` и `panel.open.*`, `:4063` — `rows[id=mode.toggle]`, `:4065`, `:4095`, `:4116` — `pal_run` по id, `:4147` — `layout.split.row|stack`); рецепты `conformance/recipes` и тесты `shellio-e2e` id строк палитры не называют.
+- Действие `Core` строки поиска идёт тем же `catalog_command`, что намерение вида (`apps/shellio/src/intents.rs:182`). Значки `folder` и `branch` есть в наборе `shellio-theme` (`icons.rs`).
+- При пустом запросе прототип в категории «Всё» оставляет только строки `near`: пять недавно открытых проектов, без других воркспейсов (`overlays.js:237`). Проекты он ранжирует `projScore`. У `SearchItem` нет ни того, ни другого: правило ставит модель палитры или хост.

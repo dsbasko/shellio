@@ -38,6 +38,7 @@ pub use registry::{
     TITLE_MAX_CHARS,
 };
 pub use search::{
-    GroupSpec, HostSearch, KnownGroup, RejectReason, Rejected, SearchAction, SearchCtx,
-    SearchGroup, SearchItem, SearchProvider, SearchResults, SearchRow, SearchSection,
+    CommandView, GroupSpec, HostSearch, KnownGroup, PanelView, RejectReason, Rejected,
+    SearchAction, SearchCtx, SearchGroup, SearchItem, SearchProvider, SearchResults, SearchRow,
+    SearchSection, UiCommand,
 };

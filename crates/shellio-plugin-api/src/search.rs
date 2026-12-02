@@ -9,11 +9,120 @@ use serde_json::Value;
 use crate::intent::Intent;
 use crate::projection::Projections;
 
-/// Что провайдер видит при снимке: уже собранные проекции активного воркспейса на главном потоке.
-/// Ревизия ядра — `projections.revision`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Что провайдер видит при снимке: уже собранные проекции активного воркспейса на главном потоке
+/// и то, чего в проекциях нет, — открытые панели рабочей области и команды хоста в момент
+/// открытия палитры. Ревизия ядра — `projections.revision`.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SearchCtx<'a> {
     pub projections: &'a Projections,
+    /// Открытые панели рабочей области окна в порядке создания. На Home их нет.
+    pub panels: &'a [PanelView],
+    /// Команды хоста с названием в порядке выдачи.
+    pub commands: &'a [CommandView],
+}
+
+impl<'a> SearchCtx<'a> {
+    /// Снимок без панелей и команд.
+    #[must_use]
+    pub fn new(projections: &'a Projections) -> Self {
+        Self {
+            projections,
+            panels: &[],
+            commands: &[],
+        }
+    }
+}
+
+/// Открытая панель с хромом: навигатора здесь нет.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelView {
+    /// Id панели проводной формы.
+    pub id: String,
+    pub plugin: String,
+    pub title: String,
+    /// Подпись места: «слева», «справа», «центр», «низ».
+    pub place: String,
+    /// Значок плагина панели.
+    pub icon: String,
+}
+
+/// Команда хоста с названием: строка палитры, которую исполняет UI-команда закрытого списка.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandView {
+    /// Устойчивый местный id строки.
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub command: UiCommand,
+    pub args: Option<Value>,
+}
+
+/// UI-команда хоста из закрытого списка: имя совпадает с именем действия keymap, исполняет её
+/// тот же обработчик, что клавишу.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum UiCommand {
+    ModeToggle,
+    AppearanceCycle,
+    AppearanceDark,
+    AppearanceLight,
+    ToggleNavigator,
+    ToggleBottom,
+    ToggleSide,
+    LayoutSplit,
+    PartNext,
+    PanelClose,
+    LayoutOnly,
+    LayoutEqual,
+    LayoutZoom,
+    PanelSelect,
+    AppQuit,
+}
+
+impl UiCommand {
+    pub const ALL: [Self; 15] = [
+        Self::ModeToggle,
+        Self::AppearanceCycle,
+        Self::AppearanceDark,
+        Self::AppearanceLight,
+        Self::ToggleNavigator,
+        Self::ToggleBottom,
+        Self::ToggleSide,
+        Self::LayoutSplit,
+        Self::PartNext,
+        Self::PanelClose,
+        Self::LayoutOnly,
+        Self::LayoutEqual,
+        Self::LayoutZoom,
+        Self::PanelSelect,
+        Self::AppQuit,
+    ];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ModeToggle => "mode.toggle",
+            Self::AppearanceCycle => "ui.appearance.cycle",
+            Self::AppearanceDark => "ui.appearance.dark",
+            Self::AppearanceLight => "ui.appearance.light",
+            Self::ToggleNavigator => "layout.toggle.navigator",
+            Self::ToggleBottom => "layout.toggle.bottom",
+            Self::ToggleSide => "layout.toggle.side",
+            Self::LayoutSplit => "layout.split",
+            Self::PartNext => "panel.move_part.next",
+            Self::PanelClose => "panel.close",
+            Self::LayoutOnly => "layout.only",
+            Self::LayoutEqual => "layout.equal",
+            Self::LayoutZoom => "layout.zoom",
+            Self::PanelSelect => "panel.select",
+            Self::AppQuit => "app.quit",
+        }
+    }
+
+    /// UI-команда по имени. `None` — имени в закрытом списке нет.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|command| command.name() == name)
+    }
 }
 
 /// Известная группа выдачи в порядке прототипа.
@@ -90,8 +199,11 @@ pub enum SearchAction {
     /// Намерение закрытого списка: `args` — поля его команды объектом JSON. Хост переводит его
     /// тем же путём, что намерение вида, и сам выбирает область.
     Core { intent: Intent, args: Value },
-    /// UI-команда хоста.
-    Ui { name: String, args: Value },
+    /// UI-команда хоста из закрытого списка с аргументами её действия keymap.
+    Ui {
+        command: UiCommand,
+        args: Option<Value>,
+    },
     /// Открыть панель плагина `plugin` с контекстом `args`.
     OpenPanel { plugin: String, args: Option<Value> },
 }
@@ -308,9 +420,7 @@ mod tests {
             revision: 7,
             ..Projections::default()
         };
-        registry.search(&SearchCtx {
-            projections: &projections,
-        })
+        registry.search(&SearchCtx::new(&projections))
     }
 
     const DEMO: GroupSpec = GroupSpec {
@@ -401,6 +511,23 @@ mod tests {
                 "Ревью"
             ]
         );
+    }
+
+    #[test]
+    fn ui_commands_are_a_closed_list_of_keymap_names() {
+        let names: BTreeSet<&str> = UiCommand::ALL
+            .iter()
+            .map(|command| command.name())
+            .collect();
+        assert_eq!(names.len(), UiCommand::ALL.len(), "имена не повторяются");
+        for command in UiCommand::ALL {
+            assert_eq!(UiCommand::from_name(command.name()), Some(command));
+        }
+        assert_eq!(UiCommand::from_name("panel.open.terminal"), None);
+        assert_eq!(UiCommand::from_name("project.open"), None);
+        let projections = Projections::default();
+        let ctx = SearchCtx::new(&projections);
+        assert!(ctx.panels.is_empty() && ctx.commands.is_empty());
     }
 
     /// Новый провайдер добавляется одной регистрацией вместе с плагином: реестр без провайдеров

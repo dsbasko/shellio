@@ -118,9 +118,12 @@ pub fn factories(registry: &Registry) -> Result<Factories, PluginsError> {
     )
 }
 
-/// Реестр по правилам продукта: проверки [`Registry::build`] и обязательные плагины [`REQUIRED`].
+/// Реестр по правилам продукта: проверки [`Registry::build_with`], провайдеры поиска хоста и
+/// обязательные плагины [`REQUIRED`].
 pub fn product_registry(entries: Vec<Entry>) -> Result<Registry, PluginsError> {
-    let registry = Registry::build(entries).map_err(PluginsError::Registry)?;
+    let manifests: Vec<_> = entries.iter().map(Entry::manifest).collect();
+    let registry = Registry::build_with(entries, crate::search::providers(&manifests))
+        .map_err(PluginsError::Registry)?;
     for plugin in REQUIRED {
         let registered = PluginId::new(plugin).is_ok_and(|id| registry.get(&id).is_some());
         if !registered {
@@ -286,9 +289,7 @@ mod tests {
             }],
             ..Projections::default()
         };
-        let ctx = SearchCtx {
-            projections: &projections,
-        };
+        let ctx = SearchCtx::new(&projections);
         let before = product_registry(product().collect()).unwrap().search(&ctx);
 
         let with_plugin = product()

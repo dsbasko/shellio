@@ -37,6 +37,7 @@ pub mod projections;
 pub mod receipts;
 pub mod restore_sheet;
 pub mod scene;
+pub mod search;
 pub mod switcher;
 pub mod which_titles;
 pub mod workbench_form;

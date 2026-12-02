@@ -6,12 +6,13 @@
 #![forbid(unsafe_code)]
 
 pub mod model;
+pub mod search;
 pub mod view;
 
 use shellio_plugin_api::Entry;
 
-/// Чистая запись регистрации: модель и таблица вариантов.
+/// Чистая запись регистрации: модель, таблица вариантов и провайдер поиска группы «Демо».
 #[must_use]
 pub fn entry() -> Entry {
-    Entry::new(model::Model, model::VARIANTS)
+    Entry::new(model::Model, model::VARIANTS).with_search(search::DemoSearch)
 }

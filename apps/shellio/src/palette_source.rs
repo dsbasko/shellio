@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use shellio_core::PanelId;
 use shellio_keymap::{Args, Axis, Candidate, Keymap, Mode, PaletteSource};
 use shellio_layout::{Hideable, Location, Zone};
-use shellio_plugin_api::{Manifest, Registry};
+use shellio_plugin_api::{CommandView, Manifest, PanelView, Registry, UiCommand};
 
 use crate::scene::Scene;
 
@@ -45,12 +45,14 @@ const TITLED: [(&str, Option<&str>, &str); 10] = [
 
 const PANEL_OPEN: &str = "panel.open.";
 
+const SPLIT: &str = "layout.split";
+
 /// Показывается, только когда у части панели-источника есть соседняя (`commands.js:120`).
 const PART_NEXT: &str = "panel.move_part.next";
 
 /// Панели с сессией: их строки даёт провайдер сессий P1.7, а не группа «Панели» (прототип
 /// `overlays.js:210`, `p.state.sid`).
-const SESSION_PLUGINS: [&str; 1] = ["terminal"];
+pub(crate) const SESSION_PLUGINS: [&str; 1] = ["terminal"];
 
 /// Значок строк команд (прототип `overlays.js:189`–`:205`).
 const COMMAND_ICON: &str = "cmd";
@@ -136,10 +138,22 @@ fn toggle(hidden: bool) -> &'static str {
     }
 }
 
-/// Кандидаты палитры. Закреплённые строки носят id действий, которые они заменяют: модель
-/// отбрасывает такие же строки остальных действий.
-pub fn source(facts: &Facts<'_>) -> PaletteSource {
-    let bench = facts.scene.and_then(|scene| scene.bench.as_ref());
+/// Рабочая область сцены.
+fn bench<'a>(facts: &Facts<'a>) -> Option<&'a crate::scene::Bench> {
+    facts.scene.and_then(|scene| scene.bench.as_ref())
+}
+
+/// Место панели-источника в раскладке.
+fn location(facts: &Facts<'_>) -> Option<Location> {
+    facts
+        .panel
+        .zip(bench(facts))
+        .and_then(|(panel, bench)| bench.layout.locate(panel))
+}
+
+/// Закреплённые команды прототипа (`overlays.js:181`–`:186`).
+fn pinned(facts: &Facts<'_>) -> Vec<Candidate> {
+    let bench = bench(facts);
     let titles = |zone: Zone| -> String {
         bench
             .map(|bench| {
@@ -249,17 +263,20 @@ pub fn source(facts: &Facts<'_>) -> PaletteSource {
             ),
         ]);
     }
-    let location = facts
-        .panel
-        .zip(bench)
-        .and_then(|(panel, bench)| bench.layout.locate(panel));
+    pinned
+}
+
+/// Действия хоста с названием: строка деления остаётся обеих осей, выбор оси за моделью.
+fn titled(facts: &Facts<'_>) -> Vec<Candidate> {
+    let bench = bench(facts);
+    let location = location(facts);
     let neighbor = location
         .zip(bench)
         .is_some_and(|(location, bench)| match location {
             Location::Navigator => false,
             Location::Part { zone, .. } => bench.layout.zones.get(zone).parts.len() > 1,
         });
-    let commands = TITLED
+    TITLED
         .iter()
         .filter(|(action, ..)| *action != PART_NEXT || neighbor)
         .map(|(action, axis, title)| {
@@ -272,7 +289,97 @@ pub fn source(facts: &Facts<'_>) -> PaletteSource {
             };
             candidate(&id, (*title).to_owned(), String::new(), action, args)
         })
-        .collect();
+        .collect()
+}
+
+/// Панели рабочей области с хромом в порядке создания и их место. Навигатора здесь нет.
+fn open_panels<'a>(facts: &Facts<'a>) -> Vec<(PanelId, Location, &'a crate::scene::ViewSlot)> {
+    bench(facts)
+        .map(|bench| {
+            bench
+                .views
+                .iter()
+                .filter_map(|(&panel, slot)| {
+                    let place = bench.layout.locate(panel)?;
+                    (place != Location::Navigator).then_some((panel, place, slot))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Значок плагина `plugin` по манифесту реестра.
+fn plugin_icon<'a>(registry: &'a Registry, plugin: &str) -> Option<&'a str> {
+    registry
+        .iter()
+        .map(|registered| registered.manifest())
+        .find(|manifest| manifest.id == plugin)
+        .map(|manifest| manifest.icon)
+}
+
+/// Id панели проводной формы.
+fn wire_id(panel: PanelId) -> (Value, String) {
+    let wire = json!(panel);
+    let key = wire
+        .as_str()
+        .map_or_else(|| wire.to_string(), str::to_owned);
+    (wire, key)
+}
+
+/// Открытые панели для провайдера панелей хоста.
+pub fn search_panels(facts: &Facts<'_>) -> Vec<PanelView> {
+    open_panels(facts)
+        .into_iter()
+        .map(|(panel, place, slot)| PanelView {
+            id: wire_id(panel).1,
+            plugin: slot.plugin.clone(),
+            title: slot.title.clone(),
+            place: zone_name(place).to_owned(),
+            icon: plugin_icon(facts.registry, &slot.plugin)
+                .unwrap_or(COMMAND_ICON)
+                .to_owned(),
+        })
+        .collect()
+}
+
+/// Команды хоста для провайдера команд: закреплённые, затем действия с названием, без повторов
+/// id и только строка деления оси зоны источника. Каждая исполняется UI-командой закрытого
+/// списка.
+pub fn search_commands(facts: &Facts<'_>) -> Vec<CommandView> {
+    let axis = location(facts).and_then(split_axis);
+    let mut ids = std::collections::HashSet::new();
+    pinned(facts)
+        .into_iter()
+        .chain(titled(facts))
+        .filter(|candidate| {
+            candidate.action != SPLIT
+                || axis.is_some_and(|axis| {
+                    candidate.args == Args::Fixed(json!({ "axis": axis.name() }))
+                })
+        })
+        .filter(|candidate| ids.insert(candidate.id.clone()))
+        .filter_map(|candidate| {
+            let command = UiCommand::from_name(&candidate.action)?;
+            let args = match candidate.args {
+                Args::None | Args::View(_) => None,
+                Args::Fixed(args) => Some(args),
+            };
+            Some(CommandView {
+                id: candidate.id,
+                title: candidate.title,
+                detail: candidate.detail,
+                command,
+                args,
+            })
+        })
+        .collect()
+}
+
+/// Кандидаты палитры. Закреплённые строки носят id действий, которые они заменяют: модель
+/// отбрасывает такие же строки остальных действий.
+pub fn source(facts: &Facts<'_>) -> PaletteSource {
+    let bench = bench(facts);
+    let location = location(facts);
     let plugin = facts
         .panel
         .zip(bench)
@@ -288,45 +395,24 @@ pub fn source(facts: &Facts<'_>) -> PaletteSource {
         })
         .map(|manifest| panel_rows(manifest, facts.resolve))
         .unwrap_or_default();
-    // Порядок создания панелей, как `Object.values(St.panels)` прототипа: id панели — UUIDv7, и
-    // `views` по id идут в порядке создания, а не в порядке зон раскладки.
-    let open = bench
-        .map(|bench| {
-            bench
-                .views
-                .iter()
-                .filter_map(|(&panel, slot)| {
-                    let place = bench.layout.locate(panel)?;
-                    // Навигатор без хрома в «Панели» не входит (`def.chromeless`).
-                    if place == Location::Navigator
-                        || SESSION_PLUGINS.contains(&slot.plugin.as_str())
-                    {
-                        return None;
-                    }
-                    let wire = json!(panel);
-                    let key = wire
-                        .as_str()
-                        .map_or_else(|| wire.to_string(), str::to_owned);
-                    let icon = facts
-                        .registry
-                        .iter()
-                        .map(|registered| registered.manifest())
-                        .find(|manifest| manifest.id == slot.plugin.as_str())
-                        .map_or(COMMAND_ICON, |manifest| manifest.icon);
-                    Some(with_icon(
-                        candidate(
-                            &format!("panel:{key}"),
-                            slot.title.clone(),
-                            format!("панель · {}", zone_name(place)),
-                            "panel.select",
-                            Args::Fixed(json!({ "panel": wire })),
-                        ),
-                        icon,
-                    ))
-                })
-                .collect()
+    let open = open_panels(facts)
+        .into_iter()
+        // Панели с сессией дают строки провайдера сессий, а не «Панели».
+        .filter(|(_, _, slot)| !SESSION_PLUGINS.contains(&slot.plugin.as_str()))
+        .map(|(panel, place, slot)| {
+            let (wire, key) = wire_id(panel);
+            with_icon(
+                candidate(
+                    &format!("panel:{key}"),
+                    slot.title.clone(),
+                    format!("панель · {}", zone_name(place)),
+                    "panel.select",
+                    Args::Fixed(json!({ "panel": wire })),
+                ),
+                plugin_icon(facts.registry, &slot.plugin).unwrap_or(COMMAND_ICON),
+            )
         })
-        .unwrap_or_default();
+        .collect();
     let plugins = facts
         .registry
         .iter()
@@ -346,9 +432,9 @@ pub fn source(facts: &Facts<'_>) -> PaletteSource {
         })
         .collect();
     PaletteSource {
-        pinned,
+        pinned: pinned(facts),
         panel,
-        commands,
+        commands: titled(facts),
         open,
         plugins,
         split_axis: location.and_then(split_axis),

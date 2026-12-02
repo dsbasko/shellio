@@ -66,6 +66,11 @@ impl Entry {
         }
     }
 
+    #[must_use]
+    pub fn manifest(&self) -> &'static Manifest {
+        self.model.manifest()
+    }
+
     /// Провайдер поиска плагина: его id — id плагина.
     #[must_use]
     pub fn with_search(mut self, provider: impl SearchProvider) -> Self {

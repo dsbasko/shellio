@@ -1,0 +1,733 @@
+//! Провайдеры поиска хоста P1.7 (ADR-0008 и ADR-0010, «Уточнено в P1.7 (планирование):
+//! навигатор»): проекты, рабочие области, воркспейсы, панели и команды. Они регистрируются в
+//! реестре тем же способом, что провайдеры плагинов, и читают только [`SearchCtx`].
+//!
+//! Область: активный воркспейс отдаёт все свои проекты, включая вне списка, их рабочие области и
+//! панели окна; другие воркспейсы — только названия для перехода.
+
+use serde_json::json;
+use shellio_plugin_api::{
+    HostSearch, Intent, KnownGroup, Manifest, Registry, SearchAction, SearchCtx, SearchGroup,
+    SearchItem, SearchProvider, SearchResults, SearchRow, UiCommand,
+};
+
+use crate::palette_source::{self, Facts, SESSION_PLUGINS};
+use crate::switcher::repos_word;
+
+/// Значок строк проектов и воркспейсов (прототип `overlays.js:220`, `:222`).
+const FOLDER_ICON: &str = "folder";
+/// Значок строк рабочих областей (прототип `overlays.js:221`).
+const BRANCH_ICON: &str = "branch";
+/// Значок строк команд (прототип `overlays.js:189`–`:205`).
+const COMMAND_ICON: &str = "cmd";
+
+/// Ids провайдеров хоста: первая часть id строки выдачи.
+pub const PROJECT: &str = "project";
+pub const WORKBENCH: &str = "workbench";
+pub const WORKSPACE: &str = "workspace";
+pub const PANEL: &str = "panel";
+pub const COMMAND: &str = "command";
+
+/// Провайдеры хоста в порядке регистрации. Строки «Открыть: <плагин>» провайдер панелей берёт из
+/// манифестов `plugins` продуктового списка.
+#[must_use]
+pub fn providers(plugins: &[&'static Manifest]) -> Vec<HostSearch> {
+    vec![
+        HostSearch::new(PROJECT, Projects),
+        HostSearch::new(WORKBENCH, Workbenches),
+        HostSearch::new(WORKSPACE, Workspaces),
+        HostSearch::new(
+            PANEL,
+            Panels {
+                plugins: plugins.to_vec(),
+            },
+        ),
+        HostSearch::new(COMMAND, Commands),
+    ]
+}
+
+/// Проекты активного воркспейса: участники списка и вне списка, убранных нет.
+struct Projects;
+
+impl SearchProvider for Projects {
+    fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem> {
+        ctx.projections
+            .projects
+            .iter()
+            .map(|project| SearchItem {
+                group: SearchGroup::Known(KnownGroup::Projects),
+                id: project.id.clone(),
+                title: project.title.clone(),
+                detail: format!(
+                    "{}{}",
+                    repos_word(project.roots.len()),
+                    if project.list_position.is_some() {
+                        ""
+                    } else {
+                        ", вне списка"
+                    }
+                ),
+                icon: FOLDER_ICON.to_owned(),
+                action: SearchAction::Core {
+                    intent: Intent::ProjectOpen,
+                    args: json!({ "project": project.id }),
+                },
+            })
+            .collect()
+    }
+}
+
+/// Рабочие области проектов активного воркспейса. Подпись — проект: ветки у продукта P1.7 нет.
+struct Workbenches;
+
+impl SearchProvider for Workbenches {
+    fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem> {
+        ctx.projections
+            .projects
+            .iter()
+            .flat_map(|project| {
+                project.workbenches.iter().map(|workbench| SearchItem {
+                    group: SearchGroup::Known(KnownGroup::Workbenches),
+                    id: workbench.id.clone(),
+                    title: workbench.title.clone(),
+                    detail: project.title.clone(),
+                    icon: BRANCH_ICON.to_owned(),
+                    action: SearchAction::Core {
+                        intent: Intent::WorkbenchOpen,
+                        args: json!({ "workbench": workbench.id }),
+                    },
+                })
+            })
+            .collect()
+    }
+}
+
+/// Другие воркспейсы: только название для перехода.
+struct Workspaces;
+
+impl SearchProvider for Workspaces {
+    fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem> {
+        ctx.projections
+            .workspaces
+            .iter()
+            .filter(|workspace| workspace.id != ctx.projections.workspace)
+            .map(|workspace| SearchItem {
+                group: SearchGroup::Known(KnownGroup::Workspaces),
+                id: workspace.id.clone(),
+                title: workspace.title.clone(),
+                detail: "перейти в воркспейс".to_owned(),
+                icon: FOLDER_ICON.to_owned(),
+                action: SearchAction::Core {
+                    intent: Intent::WorkspaceFocus,
+                    args: json!({ "workspace": workspace.id }),
+                },
+            })
+            .collect()
+    }
+}
+
+/// Открытые панели окна без панелей с сессией, затем «Открыть: <плагин>» по реестру.
+struct Panels {
+    plugins: Vec<&'static Manifest>,
+}
+
+impl SearchProvider for Panels {
+    fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem> {
+        let open = ctx
+            .panels
+            .iter()
+            .filter(|panel| !SESSION_PLUGINS.contains(&panel.plugin.as_str()))
+            .map(|panel| SearchItem {
+                group: SearchGroup::Known(KnownGroup::Panels),
+                id: panel.id.clone(),
+                title: panel.title.clone(),
+                detail: format!("панель · {}", panel.place),
+                icon: panel.icon.clone(),
+                action: SearchAction::Ui {
+                    command: UiCommand::PanelSelect,
+                    args: Some(json!({ "panel": panel.id })),
+                },
+            });
+        let plugins = self.plugins.iter().map(|manifest| SearchItem {
+            group: SearchGroup::Known(KnownGroup::Panels),
+            id: format!("open.{}", manifest.id),
+            title: format!("Открыть: {}", manifest.title),
+            detail: String::new(),
+            icon: manifest.icon.to_owned(),
+            action: SearchAction::OpenPanel {
+                plugin: manifest.id.to_owned(),
+                args: None,
+            },
+        });
+        open.chain(plugins).collect()
+    }
+}
+
+/// Команды хоста с названием в порядке выдачи.
+struct Commands;
+
+impl SearchProvider for Commands {
+    fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem> {
+        ctx.commands
+            .iter()
+            .map(|command| SearchItem {
+                group: SearchGroup::Known(KnownGroup::Commands),
+                id: command.id.clone(),
+                title: command.title.clone(),
+                detail: command.detail.clone(),
+                icon: COMMAND_ICON.to_owned(),
+                action: SearchAction::Ui {
+                    command: command.command,
+                    args: command.args.clone(),
+                },
+            })
+            .collect()
+    }
+}
+
+/// Выдача всех провайдеров реестра по проекциям активного воркспейса `projections` и по сцене
+/// палитры `facts`: панели и команды хоста собираются в момент открытия.
+pub fn results(
+    registry: &Registry,
+    projections: &shellio_plugin_api::Projections,
+    facts: &Facts<'_>,
+) -> SearchResults {
+    let panels = palette_source::search_panels(facts);
+    let commands = palette_source::search_commands(facts);
+    registry.search(&SearchCtx {
+        projections,
+        panels: &panels,
+        commands: &commands,
+    })
+}
+
+/// Строка устарела: её нет в выдаче по свежему снимку.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stale {
+    pub message: String,
+}
+
+/// Проверка строки перед исполнением: id и область заново по свежей выдаче `fresh`. Строка
+/// исполняется, только если в свежей выдаче есть строка с тем же id и тем же действием.
+pub fn recheck(fresh: &SearchResults, row: &SearchRow) -> Result<SearchAction, Stale> {
+    match fresh.row(&row.id) {
+        Some(now) if now.action == row.action => Ok(now.action.clone()),
+        _ => Err(Stale {
+            message: format!("«{}» больше нет: строка поиска устарела", row.title),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    use shellio_core::{
+        CausesView, Project, ProjectId, ProjectRoot, Revision, RootKey, RootKind, State, Title,
+        UnixMillis, Workbench, WorkbenchId, Workspace, WorkspaceId,
+    };
+    use shellio_keymap::Mode;
+    use shellio_plugin_api::{GroupSpec, Projections};
+
+    use super::*;
+    use crate::key_actions::catalog_command;
+
+    fn ws(n: u32) -> WorkspaceId {
+        format!("00000000-0000-0000-0000-{n:012}").parse().unwrap()
+    }
+
+    fn pr(n: u32) -> ProjectId {
+        format!("00000000-0000-0000-0001-{n:012}").parse().unwrap()
+    }
+
+    fn wb(n: u32) -> WorkbenchId {
+        format!("00000000-0000-0000-0003-{n:012}").parse().unwrap()
+    }
+
+    fn wire(id: impl std::fmt::Display) -> String {
+        id.to_string()
+    }
+
+    fn workspace(n: u32, title: &str) -> Workspace {
+        Workspace {
+            id: ws(n),
+            title: Title::new(title).unwrap(),
+            position: n,
+            last_workbench: None,
+            deleted_at: None,
+        }
+    }
+
+    fn project(n: u32, workspace: u32, title: &str, listed: Option<u32>) -> Project {
+        Project {
+            id: pr(n),
+            workspace: ws(workspace),
+            title: Title::new(title).unwrap(),
+            list_position: listed,
+            removed_at: None,
+            last_opened_at: None,
+            last_workbench: None,
+        }
+    }
+
+    fn add_root(state: &mut State, n: u32, project: u32) {
+        let path = format!("/src/r{n}");
+        let root = ProjectRoot {
+            id: format!("00000000-0000-0000-0002-{n:012}").parse().unwrap(),
+            project: pr(project),
+            path: PathBuf::from(&path),
+            kind: RootKind::Folder,
+            key: RootKey::new(&path),
+        };
+        state.roots.insert(root.id, root);
+    }
+
+    fn add_workbench(state: &mut State, n: u32, project: u32, title: &str) {
+        let workbench = Workbench {
+            id: wb(n),
+            project: pr(project),
+            title: Title::new(title).unwrap(),
+            position: n,
+        };
+        state.workbenches.insert(workbench.id, workbench);
+    }
+
+    /// «Работа»: `shellio` в списке с двумя корнями и областью `main`, `notes` вне списка, убранный
+    /// `old` со своей областью. «Личное»: `home` с областью `home-main`.
+    fn world() -> State {
+        let mut state = State::default();
+        for workspace in [workspace(1, "Работа"), workspace(2, "Личное")] {
+            state.workspaces.insert(workspace.id, workspace);
+        }
+        let mut old = project(3, 1, "old", None);
+        old.removed_at = Some(UnixMillis(1));
+        for project in [
+            project(1, 1, "shellio", Some(0)),
+            project(2, 1, "notes", None),
+            old,
+            project(4, 2, "home", Some(0)),
+        ] {
+            state.projects.insert(project.id, project);
+        }
+        add_root(&mut state, 1, 1);
+        add_root(&mut state, 2, 1);
+        add_root(&mut state, 3, 2);
+        add_workbench(&mut state, 1, 1, "main");
+        add_workbench(&mut state, 3, 3, "old-main");
+        add_workbench(&mut state, 4, 4, "home-main");
+        state.window.active_workspace = Some(ws(1));
+        state
+    }
+
+    fn projections(state: &State, revision: u64) -> Projections {
+        let causes = CausesView {
+            causes: Vec::new(),
+            attention: Vec::new(),
+        };
+        crate::projections::build(
+            state,
+            Revision(revision),
+            &causes,
+            ws(1),
+            Revision(revision),
+        )
+        .unwrap()
+    }
+
+    fn search(registry: &Registry, projections: &Projections) -> SearchResults {
+        results(
+            registry,
+            projections,
+            &Facts {
+                scene: None,
+                registry,
+                panel: None,
+                mode: Mode::Navigation,
+                dark: false,
+                resolve: &|_| None,
+            },
+        )
+    }
+
+    fn ids(results: &SearchResults, section: &str) -> Vec<String> {
+        results
+            .section(section)
+            .map(|section| section.rows.iter().map(|row| row.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    fn sections(results: &SearchResults) -> Vec<&str> {
+        results.sections.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    #[test]
+    fn host_providers_are_registered_with_the_product_registry() {
+        let registry = crate::plugins::registry().unwrap();
+        assert_eq!(
+            registry.providers().collect::<Vec<_>>(),
+            [PROJECT, WORKBENCH, WORKSPACE, PANEL, COMMAND, "demo-list"]
+        );
+    }
+
+    /// Активный воркспейс отдаёт все свои проекты, включая вне списка, и их области; другой —
+    /// только название. Убранного проекта и его области нет. Палитра на Home: панелей окна нет,
+    /// команды есть.
+    #[test]
+    fn scope_is_the_active_workspace_and_names_of_the_others() {
+        let registry = crate::plugins::registry().unwrap();
+        let state = world();
+        let results = search(&registry, &projections(&state, 5));
+        assert!(results.rejected.is_empty(), "{:?}", results.rejected);
+        assert_eq!(
+            sections(&results),
+            [
+                "projects",
+                "commands",
+                "workbenches",
+                "workspaces",
+                "panels",
+                "demo"
+            ]
+        );
+
+        let projects = results.section("projects").unwrap();
+        let rows: Vec<(&str, &str)> = projects
+            .rows
+            .iter()
+            .map(|row| (row.title.as_str(), row.detail.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("shellio", "2 репозитория"),
+                ("notes", "1 репозиторий, вне списка")
+            ]
+        );
+        assert_eq!(
+            projects.rows[1].action,
+            SearchAction::Core {
+                intent: Intent::ProjectOpen,
+                args: json!({ "project": wire(pr(2)) }),
+            }
+        );
+        assert!(projects.rows.iter().all(|row| row.icon == "folder"));
+
+        let workbenches = results.section("workbenches").unwrap();
+        assert_eq!(
+            ids(&results, "workbenches"),
+            [format!("workbench:{}", wire(wb(1)))]
+        );
+        assert_eq!(workbenches.rows[0].title, "main");
+        assert_eq!(workbenches.rows[0].detail, "shellio");
+
+        let workspaces = results.section("workspaces").unwrap();
+        assert_eq!(
+            ids(&results, "workspaces"),
+            [format!("workspace:{}", wire(ws(2)))]
+        );
+        assert_eq!(workspaces.rows[0].title, "Личное");
+        assert_eq!(workspaces.rows[0].detail, "перейти в воркспейс");
+        let everything = format!("{results:?}");
+        for foreign in ["home", "old"] {
+            assert!(
+                !everything.contains(&format!("title: \"{foreign}")),
+                "строки «{foreign}» нет"
+            );
+        }
+
+        // Home: панелей окна нет, есть только «Открыть: <плагин>».
+        let panels = results.section("panels").unwrap();
+        assert!(
+            panels
+                .rows
+                .iter()
+                .all(|row| row.title.starts_with("Открыть: "))
+        );
+        assert_eq!(panels.rows.len(), registry.len());
+        let commands = results.section("commands").unwrap();
+        assert!(!commands.rows.is_empty());
+        assert!(
+            commands
+                .rows
+                .iter()
+                .all(|row| matches!(row.action, SearchAction::Ui { .. }))
+        );
+    }
+
+    /// Действие ядра каждой строки хоста проходит тот же переводчик, что намерение вида.
+    #[test]
+    fn core_actions_of_host_rows_are_commands_of_their_intent() {
+        let registry = crate::plugins::registry().unwrap();
+        let results = search(&registry, &projections(&world(), 5));
+        let mut intents = Vec::new();
+        for row in results.sections.iter().flat_map(|section| &section.rows) {
+            if let SearchAction::Core { intent, args } = &row.action {
+                let command = catalog_command(intent.name(), args).unwrap();
+                assert_eq!(command.name(), intent.name());
+                intents.push(*intent);
+            }
+        }
+        intents.dedup();
+        assert_eq!(
+            intents,
+            [
+                Intent::ProjectOpen,
+                Intent::WorkbenchOpen,
+                Intent::WorkspaceFocus
+            ]
+        );
+    }
+
+    /// Строка, которой нет в свежей выдаче или у которой другое действие, даёт сообщение без
+    /// действия.
+    #[test]
+    fn stale_row_gives_a_message_and_no_action() {
+        let registry = crate::plugins::registry().unwrap();
+        let mut state = world();
+        let before = search(&registry, &projections(&state, 5));
+        let notes = before
+            .row(&format!("project:{}", wire(pr(2))))
+            .unwrap()
+            .clone();
+        let shellio = before
+            .row(&format!("project:{}", wire(pr(1))))
+            .unwrap()
+            .clone();
+
+        if let Some(project) = state.projects.get_mut(&pr(2)) {
+            project.removed_at = Some(UnixMillis(2));
+        }
+        let after = search(&registry, &projections(&state, 6));
+        assert_eq!(
+            recheck(&after, &notes),
+            Err(Stale {
+                message: "«notes» больше нет: строка поиска устарела".to_owned()
+            })
+        );
+        assert_eq!(recheck(&after, &shellio), Ok(shellio.action.clone()));
+
+        // Тот же id с другим действием тоже устарел.
+        let forged = SearchRow {
+            action: SearchAction::Core {
+                intent: Intent::ProjectRemove,
+                args: json!({ "project": wire(pr(1)) }),
+            },
+            ..shellio
+        };
+        assert!(recheck(&after, &forged).is_err());
+    }
+
+    /// Провайдер нового плагина объединяет строки с хостом в известной группе и с демо-плагином
+    /// в новой группе «Демо», а пространство id держит одинаковые местные id раздельно.
+    #[test]
+    fn new_group_follows_the_known_and_merges_rows_of_providers() {
+        use shellio_core::test_support::TestPlugin;
+
+        const DEMO: GroupSpec = GroupSpec {
+            id: "demo",
+            title: "Демо",
+        };
+        struct Alpha;
+
+        impl SearchProvider for Alpha {
+            fn groups(&self) -> &'static [GroupSpec] {
+                &[DEMO]
+            }
+
+            fn snapshot(&self, ctx: &SearchCtx<'_>) -> Vec<SearchItem> {
+                let item = |group, id: &str| SearchItem {
+                    group,
+                    id: id.to_owned(),
+                    title: id.to_owned(),
+                    detail: String::new(),
+                    icon: "cmd".to_owned(),
+                    action: SearchAction::OpenPanel {
+                        plugin: "alpha".to_owned(),
+                        args: None,
+                    },
+                };
+                let first = ctx.projections.projects[0].id.as_str();
+                vec![
+                    item(SearchGroup::Known(KnownGroup::Projects), first),
+                    item(SearchGroup::New("demo"), "a"),
+                ]
+            }
+        }
+
+        let entries = crate::plugins::registrations()
+            .into_iter()
+            .map(|registration| registration.entry)
+            .chain([TestPlugin::new("alpha").entry().with_search(Alpha)])
+            .collect();
+        let registry = crate::plugins::product_registry(entries).unwrap();
+        let results = search(&registry, &projections(&world(), 5));
+        assert!(results.rejected.is_empty());
+        assert_eq!(sections(&results).last(), Some(&"demo"));
+
+        let shellio = wire(pr(1));
+        assert_eq!(
+            ids(&results, "projects"),
+            [
+                format!("project:{shellio}"),
+                format!("project:{}", wire(pr(2))),
+                format!("alpha:{shellio}"),
+            ]
+        );
+        let demo = ids(&results, "demo");
+        assert_eq!(demo.len(), 9);
+        assert_eq!(demo[0], "demo-list:a");
+        assert_eq!(demo[8], "alpha:a");
+    }
+
+    /// Команды хоста — закреплённые и действия с названием палитры без повторов, каждая — UI-команда
+    /// закрытого списка; панели окна без навигатора и без панелей с сессией.
+    #[test]
+    fn panels_and_commands_come_from_the_scene_of_the_palette() {
+        use shellio_core::{Panel, PanelId, PluginId, layout_metrics};
+        use shellio_layout::{Part, SHARE_TOTAL};
+
+        use crate::scene::Scene;
+        use crate::scene::tests::{SMALL, fixture, id, layout_mut, registry};
+
+        let registry = registry();
+        let mut fixture = fixture();
+        let field: PanelId = id(20);
+        fixture.state.panels.insert(
+            field,
+            Panel {
+                id: field,
+                workbench: fixture.workbench,
+                plugin: PluginId::new("demo-native").unwrap(),
+                title: Title::new("Демо: поле").unwrap(),
+                created_at: UnixMillis(0),
+            },
+        );
+        layout_mut(&mut fixture)
+            .zones
+            .center
+            .parts
+            .push(Part::single(field, SHARE_TOTAL));
+        let scene = Scene::of(&fixture.state, &registry, SMALL, layout_metrics());
+        let facts = Facts {
+            scene: Some(&scene),
+            registry: &registry,
+            panel: Some(fixture.terminal),
+            mode: Mode::Navigation,
+            dark: false,
+            resolve: &|_| None,
+        };
+
+        let commands = palette_source::search_commands(&facts);
+        let command_ids: Vec<&str> = commands.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            command_ids,
+            [
+                "mode.toggle",
+                "ui.appearance.cycle",
+                "layout.toggle.navigator",
+                "layout.toggle.bottom",
+                "layout.toggle.side",
+                "layout.split.row",
+                "panel.move_part.next",
+                "panel.close",
+                "layout.only",
+                "layout.equal",
+                "layout.zoom",
+                "app.quit",
+            ]
+        );
+        assert_eq!(commands[1].command, UiCommand::AppearanceDark);
+        assert_eq!(commands[5].command, UiCommand::LayoutSplit);
+        assert_eq!(commands[5].args, Some(json!({"axis": "row"})));
+
+        // Каждое действие палитры P1.6 с названием — UI-команда закрытого списка.
+        let source = palette_source::source(&facts);
+        for candidate in source.pinned.iter().chain(&source.commands) {
+            assert!(
+                UiCommand::from_name(&candidate.action).is_some(),
+                "{}",
+                candidate.action
+            );
+        }
+
+        let panels = palette_source::search_panels(&facts);
+        let places: Vec<(&str, &str)> = panels
+            .iter()
+            .map(|panel| (panel.plugin.as_str(), panel.place.as_str()))
+            .collect();
+        assert_eq!(places, [("terminal", "центр"), ("demo-native", "центр")]);
+
+        let projections = Projections::default();
+        let results = results(&registry, &projections, &facts);
+        let open: Vec<&SearchRow> = results.section("panels").unwrap().rows.iter().collect();
+        assert_eq!(open[0].title, "Демо: поле");
+        assert_eq!(open[0].detail, "панель · центр");
+        assert_eq!(
+            open[0].action,
+            SearchAction::Ui {
+                command: UiCommand::PanelSelect,
+                args: Some(json!({ "panel": wire(field) })),
+            }
+        );
+        assert!(
+            open[1..]
+                .iter()
+                .all(|row| row.title.starts_with("Открыть: "))
+        );
+    }
+
+    /// Мир `ws-300`: 45 зарегистрированных проектов, 4 в списке, один убранный и 300 вне списка.
+    fn ws_300() -> State {
+        let mut state = world();
+        state
+            .projects
+            .retain(|_, project| project.workspace != ws(1));
+        state
+            .workbenches
+            .retain(|_, workbench| workbench.project == pr(4));
+        state.roots.clear();
+        for n in 0..346 {
+            let id = 100 + n;
+            let mut one = project(id, 1, &format!("p{n:03}"), (n < 4).then_some(n));
+            if n == 345 {
+                one.removed_at = Some(UnixMillis(1));
+            }
+            state.projects.insert(one.id, one);
+            add_root(&mut state, id, id);
+            if n % 9 == 0 {
+                add_workbench(&mut state, id, id, "main");
+            }
+        }
+        state
+    }
+
+    /// Выдача мира `ws-300` несёт все 345 проектов. Цена пересборки проекций, ключа каталога и
+    /// выдачи печатается для журнала: время не проверяется.
+    #[test]
+    fn world_of_345_projects_gives_every_project_and_prints_the_cost() {
+        let registry = crate::plugins::registry().unwrap();
+        let state = ws_300();
+        let built = projections(&state, 7);
+        assert_eq!(built.projects.len(), 345);
+        let results = search(&registry, &built);
+        assert_eq!(results.section("projects").unwrap().rows.len(), 345);
+        assert_eq!(results.section("workbenches").unwrap().rows.len(), 39);
+
+        const ROUNDS: u32 = 50;
+        let time = |work: &dyn Fn()| {
+            let start = Instant::now();
+            for _ in 0..ROUNDS {
+                work();
+            }
+            start.elapsed() / ROUNDS
+        };
+        let build = time(&|| drop(projections(&state, 7)));
+        let key = time(&|| drop(crate::projections::catalog_key(&state, ws(1))));
+        let snapshot = time(&|| drop(search(&registry, &built)));
+        eprintln!(
+            "ws-300: projections::build {build:?}, catalog_key {key:?}, registry.search {snapshot:?} \
+             (среднее из {ROUNDS})"
+        );
+    }
+}

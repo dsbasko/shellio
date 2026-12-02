@@ -96,7 +96,7 @@ fn here(state: &State, workspace: WorkspaceId) -> Option<&Workbench> {
     (state.workbench_workspace(id) == Some(workspace)).then_some(workbench)
 }
 
-fn repos_word(count: usize) -> String {
+pub(crate) fn repos_word(count: usize) -> String {
     let (tens, ones) = (count % 100, count % 10);
     let word = if (11..=14).contains(&tens) {
         "репозиториев"
