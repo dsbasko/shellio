@@ -217,6 +217,64 @@ pub fn key_intent(
     }
 }
 
+/// Исход клавиши поповера со списком и полем запроса (`onKey` выбора проектов прототипа) при
+/// `rows` строках списка и курсоре `cursor`: `Esc` закрывает, `Tab` идёт по кругу, `Enter` и
+/// `Space` нажимают кнопку под фокусом. `Down`/`Ctrl-n` и `Up`/`Ctrl-p` ведут курсор и при вводе,
+/// `j`/`k` — только вне поля; курсор у края стоит, а курсор без места встаёт на первую строку.
+/// `Enter` исполняет строку под курсором и при вводе, `Space` — только вне поля. Остальное в поле
+/// достаётся полю, вне поля аккорд с `Cmd` проходит окну, прочее проглочено.
+pub fn list_key_intent(
+    rows: usize,
+    cursor: Option<usize>,
+    focus: PopoverFocus,
+    key: &PopoverKey,
+) -> PopoverIntent {
+    let typing = focus == PopoverFocus::Field;
+    match key {
+        PopoverKey::Escape => return PopoverIntent::Cancel,
+        PopoverKey::Tab => return PopoverIntent::FocusNext,
+        PopoverKey::BackTab => return PopoverIntent::FocusPrevious,
+        PopoverKey::Enter | PopoverKey::Space if focus == PopoverFocus::Control => {
+            return PopoverIntent::Press;
+        }
+        _ => {}
+    }
+    let step = match key {
+        PopoverKey::Down => Some(true),
+        PopoverKey::Up => Some(false),
+        PopoverKey::Other(chord) => match chord.as_str() {
+            "Ctrl-n" => Some(true),
+            "Ctrl-p" => Some(false),
+            "j" if !typing => Some(true),
+            "k" if !typing => Some(false),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(down) = step {
+        if rows == 0 {
+            return PopoverIntent::Swallow;
+        }
+        let at = match cursor.filter(|at| *at < rows) {
+            None => 0,
+            Some(at) if down => (at + 1).min(rows - 1),
+            Some(at) => at.saturating_sub(1),
+        };
+        return PopoverIntent::Cursor(at);
+    }
+    let shown = cursor.filter(|at| *at < rows);
+    match (key, shown) {
+        (PopoverKey::Enter, Some(at)) => return PopoverIntent::Activate(at),
+        (PopoverKey::Space, Some(at)) if !typing => return PopoverIntent::Activate(at),
+        _ => {}
+    }
+    match key {
+        _ if typing => PopoverIntent::Field,
+        PopoverKey::Other(chord) if chord.starts_with("Cmd-") => PopoverIntent::Pass,
+        _ => PopoverIntent::Swallow,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +496,138 @@ mod tests {
         );
         assert_eq!(
             key_intent(3, Some(0), PopoverFocus::Plate, &[], &other("x")),
+            PopoverIntent::Swallow
+        );
+    }
+
+    /// Курсор списка с полем: стрелки и `Ctrl-n`/`Ctrl-p` ходят и при вводе, `j`/`k` — только вне
+    /// поля; у края курсор стоит, без места встаёт на первую строку; пустой список клавишу глотает.
+    #[test]
+    fn list_cursor_stops_at_the_edges_and_letters_move_it_only_outside_the_field() {
+        let (field, plate) = (PopoverFocus::Field, PopoverFocus::Plate);
+        for focus in [field, plate] {
+            for down in [PopoverKey::Down, other("Ctrl-n")] {
+                assert_eq!(
+                    list_key_intent(3, Some(0), focus, &down),
+                    PopoverIntent::Cursor(1)
+                );
+                assert_eq!(
+                    list_key_intent(3, Some(2), focus, &down),
+                    PopoverIntent::Cursor(2)
+                );
+                assert_eq!(
+                    list_key_intent(3, None, focus, &down),
+                    PopoverIntent::Cursor(0)
+                );
+                assert_eq!(
+                    list_key_intent(0, None, focus, &down),
+                    PopoverIntent::Swallow
+                );
+            }
+            for up in [PopoverKey::Up, other("Ctrl-p")] {
+                assert_eq!(
+                    list_key_intent(3, Some(2), focus, &up),
+                    PopoverIntent::Cursor(1)
+                );
+                assert_eq!(
+                    list_key_intent(3, Some(0), focus, &up),
+                    PopoverIntent::Cursor(0)
+                );
+                assert_eq!(
+                    list_key_intent(3, None, focus, &up),
+                    PopoverIntent::Cursor(0)
+                );
+                // Курсор за краем выдачи — строки уже нет: как без места.
+                assert_eq!(
+                    list_key_intent(3, Some(7), focus, &up),
+                    PopoverIntent::Cursor(0)
+                );
+            }
+        }
+        assert_eq!(
+            list_key_intent(3, Some(0), plate, &other("j")),
+            PopoverIntent::Cursor(1)
+        );
+        assert_eq!(
+            list_key_intent(3, Some(1), plate, &other("k")),
+            PopoverIntent::Cursor(0)
+        );
+        for letter in ["j", "k"] {
+            assert_eq!(
+                list_key_intent(3, Some(1), field, &other(letter)),
+                PopoverIntent::Field
+            );
+        }
+    }
+
+    /// `Enter` исполняет строку под курсором и при вводе, `Space` — только вне поля; кнопка под
+    /// фокусом нажимается обеими; без строки под курсором `Enter` в поле достаётся полю.
+    #[test]
+    fn list_enter_runs_the_row_while_typing_and_space_only_outside_the_field() {
+        let (field, plate) = (PopoverFocus::Field, PopoverFocus::Plate);
+        assert_eq!(
+            list_key_intent(3, Some(1), field, &PopoverKey::Enter),
+            PopoverIntent::Activate(1)
+        );
+        assert_eq!(
+            list_key_intent(3, Some(1), plate, &PopoverKey::Enter),
+            PopoverIntent::Activate(1)
+        );
+        assert_eq!(
+            list_key_intent(3, Some(1), plate, &PopoverKey::Space),
+            PopoverIntent::Activate(1)
+        );
+        assert_eq!(
+            list_key_intent(3, Some(1), field, &PopoverKey::Space),
+            PopoverIntent::Field
+        );
+        assert_eq!(
+            list_key_intent(0, None, field, &PopoverKey::Enter),
+            PopoverIntent::Field
+        );
+        assert_eq!(
+            list_key_intent(2, Some(5), plate, &PopoverKey::Enter),
+            PopoverIntent::Swallow
+        );
+        for key in [PopoverKey::Enter, PopoverKey::Space] {
+            assert_eq!(
+                list_key_intent(3, Some(1), PopoverFocus::Control, &key),
+                PopoverIntent::Press
+            );
+        }
+    }
+
+    /// `Esc` и `Tab` действуют везде; в поле прочее достаётся полю, вне поля аккорд с `Cmd`
+    /// проходит окну, чужая клавиша проглочена.
+    #[test]
+    fn list_field_keeps_other_keys_and_command_chords_pass_outside_it() {
+        let (field, plate) = (PopoverFocus::Field, PopoverFocus::Plate);
+        for focus in [field, plate, PopoverFocus::Control] {
+            assert_eq!(
+                list_key_intent(3, Some(0), focus, &PopoverKey::Escape),
+                PopoverIntent::Cancel
+            );
+            assert_eq!(
+                list_key_intent(3, Some(0), focus, &PopoverKey::Tab),
+                PopoverIntent::FocusNext
+            );
+            assert_eq!(
+                list_key_intent(3, Some(0), focus, &PopoverKey::BackTab),
+                PopoverIntent::FocusPrevious
+            );
+        }
+        for key in [other("x"), other("Cmd-1")] {
+            assert_eq!(
+                list_key_intent(3, Some(0), field, &key),
+                PopoverIntent::Field
+            );
+        }
+        assert_eq!(
+            list_key_intent(3, Some(0), plate, &other("Cmd-1")),
+            PopoverIntent::Pass
+        );
+        assert_eq!(
+            list_key_intent(3, Some(0), plate, &other("x")),
             PopoverIntent::Swallow
         );
     }

@@ -3325,3 +3325,30 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl plugin-navigator plugin-projects shellio-plugin-api shellio-plugin-view"` — код 0 с третьего прогона (`check-fast-3.log`): первый остановил `cargo fmt --check`, второй — повторный импорт `CatalogSection` в `crates/shellio-control/tests/wire.rs`. После правки деталей — тот же рубеж ещё раз (`check-fast-4.log`) и `cargo test --locked -p shellio-conformance` после правок плана (`conformance.log`).
+
+## Task 35.1.1
+
+Итерация 2026-12-02.
+
+### Деление
+
+- Задача целиком — новый вид тела поповера (поле, список в своей прокрутке, подвал кнопками), подсказка шапки, ветка маршрутизатора, обход фокуса, якорь у «+» и дымовой прогон — в итерацию с рубежом не помещается. В неё вошли части без видимых правок: открытый выбор выглядит и ведёт себя, как после задачи 35.1. Остаток — задача ➕ 35.1.2.
+
+### Клавиши
+
+- `popover_list_key_intent` (`crates/shellio-appkit/src/popover.rs`) повторяет порядок прототипа: `Esc`, затем `trapKeys` (`Tab`/`Shift-Tab`, `Enter`/`Space` по кнопке под фокусом), затем `onKey` выбора (`Down`/`Ctrl-n`, `Up`/`Ctrl-p` всегда, `j`/`k` вне поля; `Enter` всегда, `Space` вне поля — только при курсоре в выдаче), затем поле (`native`), затем `Cmd-` окну, прочее проглочено.
+- Курсор прототипа у края стоит (`S.clamp`), а не идёт по кругу, как в общем `key_intent`; курсор без места (`findIndex` = −1) обеими клавишами встаёт на первую строку. Общий `key_intent` и его тесты не менялись: уведомления, поповер воркспейса и галерея прежние.
+- `Ctrl-n`/`Ctrl-p` приходят `PopoverKey::Other` с именем `Chord::to_string()` — `Ctrl-n` (`crates/shellio-keymap/src/chord.rs:209`).
+
+### Курсор
+
+- Курсор — id проекта (`st.cur` прототипа). С первой выдачей он встаёт на первую строку; новая выдача держит его, пока проект в ней есть, иначе ставит на первую (`onBind`); переключение галочки ставит его на свой проект (`point`). Номер строки считается по зеркалу (`live_rows`): строка убранного с выдачи проекта курсора не держит.
+- Строки подвала остаются в `Picker::lines`: `ui.overlay` и задача 36 читают их id.
+
+### Раскладка тела
+
+- `picker_body_layout` — по CSS прототипа: `.pick-q` (`padding: 0 10px 8px`), `.pick-list` (`max-height: min(340px, 46vh)`), `.pick-foot` (`margin-top: 4px; border-top: 1px; padding: 8px 10px 0; gap: 6px`), `.pick-more` (`justify-content: space-between; gap: 8px`, высота строки — кнопка `.btn.small` 22), `.pick-add` (`flex-wrap: wrap; gap: 6px`); пустая выдача — `.pop .pad` (`padding: 4px 12px 8px`). Нижнее поле `.pop-b` даёт `Popover`.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl plugin-navigator"` — код 0 с первого прогона (`target/runs/20261128-navigator-panel/task-35.1.1/check-fast.log`).

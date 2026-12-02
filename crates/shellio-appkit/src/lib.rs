@@ -64,6 +64,7 @@ mod notify;
 mod overview;
 mod own;
 mod panel_stub;
+mod picker_body;
 mod piece;
 mod plate;
 mod popover;
@@ -198,11 +199,15 @@ pub use panel_stub::{
     EXPAND_TITLE, EmptyNote, ExpandStub, NeutralCard, PanelCard, PanelView, StubCard, StubFrames,
     StubIntent, stub_layout,
 };
+pub use picker_body::{
+    PickerBodyLayout, PickerBodySpec, picker_body_layout, picker_empty_layout, picker_list_limit,
+};
 pub use piece::{Piece, ViewWatch};
 pub use plate::{Plate, plate_spec};
 pub use popover::{
     Anchor as PopoverAnchor, POPOVER_WIDTH, PopoverFocus, PopoverIntent, PopoverKey, PopoverLayout,
     PopoverSpec, key_intent as popover_key_intent, layout as popover_layout,
+    list_key_intent as popover_list_key_intent,
 };
 pub use popover_rows::{
     PopoverLead, PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsLayout, PopoverRowsState,

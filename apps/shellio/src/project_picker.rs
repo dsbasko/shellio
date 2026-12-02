@@ -10,7 +10,7 @@
 
 use shellio_core::{
     CATALOG_LIMIT, CatalogMatch, CatalogOrder, CatalogRequest, CatalogSection, CatalogView,
-    ProjectId, Query, SnapshotId, State, TreeScope, WorkspaceId,
+    Project, ProjectId, Query, SnapshotId, State, TreeScope, WorkspaceId,
 };
 
 use shellio_plugin_api::{CatalogContext, PageSection};
@@ -88,6 +88,9 @@ pub struct Picker {
     /// Номер последней выданной выдачи: ответ на прежнюю не принимается.
     read: u64,
     page: Option<Page>,
+    /// Курсор строк проектов — по id проекта (`st.cur` прототипа): новая выдача его не сдвигает,
+    /// пока строка в ней есть.
+    cursor: Option<ProjectId>,
 }
 
 impl Picker {
@@ -100,6 +103,7 @@ impl Picker {
             query: query.unwrap_or_default(),
             read: 0,
             page: None,
+            cursor: None,
         }
     }
 
@@ -167,6 +171,11 @@ impl Picker {
             return false;
         }
         self.snapshot = Some(snapshot);
+        // Курсор держится на своём проекте, пока он в выдаче, иначе встаёт на первую строку
+        // (`onBind` прототипа); с первой выдачей — тоже на первую.
+        if !view.rows.iter().any(|row| Some(row.id) == self.cursor) {
+            self.cursor = view.rows.first().map(|row| row.id);
+        }
         self.page = Some(Page {
             rows: view
                 .rows
@@ -194,6 +203,49 @@ impl Picker {
         })
     }
 
+    /// Проекты строк выдачи по зеркалу `state` в порядке выдачи: проект, который с выдачи убран,
+    /// забыт или перенесён в другой воркспейс, строки не получает.
+    fn live_rows<'a>(&'a self, state: &'a State) -> impl Iterator<Item = (&'a Row, &'a Project)> {
+        self.page
+            .iter()
+            .flat_map(|page| &page.rows)
+            .filter_map(|row| {
+                let project = state
+                    .live_project(row.id)
+                    .filter(|project| project.workspace == self.workspace)?;
+                Some((row, project))
+            })
+    }
+
+    /// Номер строки под курсором среди строк проектов по зеркалу `state`; `None` — курсора нет
+    /// или его проект строки уже не получает.
+    #[must_use]
+    pub fn cursor(&self, state: &State) -> Option<usize> {
+        let cursor = self.cursor?;
+        self.live_rows(state).position(|(row, _)| row.id == cursor)
+    }
+
+    /// Id строки под курсором, как у строк [`Picker::lines`].
+    #[must_use]
+    pub fn cursor_line(&self, state: &State) -> Option<String> {
+        self.cursor(state)?;
+        self.cursor.map(|id| format!("{PROJECT_ROW}{id}"))
+    }
+
+    /// Курсор на строку проекта номер `at` по зеркалу `state`. `false` — такой строки нет.
+    pub fn set_cursor(&mut self, state: &State, at: usize) -> bool {
+        let Some(id) = self.live_rows(state).nth(at).map(|(row, _)| row.id) else {
+            return false;
+        };
+        self.cursor = Some(id);
+        true
+    }
+
+    /// Курсор на проект `project`: его галочку только что переключили (`flip` прототипа).
+    pub fn point(&mut self, project: ProjectId) {
+        self.cursor = Some(project);
+    }
+
     /// Строки по последней выдаче и зеркалу `state`: проекты выдачи в её порядке с галочкой
     /// «в списке» по зеркалу (проект, который с выдачи убран, забыт или перенесён, строки не
     /// получает), «Ничего не найдено» вместо пустой выдачи, «Показано 100 из N» за пределом и
@@ -205,21 +257,15 @@ impl Picker {
         let Some(page) = self.page.as_ref() else {
             return Vec::new();
         };
-        let mut lines: Vec<Line> = page
-            .rows
-            .iter()
-            .filter_map(|row| {
-                let project = state
-                    .live_project(row.id)
-                    .filter(|project| project.workspace == self.workspace)?;
-                Some(Line {
-                    id: format!("{PROJECT_ROW}{}", row.id),
-                    title: project.title.as_str().to_owned(),
-                    sub: row.root.clone(),
-                    checked: Some(project.list_position.is_some()),
-                    separated: false,
-                    action: true,
-                })
+        let mut lines: Vec<Line> = self
+            .live_rows(state)
+            .map(|(row, project)| Line {
+                id: format!("{PROJECT_ROW}{}", row.id),
+                title: project.title.as_str().to_owned(),
+                sub: row.root.clone(),
+                checked: Some(project.list_position.is_some()),
+                separated: false,
+                action: true,
             })
             .collect();
         if lines.is_empty() {
@@ -670,6 +716,53 @@ mod tests {
         }
         state.window.active_workspace = Some(ws(2));
         assert_eq!(pick(&state, &picker, "more"), Err(Refused::Stale));
+    }
+
+    /// Курсор встаёт на первую строку с первой выдачей, держится на своём проекте в новой выдаче,
+    /// встаёт на первую, когда проект из выдачи выпал, и ходит только по строкам проектов.
+    #[test]
+    fn the_cursor_follows_its_project_by_id_and_starts_on_the_first_row() {
+        let mut state = world([
+            listed(project(1, "alpha"), 1),
+            project(2, "bravo"),
+            project(3, "charlie"),
+        ]);
+        let core = Core::open(&state);
+        let mut picker = Picker::new(ws(1), None);
+        assert_eq!(picker.cursor(&state), None, "выдачи ещё нет");
+        core.issue(&state, &mut picker);
+        assert_eq!(picker.cursor(&state), Some(0));
+        assert_eq!(picker.cursor_line(&state), Some(format!("pr.{}", pr(1))));
+
+        assert!(picker.set_cursor(&state, 2));
+        assert_eq!(picker.cursor_line(&state), Some(format!("pr.{}", pr(3))));
+        // Строк проектов три: строки подвала курсор не ведёт.
+        assert!(!picker.set_cursor(&state, 3));
+        assert_eq!(picker.cursor(&state), Some(2));
+
+        // Новая выдача с проектом курсора держит его, хоть номер строки и сменился.
+        let read = picker.set_query("ar".to_owned());
+        core.deliver(&state, &mut picker, read);
+        assert_eq!(titles(&picker.lines(&state)), ["charlie"]);
+        assert_eq!(picker.cursor(&state), Some(0));
+        assert_eq!(picker.cursor_line(&state), Some(format!("pr.{}", pr(3))));
+
+        // Проект курсора выпал из выдачи: курсор на первой строке.
+        let read = picker.set_query("a".to_owned());
+        core.deliver(&state, &mut picker, read);
+        picker.point(pr(2));
+        assert_eq!(picker.cursor(&state), Some(1));
+        let read = picker.set_query("alp".to_owned());
+        core.deliver(&state, &mut picker, read);
+        assert_eq!(picker.cursor_line(&state), Some(format!("pr.{}", pr(1))));
+
+        // Проект курсора убран с выдачи: строки нет, курсор без места.
+        state.projects.get_mut(&pr(1)).unwrap().removed_at = Some(UnixMillis(3));
+        assert_eq!(picker.cursor(&state), None);
+        assert_eq!(picker.cursor_line(&state), None);
+        let read = picker.set_query("zzz".to_owned());
+        core.deliver(&state, &mut picker, read);
+        assert_eq!(picker.cursor(&state), None, "пустая выдача");
     }
 
     #[test]
