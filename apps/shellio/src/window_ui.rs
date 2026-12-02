@@ -565,6 +565,21 @@ fn run_host(
             });
             Ok(())
         }
+        // `+` и `a` навигатора: тот же обработчик, что клавиша и CLI. Повтор при открытом выборе
+        // закрывает его, как в прототипе.
+        HostIntent::ProjectPicker => {
+            let active =
+                with_mirror_state(|state| state.and_then(|state| state.window.active_workspace));
+            if active != Some(source) {
+                return Err(Refusal::new(
+                    "",
+                    "stale",
+                    "Воркспейс уже сменился: действие не выполнено",
+                ));
+            }
+            on_project_picker(None, None);
+            Ok(())
+        }
         HostIntent::ProjectsManage => match projects_manage(Some(source))? {
             Manage::Open(command) => {
                 send_ui(app, command, None);

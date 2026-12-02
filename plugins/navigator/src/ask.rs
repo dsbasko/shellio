@@ -43,10 +43,15 @@ pub enum RowAction {
     Key(RowKeyAction),
     /// `r`: поле имени в строке проекта. Команду шлёт поле.
     Rename,
+    /// `a`: выбор «Проекты в списке» — оконное действие хоста, к строке под курсором не
+    /// привязано и работает и в пустом списке.
+    Pick,
 }
 
 /// `x`: показать проект в списке или скрыть.
 pub const HIDE: &str = "navigator.hide";
+/// `a`: выбор проектов для списка.
+pub const PICK: &str = "navigator.pick";
 /// `r`: переименовать проект в строке.
 pub const RENAME: &str = "navigator.rename";
 /// `D`: убрать проект из каталога.
@@ -59,10 +64,11 @@ pub const LIST_UP: &str = "navigator.list_up";
 pub const LIST_DOWN: &str = "navigator.list_down";
 
 /// Клавиши строки проекта по умолчанию и имена их действий, в порядке таблицы ADR-0010. `Enter`,
-/// `l` и `h` — общий набор `LIST_KEYS`, `/` — `panel.filter`; `a` и `m` привязывают задачи их
-/// поверхностей.
-pub const ROW_KEYS: [(&str, &str, RowAction); 6] = [
+/// `l` и `h` — общий набор `LIST_KEYS`, `/` — `panel.filter`; `m` привязывает задача sheet
+/// переноса.
+pub const ROW_KEYS: [(&str, &str, RowAction); 7] = [
     ("x", HIDE, RowAction::Key(RowKeyAction::ToggleListed)),
+    ("a", PICK, RowAction::Pick),
     ("r", RENAME, RowAction::Rename),
     ("D", REMOVE, RowAction::Key(RowKeyAction::Remove)),
     ("J", LIST_DOWN, RowAction::Key(RowKeyAction::OrderDown)),
@@ -204,6 +210,20 @@ pub fn key_ask(
     let mut ask = row_ask(row, projections, key)?;
     ask.clear_filter = ask.intent == Intent::ProjectOpen && !state.query().is_empty();
     Some(ask)
+}
+
+/// `a`, `+` раздела «Проекты» и кнопка «Выбрать проекты»: выбор «Проекты в списке»
+/// (`project.picker`) в любой зоне, и в пустом списке.
+#[must_use]
+pub fn pick() -> Ask {
+    Ask::new(Intent::ProjectPicker, json!({}))
+}
+
+/// «Открыть каталог» строки предела фильтра и «Убранные в каталоге»: каталог проектов
+/// (`projects.manage`).
+#[must_use]
+pub fn catalog() -> Ask {
+    Ask::new(Intent::ProjectsManage, json!({}))
 }
 
 /// `u` там, где строк нет (центр и низ): возврат относится к убранному проекту маршрута.
@@ -463,7 +483,7 @@ mod tests {
     #[test]
     fn row_keys_name_actions_of_the_plugin_once_each() {
         let mut keys: Vec<&str> = ROW_KEYS.iter().map(|(key, _, _)| *key).collect();
-        assert_eq!(keys, ["x", "r", "D", "J", "K", "u"]);
+        assert_eq!(keys, ["x", "a", "r", "D", "J", "K", "u"]);
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), ROW_KEYS.len());
@@ -482,6 +502,7 @@ mod tests {
             );
         }
         assert!(named.contains(&RowAction::Rename));
+        assert!(named.contains(&RowAction::Pick));
         assert_eq!(row_action("project.remove"), None);
         assert_eq!(row_action("navigator.open"), None);
     }

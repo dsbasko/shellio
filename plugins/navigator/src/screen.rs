@@ -9,13 +9,15 @@ use shellio_plugin_api::{Intent, Projections};
 use shellio_plugin_view::{ListMove, ViewIntent};
 
 use crate::ask::{
-    Ask, Rename, RowAction, RowKeyAction, empty_name, key_ask, rename, restore_current, row_ask,
+    Ask, Rename, RowAction, RowKeyAction, catalog, empty_name, key_ask, pick, rename,
+    restore_current, row_ask,
 };
 use crate::face::{Face, cut, face};
 use crate::lists::Lists;
 use crate::moves::list_move;
 use crate::outline::{
-    ACTION_CLEAR, ACTION_QUICK, Extras, QUERY_ID, SESSIONS_LABEL, node_id, node_key, outline_with,
+    ACTION_ADD, ACTION_CATALOG, ACTION_CLEAR, ACTION_QUICK, Extras, QUERY_ID, SESSIONS_LABEL,
+    node_id, node_key, outline_with,
 };
 use crate::tree::{Hits, ListState, Mark, Row, RowKey, Tally};
 use crate::zones::{ACTION_RESTORE, Pane, Sight, bar, overview, panorama, strip};
@@ -288,9 +290,12 @@ impl Screen {
     }
 
     /// Нажатие кнопки строки крошек: кнопка области открывает её и ставит на неё курсор,
-    /// «Вернуть» возвращает убранный проект маршрута. У «Выбрать проекты» и «+» команды ядра нет:
-    /// их поверхности открывает вид.
+    /// «Вернуть» возвращает убранный проект маршрута, «Выбрать проекты» открывает выбор проектов.
+    /// У «+» новой области поверхности ещё нет.
     pub fn bar_press(&mut self, lists: &mut Lists, id: &str) -> Option<Ask> {
+        if id == ACTION_ADD {
+            return self.sent(lists, Some(pick()));
+        }
         if id == ACTION_RESTORE {
             self.refresh(lists);
             let ask = restore_current(&self.projections);
@@ -425,6 +430,7 @@ impl Screen {
         match action {
             RowAction::Key(key) => self.key(lists, key).map(Acted::Ask),
             RowAction::Rename => self.rename_begin(lists).map(|_| Acted::Field),
+            RowAction::Pick => self.sent(lists, Some(pick())).map(Acted::Ask),
         }
     }
 
@@ -464,6 +470,14 @@ impl Screen {
             TreeListIntent::Action { action, .. } if action == ACTION_RESTORE => {
                 let ask = restore_current(&self.projections);
                 return self.sent(lists, ask);
+            }
+            // `+` раздела «Проекты» и «Добавить проект» пустого списка — выбор проектов,
+            // ссылки на каталог — каталог проектов.
+            TreeListIntent::Action { action, .. } if action == ACTION_ADD => {
+                return self.sent(lists, Some(pick()));
+            }
+            TreeListIntent::Action { action, .. } if action == ACTION_CATALOG => {
+                return self.sent(lists, Some(catalog()));
             }
             TreeListIntent::Action { .. } => return None,
             // Поле имени: `Enter` шлёт новое имя, пустое имя оставляет поле открытым.
@@ -1153,6 +1167,35 @@ mod tests {
         // «Действия» команды ядра не несут, курсор от них не уходит.
         assert_eq!(screen.press(&mut lists, &action("p:c", ACTION_MORE)), None);
         assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+        // `+` раздела «Проекты» — выбор проектов, ссылка на каталог — каталог; курсор на месте.
+        let ask = |ask: Option<Ask>| ask.map(|ask| (ask.intent, ask.args));
+        assert_eq!(
+            ask(screen.press(&mut lists, &action("s:projects", ACTION_ADD))),
+            Some((Intent::ProjectPicker, json!({})))
+        );
+        assert_eq!(
+            ask(screen.press(&mut lists, &action("n:cap", ACTION_CATALOG))),
+            Some((Intent::ProjectsManage, json!({})))
+        );
+        assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+    }
+
+    /// `a` открывает выбор проектов в любой зоне, где бы ни стоял курсор, и в пустом списке.
+    #[test]
+    fn pick_key_asks_for_the_picker_everywhere_and_in_an_empty_list() {
+        for projections in [world(), Projections::default()] {
+            let mut lists = Lists::default();
+            let mut screen = Screen::new(&mut lists, projections);
+            for pane in [Pane::Tree, Pane::Overview, Pane::Strip] {
+                screen.set_pane(&mut lists, pane);
+                match screen.act(&mut lists, RowAction::Pick) {
+                    Some(Acted::Ask(ask)) => {
+                        assert_eq!((ask.intent, ask.args), (Intent::ProjectPicker, json!({})));
+                    }
+                    other => panic!("{pane:?}: {other:?}"),
+                }
+            }
+        }
     }
 
     #[test]
@@ -1499,9 +1542,12 @@ mod tests {
         );
         assert_eq!(screen.bar().unwrap().selected.as_deref(), Some("w:b1"));
         assert_eq!(screen.bar_press(&mut lists, crate::zones::ACTION_NEW), None);
+        // «Выбрать проекты» — выбор проектов.
         assert_eq!(
-            screen.bar_press(&mut lists, crate::outline::ACTION_ADD),
-            None
+            screen
+                .bar_press(&mut lists, crate::outline::ACTION_ADD)
+                .map(|ask| (ask.intent, ask.args)),
+            Some((Intent::ProjectPicker, json!({})))
         );
         assert_eq!(screen.bar_press(&mut lists, "p:b"), None);
 

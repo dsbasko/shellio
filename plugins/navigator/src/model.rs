@@ -9,7 +9,7 @@ use shellio_plugin_api::{
     Region, SizeVariants, VariantTable, Via, ZoneSet,
 };
 
-use crate::ask::{RESTORE, ROW_KEYS};
+use crate::ask::{PICK, RESTORE, ROW_KEYS};
 
 pub const MANIFEST: Manifest = Manifest {
     id: "navigator",
@@ -98,6 +98,8 @@ pub const VIEW_ACTION: &str = "view_action";
 pub enum Command {
     #[serde(rename = "navigator.hide")]
     Hide {},
+    #[serde(rename = "navigator.pick")]
+    Pick {},
     #[serde(rename = "navigator.rename")]
     Rename {},
     #[serde(rename = "navigator.remove")]
@@ -113,12 +115,13 @@ pub enum Command {
 pub struct Model;
 
 /// Достижимость действия строки проекта в зоне. Сбоку оно действует на строку под курсором дерева,
-/// в центре — на строку открытого проекта обзора. Внизу строки проекта нет: прямо действует только
-/// возврат убранного проекта маршрута, остальное — через `zoom`, который показывает обзор.
+/// в центре — на строку открытого проекта обзора. Внизу строки проекта нет: прямо действуют только
+/// возврат убранного проекта маршрута и выбор проектов, остальное — через `zoom`, который
+/// показывает обзор.
 fn reach(zone: Zone, action: &str) -> Via {
     match zone {
         Zone::Left | Zone::Right | Zone::Center => Via::Direct,
-        Zone::Bottom if action == RESTORE => Via::Direct,
+        Zone::Bottom if action == RESTORE || action == PICK => Via::Direct,
         Zone::Bottom => Via::Zoom,
     }
 }
@@ -143,6 +146,7 @@ impl PanelModel for Model {
     fn apply(&self, _state: &(), command: Command) -> Result<(), Refusal> {
         match command {
             Command::Hide {}
+            | Command::Pick {}
             | Command::Rename {}
             | Command::Remove {}
             | Command::ListDown {}
@@ -389,7 +393,7 @@ mod tests {
             let expected: Vec<(&str, Via)> = ROW_KEYS
                 .iter()
                 .map(|(_, name, _)| {
-                    let direct = zone != Zone::Bottom || *name == RESTORE;
+                    let direct = zone != Zone::Bottom || *name == RESTORE || *name == PICK;
                     (*name, if direct { Via::Direct } else { Via::Zoom })
                 })
                 .collect();

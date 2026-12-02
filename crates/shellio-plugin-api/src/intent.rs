@@ -12,6 +12,8 @@ pub enum Intent {
     ProjectMove,
     ProjectOpen,
     ProjectOrder,
+    /// Оконное действие хоста «Проекты в списке».
+    ProjectPicker,
     ProjectRemove,
     ProjectRename,
     ProjectRestore,
@@ -33,7 +35,7 @@ pub enum Intent {
 
 impl Intent {
     /// Все намерения списка.
-    pub const ALL: [Intent; 21] = [
+    pub const ALL: [Intent; 22] = [
         Intent::FolderOpen,
         Intent::ProjectAdd,
         Intent::ProjectForget,
@@ -41,6 +43,7 @@ impl Intent {
         Intent::ProjectMove,
         Intent::ProjectOpen,
         Intent::ProjectOrder,
+        Intent::ProjectPicker,
         Intent::ProjectRemove,
         Intent::ProjectRename,
         Intent::ProjectRestore,
@@ -66,6 +69,7 @@ impl Intent {
             Intent::ProjectMove => "project.move",
             Intent::ProjectOpen => "project.open",
             Intent::ProjectOrder => "project.order",
+            Intent::ProjectPicker => "project.picker",
             Intent::ProjectRemove => "project.remove",
             Intent::ProjectRename => "project.rename",
             Intent::ProjectRestore => "project.restore",

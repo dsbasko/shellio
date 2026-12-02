@@ -3248,3 +3248,37 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio"` (`check-fast.log`) — код 0 с первого прогона.
+
+## Task 35
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-35/`.
+
+### Деление
+
+- ⚠️ В итерацию вошли `a`, `+` и ссылка «Открыть каталог» навигатора. Поповеру не хватает шапки с подсказкой, поля запроса, списка со своей прокруткой и подвала кнопками вне прокрутки: `Popover` (`crates/shellio-appkit/src/popover_view.rs`) несёт только заголовок и тело строками `PopoverRows`, поля в поповере нет ни у одного владельца (`PopoverFocus::Field` выдаёт только `key_router.rs:292`). Это компонент `shellio-appkit` вместе с клавишами ввода и якорем — задача ➕ 35.1. Правка прототипа, четыре состояния и пересъём — задача ➕ 35.2 (прецедент 30.2 → 30.2.1). Половина вида в коммит не идёт.
+- Переход в каталог с запросом тоже в 35.1: `projects.manage` аргументов не несёт (`intents.rs`, `Intent::ProjectsManage => json!({})`), `Args` плагина `projects` пуст, фильтр тела приходит только `ViewIntent::Filter`, а раздела «Все» или «Убранные» вид снаружи не получает. Сейчас «Открыть каталог» выбора и навигатора открывает каталог без запроса.
+
+### Намерение `project.picker`
+
+- ⚠️ `+` раздела «Проекты», кнопка «Добавить проект» пустого списка, «Выбрать проекты» строки крошек и клавиша `a` идут намерением `Intent::ProjectPicker` (`crates/shellio-plugin-api/src/intent.rs`, вне списка файлов) по пути хоста `HostIntent::ProjectPicker` (`apps/shellio/src/intents.rs`) в `on_project_picker` — тот же обработчик, что клавиша `project.picker` и `ui picker open`. Закрытый список ADR-0008 называет `project.*` (строка 431), отдельный ADR не нужен. Плагин окно не зовёт: правило «Взаимодействие только через команды шины».
+- Воркспейс-источник сверяется с активным зеркала: намерение из воркспейса, который окно уже не показывает, отказ `stale` (как у `projects_manage`).
+- `a` — действие плагина `navigator.pick` в `ROW_KEYS` после `x` (порядок таблицы ADR-0010, строка 509); вид отвечает `KeyAnswer::Request` с намерением, квитанция клавиши — под именем `navigator.pick`. Внизу `a` действует прямо (`reach`), как в прототипе (`navigator.js:190`, кнопка с `key: 'a'`). Повтор при открытом выборе закрывает его — `projPick` прототипа так же.
+- «Открыть каталог» строки предела и «Убранные в каталоге · N» — `Intent::ProjectsManage` без аргументов.
+
+### Тесты
+
+- `screen::tests::pick_key_asks_for_the_picker_everywhere_and_in_an_empty_list` (дерево, обзор, крошки; мир и пустые проекции), дополнены `presses_of_the_tree_follow_the_keys_of_the_row` (`+` и ссылка каталога), `bar_follows_the_cursor_and_its_buttons_act_like_the_rows` (`ACTION_ADD` — выбор), `row_keys_name_actions_of_the_plugin_once_each`, `body_is_one_region_and_the_variant_follows_the_zone` (`navigator.pick` внизу прямо), `host_intents_stay_in_the_window_with_their_source`, `closed_list_is_the_catalog_without_untargeted_commands`.
+
+### Дымовой прогон
+
+- `make bundle` (`bundle.log`, код 0), `cargo build -p shellioctl`, `smoke.sh` под `scripts/e2e/with-latin-input.sh` (`smoke-steps.log`), временный профиль `/tmp/shellio-task35.*`.
+- Проект `proj001` открыт, фокус на навигаторе: `a` (код 0) — `ui overlay` владелец `picker`, квитанция `navigator.pick (key): выполнено`; `Esc` закрывает. AXPress «Выбрать проекты для списка (a)» (`+` раздела) открывает выбор, повтор закрывает.
+- 104 проекта вне списка, `ui filter proj`, `ui list bottom`: AXPress по заголовку «Открыть каталог» — в раскладке появилась панель `projects`. В снимке `cap.inspect.json` последняя строка верхней части — `row.101` (кадр y=72 снизу, вплотную к заголовку «Сессии» y=34–72), узла `n:cap` нет: `list.bottom` ставит курсор на последнюю строку с курсором, строку предела под ней не прокручивает; кнопку нашло AX-дерево, оно видит и подвиды вне видимой области. Передача задаче 36.
+- `smoke-2.sh` (`smoke-2-steps.log`), свежий профиль `/tmp/shellio-task35b.*`, пустой воркспейс на Home: AXPress по заголовку «Добавить проект» пустого списка и AXPress `+` раздела — оба открывают форму добавления «Добавить проект в «Основной»» (выбор в воркспейсе без проектов сразу открывает добавление).
+- `not_run`: `a` в центре и внизу и «Выбрать проекты» строки крошек — путь закреплён тестами экрана, сценарий их не нажимал; «Убранные в каталоге · N» — тот же `ACTION_CATALOG`, что строка предела; отказ `stale` намерения из невидимого воркспейса — окно показывает только активный, CLI такое нажатие не воспроизводит.
+- Первые два прогона не дошли до строки предела: добавленные CLI проекты встают в список, предел считает только «Не в списке»; `project list --limit` больше 100 не принимает.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio plugin-navigator shellio-plugin-api"` (`check-fast.log`) — код 0 со второго прогона, первый остановил `cargo fmt --check`.
+- Закрытый список `Intent` и манифест навигатора видят все зависимые пакеты: `make check-fast PKGS="shellio shellioctl shellio-core shellio-store shellio-plugin-api shellio-plugin-view plugin-demo-list plugin-projects plugin-terminal plugin-navigator plugin-demo-native"` (`check-fast-deps.log`) — код 0. Сцены `conformance/scenes/` и сценарии `scripts/e2e/` действий и клавиш навигатора не перечисляют (поиск `navigator.`, `panel.navigator`): правки 35.2 и 36 из-за `navigator.pick` не нужны.

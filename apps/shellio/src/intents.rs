@@ -24,6 +24,8 @@ pub enum IntentScope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostIntent {
     ProjectsManage,
+    /// Выбор «Проекты в списке» (`project.picker`).
+    ProjectPicker,
     Notify,
 }
 
@@ -31,6 +33,7 @@ impl HostIntent {
     pub const fn name(self) -> &'static str {
         match self {
             HostIntent::ProjectsManage => Intent::ProjectsManage.name(),
+            HostIntent::ProjectPicker => Intent::ProjectPicker.name(),
             HostIntent::Notify => Intent::Notify.name(),
         }
     }
@@ -75,6 +78,7 @@ pub const fn lane(intent: Intent) -> Lane {
         | Intent::WorkspaceDelete
         | Intent::WorkspaceRename => Lane::Core(IntentScope::Source),
         Intent::ProjectsManage => Lane::Host(HostIntent::ProjectsManage),
+        Intent::ProjectPicker => Lane::Host(HostIntent::ProjectPicker),
         Intent::Notify => Lane::Host(HostIntent::Notify),
     }
 }
@@ -279,7 +283,7 @@ mod tests {
             Intent::WorkspaceDelete => json!({"workspace": workspace}),
             Intent::WorkspaceOrder => json!({"workspace": workspace, "to": 1}),
             Intent::WorkspaceRename => json!({"workspace": workspace, "title": "имя"}),
-            Intent::ProjectsManage => json!({}),
+            Intent::ProjectsManage | Intent::ProjectPicker => json!({}),
             Intent::Notify => json!({"title": "Готово", "tone": "ok"}),
         }
     }
@@ -323,7 +327,11 @@ mod tests {
             .collect();
         // Команды без цели живут только в области всех воркспейсов, а она им не назначена.
         assert_eq!(outside, ["workspace.create", "workspace.restore"]);
-        for intent in [Intent::ProjectsManage, Intent::Notify] {
+        for intent in [
+            Intent::ProjectsManage,
+            Intent::ProjectPicker,
+            Intent::Notify,
+        ] {
             assert!(matches!(lane(intent), Lane::Host(_)));
             assert!(!CATALOG_ACTIONS.contains(&intent.name()));
         }
@@ -475,20 +483,20 @@ mod tests {
     #[test]
     fn host_intents_stay_in_the_window_with_their_source() {
         let world = world();
-        let routed = route(
-            Some(&world.state),
-            world.terminal,
-            Intent::ProjectsManage,
-            json!({}),
-        );
-        assert_eq!(
-            routed,
-            Ok(Routed::Host {
-                intent: HostIntent::ProjectsManage,
-                source: id(SOURCE),
-                args: json!({}),
-            })
-        );
+        for (intent, host) in [
+            (Intent::ProjectsManage, HostIntent::ProjectsManage),
+            (Intent::ProjectPicker, HostIntent::ProjectPicker),
+        ] {
+            let routed = route(Some(&world.state), world.terminal, intent, json!({}));
+            assert_eq!(
+                routed,
+                Ok(Routed::Host {
+                    intent: host,
+                    source: id(SOURCE),
+                    args: json!({}),
+                })
+            );
+        }
     }
 
     #[test]
