@@ -141,6 +141,8 @@ pub enum KeyResponder {
     TabStrip,
     /// Кнопка с кольцом фокуса.
     Button,
+    /// Многострочное поле: текстовый вид без роли редактора поля.
+    TextArea,
 }
 
 /// Снимок ввода ключевого окна в момент события.
@@ -264,11 +266,13 @@ impl App {
 }
 
 fn responder_kind(responder: &NSResponder) -> KeyResponder {
-    if responder
-        .downcast_ref::<NSText>()
-        .is_some_and(NSText::isFieldEditor)
-    {
-        return KeyResponder::Field;
+    if let Some(text) = responder.downcast_ref::<NSText>() {
+        if text.isFieldEditor() {
+            return KeyResponder::Field;
+        }
+        if text.isEditable() {
+            return KeyResponder::TextArea;
+        }
     }
     if responder.class().name().to_bytes() == TAB_STRIP_CLASS.as_bytes() {
         return KeyResponder::TabStrip;

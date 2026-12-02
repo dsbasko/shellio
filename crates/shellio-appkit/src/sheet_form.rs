@@ -69,7 +69,7 @@ pub struct SheetForm {
     pub note: Option<String>,
 }
 
-/// Намерение формы.
+/// Намерение формы тела sheet: формы воркспейса и формы папок.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SheetFormIntent {
     /// Текст поля изменён: новое значение.
@@ -78,6 +78,16 @@ pub enum SheetFormIntent {
     Up,
     /// «Ниже».
     Down,
+    /// Вкладка формы папок по номеру.
+    Tab(usize),
+    /// Кнопка справа от поля формы папок.
+    FieldButton,
+    /// Кнопка выбора папок.
+    Choose,
+    /// Малая кнопка `button` (номер слева направо) строки с id `row`.
+    RowButton { row: String, button: usize },
+    /// Галочка строки с id `row`.
+    Show { row: String },
 }
 
 /// Измеренные части формы.

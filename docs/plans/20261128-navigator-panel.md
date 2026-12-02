@@ -2030,11 +2030,17 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/window_ui.rs`
 
-- [ ] вариант тела `SheetBodyContent::Folders` и его вид в содержимом тела sheet: сегменты вкладок (недоступная с подсказкой и AX-help), подпись и поле (многострочное — `Enter` переводит строку, `Cmd-Enter` — главное действие), кнопка справа от поля, малая кнопка выбора папок, примечание, строки путей моноширинным с подписью и малыми кнопками, галочка с подписью справа; ветви `SheetBodyContent` в `sheet_rows.rs` и `sheet_view.rs`; контролы в круге `Tab` и `Press`; токены темы
-- [ ] намерения формы `SheetFormIntent` (вкладка, текст поля, кнопка поля, выбор папок, кнопка строки по id, галочка строки по id); узлы `ui.inspect` с ключами `<ck>.body.content.folders.*`; тесты раскладки и намерений; вид окна не меняется
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 34.2».
+
+⚠️ Решение исполнителя: многострочное поле — `NSTextView`, а маршрутизатор считал его телом (`Other` → `Plate`): буквы глотались, `Enter` исполнял главное действие. Добавлены `KeyResponder::TextArea` и `Responder::TextArea` → `SheetFocus::Field { multiline: true }` (`key_monitor.rs`, `key_router.rs`, `current_focus` вне списка файлов), `input_view` больше не поднимается от текстового вида к полю; там же, «Многострочное поле».
+
+- [x] вариант тела `SheetBodyContent::Folders` и его вид в содержимом тела sheet: сегменты вкладок (недоступная с подсказкой и AX-help), подпись и поле (многострочное — `Enter` переводит строку, `Cmd-Enter` — главное действие), кнопка справа от поля, малая кнопка выбора папок, примечание, строки путей моноширинным с подписью и малыми кнопками, галочка с подписью справа; ветви `SheetBodyContent` в `sheet_rows.rs` и `sheet_view.rs`; контролы в круге `Tab` и `Press`; токены темы (`SheetFoldersView` в `sheet_folders.rs`, многострочное поле `components/text_area.rs`, галочка — кнопка с флажком внутри, строки и кнопки из запаса; вид живьём не наблюдался — окно форму ещё не открывает)
+- [x] намерения формы `SheetFormIntent` (вкладка, текст поля, кнопка поля, выбор папок, кнопка строки по id, галочка строки по id); узлы `ui.inspect` с ключами `<ck>.body.content.folders.*`; тесты раскладки и намерений; вид окна не меняется (`folders_intent`, `folder_row_text`, `folders_keys`, `text_area_height`, тест маршрутизатора многострочного поля; `on_form_intent` — ветви без действия)
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio"` (код 0, `check-fast-2.log`; первый прогон — отказ `clippy::type_complexity` в `text_area.rs`, исправлен)
 
 ### Task 34.3: ➕ Формы каталога (этап 9): формы в sheet окна и вход из выбора
+
+Передача задачи 34.2: тело `SheetBodyContent::Folders(SheetFolders)` и намерения `SheetFormIntent::{Changed, Tab, FieldButton, Choose, RowButton { row, button }, Show { row }}` готовы, `on_form_intent` отвечает на них ничем; поле папок с `lines > 1` — многострочное, `Sheet::focus_form` даёт ему ввод. Вид живьём не наблюдался — первый дымовой прогон бандла проверяет и его.
 
 Передача задачи 34: модель `catalog_form` и `FolderPanel` окном не вызываются; ответы открытия (навигатор, каталог, Home, запуск) окно пока не разбирает — общий разбор через `open_reply`: `Next::Missing` → `Notifications::folder_missing`, `Next::Taken` → форма предложений. Полная подпись главной кнопки — `view.primary`, не `actions[PRIMARY].title`. `add_reply` при добавленных или занятых папках отказы другого кода не показывает — показать их строками формы.
 

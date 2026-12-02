@@ -2897,7 +2897,8 @@ fn current_focus(app: &App) -> (Focus<ModeReceiver>, bool) {
         KeyResponder::None
         | KeyResponder::Other
         | KeyResponder::TabStrip
-        | KeyResponder::Button => None,
+        | KeyResponder::Button
+        | KeyResponder::TextArea => None,
     };
     let (panel, in_filter) = match typing {
         Some((panel, in_filter)) => (Some(panel), in_filter),
@@ -2911,6 +2912,7 @@ fn current_focus(app: &App) -> (Focus<ModeReceiver>, bool) {
             KeyResponder::Field => Responder::Field,
             KeyResponder::TabStrip => Responder::TabStrip,
             KeyResponder::Button => Responder::Button,
+            KeyResponder::TextArea => Responder::TextArea,
         },
         composing: facts.composing,
         panel,
@@ -5349,6 +5351,11 @@ fn on_form_intent(app: &App, intent: SheetFormIntent) {
         }
         SheetFormIntent::Up => true,
         SheetFormIntent::Down => false,
+        SheetFormIntent::Tab(_)
+        | SheetFormIntent::FieldButton
+        | SheetFormIntent::Choose
+        | SheetFormIntent::RowButton { .. }
+        | SheetFormIntent::Show { .. } => return,
     };
     let Form::Edit(workspace) = form else {
         return;

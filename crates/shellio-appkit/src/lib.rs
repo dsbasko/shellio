@@ -219,9 +219,9 @@ pub use sheet::{
     focus_cycle as sheet_focus_cycle, key_intent as sheet_key_intent, layout as sheet_layout,
 };
 pub use sheet_folders::{
-    CHECK_SIZE as SHEET_CHECK_SIZE, FOLDERS_LEAD, SheetFolderField, SheetFolderRow,
-    SheetFolderRowFrames, SheetFolderRowSpec, SheetFolders, SheetFoldersLayout, SheetFoldersSpec,
-    SheetShow, SheetTab, sheet_folders_layout,
+    FOLDERS_LEAD, FolderControl, SheetFolderField, SheetFolderRow, SheetFolderRowFrames,
+    SheetFolderRowSpec, SheetFolders, SheetFoldersLayout, SheetFoldersSpec, SheetShow, SheetTab,
+    folder_row_text, folders_intent, folders_keys, sheet_folders_layout,
 };
 pub use sheet_form::{
     SheetForm, SheetFormButton, SheetFormIntent, SheetFormLayout, SheetFormOrder, SheetFormSpec,

@@ -3132,3 +3132,34 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio-appkit shellio-control shellioctl"` — первый прогон (`check-fast-1.log`) упал на `cargo fmt --check` в `sheet_folders.rs`, исправлено `cargo fmt`; второй (`check-fast-2.log`) — код 0. `shellio` не менялся: его сборку покрывает `clippy --all-targets` всего workspace.
+
+## Task 34.2
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-34.2/`.
+
+### Тело
+
+- `SheetBodyContent::Folders(SheetFolders)` в `sheet_rows.rs`; высоту, как у формы воркспейса, меряет вид sheet (`height` → `None`). `sheet_view.rs` держит `folders_host` и `SheetFoldersView` рядом с формой воркспейса, строит вид при первой форме папок; высота тела и верхнее поле (`SheetFolders::lead`) — по варианту тела, а не по запасному виду формы. `focus_form` отдаёт ввод полю формы папок (для автофокуса в 34.3).
+- `SheetFoldersView` (`sheet_folders.rs`): вкладки — сегменты `K.seg` (рамка `chrome`, линия, `chrome-hi` у текущей, `t-sm` 500/`text` и 400/`text-3`), `PushButton` с фокусом клавиатуры, недоступная — `setEnabled(false)` с подсказкой и AX-help; подпись `.form-l`; поле — `TextField` при одной строке, `TextArea` при нескольких (оба построены один раз, видно одно); «Найти» — обычная кнопка, «Выбрать папки…» и кнопки строк — малые, краска на `surface`, как у формы воркспейса; примечание `.add-note`; строки — моноширинный `t-sm` путь, подпись `t-cap`/`text-3`, кадры названия и подписи — чистая `folder_row_text` (до кнопок через 8, `.row { gap: 8px }`).
+- Галочка «Показать слева» — `PushButton` во всю ширину флажка с подписью, флажок `CheckBox` внутри: так она в круге `Tab` (`canBecomeKeyView`), нажимается `Sheet::press` (`NSControl`) и считается кнопкой маршрутизатором (`NSButton`). AX — у кнопки: роль флажка и значение 0/1, элемент флажка снят. Щелчок по самому флажку идёт той же функцией нажатия.
+- Строки и их кнопки берутся из запаса и не пересоздаются при наборе: состав пересобирается на каждый символ (строки классифицируют введённые пути), каретка и фокус остаются. Цель каждого контрола помнит место (`FolderControl`), намерение выводит `folders_intent` по составу в момент нажатия: текущая и недоступная вкладки, недоступные кнопки и отсутствующие части намерения не дают, строка называется своим id.
+- `CHECK_SIZE` и реэкспорт `SHEET_CHECK_SIZE` убраны: раскладка берёт `check_box::CHECK_SIDE`.
+
+### Многострочное поле
+
+- `components/text_area.rs`: `NSTextView` (подкласс `ShellioTextArea`) в `NSScrollView` внутри подложки `.field` (заливка `surface`, линия `line-2`, в фокусе линия и кольцо `nav-line`). Правку пользователя ловит `didChangeText` (её не зовёт `setString:` владельца — эхо без намерения), значение ставится, только если оно другое. Плейсхолдер — подпись `text-3` под прозрачным текстовым видом. Высота — `rows` строк `lh-body` с отступами и линией (`text_area_height`). Признаки `NSTextView` и `NSTextContainer` добавлены в `objc2-app-kit`; `Cargo.lock` признаков не хранит и не изменился.
+- ⚠️ Маршрутизатор: текстовый вид не редактор поля, поэтому `responder_kind` отдавал `Other` → `Plate`: буквы sheet глотал, `Enter` исполнял главное действие. Добавлены `KeyResponder::TextArea` (редактируемый `NSText` без роли редактора поля) и `Responder::TextArea` → `SheetFocus::Field { multiline: true }`: буквы, `Space` и `Enter` идут полю, `Cmd-Enter` — главное действие, `Tab` — круг sheet (тест `sheet_text_area_keeps_enter_and_cmd_enter_runs_the_primary_action`). Вне sheet многострочное поле ведёт себя как поле (`native`, режим `Input`). Файлы `key_monitor.rs`, `key_router.rs` и `current_focus` в `window_ui.rs` вне списка задачи: без них пункт «`Enter` переводит строку» не выполняется.
+- `input_view` поднимался от любого `NSText` к его `NSTextField` и у текстового вида не находил ничего: `Tab` всегда начинал круг с первого контрола. Теперь подъём только у редактора поля, текстовый вид — сам ввод.
+- Наблюдатель `on_field_focus` у многострочного поля не вызывается: он нужен полям панелей (строка фильтра, имя в строке), поле sheet режим панели не меняет.
+
+### Ключи `ui.inspect`
+
+Под содержимым тела `<ck>.body.content` (их сверяет правка прототипа задачи 35): `folders.tabs`, `folders.tabs.<n>` с `.label`, `folders.label`, `folders.field` (`TextField` или `TextArea`), `folders.field.button` с `.label`, `folders.choose` с `.label`, `folders.note`, строки `folders.row.<n>` (номер по порядку, id узла — с id строки) с `.label`, `.sub`, `.button.<k>` с `.label`, `.show` (`SheetShow`, признак выбора) с `.check` и `.label` — `folders_keys`.
+
+### Не наблюдалось
+
+- Вид живьём не наблюдался: окно форму папок ещё не открывает (задача 34.3), `on_form_intent` получил ветви новых намерений без действия.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-appkit shellio"` — первый прогон (`check-fast-1.log`) упал на `clippy::type_complexity` у получателя правки `TextArea`, исправлено псевдонимом `OnChange`; второй (`check-fast-2.log`) — код 0.

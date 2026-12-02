@@ -481,7 +481,11 @@ impl Drop for Popover {
 /// Вид, который держит ввод окна: ответчик-вид, у редактора поля — его поле.
 pub(crate) fn input_view(responder: &NSResponder) -> Option<Retained<NSView>> {
     let mut view = responder.downcast_ref::<NSView>()?.retain();
-    if responder.downcast_ref::<NSText>().is_some() {
+    // Многострочное поле — сам текстовый вид; редактор поля стоит за своим полем.
+    if responder
+        .downcast_ref::<NSText>()
+        .is_some_and(NSText::isFieldEditor)
+    {
         loop {
             // SAFETY: предок вида читается на главном потоке, пока вид жив; результат удерживается.
             view = unsafe { view.superview() }?;

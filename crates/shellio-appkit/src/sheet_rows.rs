@@ -26,6 +26,7 @@ use crate::overview::{
 use crate::panel_stub::layered;
 use crate::piece::ns_rect;
 use crate::popover_rows::{ROW_MARGIN, ROW_PAD_Y, put_in, typeset};
+use crate::sheet_folders::SheetFolders;
 use crate::sheet_form::SheetForm;
 use crate::style;
 
@@ -55,23 +56,24 @@ pub enum SheetPart {
 }
 
 /// Тело sheet: место под компонент владельца ([`crate::Sheet::set_body`]) высотой содержимого,
-/// строки самого sheet, высоту которых даёт их раскладка, или форма самого sheet.
+/// строки самого sheet, высоту которых даёт их раскладка, форма самого sheet или форма папок.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SheetBodyContent {
     Blank(f64),
     Parts(Vec<SheetPart>),
     Form(SheetForm),
+    Folders(SheetFolders),
 }
 
 impl SheetBodyContent {
-    /// Высота содержимого тела без полей при межстрочных интервалах `lines`. У формы набор
-    /// примечания и ширины кнопок меряет вид sheet: здесь её высоты нет.
+    /// Высота содержимого тела без полей при межстрочных интервалах `lines`. У форм набор
+    /// примечания и ширины кнопок меряет вид sheet: здесь их высоты нет.
     #[must_use]
     pub fn height(&self, lines: OverviewLines) -> Option<f64> {
         match self {
             Self::Blank(height) => Some(*height),
             Self::Parts(parts) => Some(sheet_rows_layout(0.0, parts, lines).1),
-            Self::Form(_) => None,
+            Self::Form(_) | Self::Folders(_) => None,
         }
     }
 }

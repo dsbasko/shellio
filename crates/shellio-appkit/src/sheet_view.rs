@@ -40,6 +40,7 @@ use crate::sheet::{
     SHEET_WIDTH, SheetAction, SheetFocus, SheetSpec, focus_cycle, layout, note_width, reveal,
     scroll_by, sub_width,
 };
+use crate::sheet_folders::SheetFoldersView;
 use crate::sheet_form::{FORM_LEAD, SheetFormIntent, SheetFormView};
 use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, lines};
 use crate::status_line::key_badges;
@@ -279,6 +280,10 @@ pub struct Sheet {
     /// строится при первой форме.
     form_host: Retained<SheetBox>,
     form: RefCell<Option<SheetFormView>>,
+    /// Форма папок из состава ([`SheetBodyContent::Folders`]) в своём виде внутри содержимого;
+    /// строится при первой форме папок.
+    folders_host: Retained<SheetBox>,
+    folders: RefCell<Option<SheetFoldersView>>,
     on_form: Rc<Box<dyn Fn(SheetFormIntent)>>,
     app: App,
     footer: Retained<SheetBox>,
@@ -350,6 +355,9 @@ impl Sheet {
         let form_host = SheetBox::document(mtm);
         form_host.setHidden(true);
         document.addSubview(&form_host);
+        let folders_host = SheetBox::document(mtm);
+        folders_host.setHidden(true);
+        document.addSubview(&folders_host);
         let footer = SheetBox::new(mtm);
         skin.addSubview(&footer);
         let footer_line = SheetBox::new(mtm);
@@ -378,6 +386,8 @@ impl Sheet {
             rows,
             form_host,
             form: RefCell::new(None),
+            folders_host,
+            folders: RefCell::new(None),
             on_form: Rc::new(Box::new(on_form)),
             app: *app,
             footer,
@@ -421,7 +431,9 @@ impl Sheet {
         self.note.setHidden(content.note.is_none());
         let parts: &[SheetPart] = match &content.body {
             SheetBodyContent::Parts(parts) => parts,
-            SheetBodyContent::Blank(_) | SheetBodyContent::Form(_) => &[],
+            SheetBodyContent::Blank(_)
+            | SheetBodyContent::Form(_)
+            | SheetBodyContent::Folders(_) => &[],
         };
         self.rows_host
             .setHidden(!matches!(content.body, SheetBodyContent::Parts(_)));
@@ -439,6 +451,20 @@ impl Sheet {
                 )
             });
             view.set_form(form);
+        }
+        self.folders_host
+            .setHidden(!matches!(content.body, SheetBodyContent::Folders(_)));
+        if let SheetBodyContent::Folders(folders) = &content.body {
+            let mut view = self.folders.borrow_mut();
+            let view = view.get_or_insert_with(|| {
+                SheetFoldersView::new(
+                    &self.app,
+                    Retained::into_super(self.folders_host.clone()),
+                    &self.theme.get(),
+                    &self.on_form,
+                )
+            });
+            view.set_folders(folders);
         }
         // Другой sheet открывается с начала тела; тот же, пересобранный по состоянию (галочка,
         // доступность кнопки, примечание), сдвиг держит, как `scrollTop` браузера.
@@ -503,19 +529,31 @@ impl Sheet {
         if let Some(form) = self.form.borrow().as_ref() {
             form.set_theme(theme);
         }
+        if let Some(folders) = self.folders.borrow().as_ref() {
+            folders.set_theme(theme);
+        }
         self.apply_theme();
     }
 
-    /// Отдаёт ввод полю формы тела (`data-autofocus` прототипа). `false` — формы нет или sheet
-    /// скрыт.
+    /// Отдаёт ввод полю формы тела (`data-autofocus` прототипа). `false` — формы с полем нет или
+    /// sheet скрыт.
     pub fn focus_form(&self) -> bool {
-        if !self.shown.get() || !matches!(self.content.borrow().body, SheetBodyContent::Form(_)) {
+        if !self.shown.get() {
             return false;
         }
-        self.form
-            .borrow()
-            .as_ref()
-            .is_some_and(SheetFormView::focus)
+        match self.content.borrow().body {
+            SheetBodyContent::Form(_) => self
+                .form
+                .borrow()
+                .as_ref()
+                .is_some_and(SheetFormView::focus),
+            SheetBodyContent::Folders(_) => self
+                .folders
+                .borrow()
+                .as_ref()
+                .is_some_and(SheetFoldersView::focus),
+            SheetBodyContent::Blank(_) | SheetBodyContent::Parts(_) => false,
+        }
     }
 
     /// Ставит sheet верхним слоем окна `window` по размеру его содержимого.
@@ -840,16 +878,25 @@ impl Sheet {
             icon: content.icon.is_some(),
             title_line: self.title.intrinsicContentSize().height,
             sub,
-            body: content.body.height(lines(&theme)).unwrap_or_else(|| {
-                self.form
+            body: match &content.body {
+                SheetBodyContent::Form(_) => self
+                    .form
                     .borrow()
                     .as_ref()
-                    .map_or(0.0, |form| form.height(sub_width(sheet_width)))
-            }),
-            lead: if matches!(content.body, SheetBodyContent::Form(_)) {
-                FORM_LEAD
-            } else {
-                0.0
+                    .map_or(0.0, |form| form.height(sub_width(sheet_width))),
+                SheetBodyContent::Folders(_) => self
+                    .folders
+                    .borrow()
+                    .as_ref()
+                    .map_or(0.0, |folders| folders.height(sub_width(sheet_width))),
+                SheetBodyContent::Blank(_) | SheetBodyContent::Parts(_) => {
+                    content.body.height(lines(&theme)).unwrap_or(0.0)
+                }
+            },
+            lead: match &content.body {
+                SheetBodyContent::Form(_) => FORM_LEAD,
+                SheetBodyContent::Folders(folders) => folders.lead(),
+                SheetBodyContent::Blank(_) | SheetBodyContent::Parts(_) => 0.0,
             },
             note,
             buttons: widths,
@@ -923,6 +970,10 @@ impl Sheet {
             self.form_host.setFrame(whole);
             if let Some(form) = self.form.borrow().as_ref() {
                 form.place();
+            }
+            self.folders_host.setFrame(whole);
+            if let Some(folders) = self.folders.borrow().as_ref() {
+                folders.place();
             }
             let footer = local(frames.footer);
             self.footer.setFrame(footer.rect());
@@ -1023,6 +1074,11 @@ impl Sheet {
             SheetBodyContent::Form(_) => {
                 if let Some(form) = self.form.borrow().as_ref() {
                     nodes.extend(form.inspect(&document));
+                }
+            }
+            SheetBodyContent::Folders(_) => {
+                if let Some(folders) = self.folders.borrow().as_ref() {
+                    nodes.extend(folders.inspect(&document));
                 }
             }
             SheetBodyContent::Blank(_) => {}

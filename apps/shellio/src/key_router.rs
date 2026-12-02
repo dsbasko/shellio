@@ -74,6 +74,8 @@ pub enum Responder {
     Button,
     /// Поле открытого наложения: запрос палитры или строка `:`.
     OverlayField,
+    /// Многострочное поле: печатаемые клавиши и `Enter` принадлежат ему.
+    TextArea,
 }
 
 /// Панель с фокусом видимой части открытой рабочей области.
@@ -200,7 +202,7 @@ impl<R, E> Default for KeyRouter<R, E> {
 fn native(responder: Responder, chord: Chord) -> bool {
     let bare = chord.mods == shellio_keymap::Mods::NONE;
     match responder {
-        Responder::Field => chord.types_text(),
+        Responder::Field | Responder::TextArea => chord.types_text(),
         Responder::TabStrip | Responder::Button => {
             bare && (chord.key == SPACE || chord.key == ENTER)
         }
@@ -274,10 +276,11 @@ pub fn sheet_key(chord: Chord) -> SheetKey {
 
 /// Что держит фокус внутри sheet по ответчику окна. Кнопка подвала — нажимаемый контрол: её
 /// нажатие исполняет действие той же целью, что щелчок, а недоступная кнопка фокус не берёт.
-/// Многострочных полей в sheet пока нет.
+/// В многострочном поле `Enter` переводит строку.
 fn sheet_focus(responder: Responder) -> SheetFocus {
     match responder {
         Responder::Field | Responder::OverlayField => SheetFocus::Field { multiline: false },
+        Responder::TextArea => SheetFocus::Field { multiline: true },
         Responder::Button => SheetFocus::Control,
         Responder::None | Responder::Body | Responder::TabStrip => SheetFocus::Plate,
     }
@@ -286,7 +289,7 @@ fn sheet_focus(responder: Responder) -> SheetFocus {
 /// Что держит фокус внутри поповера по ответчику окна.
 fn popover_focus(responder: Responder) -> PopoverFocus {
     match responder {
-        Responder::Field | Responder::OverlayField => PopoverFocus::Field,
+        Responder::Field | Responder::OverlayField | Responder::TextArea => PopoverFocus::Field,
         Responder::Button => PopoverFocus::Control,
         Responder::None | Responder::Body | Responder::TabStrip => PopoverFocus::Plate,
     }
@@ -643,7 +646,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
 
     /// Режим, по которому разбирается событие: поле с вводом — всегда `Input`.
     fn effective(&self, focus: &Focus<R>) -> Mode {
-        if focus.responder == Responder::Field {
+        if matches!(focus.responder, Responder::Field | Responder::TextArea) {
             return Mode::Input;
         }
         focus
@@ -746,7 +749,8 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             | Responder::Field
             | Responder::TabStrip
             | Responder::Button
-            | Responder::OverlayField => {
+            | Responder::OverlayField
+            | Responder::TextArea => {
                 let plugin = focus.panel.as_ref().map(|panel| panel.plugin.as_str());
                 Keymap::contexts(mode, plugin)
             }
@@ -2399,6 +2403,32 @@ mod tests {
             })
         );
         assert_eq!(down(&mut router, &field, "Cmd-j"), Decision::Swallow);
+        assert!(router.sheet().is_some());
+    }
+
+    /// Многострочное поле sheet набирает буквы и `Enter` (перевод строки), главное действие
+    /// исполняет `Cmd-Enter`, `Tab` ведёт фокус sheet.
+    #[test]
+    fn sheet_text_area_keeps_enter_and_cmd_enter_runs_the_primary_action() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.open_sheet(sheet_actions());
+        let area = focus(Responder::TextArea, FIELD);
+        for key in ["a", "o", "Enter", "Space"] {
+            assert_eq!(
+                press(&mut router, &table, &area, key),
+                Decision::Pass,
+                "{key}"
+            );
+        }
+        assert_eq!(
+            press(&mut router, &table, &area, "Cmd-Enter"),
+            sheet(SheetIntent::Run(2))
+        );
+        assert_eq!(
+            press(&mut router, &table, &area, "Tab"),
+            sheet(SheetIntent::FocusNext)
+        );
         assert!(router.sheet().is_some());
     }
 

@@ -3,13 +3,41 @@
 //! `textarea` в три строки) с кнопкой справа (`display: flex; gap: 8px`), примечание `.add-note`
 //! и список `.add-list` из строк `.row.quiet` с моноширинным путём, подписью и малыми кнопками
 //! справа (`.row-r`), у находки поиска — галочка `.scan-show` справа от строки. Чистая часть —
-//! состав и раскладка [`sheet_folders_layout`].
+//! состав, раскладка [`sheet_folders_layout`] и разбор нажатий [`folders_intent`], вид —
+//! [`SheetFoldersView`] в содержимом тела sheet.
 
-use crate::button::{BUTTON_HEIGHT, SMALL_BUTTON_HEIGHT};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSAccessibility, NSAccessibilityCheckBoxRole, NSControl, NSFont, NSFontWeightMedium,
+    NSFontWeightRegular, NSTextAlignment, NSTextField, NSView,
+};
+use objc2_foundation::{NSNumber, NSRect, NSString};
+use shellio_theme::AppTheme;
+
+use crate::app::App;
+use crate::button::{
+    BUTTON_HEIGHT, ButtonKind, ButtonPress, ButtonSize, PushButton, SMALL_BUTTON_HEIGHT,
+    button_paint, button_width,
+};
+use crate::check_box::{CHECK_SIDE, CheckBox, CheckState};
 use crate::chrome_bar::Frame;
+use crate::components::text_area::{TextArea, text_area_height};
+use crate::components::text_field::{TextField, TextFieldIntent, TextFieldState, preferred_height};
 use crate::context_bar::segments_layout;
+use crate::crumb_bar::{centered, place_small, single, small_width};
+use crate::font;
+use crate::inspect::{self, InspectNode};
+use crate::layer::{self, without_actions};
+use crate::own::{Callback, Detach, bind_target};
+use crate::panel_stub::{layered, lined_text};
+use crate::piece::place;
 use crate::popover_rows::{ROW_MARGIN, ROW_PAD_Y};
-use crate::sheet_form::SheetFormButton;
+use crate::sheet_form::{SheetFormButton, SheetFormIntent};
+use crate::style;
 
 /// Вкладки: `<div style="margin:2px 0 10px">`. Верхнее поле схлопывается за край содержимого
 /// тела sheet, и содержимое начинается ниже на него.
@@ -30,9 +58,13 @@ const ROW_PAD_X: f64 = 8.0;
 /// Промежуток строки и галочки справа (`.scan-row { gap: 8px }`), кнопок в `.row-r` (`gap: 6px`).
 const SHOW_GAP: f64 = 8.0;
 const TRAIL_GAP: f64 = 6.0;
-/// Галочка `.check` и промежуток до её подписи (`.scan-show { gap: 6px }`).
-pub const CHECK_SIZE: f64 = 14.0;
+/// Промежуток текста строки и её кнопок справа (`.row { gap: 8px }`).
+const ROW_GAP: f64 = 8.0;
+/// Промежуток галочки `.check` и её подписи (`.scan-show { gap: 6px }`).
 const CHECK_GAP: f64 = 6.0;
+/// Поле подписи сегмента (`.seg-i { padding: 0 9px }`) и линия между сегментами.
+const SEGMENT_PAD: f64 = 9.0;
+const SEGMENT_BORDER: f64 = 1.0;
 
 /// Вкладка-сегмент. Недоступная не переключается и объясняет себя подсказкой и AX-help.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,7 +243,7 @@ pub fn sheet_folders_layout(width: f64, spec: &SheetFoldersSpec) -> SheetFolders
         .iter()
         .map(|row| {
             let height = (2.0 * ROW_PAD_Y + row.text).max(spec.row);
-            let show_width = row.show.map(|label| CHECK_SIZE + CHECK_GAP + label);
+            let show_width = row.show.map(|label| CHECK_SIDE + CHECK_GAP + label);
             let row_width =
                 (width - 2.0 * ROW_MARGIN - show_width.map_or(0.0, |show| SHOW_GAP + show))
                     .max(0.0);
@@ -236,8 +268,8 @@ pub fn sheet_folders_layout(width: f64, spec: &SheetFoldersSpec) -> SheetFolders
             buttons.reverse();
             let show = row.show.zip(show_width).map(|(label, show)| {
                 let x = width - show;
-                let check = Frame::new(x, y + (height - CHECK_SIZE) / 2.0, CHECK_SIZE, CHECK_SIZE);
-                let text = Frame::new(x + CHECK_SIZE + CHECK_GAP, y, label, height);
+                let check = Frame::new(x, y + (height - CHECK_SIDE) / 2.0, CHECK_SIDE, CHECK_SIDE);
+                let text = Frame::new(x + CHECK_SIDE + CHECK_GAP, y, label, height);
                 (check, text)
             });
             y += height;
@@ -257,6 +289,925 @@ pub fn sheet_folders_layout(width: f64, spec: &SheetFoldersSpec) -> SheetFolders
         note,
         rows,
         height: y,
+    }
+}
+
+/// Кадры названия и подписи строки внутри кадров строки `frames`: от поля строки слева до её
+/// кнопок через 8 (`.row { gap: 8px }`) или до поля справа, набор по середине высоты строки.
+/// `sub` — высота строки подписи, если она есть.
+#[must_use]
+pub fn folder_row_text(
+    frames: &SheetFolderRowFrames,
+    title: f64,
+    sub: Option<f64>,
+) -> (Frame, Option<Frame>) {
+    let row = frames.row;
+    let x = row.x + ROW_PAD_X;
+    let right = frames
+        .buttons
+        .first()
+        .map_or(row.x + row.width - ROW_PAD_X, |button| button.x - ROW_GAP);
+    let width = (right - x).max(0.0);
+    let top = row.y + (row.height - title - sub.unwrap_or(0.0)) / 2.0;
+    (
+        Frame::new(x, top, width, title),
+        sub.map(|sub| Frame::new(x, top + title, width, sub)),
+    )
+}
+
+/// Нажимаемая часть формы папок: место в составе, а не id — его даёт [`folders_intent`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderControl {
+    Tab(usize),
+    FieldButton,
+    Choose,
+    /// Малая кнопка `button` строки `row` по порядку состава.
+    RowButton {
+        row: usize,
+        button: usize,
+    },
+    /// Галочка строки `row`.
+    Show(usize),
+}
+
+/// Намерение нажатия `control` в составе `folders`. Недоступная или текущая вкладка, недоступная
+/// кнопка и часть, которой в составе нет, намерения не дают.
+#[must_use]
+pub fn folders_intent(folders: &SheetFolders, control: FolderControl) -> Option<SheetFormIntent> {
+    let enabled = |button: &SheetFormButton| button.enabled;
+    match control {
+        FolderControl::Tab(at) => folders
+            .tabs
+            .get(at)
+            .filter(|tab| tab.enabled && !tab.on)
+            .map(|_| SheetFormIntent::Tab(at)),
+        FolderControl::FieldButton => folders
+            .field
+            .as_ref()?
+            .button
+            .as_ref()
+            .filter(|button| enabled(button))
+            .map(|_| SheetFormIntent::FieldButton),
+        FolderControl::Choose => folders
+            .choose
+            .as_ref()
+            .filter(|button| enabled(button))
+            .map(|_| SheetFormIntent::Choose),
+        FolderControl::RowButton { row, button } => {
+            let row = folders.rows.get(row)?;
+            row.buttons.get(button).filter(|button| enabled(button))?;
+            Some(SheetFormIntent::RowButton {
+                row: row.id.clone(),
+                button,
+            })
+        }
+        FolderControl::Show(row) => {
+            let row = folders.rows.get(row)?;
+            row.show.as_ref()?;
+            Some(SheetFormIntent::Show {
+                row: row.id.clone(),
+            })
+        }
+    }
+}
+
+/// Ключи сверки формы папок под узлом `parent` по порядку частей: `<parent>.folders.tabs` с
+/// сегментами `.tabs.<n>` и `.label`, `.label`, `.field` с кнопкой `.field.button` и `.label`,
+/// `.choose` и `.label`, `.note`, строки `.row.<n>` с `.label`, `.sub`, кнопками `.button.<k>` и
+/// `.label`, галочкой `.show` с `.check` и `.label`. Строки нумеруются по порядку, как `bodyKeys`.
+#[must_use]
+pub fn folders_keys(parent: &str, folders: &SheetFolders) -> Vec<String> {
+    let base = format!("{parent}.folders");
+    let mut keys = Vec::new();
+    if !folders.tabs.is_empty() {
+        keys.push(format!("{base}.tabs"));
+        for n in 1..=folders.tabs.len() {
+            keys.push(format!("{base}.tabs.{n}"));
+            keys.push(format!("{base}.tabs.{n}.label"));
+        }
+    }
+    if let Some(field) = &folders.field {
+        keys.push(format!("{base}.label"));
+        keys.push(format!("{base}.field"));
+        if field.button.is_some() {
+            keys.push(format!("{base}.field.button"));
+            keys.push(format!("{base}.field.button.label"));
+        }
+    }
+    if folders.choose.is_some() {
+        keys.push(format!("{base}.choose"));
+        keys.push(format!("{base}.choose.label"));
+    }
+    if folders.note.is_some() {
+        keys.push(format!("{base}.note"));
+    }
+    for (index, row) in folders.rows.iter().enumerate() {
+        let key = format!("{base}.row.{}", index + 1);
+        keys.push(key.clone());
+        keys.push(format!("{key}.label"));
+        if row.sub.is_some() {
+            keys.push(format!("{key}.sub"));
+        }
+        for k in 1..=row.buttons.len() {
+            keys.push(format!("{key}.button.{k}"));
+            keys.push(format!("{key}.button.{k}.label"));
+        }
+        if row.show.is_some() {
+            keys.push(format!("{key}.show"));
+            keys.push(format!("{key}.show.check"));
+            keys.push(format!("{key}.show.label"));
+        }
+    }
+    keys
+}
+
+/// Виды строки: подложка под кадр строки (`.row.quiet` без заливки), название, подпись, малые
+/// кнопки из запаса строки и галочка с подписью — кнопка, внутри которой флажок.
+struct RowViews {
+    fill: Retained<NSView>,
+    title: Retained<NSTextField>,
+    sub: Retained<NSTextField>,
+    buttons: Vec<Retained<PushButton>>,
+    show: Retained<PushButton>,
+    check: CheckBox,
+}
+
+/// Состав и получатель намерений: их читают цели контролов в момент нажатия.
+struct Press {
+    folders: RefCell<Option<SheetFolders>>,
+    on_intent: Callback<Box<dyn Fn(SheetFormIntent)>>,
+}
+
+impl Press {
+    fn press(&self, control: FolderControl) {
+        let intent = self
+            .folders
+            .borrow()
+            .as_ref()
+            .and_then(|folders| folders_intent(folders, control));
+        if let Some(intent) = intent {
+            self.on_intent.call(|on_intent| on_intent(intent));
+        }
+    }
+}
+
+/// Форма папок на главном потоке в своём виде-хосте с перевёрнутой осью. Поля, кнопки и вкладки
+/// строятся один раз, строки и их кнопки берутся из запаса: состав меняет
+/// [`SheetFoldersView::set_folders`], каретка и фокус при этом остаются на месте.
+pub(crate) struct SheetFoldersView {
+    host: Retained<NSView>,
+    press: Rc<Press>,
+    targets: RefCell<Detach>,
+    tabs_group: Retained<NSView>,
+    tabs: RefCell<Vec<Retained<PushButton>>>,
+    separators: RefCell<Vec<Retained<NSView>>>,
+    label: Retained<NSTextField>,
+    line: TextField,
+    area: TextArea,
+    field_button: Retained<PushButton>,
+    choose: Retained<PushButton>,
+    note: Retained<NSTextField>,
+    rows: RefCell<Vec<RowViews>>,
+    theme: Cell<AppTheme>,
+}
+
+impl SheetFoldersView {
+    /// `on_intent` получает намерения формы на главном потоке изнутри AppKit и не должен синхронно
+    /// трогать sheet.
+    pub(crate) fn new(
+        app: &App,
+        host: Retained<NSView>,
+        theme: &AppTheme,
+        on_intent: &Rc<Box<dyn Fn(SheetFormIntent)>>,
+    ) -> Self {
+        let mtm = app.mtm();
+        let press = Rc::new(Press {
+            folders: RefCell::new(None),
+            on_intent: Callback::new(on_intent, "SheetFolders.press"),
+        });
+        let tabs_group = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+        layered(&tabs_group);
+        tabs_group.setClipsToBounds(true);
+        host.addSubview(&tabs_group);
+        let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        host.addSubview(&label);
+        let changed = Callback::new(on_intent, "SheetFolders.field");
+        // `Enter` и `Esc` поля разбирает слой sheet маршрутизатора: здесь остаётся только ввод.
+        let line = TextField::new(app, theme, TextFieldState::default(), "", move |intent| {
+            if let TextFieldIntent::Changed(value) = intent {
+                changed.call(|on_intent| on_intent(SheetFormIntent::Changed(value)));
+            }
+        });
+        place(&host, line.ns_view(), Frame::new(0.0, 0.0, 0.0, 0.0), None);
+        let typed = Callback::new(on_intent, "SheetFolders.area");
+        let area = TextArea::new(mtm, theme, "", move |value| {
+            typed.call(|on_intent| on_intent(SheetFormIntent::Changed(value)));
+        });
+        host.addSubview(area.view());
+        let note = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+        host.addSubview(&note);
+        let view = SheetFoldersView {
+            host,
+            press,
+            targets: RefCell::new(Detach::default()),
+            tabs_group,
+            tabs: RefCell::new(Vec::new()),
+            separators: RefCell::new(Vec::new()),
+            label,
+            line,
+            area,
+            field_button: PushButton::new(mtm, ""),
+            choose: PushButton::new(mtm, ""),
+            note,
+            rows: RefCell::new(Vec::new()),
+            theme: Cell::new(*theme),
+        };
+        for (button, control) in [
+            (&view.field_button, FolderControl::FieldButton),
+            (&view.choose, FolderControl::Choose),
+        ] {
+            view.host.addSubview(button);
+            view.bind(button, control);
+        }
+        view
+    }
+
+    /// Цель контрола: нажатие разбирает [`folders_intent`] по составу в момент нажатия.
+    fn bind(&self, control: &NSControl, at: FolderControl) {
+        let press = Rc::downgrade(&self.press);
+        bind_target(
+            &mut self.targets.borrow_mut(),
+            MainThreadMarker::from(&*self.host),
+            control,
+            Box::new(move || {
+                if let Some(press) = press.upgrade() {
+                    press.press(at);
+                }
+            }),
+        );
+    }
+
+    fn row_views(&self, at: usize) -> RowViews {
+        let mtm = MainThreadMarker::from(&*self.host);
+        let fill = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+        self.host.addSubview(&fill);
+        let title = single(mtm);
+        let sub = single(mtm);
+        self.host.addSubview(&title);
+        self.host.addSubview(&sub);
+        let show = PushButton::new(mtm, "");
+        // SAFETY: роль доступности — неизменяемая константа AppKit.
+        show.setAccessibilityRole(Some(unsafe { NSAccessibilityCheckBoxRole }));
+        let check = CheckBox::new(mtm, "");
+        // Флажок внутри кнопки: элемент доступности и фокус — сама кнопка.
+        check.view().setAccessibilityElement(false);
+        show.addSubview(check.view());
+        self.host.addSubview(&show);
+        self.bind(&show, FolderControl::Show(at));
+        let press = Rc::downgrade(&self.press);
+        check.on_press(move || {
+            if let Some(press) = press.upgrade() {
+                press.press(FolderControl::Show(at));
+            }
+        });
+        RowViews {
+            fill,
+            title,
+            sub,
+            buttons: Vec::new(),
+            show,
+            check,
+        }
+    }
+
+    /// Новый состав. Значения полей меняются, только если они другие: эхо введённого не трогает
+    /// каретку.
+    pub(crate) fn set_folders(&self, folders: &SheetFolders) {
+        if self.press.folders.borrow().as_ref() == Some(folders) {
+            return;
+        }
+        let mtm = MainThreadMarker::from(&*self.host);
+        self.tabs_group.setHidden(folders.tabs.is_empty());
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            let mut separators = self.separators.borrow_mut();
+            while tabs.len() < folders.tabs.len() {
+                let at = tabs.len();
+                let button = PushButton::new(mtm, "");
+                self.tabs_group.addSubview(&button);
+                self.bind(&button, FolderControl::Tab(at));
+                if at > 0 {
+                    let line = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+                    layered(&line);
+                    self.tabs_group.addSubview(&line);
+                    separators.push(line);
+                }
+                tabs.push(button);
+            }
+            for (at, button) in tabs.iter().enumerate() {
+                let tab = folders.tabs.get(at);
+                button.setHidden(tab.is_none());
+                if let Some(line) = at.checked_sub(1).and_then(|at| separators.get(at)) {
+                    line.setHidden(tab.is_none());
+                }
+                let Some(tab) = tab else {
+                    continue;
+                };
+                let title = NSString::from_str(&tab.title);
+                button.label().setStringValue(&title);
+                button.setAccessibilityLabel(Some(&title));
+                button.setEnabled(tab.enabled);
+                let help = tab.help.as_deref().unwrap_or_default();
+                button.set_hint(help, help);
+            }
+        }
+        let field = folders.field.as_ref();
+        let multiline = field.is_some_and(|field| field.lines > 1);
+        self.label.setHidden(field.is_none());
+        self.line.set_hidden(field.is_none() || multiline);
+        self.area.view().setHidden(!multiline);
+        if let Some(field) = field {
+            if multiline {
+                self.area.set_label(&field.label);
+                self.area.set_placeholder(&field.placeholder);
+                self.area.set_value(&field.value);
+            } else {
+                self.line.set_label(&field.label);
+                self.line.set_state(TextFieldState {
+                    value: field.value.clone(),
+                    placeholder: field.placeholder.clone(),
+                    editable: true,
+                });
+            }
+        }
+        let field_button = field.and_then(|field| field.button.as_ref());
+        for (button, spec) in [
+            (&self.field_button, field_button),
+            (&self.choose, folders.choose.as_ref()),
+        ] {
+            button.setHidden(spec.is_none());
+            if let Some(spec) = spec {
+                let title = NSString::from_str(&spec.title);
+                button.label().setStringValue(&title);
+                button.setAccessibilityLabel(Some(&title));
+                button.setEnabled(spec.enabled);
+            }
+        }
+        self.note.setHidden(folders.note.is_none());
+        {
+            let mut rows = self.rows.borrow_mut();
+            while rows.len() < folders.rows.len() {
+                let views = self.row_views(rows.len());
+                rows.push(views);
+            }
+            for (at, views) in rows.iter_mut().enumerate() {
+                let row = folders.rows.get(at);
+                views.fill.setHidden(row.is_none());
+                views.title.setHidden(row.is_none());
+                views.sub.setHidden(row.is_none_or(|row| row.sub.is_none()));
+                views
+                    .show
+                    .setHidden(row.is_none_or(|row| row.show.is_none()));
+                let specs = row.map_or(&[][..], |row| row.buttons.as_slice());
+                while views.buttons.len() < specs.len() {
+                    let button = PushButton::new(mtm, "");
+                    self.host.addSubview(&button);
+                    self.bind(
+                        &button,
+                        FolderControl::RowButton {
+                            row: at,
+                            button: views.buttons.len(),
+                        },
+                    );
+                    views.buttons.push(button);
+                }
+                for (index, button) in views.buttons.iter().enumerate() {
+                    let spec = specs.get(index);
+                    button.setHidden(spec.is_none());
+                    if let Some(spec) = spec {
+                        let title = NSString::from_str(&spec.title);
+                        button.label().setStringValue(&title);
+                        button.setAccessibilityLabel(Some(&title));
+                        button.setEnabled(spec.enabled);
+                    }
+                }
+                let Some(row) = row else {
+                    continue;
+                };
+                views
+                    .fill
+                    .setAccessibilityLabel(Some(&NSString::from_str(&row.title)));
+                if let Some(show) = &row.show {
+                    let label = NSString::from_str(&show.label);
+                    views.show.label().setStringValue(&label);
+                    views.show.setAccessibilityLabel(Some(&label));
+                    let value = NSNumber::new_i32(i32::from(show.on));
+                    // SAFETY: значение AX флажка — `NSNumber`, как у `NSButton` с типом
+                    // переключателя.
+                    unsafe { views.show.setAccessibilityValue(Some(&value)) };
+                }
+            }
+        }
+        *self.press.folders.borrow_mut() = Some(folders.clone());
+        self.apply_theme();
+    }
+
+    pub(crate) fn set_theme(&self, theme: &AppTheme) {
+        self.theme.set(*theme);
+        self.line.set_theme(theme);
+        self.area.set_theme(theme);
+        self.apply_theme();
+    }
+
+    /// Отдаёт ввод полю формы (`data-autofocus` прототипа). `false` — поля нет.
+    pub(crate) fn focus(&self) -> bool {
+        let folders = self.press.folders.borrow();
+        match folders.as_ref().and_then(|folders| folders.field.as_ref()) {
+            Some(field) if field.lines > 1 => self.area.focus(),
+            Some(_) => self.line.focus(),
+            None => false,
+        }
+    }
+
+    fn apply_theme(&self) {
+        let theme = self.theme.get();
+        let colors = &theme.colors;
+        let held = self.press.folders.borrow();
+        let Some(folders) = held.as_ref() else {
+            return;
+        };
+        // SAFETY: веса шрифта — неизменяемые константы AppKit.
+        let (medium, regular) = unsafe { (NSFontWeightMedium, NSFontWeightRegular) };
+        let small = NSFont::systemFontOfSize_weight(theme.metrics.font.small, regular);
+        let small_on = NSFont::systemFontOfSize_weight(theme.metrics.font.small, medium);
+        let caption = NSFont::systemFontOfSize_weight(theme.metrics.font.caption, regular);
+        let mono = font::mono(theme.metrics.font.small);
+        let set = |field: &NSTextField, text: &str, font: &NSFont, color| {
+            let color = layer::ns_color(color);
+            field.setFont(Some(font));
+            field.setTextColor(Some(&color));
+            field.setAttributedStringValue(&style::typeset_text(text, font, &color, 0.0));
+        };
+        without_actions(|| {
+            if let Some(fill) = self.tabs_group.layer() {
+                layer::set_fill(&fill, colors.chrome);
+                layer::set_line(&fill, Some((colors.line, theme.metrics.line)));
+                layer::set_radius(&fill, theme.metrics.radius.control);
+            }
+            for line in self.separators.borrow().iter() {
+                if let Some(fill) = line.layer() {
+                    layer::set_fill(&fill, colors.line);
+                }
+            }
+        });
+        for (button, tab) in self.tabs.borrow().iter().zip(&folders.tabs) {
+            // `.seg-i.on`: фон `chrome-hi`, подпись `text` весом 500; иначе `text-3`.
+            let (font, color) = if tab.on {
+                (&small_on, colors.text)
+            } else {
+                (&small, colors.text_3)
+            };
+            set(button.label(), &tab.title, font, color);
+            if let Some(fill) = button.layer() {
+                without_actions(|| {
+                    if tab.on {
+                        layer::set_fill(&fill, colors.chrome_hi);
+                    } else {
+                        fill.setBackgroundColor(None);
+                    }
+                    layer::set_radius(&fill, 0.0);
+                });
+            }
+        }
+        // `.form-l`: `t-sm` весом 500 цветом `text-2` строкой тела.
+        let label_ink = layer::ns_color(colors.text_2);
+        self.label.setFont(Some(&small_on));
+        self.label.setTextColor(Some(&label_ink));
+        self.label.setAttributedStringValue(&lined_text(
+            folders
+                .field
+                .as_ref()
+                .map_or("", |field| field.label.as_str()),
+            &small_on,
+            &label_ink,
+            theme.metrics.line_height.body,
+            NSTextAlignment::Natural,
+        ));
+        // `.add-note`: `t-sm` цветом `text-2` строками `lh-sm`.
+        self.note.setFont(Some(&small));
+        self.note.setTextColor(Some(&label_ink));
+        self.note.setAttributedStringValue(&lined_text(
+            folders.note.as_deref().unwrap_or_default(),
+            &small,
+            &label_ink,
+            theme.metrics.line_height.small,
+            NSTextAlignment::Natural,
+        ));
+        let paint = |button: &PushButton, size: ButtonSize| {
+            let paint = button_paint(
+                ButtonKind::Plain,
+                ButtonPress::Rest,
+                button.isEnabled(),
+                colors.surface,
+                colors,
+            );
+            button.apply_sized(&paint, &theme, size);
+        };
+        paint(&self.field_button, ButtonSize::Regular);
+        paint(&self.choose, ButtonSize::Small);
+        for (views, row) in self.rows.borrow().iter().zip(&folders.rows) {
+            // `.row-t.mono` — моноширинный `t-sm` цветом `text`, `.row-s` — `t-cap` цветом `text-3`.
+            set(&views.title, &row.title, &mono, colors.text);
+            set(
+                &views.sub,
+                row.sub.as_deref().unwrap_or_default(),
+                &caption,
+                colors.text_3,
+            );
+            for button in views.buttons.iter().take(row.buttons.len()) {
+                paint(button, ButtonSize::Small);
+            }
+            if let Some(show) = &row.show {
+                // `.scan-show`: `t-sm` цветом `text-2` без подложки кнопки.
+                set(views.show.label(), &show.label, &small, colors.text_2);
+                if let Some(fill) = views.show.layer() {
+                    without_actions(|| {
+                        fill.setBackgroundColor(None);
+                        layer::set_line(&fill, None);
+                    });
+                }
+                let state = if show.on {
+                    CheckState::On
+                } else {
+                    CheckState::Off
+                };
+                views.check.set_state(state, colors);
+            }
+        }
+        drop(held);
+        self.place();
+    }
+
+    fn spec(&self, width: f64) -> SheetFoldersSpec {
+        let theme = self.theme.get();
+        let folders = self.press.folders.borrow();
+        let empty = SheetFolders {
+            tabs: Vec::new(),
+            field: None,
+            choose: None,
+            note: None,
+            rows: Vec::new(),
+        };
+        let folders = folders.as_ref().unwrap_or(&empty);
+        let small =
+            |button: &PushButton| small_width(ButtonKind::Plain, button.title_size().width, &[]);
+        let rows = self.rows.borrow();
+        SheetFoldersSpec {
+            tabs: self
+                .tabs
+                .borrow()
+                .iter()
+                .take(folders.tabs.len())
+                .map(|button| typeset(button.label()))
+                .collect(),
+            label_line: theme.metrics.line_height.body,
+            field: folders.field.as_ref().map(|field| {
+                if field.lines > 1 {
+                    text_area_height(&theme, field.lines)
+                } else {
+                    preferred_height(&theme)
+                }
+            }),
+            field_button: folders
+                .field
+                .as_ref()
+                .and_then(|field| field.button.as_ref())
+                .map(|_| {
+                    button_width(
+                        ButtonKind::Plain,
+                        self.field_button.title_size().width,
+                        None,
+                    )
+                }),
+            choose: folders.choose.as_ref().map(|_| small(&self.choose)),
+            note: folders
+                .note
+                .as_ref()
+                .map(|_| style::wrapped_height(&self.note, width + 2.0 * style::LABEL_INSET)),
+            row: theme.metrics.row,
+            rows: folders
+                .rows
+                .iter()
+                .zip(rows.iter())
+                .map(|(row, views)| SheetFolderRowSpec {
+                    text: theme.metrics.line_height.body
+                        + row
+                            .sub
+                            .as_ref()
+                            .map_or(0.0, |_| theme.metrics.line_height.caption),
+                    buttons: views
+                        .buttons
+                        .iter()
+                        .take(row.buttons.len())
+                        .map(|button| small(button))
+                        .collect(),
+                    show: row.show.as_ref().map(|_| typeset(views.show.label())),
+                })
+                .collect(),
+        }
+    }
+
+    /// Высота формы шириной `width`.
+    pub(crate) fn height(&self, width: f64) -> f64 {
+        sheet_folders_layout(width, &self.spec(width)).height
+    }
+
+    /// Ставит части формы во всю ширину хоста.
+    pub(crate) fn place(&self) {
+        let theme = self.theme.get();
+        let width = self.host.frame().size.width;
+        let frames = sheet_folders_layout(width, &self.spec(width));
+        let host: &NSView = &self.host;
+        let aligned = |frame: Frame| {
+            host.backingAlignedRect_options(
+                frame.rect(),
+                objc2_foundation::NSAlignmentOptions::AlignAllEdgesNearest,
+            )
+        };
+        without_actions(|| {
+            if let Some((group, cells)) = &frames.tabs {
+                self.tabs_group.setFrame(aligned(*group));
+                let separators = self.separators.borrow();
+                for (at, (button, cell)) in self.tabs.borrow().iter().zip(cells).enumerate() {
+                    button.setFrame(cell.rect());
+                    let label = Frame::new(SEGMENT_PAD, 0.0, typeset(button.label()), cell.height);
+                    button.label().setFrame(style::label_field_rect(
+                        button,
+                        centered(button.label(), label),
+                    ));
+                    if let Some(line) = at.checked_sub(1).and_then(|at| separators.get(at)) {
+                        line.setFrame(
+                            Frame::new(
+                                cell.x - SEGMENT_BORDER,
+                                cell.y,
+                                SEGMENT_BORDER,
+                                cell.height,
+                            )
+                            .rect(),
+                        );
+                    }
+                }
+            }
+            if let Some(label) = frames.label {
+                self.label.setFrame(style::label_field_rect(host, label));
+            }
+            if let Some(field) = frames.field {
+                self.line.ns_view().setFrame(field.rect());
+                self.area.view().setFrame(field.rect());
+                self.area.place();
+            }
+            if let Some(frame) = frames.field_button {
+                self.field_button.setFrame(aligned(frame));
+                self.field_button
+                    .place_label(self.field_button.title_size());
+            }
+            if let Some(frame) = frames.choose {
+                self.choose.setFrame(aligned(frame));
+                place_small(
+                    &self.choose,
+                    ButtonKind::Plain,
+                    self.choose.title_size(),
+                    &[],
+                );
+            }
+            if let Some(note) = frames.note {
+                self.note.setFrame(style::label_field_rect(host, note));
+            }
+            let caption = theme.metrics.line_height.caption;
+            let folders = self.press.folders.borrow();
+            let specs = folders
+                .as_ref()
+                .map_or(&[][..], |folders| folders.rows.as_slice());
+            for ((views, row), placed) in self.rows.borrow().iter().zip(specs).zip(&frames.rows) {
+                views.fill.setFrame(placed.row.rect());
+                let (title, sub) = folder_row_text(
+                    placed,
+                    theme.metrics.line_height.body,
+                    row.sub.as_ref().map(|_| caption),
+                );
+                views.title.setFrame(style::label_field_rect(host, title));
+                if let Some(sub) = sub {
+                    views.sub.setFrame(style::label_field_rect(host, sub));
+                }
+                for (button, frame) in views.buttons.iter().zip(&placed.buttons) {
+                    button.setFrame(aligned(*frame));
+                    place_small(button, ButtonKind::Plain, button.title_size(), &[]);
+                }
+                if let Some((check, text)) = placed.show {
+                    let whole = Frame::new(
+                        check.x,
+                        placed.row.y,
+                        text.x + text.width - check.x,
+                        placed.row.height,
+                    );
+                    views.show.setFrame(aligned(whole));
+                    views.check.place(0.0, (whole.height - CHECK_SIDE) / 2.0);
+                    let label = Frame::new(CHECK_SIDE + CHECK_GAP, 0.0, text.width, whole.height);
+                    views.show.label().setFrame(style::label_field_rect(
+                        &views.show,
+                        centered(views.show.label(), label),
+                    ));
+                }
+            }
+        });
+    }
+
+    /// Узлы формы для `ui.inspect` внутри содержимого тела `parent` с ключами
+    /// [`folders_keys`]: id узлов строк несут id строки, ключи — номер по порядку.
+    pub(crate) fn inspect(&self, parent: &str) -> Vec<InspectNode> {
+        let folders = self.press.folders.borrow();
+        let Some(folders) = folders.as_ref() else {
+            return Vec::new();
+        };
+        let base = format!("{parent}.folders");
+        let mut nodes = Vec::new();
+        let label = |id: &str, owner: &str, field: &NSTextField| {
+            inspect::typeset_node(id, "Label", owner, field).with_ck(id.to_owned())
+        };
+        let button_node = |id: &str, owner: &str, button: &PushButton| {
+            inspect::node(
+                id,
+                "Button",
+                Some(owner),
+                button,
+                Some(button.isEnabled()),
+                None,
+            )
+            .with_ck(id.to_owned())
+        };
+        if !folders.tabs.is_empty() {
+            let group = format!("{base}.tabs");
+            nodes.push(
+                inspect::node(
+                    &group,
+                    "Segments",
+                    Some(parent),
+                    &self.tabs_group,
+                    None,
+                    None,
+                )
+                .with_ck(group.clone()),
+            );
+            let separators = self.separators.borrow();
+            for (at, (button, tab)) in self.tabs.borrow().iter().zip(&folders.tabs).enumerate() {
+                let id = format!("{group}.{}", at + 1);
+                let mut node = inspect::node(
+                    &id,
+                    "Segment",
+                    Some(&group),
+                    button,
+                    Some(button.isEnabled()),
+                    None,
+                );
+                node.facts.selected = Some(tab.on);
+                node.facts.help = tab.help.clone();
+                if let Some(line) = at.checked_sub(1).and_then(|at| separators.get(at)) {
+                    node.facts.frame.x -= SEGMENT_BORDER;
+                    node.facts.frame.width += SEGMENT_BORDER;
+                    node = node.with_line(line, style::Side::Left);
+                }
+                nodes.push(node.with_ck(id.clone()));
+                nodes.push(label(&format!("{id}.label"), &id, button.label()));
+            }
+        }
+        if let Some(field) = &folders.field {
+            nodes.push(label(&format!("{base}.label"), parent, &self.label));
+            let id = format!("{base}.field");
+            if field.lines > 1 {
+                nodes.push(self.area.inspect(&id, Some(parent)).with_ck(id.clone()));
+            } else {
+                nodes.extend(
+                    self.line
+                        .inspect(&id, Some(parent))
+                        .into_iter()
+                        .map(|node| {
+                            if node.id == id {
+                                node.with_ck(id.clone())
+                            } else {
+                                node
+                            }
+                        }),
+                );
+            }
+            if field.button.is_some() {
+                let button = format!("{id}.button");
+                nodes.push(button_node(&button, parent, &self.field_button));
+                nodes.push(label(
+                    &format!("{button}.label"),
+                    &button,
+                    self.field_button.label(),
+                ));
+            }
+        }
+        if folders.choose.is_some() {
+            let id = format!("{base}.choose");
+            nodes.push(button_node(&id, parent, &self.choose));
+            nodes.push(label(&format!("{id}.label"), &id, self.choose.label()));
+        }
+        if folders.note.is_some() {
+            let id = format!("{base}.note");
+            nodes.push(
+                inspect::typeset_node(&id, "SheetNote", parent, &self.note).with_ck(id.clone()),
+            );
+        }
+        for (index, (views, row)) in self.rows.borrow().iter().zip(&folders.rows).enumerate() {
+            let id = format!("{base}.row.{}", row.id);
+            let ck = format!("{base}.row.{}", index + 1);
+            let mut node = inspect::node(&id, "SheetRow", Some(parent), &views.fill, None, None)
+                .with_ck(ck.clone());
+            node.facts.label = Some(row.title.clone());
+            nodes.push(node);
+            nodes.push(
+                inspect::typeset_node(&format!("{id}.title"), "Label", &id, &views.title)
+                    .with_ck(format!("{ck}.label")),
+            );
+            if row.sub.is_some() {
+                nodes.push(
+                    inspect::typeset_node(&format!("{id}.sub"), "Label", &id, &views.sub)
+                        .with_ck(format!("{ck}.sub")),
+                );
+            }
+            for (k, button) in views.buttons.iter().take(row.buttons.len()).enumerate() {
+                let button_id = format!("{id}.button.{}", k + 1);
+                let button_ck = format!("{ck}.button.{}", k + 1);
+                nodes.push(
+                    inspect::node(
+                        &button_id,
+                        "Button",
+                        Some(&id),
+                        button,
+                        Some(button.isEnabled()),
+                        None,
+                    )
+                    .with_ck(button_ck.clone()),
+                );
+                nodes.push(
+                    inspect::typeset_node(
+                        &format!("{button_id}.label"),
+                        "Label",
+                        &button_id,
+                        button.label(),
+                    )
+                    .with_ck(format!("{button_ck}.label")),
+                );
+            }
+            if let Some(show) = &row.show {
+                let show_id = format!("{id}.show");
+                let show_ck = format!("{ck}.show");
+                let mut node = inspect::node(
+                    &show_id,
+                    "SheetShow",
+                    Some(&id),
+                    &views.show,
+                    Some(true),
+                    None,
+                );
+                node.facts.selected = Some(show.on);
+                nodes.push(node.with_ck(show_ck.clone()));
+                nodes.push(
+                    views
+                        .check
+                        .node(&format!("{show_id}.check"), &show_id)
+                        .with_ck(format!("{show_ck}.check")),
+                );
+                nodes.push(
+                    inspect::typeset_node(
+                        &format!("{show_id}.label"),
+                        "Label",
+                        &show_id,
+                        views.show.label(),
+                    )
+                    .with_ck(format!("{show_ck}.label")),
+                );
+            }
+        }
+        nodes
+    }
+}
+
+impl Drop for SheetFoldersView {
+    fn drop(&mut self) {
+        self.targets.borrow_mut().run();
+    }
+}
+
+/// Ширина набора поля со всеми его атрибутами.
+fn typeset(field: &NSTextField) -> f64 {
+    if field.stringValue().length() == 0 {
+        0.0
+    } else {
+        objc2_app_kit::NSAttributedStringNSStringDrawing::size(&*field.attributedStringValue())
+            .width
     }
 }
 
@@ -405,5 +1356,164 @@ mod tests {
             ))
         );
         assert_eq!(frames.height, 36.0);
+    }
+
+    fn button(title: &str, enabled: bool) -> SheetFormButton {
+        SheetFormButton {
+            title: title.to_owned(),
+            enabled,
+        }
+    }
+
+    /// Форма «Найти в папке» с итогами: три вкладки (вторая недоступна), поле с «Найти», выбор
+    /// папок недоступен, строка находки с галочкой и строка занятого корня с двумя кнопками.
+    fn scan_form() -> SheetFolders {
+        let tab = |title: &str, on, enabled| SheetTab {
+            title: title.to_owned(),
+            on,
+            enabled,
+            help: (!enabled).then(|| "Клонирование по URL пока не поддерживается".to_owned()),
+        };
+        SheetFolders {
+            tabs: vec![
+                tab("Папки", false, true),
+                tab("Клонировать", false, false),
+                tab("Найти в папке", true, true),
+            ],
+            field: Some(SheetFolderField {
+                label: "Папка".to_owned(),
+                value: "~/src".to_owned(),
+                placeholder: String::new(),
+                lines: 1,
+                button: Some(button("Найти", true)),
+            }),
+            choose: Some(button("Выбрать папки…", false)),
+            note: Some("Найдено: 2 репозитория".to_owned()),
+            rows: vec![
+                SheetFolderRow {
+                    id: "/src/a".to_owned(),
+                    title: "/src/a".to_owned(),
+                    sub: Some("Будет добавлен как «a»".to_owned()),
+                    buttons: Vec::new(),
+                    show: Some(SheetShow {
+                        label: "Показать слева".to_owned(),
+                        on: false,
+                    }),
+                },
+                SheetFolderRow {
+                    id: "/src/b".to_owned(),
+                    title: "/src/b".to_owned(),
+                    sub: None,
+                    buttons: vec![button("Открыть там", true), button("Перенести сюда", false)],
+                    show: None,
+                },
+            ],
+        }
+    }
+
+    /// Нажатие разбирается по составу: текущая и недоступная вкладки, недоступные кнопки и части,
+    /// которых нет, намерения не дают; строки называются своим id.
+    #[test]
+    fn presses_resolve_to_intents_by_the_current_form() {
+        let form = scan_form();
+        let intent = |control| folders_intent(&form, control);
+        assert_eq!(intent(FolderControl::Tab(0)), Some(SheetFormIntent::Tab(0)));
+        assert_eq!(intent(FolderControl::Tab(1)), None, "недоступная");
+        assert_eq!(intent(FolderControl::Tab(2)), None, "текущая");
+        assert_eq!(intent(FolderControl::Tab(3)), None);
+        assert_eq!(
+            intent(FolderControl::FieldButton),
+            Some(SheetFormIntent::FieldButton)
+        );
+        assert_eq!(intent(FolderControl::Choose), None, "недоступная");
+        assert_eq!(
+            intent(FolderControl::RowButton { row: 1, button: 0 }),
+            Some(SheetFormIntent::RowButton {
+                row: "/src/b".to_owned(),
+                button: 0,
+            })
+        );
+        assert_eq!(intent(FolderControl::RowButton { row: 1, button: 1 }), None);
+        assert_eq!(intent(FolderControl::RowButton { row: 0, button: 0 }), None);
+        assert_eq!(
+            intent(FolderControl::Show(0)),
+            Some(SheetFormIntent::Show {
+                row: "/src/a".to_owned()
+            })
+        );
+        assert_eq!(intent(FolderControl::Show(1)), None, "строка без галочки");
+        assert_eq!(intent(FolderControl::Show(2)), None);
+        let mut bare = form.clone();
+        bare.field = None;
+        bare.choose = Some(button("Выбрать папки…", true));
+        assert_eq!(folders_intent(&bare, FolderControl::FieldButton), None);
+        assert_eq!(
+            folders_intent(&bare, FolderControl::Choose),
+            Some(SheetFormIntent::Choose)
+        );
+    }
+
+    /// Название и подпись — от поля строки 8 до кнопок через 8 (`.row { gap: 8px }`), набор по
+    /// середине высоты; строка без кнопок — до поля справа, без подписи — одна строка.
+    #[test]
+    fn row_text_runs_up_to_the_buttons() {
+        let frames = SheetFolderRowFrames {
+            row: Frame::new(4.0, 164.0, 544.0, 37.0),
+            buttons: vec![
+                Frame::new(344.0, 171.5, 80.0, 22.0),
+                Frame::new(430.0, 171.5, 110.0, 22.0),
+            ],
+            show: None,
+        };
+        let (title, sub) = folder_row_text(&frames, 18.0, Some(15.0));
+        assert_eq!(title, Frame::new(12.0, 166.0, 324.0, 18.0));
+        assert_eq!(sub, Some(Frame::new(12.0, 184.0, 324.0, 15.0)));
+        let bare = SheetFolderRowFrames {
+            row: Frame::new(4.0, 0.0, 416.0, 30.0),
+            buttons: Vec::new(),
+            show: None,
+        };
+        let (title, sub) = folder_row_text(&bare, 18.0, None);
+        assert_eq!(title, Frame::new(12.0, 6.0, 400.0, 18.0));
+        assert_eq!(sub, None);
+    }
+
+    /// Ключи сверки идут по порядку частей; строки нумеруются по порядку, а не по id.
+    #[test]
+    fn keys_follow_the_parts_and_number_the_rows() {
+        let keys = folders_keys("projects.add.body.content", &scan_form());
+        let base = "projects.add.body.content.folders";
+        let expected: Vec<String> = [
+            "tabs",
+            "tabs.1",
+            "tabs.1.label",
+            "tabs.2",
+            "tabs.2.label",
+            "tabs.3",
+            "tabs.3.label",
+            "label",
+            "field",
+            "field.button",
+            "field.button.label",
+            "choose",
+            "choose.label",
+            "note",
+            "row.1",
+            "row.1.label",
+            "row.1.sub",
+            "row.1.show",
+            "row.1.show.check",
+            "row.1.show.label",
+            "row.2",
+            "row.2.label",
+            "row.2.button.1",
+            "row.2.button.1.label",
+            "row.2.button.2",
+            "row.2.button.2.label",
+        ]
+        .iter()
+        .map(|key| format!("{base}.{key}"))
+        .collect();
+        assert_eq!(keys, expected);
     }
 }
