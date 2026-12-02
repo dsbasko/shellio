@@ -166,4 +166,90 @@ mod tests {
         );
         assert_eq!(primary.key.as_deref(), Some("Enter"));
     }
+
+    /// Ключи итогов поиска совпадают с ключами паспорта `add-scan-results` (три новые находки на
+    /// вкладке «Найти в папке»), кроме флажка отбора `.pick`: его у продукта нет (ADR-0025).
+    #[test]
+    fn scan_results_keys_follow_the_add_scan_results_passport() {
+        use shellio::catalog_form::{Add, Stage, after_scan, scan_reply, start_scan};
+        use shellio_core::{
+            CommandValue, FolderAdded, Project, ProjectId, ProjectRootId, State, Title, Workspace,
+            WorkspaceId,
+        };
+
+        let workspace: WorkspaceId = "00000000-0000-0000-0000-000000000001".parse().unwrap();
+        let mut state = State::default();
+        state.workspaces.insert(
+            workspace,
+            Workspace {
+                id: workspace,
+                title: Title::new("Работа").unwrap(),
+                position: 1,
+                last_workbench: None,
+                deleted_at: None,
+            },
+        );
+        let registered: Vec<FolderAdded> = (1..=3)
+            .map(|n| {
+                let project: ProjectId =
+                    format!("00000000-0000-0000-0001-{n:012}").parse().unwrap();
+                let root: ProjectRootId =
+                    format!("00000000-0000-0000-0002-{n:012}").parse().unwrap();
+                state.projects.insert(
+                    project,
+                    Project {
+                        id: project,
+                        workspace,
+                        title: Title::new(&format!("repo-00{n}")).unwrap(),
+                        list_position: None,
+                        removed_at: None,
+                        last_opened_at: None,
+                        last_workbench: None,
+                    },
+                );
+                FolderAdded {
+                    path: format!("/tmp/incoming/repo-00{n}").into(),
+                    project,
+                    root,
+                    restored: false,
+                }
+            })
+            .collect();
+        let scanned = CommandValue::Scanned {
+            registered,
+            taken: Vec::new(),
+            failed: Vec::new(),
+            truncated: false,
+        };
+        let mut stage = Stage::Add(Add::new(workspace, Tab::Scan));
+        assert!(start_scan(&mut stage));
+        let next = scan_reply(
+            workspace,
+            std::path::Path::new("/tmp/incoming"),
+            Ok(&scanned),
+        );
+        assert_eq!(after_scan(&mut stage, next, false), Ok(()));
+        let view = catalog_form::view(&state, &stage, None).unwrap();
+        let SheetBodyContent::Folders(body) = content(&view).body else {
+            panic!("тело формы папок");
+        };
+        let keys = shellio_appkit::folders_keys("sheet.body.content", &body);
+        let base = "sheet.body.content.folders";
+        let mut passport: Vec<String> = ["tabs", "label", "field", "field.button", "note"]
+            .iter()
+            .map(|part| format!("{base}.{part}"))
+            .chain((1..=3).flat_map(|n| {
+                ["", ".label", ".sub", ".show", ".show.check", ".show.label"]
+                    .map(|part| format!("{base}.row.{n}{part}"))
+            }))
+            .chain(
+                (1..=3).flat_map(|n| ["", ".label"].map(|part| format!("{base}.tabs.{n}{part}"))),
+            )
+            .chain([format!("{base}.field.button.label")])
+            .collect();
+        let mut keys = keys;
+        passport.sort();
+        keys.sort();
+        assert_eq!(keys, passport);
+    }
 }

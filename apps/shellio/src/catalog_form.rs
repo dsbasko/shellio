@@ -778,10 +778,13 @@ pub struct TakenView {
 }
 
 /// Итоги поиска в папке: находки уже зарегистрированы вне списка (`project.scan`), галочки
-/// «Показать слева» показывают отмеченные.
+/// «Показать слева» показывают отмеченные. Итоги стоят на вкладке «Найти в папке» формы
+/// добавления, как у прототипа: форма поиска остаётся над строками.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Results {
     pub workspace: WorkspaceId,
+    /// Форма добавления, которую итоги заменили: введённая папка поиска и поле папок.
+    pub form: Add,
     pub root: PathBuf,
     /// Новые находки по порядку ответа.
     pub found: Vec<(PathBuf, ProjectId)>,
@@ -809,6 +812,10 @@ pub fn scan_reply(
             truncated,
         }) => Next::Scanned(Results {
             workspace,
+            form: Add {
+                root: root.display().to_string(),
+                ..Add::new(workspace, Tab::Scan)
+            },
             root: root.to_path_buf(),
             found: registered
                 .iter()
@@ -1112,23 +1119,28 @@ fn buttons(actions: &[Action], primary: &str) -> Vec<Button> {
         .collect()
 }
 
+/// Поле вкладки формы `form` по её составу `view`.
+fn add_field(form: &Add, view: &AddView) -> Field {
+    Field {
+        label: view.label,
+        value: match form.tab {
+            Tab::Folders => form.paths.clone(),
+            Tab::Clone => String::new(),
+            Tab::Scan => form.root.clone(),
+        },
+        placeholder: view.placeholder,
+        lines: if form.tab == Tab::Folders { 3 } else { 1 },
+        button: view.find.clone(),
+    }
+}
+
 /// Состав формы этапа `stage` по зеркалу. `None` — воркспейса формы больше нет.
 #[must_use]
 pub fn view(state: &State, stage: &Stage, home: Option<&Path>) -> Option<View> {
     match stage {
         Stage::Add(form) => {
             let view = add_view(state, form, home)?;
-            let field = Field {
-                label: view.label,
-                value: match form.tab {
-                    Tab::Folders => form.paths.clone(),
-                    Tab::Clone => String::new(),
-                    Tab::Scan => form.root.clone(),
-                },
-                placeholder: view.placeholder,
-                lines: if form.tab == Tab::Folders { 3 } else { 1 },
-                button: view.find.clone(),
-            };
+            let field = add_field(form, &view);
             Some(View {
                 buttons: buttons(&view.actions, &view.primary),
                 title: view.title,
@@ -1157,6 +1169,7 @@ pub fn view(state: &State, stage: &Stage, home: Option<&Path>) -> Option<View> {
         }
         Stage::Results(results) => {
             let view = results_view(state, results)?;
+            let search = add_view(state, &results.form, home)?;
             let mut rows: Vec<Row> = view
                 .found
                 .iter()
@@ -1174,8 +1187,8 @@ pub fn view(state: &State, stage: &Stage, home: Option<&Path>) -> Option<View> {
                 buttons: buttons(&view.actions, &view.primary),
                 title: view.title,
                 width: view.width,
-                tabs: Vec::new(),
-                field: None,
+                field: Some(add_field(&results.form, &search)),
+                tabs: search.tabs,
                 choose: false,
                 note: Some(view.note),
                 rows,
@@ -1184,10 +1197,13 @@ pub fn view(state: &State, stage: &Stage, home: Option<&Path>) -> Option<View> {
     }
 }
 
-/// Текст поля формы изменён: папки или папка поиска по вкладке. `false` — у этапа поля нет.
+/// Текст поля формы изменён: папки или папка поиска по вкладке. Итоги поиска остаются под
+/// изменённой папкой до следующего «Найти». `false` — у этапа поля нет.
 pub fn set_text(stage: &mut Stage, text: String) -> bool {
-    let Stage::Add(form) = stage else {
-        return false;
+    let form = match stage {
+        Stage::Add(form) => form,
+        Stage::Results(results) => &mut results.form,
+        Stage::Taken(_) => return false,
     };
     match form.tab {
         Tab::Folders => form.paths = text,
@@ -1198,14 +1214,50 @@ pub fn set_text(stage: &mut Stage, text: String) -> bool {
 }
 
 /// Вкладка номер `index`: недоступная, текущая и вкладка во время поиска не переключаются.
+/// Другая вкладка итогов поиска возвращает форму добавления с прежними полями, итоги уходят.
 pub fn set_tab(stage: &mut Stage, index: usize) -> bool {
-    let (Stage::Add(form), Some(&tab)) = (stage, Tab::ALL.get(index)) else {
+    let Some(&tab) = Tab::ALL.get(index) else {
         return false;
+    };
+    let form = match stage {
+        Stage::Add(form) => form,
+        Stage::Results(results) => &results.form,
+        Stage::Taken(_) => return false,
     };
     if !tab.enabled() || tab == form.tab || form.scanning {
         return false;
     }
-    form.tab = tab;
+    let form = Add {
+        tab,
+        ..form.clone()
+    };
+    *stage = Stage::Add(form);
+    true
+}
+
+/// «Найти» или «Отменить поиск» поля этапа `stage`: кнопка есть у вкладки «Найти в папке» формы
+/// добавления и у её итогов.
+pub fn field_run(state: &State, stage: &Stage, home: Option<&Path>) -> Result<Run, Refused> {
+    match stage {
+        Stage::Add(form) => find_run(state, form, home),
+        Stage::Results(results) => find_run(state, &results.form, home),
+        Stage::Taken(_) => Err(Refused::Disabled),
+    }
+}
+
+/// Поиск подан: форма поиска ждёт ответа. Повторный поиск из итогов возвращает вкладку «Найти в
+/// папке» без прежних находок (`startScan` прототипа), отменённый оставляет её пустой. `false` —
+/// у этапа нет вкладки поиска.
+pub fn start_scan(stage: &mut Stage) -> bool {
+    let form = match stage {
+        Stage::Add(form) if form.tab == Tab::Scan => form.clone(),
+        Stage::Results(results) => results.form.clone(),
+        Stage::Add(_) | Stage::Taken(_) => return false,
+    };
+    *stage = Stage::Add(Add {
+        scanning: true,
+        ..form
+    });
     true
 }
 
@@ -1255,7 +1307,10 @@ pub fn after_scan(stage: &mut Stage, next: Next, cancelled: bool) -> Result<(), 
         form.scanning = false;
     }
     match next {
-        Next::Scanned(results) if !cancelled => {
+        Next::Scanned(mut results) if !cancelled => {
+            if let Stage::Add(form) = stage {
+                results.form = form.clone();
+            }
             *stage = Stage::Results(results);
             Ok(())
         }
@@ -2067,6 +2122,129 @@ mod tests {
             Err(Some("нет доступа".to_owned()))
         );
         assert!(matches!(refused, Stage::Add(_)));
+    }
+
+    #[test]
+    fn scan_results_stand_on_the_scan_tab_under_the_typed_folder() {
+        let state = world();
+        let home = Path::new("/Users/me");
+        let mut form = Add::new(ws(1), Tab::Scan);
+        form.paths = "/src/new".to_owned();
+        let mut stage = Stage::Add(form);
+        assert!(set_text(&mut stage, "~/work".to_owned()));
+        assert!(start_scan(&mut stage));
+        assert!(stage.scanning());
+        let next = scan_reply(ws(1), Path::new("/Users/me/work"), Ok(&scanned()));
+        assert_eq!(after_scan(&mut stage, next, false), Ok(()));
+        let view = view(&state, &stage, Some(home)).unwrap();
+        assert_eq!(
+            view.tabs
+                .iter()
+                .map(|tab| (tab.tab, tab.on, tab.enabled))
+                .collect::<Vec<_>>(),
+            [
+                (Tab::Folders, false, true),
+                (Tab::Clone, false, false),
+                (Tab::Scan, true, true),
+            ]
+        );
+        assert_eq!(
+            view.field,
+            Some(Field {
+                label: "Папка",
+                value: "~/work".to_owned(),
+                placeholder: "",
+                lines: 1,
+                button: Some(Find {
+                    title: "Найти",
+                    enabled: true
+                }),
+            }),
+            "введённая папка, а не раскрытый путь"
+        );
+        assert!(!view.choose);
+        assert_eq!(view.note.as_deref(), Some("Найдено: 3 репозитория"));
+        assert_eq!(view.rows.len(), 4);
+        // Правка папки итогов не сбрасывает, их сменяет только следующий поиск.
+        assert!(set_text(&mut stage, "~/other".to_owned()));
+        let edited = super::view(&state, &stage, Some(home)).unwrap();
+        assert_eq!(edited.field.unwrap().value, "~/other");
+        assert_eq!(edited.rows.len(), 4);
+        assert_eq!(
+            field_run(&state, &stage, Some(home)),
+            Ok(Run::Command {
+                command: Command::ProjectScan {
+                    workspace: ws(1),
+                    path: "/Users/me/other".into(),
+                },
+                scope: TreeScope::All,
+            })
+        );
+        // Пустая папка «Найти» не нажимает, итоги остаются.
+        let mut blank = stage.clone();
+        assert!(set_text(&mut blank, " ".to_owned()));
+        assert_eq!(field_run(&state, &blank, None), Err(Refused::Disabled));
+        assert!(matches!(blank, Stage::Results(_)));
+        let mut taken = Stage::Taken(Taken {
+            workspace: ws(1),
+            paths: Vec::new(),
+            failed: Vec::new(),
+            added: 0,
+        });
+        assert_eq!(field_run(&state, &taken, None), Err(Refused::Disabled));
+        assert!(!start_scan(&mut taken));
+        assert!(!start_scan(&mut Stage::Add(Add::new(ws(1), Tab::Folders))));
+    }
+
+    #[test]
+    fn a_repeated_scan_drops_the_old_finds_and_a_tab_returns_to_the_add_form() {
+        let state = world();
+        let mut form = Add::new(ws(1), Tab::Scan);
+        form.paths = "/src/new".to_owned();
+        form.root = "/src".to_owned();
+        let mut stage = Stage::Add(form.clone());
+        let next = scan_reply(ws(1), Path::new("/src"), Ok(&scanned()));
+        assert_eq!(after_scan(&mut stage, next.clone(), false), Ok(()));
+        // Повторный поиск: та же вкладка в ожидании ответа без прежних находок.
+        let mut again = stage.clone();
+        assert!(start_scan(&mut again));
+        assert_eq!(
+            again,
+            Stage::Add(Add {
+                scanning: true,
+                ..form.clone()
+            })
+        );
+        let waiting = view(&state, &again, None).unwrap();
+        assert!(waiting.rows.is_empty());
+        assert_eq!(
+            waiting.field.unwrap().button.map(|find| find.title),
+            Some("Отменить поиск")
+        );
+        assert!(!set_tab(&mut again, 0), "во время поиска вкладка стоит");
+        // Отменённый повторный поиск оставляет пустую вкладку поиска.
+        assert_eq!(after_scan(&mut again, next, true), Err(None));
+        assert_eq!(again, Stage::Add(form.clone()));
+        // Вкладки итогов: текущая и недоступная не переключаются, другая — форма добавления.
+        assert!(!set_tab(&mut stage, 2), "текущая");
+        assert!(!set_tab(&mut stage, 1), "клонирование недоступно");
+        assert!(!set_tab(&mut stage, 7));
+        assert!(matches!(stage, Stage::Results(_)));
+        assert!(set_tab(&mut stage, 0));
+        assert_eq!(
+            stage,
+            Stage::Add(Add {
+                tab: Tab::Folders,
+                ..form
+            })
+        );
+        let folders = view(&state, &stage, None).unwrap();
+        assert_eq!(folders.note, None);
+        assert_eq!(
+            folders.field.map(|field| field.value),
+            Some("/src/new".to_owned()),
+            "поле папок прежнее"
+        );
     }
 
     #[test]

@@ -6011,9 +6011,8 @@ fn on_catalog_intent(app: &App, generation: u64, intent: SheetFormIntent) {
             }
         }
         SheetFormIntent::FieldButton => {
-            let run = read_catalog(generation, |state, stage| match stage {
-                Stage::Add(form) => catalog_form::find_run(state, form, home.as_deref()),
-                Stage::Taken(_) | Stage::Results(_) => Err(catalog_form::Refused::Disabled),
+            let run = read_catalog(generation, |state, stage| {
+                catalog_form::field_run(state, stage, home.as_deref())
             });
             match run {
                 Some(Ok(catalog_form::Run::Command { command, scope })) => {
@@ -6080,12 +6079,11 @@ fn scan_folder(generation: u64, command: Command, scope: TreeScope) {
     };
     let cancel = ScanCancel::new();
     let started = edit_catalog(generation, |slot| {
-        let Stage::Add(form) = &mut slot.stage else {
-            return false;
-        };
-        form.scanning = true;
-        slot.scan = Some(cancel.clone());
-        true
+        let started = catalog_form::start_scan(&mut slot.stage);
+        if started {
+            slot.scan = Some(cancel.clone());
+        }
+        started
     });
     if started != Some(true) {
         return;

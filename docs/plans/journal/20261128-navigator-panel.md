@@ -3568,3 +3568,25 @@
 ### Рубеж
 
 - `cargo test --locked -p shellio-conformance` до пересъёма (`conformance-test.log`) — отказы только `registry_passports_are_valid` и `inventory_matches_prototype` (паспорта устарели); `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` после пересъёма (`check-fast.log`) — код 0 с первого прогона. `Enter` исполняет главное действие sheet по признаку `primary` (`key_intent`, `sheet.rs`), а не по `key` кнопки: снятие плашки клавишу не отнимает. После проверок заголовка и плашки в `scan_results_replace_the_add_stage_and_a_cancelled_scan_is_silent` — `check-fast-2.log`, код 0. Бэклог: `prototype-scan-results-pick-before-registration`.
+
+## Task 35.2.4
+
+Итерация 2026-12-02. Сырые выводы — `target/runs/20261128-navigator-panel/task-35.2.4/`.
+
+### Модель
+
+- `Results` получил поле `form: Add` — форму добавления, которую итоги заменили: введённая папка поиска (как набрана, `~/…` не раскрывается в поле), поле папок, вкладка «Найти в папке». `scan_reply` ставит в него форму по умолчанию с путём ответа, `after_scan` заменяет её формой этапа `Add`, поданной в поиск.
+- `view` этапа `Results`: вкладки, «Папка», поле и «Найти» строит тот же `add_view` по `results.form` (общий `add_field` для обоих этапов), примечание и строки — прежние, под полем.
+- `set_text` на итогах правит `form.root`, строки итогов остаются до следующего «Найти». `set_tab` на итогах: текущая, недоступная и чужой номер — `false`, другая доступная — `Stage::Add` с прежними полями; итоги уходят. Прототип хранит `st.scan` между вкладками (`projects.js:428`), продукт — нет: текст задачи «переключение вкладки — к форме добавления», возврат на поиск даёт пустую вкладку.
+- Повторный поиск: `field_run` (кнопка поля любого этапа: `find_run` формы добавления или формы итогов, у `Taken` — `Disabled`) проверяет папку до смены этапа, так что отказ пустого поля итоги не сбрасывает; `start_scan` ставит `Stage::Add { scanning: true }` без прежних находок, как `startScan` прототипа. Отменённый повторный поиск оставляет пустую вкладку поиска (`cancelScan`: `st.scan = null`).
+- `window_ui.rs`: ветка `FieldButton` зовёт `field_run`, `scan_folder` — `start_scan` вместо `let Stage::Add`. `sync_catalog_form` от этапа не ветвится.
+
+### Ключи и вид
+
+- Тест `scan_results_keys_follow_the_add_scan_results_passport` (`catalog_ui.rs`): итоги трёх новых находок через `content` и `folders_keys` дают ровно ключи `sheet.body.content.folders.*` паспорта `add-scan-results` без трёх `row.<n>.pick` — флажка отбора у продукта нет (`fail` с передачей владельцу задачи 35.2.3). Раскладка `sheet_folders_layout` уже складывает вкладки, поле, примечание и строки одно под другим; appkit не правился.
+- Фокус: после ответа поиска `focus_form` отдаёт ввод полю папки итогов (раньше полей у итогов не было, ввод брала плашка); `Enter` в однострочном поле исполняет главное действие (`key_intent`), как у прототипа. Передано задаче 36.
+- Вид в окне — `not_run`: бандл не собирался, сверку `conform-add-scan-results` судит рубеж задачи 37. Прототип, реестр и паспорта не менялись: пересъёма нет.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit"`: первый прогон (`check-fast.log`) — код 2, `Title::new` ждёт `&str` в новом тесте; второй (`check-fast-2.log`) — код 0, новые тесты прошли.
