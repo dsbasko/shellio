@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use shellio_appkit::{
     PopoverFocus, PopoverIntent, PopoverKey, SheetAction, SheetFocus, SheetIntent, SheetKey,
-    popover_key_intent, sheet_key_intent,
+    popover_key_intent, popover_list_key_intent, sheet_key_intent,
 };
 use shellio_core::OverlayKind;
 use shellio_keymap::{Cancel, Chord, Context, ExitChord, KeyCode, KeyDown, Keymap, Lookup, Mode};
@@ -139,6 +139,8 @@ pub struct SheetLayer {
 pub struct PopoverLayer {
     pub rows: usize,
     pub cursor: Option<usize>,
+    /// Список с полем запроса (выбор проектов): клавиши разбирает [`popover_list_key_intent`].
+    pub list: bool,
 }
 
 /// Кому возвращаются фокус и режим, когда наложение закрыто без действия.
@@ -449,8 +451,32 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// ожидание аккорда выхода и префикс.
     pub fn open_popover(&mut self, rows: usize) {
         self.cancel(Cancel::Overlay);
-        self.popover = Some(PopoverLayer { rows, cursor: None });
+        self.popover = Some(PopoverLayer {
+            rows,
+            cursor: None,
+            list: false,
+        });
         self.popover_keys.clear();
+    }
+
+    /// Открыть поповер со списком и полем запроса: `rows` строк списка, курсор `cursor`;
+    /// открытый заменяется.
+    pub fn open_list_popover(&mut self, rows: usize, cursor: Option<usize>) {
+        self.cancel(Cancel::Overlay);
+        self.popover = Some(PopoverLayer {
+            rows,
+            cursor,
+            list: true,
+        });
+        self.popover_keys.clear();
+    }
+
+    /// Новый состав и курсор открытого поповера, когда курсор держит его владелец.
+    pub fn set_popover_list(&mut self, rows: usize, cursor: Option<usize>) {
+        if let Some(layer) = self.popover.as_mut() {
+            layer.rows = rows;
+            layer.cursor = cursor.filter(|at| *at < rows);
+        }
     }
 
     /// Свои клавиши открытого поповера: клавиша из списка приходит его номером
@@ -549,13 +575,22 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         repeat: bool,
     ) -> Option<Decision<R, E>> {
         let layer = self.popover.as_mut()?;
-        let intent = popover_key_intent(
-            layer.rows,
-            layer.cursor,
-            popover_focus(focus.responder),
-            &self.popover_keys,
-            &popover_key(chord),
-        );
+        let intent = if layer.list {
+            popover_list_key_intent(
+                layer.rows,
+                layer.cursor,
+                popover_focus(focus.responder),
+                &popover_key(chord),
+            )
+        } else {
+            popover_key_intent(
+                layer.rows,
+                layer.cursor,
+                popover_focus(focus.responder),
+                &self.popover_keys,
+                &popover_key(chord),
+            )
+        };
         Some(match intent {
             PopoverIntent::Pass => return None,
             PopoverIntent::Field => Decision::Pass,
@@ -2075,6 +2110,41 @@ mod tests {
         Decision::Popover(intent)
     }
 
+    /// Поповер со списком и полем (выбор проектов): в поле `Down` и `Enter` ведут курсор и
+    /// исполняют строку, буквы достаются полю; вне поля `j` ведёт курсор и у края стоит; курсор,
+    /// который ставит владелец, слой держит в пределах строк.
+    #[test]
+    fn list_popover_moves_its_cursor_from_the_field_and_stops_at_the_edge() {
+        let table = overlay_keymap();
+        let mut router = Router::default();
+        router.open_list_popover(2, Some(0));
+        let field = focus(Responder::Field, LIST);
+        assert_eq!(
+            press(&mut router, &table, &field, "Down"),
+            popover(PopoverIntent::Cursor(1))
+        );
+        assert_eq!(
+            press(&mut router, &table, &field, "Down"),
+            popover(PopoverIntent::Cursor(1))
+        );
+        assert_eq!(press(&mut router, &table, &field, "j"), Decision::Pass);
+        assert_eq!(
+            press(&mut router, &table, &field, "Enter"),
+            popover(PopoverIntent::Activate(1))
+        );
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "k"),
+            popover(PopoverIntent::Cursor(0))
+        );
+        router.set_popover_list(1, Some(4));
+        assert_eq!(router.popover().map(|layer| layer.cursor), Some(None));
+        router.set_popover_list(1, Some(0));
+        assert_eq!(
+            press(&mut router, &table, &body(LIST), "Tab"),
+            popover(PopoverIntent::FocusNext)
+        );
+    }
+
     /// Свои клавиши поповера (`1`–`9` и буквы поповера воркспейса) приходят номером в его списке,
     /// чужая буква проглочена, удержанная клавиша не повторяется. Новый поповер списка не
     /// наследует.
@@ -2120,7 +2190,8 @@ mod tests {
             router.popover(),
             Some(&PopoverLayer {
                 rows: 3,
-                cursor: None
+                cursor: None,
+                list: false,
             })
         );
         assert_eq!(
@@ -2281,7 +2352,8 @@ mod tests {
             router.close_popover(),
             Some(PopoverLayer {
                 rows: 2,
-                cursor: None
+                cursor: None,
+                list: false,
             })
         );
     }

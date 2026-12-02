@@ -3352,3 +3352,47 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl plugin-navigator"` — код 0 с первого прогона (`target/runs/20261128-navigator-panel/task-35.1.1/check-fast.log`).
+
+## Task 35.1.2
+
+Итерация 2026-12-02.
+
+### Тело
+
+- `PickerBody` (`crates/shellio-appkit/src/picker_view.rs`) — вид по `picker_body_layout`: `TextField` во всю ширину, `PopoverRows` во внутренней видимой области (`PopoverBox` с `masksToBounds`), текст пустой выдачи, линия подвала, подпись «Показано 100 из N» и малые кнопки `PushButton`; кнопка строки предела — `ButtonKind::Flat`. Виды строятся один раз, состав меняет `set_state`, набор кнопок пересобирается только при смене их id.
+- `PopoverUi` держит одно тело выбора на всё время окна и ставит его телом плашки при открытии выбора, строки — при открытии прочих поповеров. Высота тела меряется по ширине плашки без линий и высоте окна, после каждого показа тело ставит свои части само (`place`), список прокручивается к строке курсора (`reveal_cursor`).
+- Курсор — модель `Picker` (id проекта): намерение `Cursor(at)` ставит `Picker::set_cursor`, `sync_project_picker` отдаёт состав с курсором телу и слою (`set_popover_list`). `PopoverUi::set_cursor` для выбора ничего не делает. `Enter` при курсоре — строка проекта номер `at` по зеркалу (`picker_row`), щелчок строки — тот же путь. Переключение галочки ставит курсор на свой проект (`point`) и возвращает ввод полю с выделенным запросом (`select_picker_query`).
+- `Tab`/`Shift-Tab` — круг тела выбора: поле и доступные кнопки (`focus_step` по образцу sheet, `focus_cycle`), недоступная «Клонировать…» в круг не входит; `Enter`/`Space` на кнопке — `performClick:` (`press`).
+- Колёсико над списком: `PopoverBox::set_wheel`, без обработчика колёсико идёт дальше по цепочке ответчиков, как раньше.
+
+### Шапка и якорь
+
+- `PopoverContent::hint` (`PopoverHint {key, text}`) — плашка клавиши и текст `.meter` у правого края строки заголовка, по середине строки (`hint_frames`); у поповеров без подсказки кадры прежние. Узлы — `chrome.picker.hint.key` и `chrome.picker.hint.text`.
+- Якорь: кадры `ui.inspect` отсчитываются от нижнего края окна (`chrome` — y=680 при высоте 720), якорь поповера — от верхнего: `add_anchor` переводит кадр `+`. Без видимого `+` — кнопка воркспейса.
+
+### Ключи
+
+- Новые узлы: `chrome.picker.body.content` (`PickerBody`), `.field`, `.list` (`PickerList`), `.list.empty`, `.more`, `.button.<id>` (`more`, `add.folders`, `add.clone`, `add.scan`). Ключей сверки у них нет — шаблоны семейства `chrome.picker.*` в `keys.rs` и род в `cdp.rs` делает задача 35.2. Строки — прежние `chrome.picker.rows.row.<id>` с ключами `chrome.picker.row.<n>`.
+
+### Дымовой прогон
+
+- `make bundle` (`bundle-3.log`, код 0), `cargo build -p shellioctl`, `smoke.sh` под `scripts/e2e/with-latin-input.sh` (`smoke-steps.log`), временный профиль `/tmp/shellio-task3512.*`, 105 проектов.
+- AXPress «Выбрать проекты для списка (a)»: выбор открыт, плашка x=183 — левый край `+` (x=183), верх плашки 76 = низ `+` 70 + 6; `focused=true`, курсор на первой строке, `shown 100, found 105`, строка «Показано 100 из 105» с кнопкой. Список — 331 точка (46 % от 720).
+- Ввод `proj01` — выдача 20 строк, `query: proj01`. `Down Down Up` и `Ctrl-n` ведут курсор. `Enter` — квитанция `project.picker (key): выполнено`, поповер открыт, `focused=true`; следующий `j` заменил выделенный запрос (`query: j`).
+- `Tab`, `Shift-Tab`, `Tab`, `Enter`: при пустом запросе первая кнопка круга — «Открыть каталог», `Enter` открыл панель `projects` (квитанция `panel.open (button)`), поповер закрыт.
+- `ui picker open --query proj`: запрос в поле, якорь у `+`. `Esc` закрывает.
+- `smoke-2.sh` (`smoke-2-steps.log`, профиль `/tmp/shellio-task3512b.*`, бандл после правки прокрутки, `bundle-4.log`): `layout hide navigator` — выбор у кнопки воркспейса (плашка x=81 = кнопка x=81; узел `+` есть, но `visible: false`); `zzzz` — `shown 0`, узел `.list.empty`, список 28 точек; `Tab` на кнопку, `j`, `j`, `k` — курсор proj002, proj003, proj002; AXPress «proj003» — галочка снята, квитанция `project.picker (button)`; `ui workspace popover` после выбора — `PopoverRows` в теле, узлов `.hint.*` нет.
+- `open.inspect.json`: «Клонировать…» — `enabled: false`, `help: Клонирование по URL пока не поддерживается`.
+- `not_run`: колёсико над списком — сценарий колёсико не крутит.
+
+### Прокрутка к курсору
+
+- `set_picker` прокручивает список к курсору и при новой выдаче, а не только при новом номере курсора: после прокрутки колёсиком новый запрос с курсором на прежнем номере оставлял строку курсора вне видимой области.
+
+### Документы
+
+- `docs/ux.md`, поток 14, строка «Показать проект»: якорь, поле с вводом, клавиши курсора в поле и вне его, выделение запроса после переключения, подвал и `Tab`. Ни одна задача этапа 9 `docs/ux.md` не называет, поэтому правка — здесь.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl plugin-navigator shellio-plugin-view"` — код 0 с четвёртого прогона: первый остановил `cargo fmt --check`, третий — `clippy::type_complexity` у обработчика колёсика (`check-fast-4.log`). После правки прокрутки — код 0 (`check-fast-5.log`).

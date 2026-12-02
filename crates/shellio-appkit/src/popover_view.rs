@@ -22,6 +22,7 @@ use crate::app::App;
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode};
+use crate::key_badge::{KEY_SIZE, KeyBadge};
 use crate::layer::{self, without_actions};
 use crate::piece::Piece;
 use crate::popover::{Anchor, POPOVER_WIDTH, PopoverLayout, PopoverSpec, layout};
@@ -34,6 +35,10 @@ counter!(POPOVER_BOX, Class, "ShellioPopoverBox");
 
 /// Линия плашки.
 const BORDER: f64 = 1.0;
+/// Шаг колёсика без точных сдвигов, как у тела sheet.
+const WHEEL_LINE: f64 = 10.0;
+/// Промежуток между плашкой клавиши и текстом подсказки шапки: пробел строчного набора.
+const HINT_GAP: f64 = 4.0;
 
 /// Состав поповера. `ck` — ключ сверки плашки и начало ключей её частей.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,15 +50,31 @@ pub struct PopoverContent {
     pub width: Option<f64>,
     /// Высота содержимого тела без полей.
     pub body: f64,
+    /// Подсказка справа в шапке (`head` прототипа, `.meter`); без шапки не видна.
+    pub hint: Option<PopoverHint>,
 }
 
-struct BoxIvars {
+/// Подсказка шапки: плашка клавиши и текст после неё (`<span class="meter"><kbd>…</kbd> …</span>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PopoverHint {
+    /// Клавиша записью keymap.
+    pub key: String,
+    pub text: String,
+}
+
+pub(crate) struct BoxIvars {
     _live: Live,
     /// Вид сам щелчков не принимает: щелчок мимо его подвидов уходит виду под ним.
     through: bool,
     /// Вид принимает ввод окна: плашка держит его, пока поповер открыт.
     focusable: bool,
+    /// Колёсико над видом: сдвиг в точках вниз. Без обработчика колёсико идёт дальше по цепочке
+    /// ответчиков.
+    wheel: RefCell<Option<Wheel>>,
 }
+
+/// Обработчик колёсика: сдвиг в точках вниз.
+type Wheel = Box<dyn Fn(f64)>;
 
 define_class!(
     // SAFETY: NSView не требует от подкласса ничего сверх переопределённых ниже методов, `Drop` у
@@ -62,7 +83,7 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[name = "ShellioPopoverBox"]
     #[ivars = BoxIvars]
-    struct PopoverBox;
+    pub(crate) struct PopoverBox;
 
     impl PopoverBox {
         // SAFETY: селектор и результат — как у `isFlipped` NSView.
@@ -101,11 +122,28 @@ define_class!(
         // контролов остаётся здесь: по цепочке ответчиков к видам под поповером он не уходит.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: &NSEvent) {}
+
+        // SAFETY: селектор и аргумент — как у `scrollWheel:` NSResponder.
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let step = if event.hasPreciseScrollingDeltas() {
+                1.0
+            } else {
+                WHEEL_LINE
+            };
+            if let Some(wheel) = self.ivars().wheel.borrow().as_ref() {
+                wheel(-event.scrollingDeltaY() * step);
+                return;
+            }
+            // SAFETY: тот же селектор у суперкласса с тем же аргументом: NSResponder отдаёт
+            // событие следующему ответчику.
+            let _: () = unsafe { msg_send![super(self), scrollWheel: event] };
+        }
     }
 );
 
 impl PopoverBox {
-    fn new(mtm: MainThreadMarker, through: bool) -> Retained<Self> {
+    pub(crate) fn new(mtm: MainThreadMarker, through: bool) -> Retained<Self> {
         Self::with_focus(mtm, through, false)
     }
 
@@ -114,12 +152,18 @@ impl PopoverBox {
             _live: POPOVER_BOX.live(),
             through,
             focusable,
+            wheel: RefCell::new(None),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<PopoverBox> =
             unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         view.setWantsLayer(true);
         view
+    }
+
+    /// Обработчик колёсика над видом и его подвидами без своего колёсика.
+    pub(crate) fn set_wheel(&self, wheel: impl Fn(f64) + 'static) {
+        *self.ivars().wheel.borrow_mut() = Some(Box::new(wheel));
     }
 }
 
@@ -135,6 +179,8 @@ pub struct Popover {
     ring: Retained<CALayer>,
     plate: Retained<PopoverBox>,
     title: Retained<NSTextField>,
+    hint_key: KeyBadge,
+    hint_text: Retained<NSTextField>,
     /// Видимая область тела: обрезает содержимое при прокрутке.
     clip: Retained<PopoverBox>,
     /// Содержимое тела во всю свою высоту.
@@ -176,6 +222,12 @@ impl Popover {
         root.addSubview(&plate);
         let title = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         plate.addSubview(&title);
+        let hint_key = KeyBadge::new(mtm, "");
+        plate.addSubview(hint_key.view());
+        let hint_text = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        plate.addSubview(&hint_text);
+        hint_key.view().setHidden(true);
+        hint_text.setHidden(true);
         let clip = PopoverBox::new(mtm, false);
         plate.addSubview(&clip);
         let document = PopoverBox::new(mtm, false);
@@ -189,6 +241,8 @@ impl Popover {
             ring: CALayer::new(),
             plate,
             title,
+            hint_key,
+            hint_text,
             clip,
             document,
             body: RefCell::new(None),
@@ -197,6 +251,7 @@ impl Popover {
                 title: None,
                 width: None,
                 body: 0.0,
+                hint: None,
             }),
             anchor: Cell::new(None),
             scroll: Cell::new(0.0),
@@ -222,6 +277,16 @@ impl Popover {
         self.title
             .setStringValue(&NSString::from_str(content.title.as_deref().unwrap_or("")));
         self.title.setHidden(content.title.is_none());
+        let hint = content.hint.as_ref().filter(|_| content.title.is_some());
+        if let Some(hint) = hint {
+            let key = crate::status_line::key_badges(std::slice::from_ref(&hint.key));
+            self.hint_key
+                .set_text(key.first().map_or(hint.key.as_str(), String::as_str));
+            self.hint_text
+                .setStringValue(&NSString::from_str(&hint.text));
+        }
+        self.hint_key.view().setHidden(hint.is_none());
+        self.hint_text.setHidden(hint.is_none());
         *self.content.borrow_mut() = content;
         self.scroll.set(0.0);
     }
@@ -376,6 +441,16 @@ impl Popover {
             semibold,
         )));
         self.title.setTextColor(Some(&layer::ns_color(colors.text)));
+        // SAFETY: вес шрифта — неизменяемая константа AppKit.
+        let regular = unsafe { objc2_app_kit::NSFontWeightRegular };
+        self.hint_text
+            .setFont(Some(&NSFont::systemFontOfSize_weight(
+                theme.metrics.font.meta,
+                regular,
+            )));
+        self.hint_text
+            .setTextColor(Some(&layer::ns_color(colors.text_3)));
+        self.hint_key.apply_theme(colors);
     }
 
     fn place(&self, window: &MainWindow) {
@@ -423,6 +498,24 @@ impl Popover {
                     )
                     .rect(),
                 );
+                if content.hint.is_some() {
+                    let text = self.hint_text.intrinsicContentSize();
+                    let (text, key) = hint_frames(
+                        title,
+                        (text.width - 2.0 * style::LABEL_INSET, text.height),
+                        self.hint_key.width(),
+                    );
+                    self.hint_text.setFrame(
+                        Frame::new(
+                            text.x - style::LABEL_INSET,
+                            text.y,
+                            text.width + 2.0 * style::LABEL_INSET,
+                            text.height,
+                        )
+                        .rect(),
+                    );
+                    self.hint_key.place(key.x, key.y);
+                }
             }
             self.clip.setFrame(inside(frames.body, plate).rect());
             let document = scrolled(frames.content, frames.body, scroll);
@@ -459,6 +552,15 @@ impl Popover {
             nodes.push(
                 inspect::typeset_node(&title, "Label", ck, &self.title).with_ck(title.clone()),
             );
+            if content.hint.is_some() {
+                nodes.push(self.hint_key.node(&format!("{ck}.hint.key"), ck));
+                nodes.push(inspect::typeset_node(
+                    &format!("{ck}.hint.text"),
+                    "Label",
+                    ck,
+                    &self.hint_text,
+                ));
+            }
         }
         nodes.push(inspect::node(
             &format!("{ck}.body"),
@@ -495,6 +597,28 @@ pub(crate) fn input_view(responder: &NSResponder) -> Option<Retained<NSView>> {
         }
     }
     Some(view)
+}
+
+/// Кадры подсказки шапки в строке заголовка `title`: текст набором `text` (ширина, высота) у
+/// правого края строки (`justify-content: space-between`), плашка клавиши шириной `key` слева от
+/// него через пробел; обе по середине строки.
+fn hint_frames(title: Frame, text: (f64, f64), key: f64) -> (Frame, Frame) {
+    let (width, height) = text;
+    let text_x = title.x + title.width - width;
+    (
+        Frame::new(
+            text_x,
+            title.y + (title.height - height) / 2.0,
+            width,
+            height,
+        ),
+        Frame::new(
+            text_x - HINT_GAP - key,
+            title.y + (title.height - KEY_SIZE) / 2.0,
+            key,
+            KEY_SIZE,
+        ),
+    )
 }
 
 /// Сдвиг тени CSS вниз ставится с обратным знаком, как у палитры.
@@ -539,6 +663,17 @@ mod tests {
         assert_eq!(plate.x + local.x, part.x);
         assert_eq!(plate.y + local.y, part.y);
         assert_eq!((local.width, local.height), (part.width, part.height));
+    }
+
+    /// Подсказка шапки стоит у правого края строки заголовка, плашка клавиши — слева от текста
+    /// через пробел; обе по середине строки.
+    #[test]
+    fn hint_sits_at_the_right_of_the_title_line() {
+        let title = Frame::new(13.0, 11.0, 354.0, 18.0);
+        let (text, key) = hint_frames(title, (180.0, 14.0), 34.0);
+        assert_eq!(text, Frame::new(187.0, 13.0, 180.0, 14.0));
+        assert_eq!(key.x + key.width + HINT_GAP, text.x);
+        assert_eq!(key.y, 11.0 + (18.0 - KEY_SIZE) / 2.0);
     }
 
     /// Содержимое тела начинается в начале видимой области и уходит вверх на прокрутку, не меняя

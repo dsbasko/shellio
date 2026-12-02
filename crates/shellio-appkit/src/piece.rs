@@ -23,6 +23,7 @@ use crate::key_sink::KeySink;
 use crate::marker::GenerationMarker;
 use crate::overview::ProjectOverview;
 use crate::panel_stub::{EmptyNote, ExpandStub, NeutralCard, PanelView};
+use crate::picker_view::PickerBody;
 use crate::plate::Plate;
 use crate::popover_rows::PopoverRows;
 use crate::rule::Rule;
@@ -58,6 +59,7 @@ pub enum Piece<'a> {
     Context(&'a ContextBar),
     Overview(&'a ProjectOverview),
     PopoverRows(&'a PopoverRows),
+    PickerBody(&'a PickerBody),
     Status(&'a StatusLine),
     Calibration(&'a CalibrationSheet),
     KeySink(&'a KeySink),
@@ -90,6 +92,7 @@ impl Piece<'_> {
             Piece::Context(bar) => bar.ns_view(),
             Piece::Overview(overview) => overview.ns_view(),
             Piece::PopoverRows(rows) => rows.ns_view(),
+            Piece::PickerBody(body) => body.ns_view(),
             Piece::Status(line) => line.ns_view(),
             Piece::KeySink(sink) => sink.ns_view(),
         }
@@ -213,6 +216,12 @@ impl<'a> From<&'a ContextBar> for Piece<'a> {
 impl<'a> From<&'a ProjectOverview> for Piece<'a> {
     fn from(overview: &'a ProjectOverview) -> Self {
         Piece::Overview(overview)
+    }
+}
+
+impl<'a> From<&'a PickerBody> for Piece<'a> {
+    fn from(body: &'a PickerBody) -> Self {
+        Piece::PickerBody(body)
     }
 }
 

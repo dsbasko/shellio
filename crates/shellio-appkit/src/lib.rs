@@ -65,6 +65,7 @@ mod overview;
 mod own;
 mod panel_stub;
 mod picker_body;
+mod picker_view;
 mod piece;
 mod plate;
 mod popover;
@@ -202,6 +203,7 @@ pub use panel_stub::{
 pub use picker_body::{
     PickerBodyLayout, PickerBodySpec, picker_body_layout, picker_empty_layout, picker_list_limit,
 };
+pub use picker_view::{PickerBody, PickerBodyIntent, PickerBodyState, PickerButton};
 pub use piece::{Piece, ViewWatch};
 pub use plate::{Plate, plate_spec};
 pub use popover::{
@@ -213,7 +215,7 @@ pub use popover_rows::{
     PopoverLead, PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsLayout, PopoverRowsState,
     popover_rows_layout, reveal as popover_reveal,
 };
-pub use popover_view::{Popover, PopoverContent};
+pub use popover_view::{Popover, PopoverContent, PopoverHint};
 pub use press::Pressable;
 pub use rule::Rule;
 pub use runloop::{

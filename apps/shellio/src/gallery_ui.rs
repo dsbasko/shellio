@@ -794,6 +794,7 @@ pub fn popover_open() -> PopoverOpen {
             title: Some("Уведомления".to_owned()),
             width: Some(360.0),
             body: 0.0,
+            hint: None,
         },
         rows: vec![
             row("r1", "Проект «api» скрыт из списка", None, Some("Показать")),

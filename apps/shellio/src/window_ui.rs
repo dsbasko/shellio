@@ -58,13 +58,13 @@ use shellio_appkit::{
     HintOverlayState, InspectNode, KeyMonitor, KeyResponder, KeySinkEvent, KeyStroke, LoopMonitor,
     MENU_ACTIONS, MainMenu, MainThread, MainWindow, MenuAction, MenuEntry, MenuKey, MenuKeys,
     MenuState, MonitorEvent, NodeState, PaletteGroupSpec, PaletteIntent, PaletteRowSpec, PanelRow,
-    PopoverContent, PopoverIntent, PopoverLead, PopoverRow, PopoverRowsIntent, Regime,
-    SheetBodyContent, SheetButton, SheetContent, SheetForm, SheetFormButton, SheetFormIntent,
-    SheetFormOrder, SheetIntent, SplitAxis, SplitDrag, Startup, StatusHint, StatusLine,
-    StatusToast, TabStatus, TabStripFacts, TextFieldIntent, TextFieldState, ThemeSelection,
-    ToastTone, Transition, TransitionPath, TreeListFacts, Verdict, VirtualListFacts,
-    WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton, ZoneSide, chip_badges,
-    instance_counts, key_line, late_callbacks,
+    PickerBodyIntent, PickerBodyState, PopoverAnchor, PopoverContent, PopoverIntent, PopoverLead,
+    PopoverRow, PopoverRowsIntent, Regime, SheetBodyContent, SheetButton, SheetContent, SheetForm,
+    SheetFormButton, SheetFormIntent, SheetFormOrder, SheetIntent, SplitAxis, SplitDrag, Startup,
+    StatusHint, StatusLine, StatusToast, TabStatus, TabStripFacts, TextFieldIntent, TextFieldState,
+    ThemeSelection, ToastTone, Transition, TransitionPath, TreeListFacts, Verdict,
+    VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem, WhichKeyState, ZoneButton,
+    ZoneSide, chip_badges, instance_counts, key_line, late_callbacks,
 };
 use shellio_control::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
@@ -100,7 +100,7 @@ use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 use crate::catalog_ui;
 use crate::gallery_ui::{self, GalleryUi, InputHooks};
 use crate::layout_ui::{BodyLinks, LayoutUi, PanelAction, StripKeys};
-use crate::popover_ui::{PopoverOpen, PopoverOwner, PopoverUi};
+use crate::popover_ui::{PickerOpen, PopoverOpen, PopoverOwner, PopoverUi};
 use crate::sheet_ui::{Closing, Notice, SheetOpen, SheetOwner, SheetUi, Teller};
 
 thread_local! {
@@ -1231,8 +1231,11 @@ impl OwnerWindow {
                     self.close_popover();
                 }
                 Some(Some(lines)) => {
-                    if let Some(actions) = self.popover.set_rows(&self.window, picker_rows(lines)) {
-                        with_router(|router| router.set_popover_rows(actions));
+                    let body = picker_body(&lines);
+                    let cursor = body.cursor;
+                    let rows = project_picker::rows(&lines);
+                    if let Some(count) = self.popover.set_picker(&self.window, body, rows) {
+                        with_router(|router| router.set_popover_list(count, cursor));
                     }
                 }
             },
@@ -2605,9 +2608,16 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
         )),
         WindowMode::Gallery => None,
     };
-    let popover = PopoverUi::new(app, &window.selection().theme(), |intent| {
-        defer(move |_| on_popover_row(intent));
-    });
+    let popover = PopoverUi::new(
+        app,
+        &window.selection().theme(),
+        |intent| {
+            defer(move |_| on_popover_row(intent));
+        },
+        |intent| {
+            defer(move |app| on_picker_body(app, intent));
+        },
+    );
     let sheet = SheetUi::new(
         app,
         &window.selection().theme(),
@@ -4585,6 +4595,7 @@ fn on_workspace_popover(source: Option<ReceiptSource>) {
                 title: Some(workspace_popover::TITLE.to_owned()),
                 width: Some(workspace_popover::WIDTH),
                 body: 0.0,
+                hint: None,
             },
             keys: workspace_keys(&lines),
             rows: workspace_rows(lines),
@@ -4801,23 +4812,96 @@ fn open_picker(_app: &App) {
         return;
     };
     let tag = PICKER.with(|slot| slot.borrow_mut().as_mut().and_then(|slot| slot.tag.take()));
+    let body = picker_body(&lines);
     with_window(|owner| {
-        let open = PopoverOpen {
-            owner: PopoverOwner::Picker,
+        // Якорь — `+` навигатора, если он на экране, иначе кнопка воркспейса.
+        let view = owner.inspect_view();
+        let anchor = project_picker::add_anchor(&view.components, view.content.height)
+            .map(|frame| PopoverAnchor {
+                left: frame.x,
+                right: frame.x + frame.width,
+                top: frame.y,
+                bottom: frame.y + frame.height,
+            })
+            .or_else(|| owner.window.chrome().workspace_anchor());
+        let open = PickerOpen {
             content: PopoverContent {
                 ck: project_picker::CK.to_owned(),
                 title: Some(project_picker::TITLE.to_owned()),
                 width: Some(project_picker::WIDTH),
                 body: 0.0,
+                hint: Some(project_picker::hint()),
             },
-            keys: Vec::new(),
-            rows: picker_rows(lines),
-            anchor: owner.window.chrome().workspace_anchor(),
+            lines: project_picker::rows(&lines),
+            body,
+            anchor,
         };
-        owner.open_popover(open);
+        let cursor = open.body.cursor;
+        let rows = owner.popover.open_picker(&owner.window, open);
+        with_router(|router| router.open_list_popover(rows, cursor));
         owner.bump();
     });
     note_receipt(tag, Ending::Done);
+}
+
+/// Состав тела открытого выбора по строкам `lines`: запрос и курсор — из модели.
+fn picker_body(lines: &[project_picker::Line]) -> PickerBodyState {
+    let parts = with_mirror_state(|state| {
+        let state = state?;
+        PICKER.with(|slot| {
+            let slot = slot.try_borrow().ok()?;
+            let picker = &slot.as_ref()?.picker;
+            Some((picker.query().to_owned(), picker.cursor(state)))
+        })
+    });
+    let (query, cursor) = parts.unwrap_or_default();
+    project_picker::body(lines, &query, cursor)
+}
+
+/// Намерение тела выбора: ввод в поле — новая выдача на том же снимке, щелчок по строке проекта
+/// и кнопка подвала — тем же путём, что `Enter` и строки выбора.
+fn on_picker_body(app: &App, intent: PickerBodyIntent) {
+    match intent {
+        PickerBodyIntent::Query(query) => {
+            let next = PICKER.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                let slot = slot.as_mut()?;
+                let read = slot.picker.set_query(query);
+                Some((read, slot.picker.snapshot()?))
+            });
+            if let Some((read, snapshot)) = next {
+                read_picker(read, Some(snapshot));
+            }
+            with_window(|owner| owner.bump());
+        }
+        PickerBodyIntent::Row(at) => {
+            if let Some(row) = picker_row(at) {
+                run_picker_row(app, &row, ReceiptSource::Button);
+            }
+        }
+        PickerBodyIntent::Button(row) => run_picker_row(app, &row, ReceiptSource::Button),
+    }
+}
+
+/// Id строки проекта номер `at` открытого выбора по зеркалу.
+fn picker_row(at: usize) -> Option<String> {
+    picker_lines()
+        .flatten()?
+        .into_iter()
+        .filter(|line| line.checked.is_some())
+        .nth(at)
+        .map(|line| line.id)
+}
+
+/// Курсор открытого выбора на строку проекта номер `at`.
+fn set_picker_cursor(at: usize) {
+    with_mirror_state(|state| {
+        let state = state?;
+        PICKER.with(|slot| {
+            let mut slot = slot.try_borrow_mut().ok()?;
+            Some(slot.as_mut()?.picker.set_cursor(state, at))
+        })
+    });
 }
 
 /// Строки открытого выбора по зеркалу. `None` — выбора или зеркала нет; `Some(None)` — активный
@@ -4834,23 +4918,6 @@ fn picker_lines() -> Option<Option<Vec<project_picker::Line>>> {
             )
         })
     })
-}
-
-/// Строки выбора в строках поповера: у строки проекта — место галочки.
-fn picker_rows(lines: Vec<project_picker::Line>) -> Vec<PopoverRow> {
-    lines
-        .into_iter()
-        .map(|line| PopoverRow {
-            id: line.id,
-            title: line.title,
-            sub: line.sub,
-            trail: None,
-            action: line.action,
-            lead: line.checked.map(PopoverLead::Check),
-            key: None,
-            separated: line.separated,
-        })
-        .collect()
 }
 
 /// Выбор закрыт: его снимки освобождаются, неписаная квитанция открытия — «неприменимо».
@@ -4900,6 +4967,7 @@ fn run_picker_row(app: &App, row: &str, source: ReceiptSource) {
     });
     match picked {
         Some((workspace, Ok(project_picker::Pick::Show(project)))) => {
+            point_picker(project);
             let run = notifications::Run {
                 command: Command::ProjectShow {
                     projects: vec![project],
@@ -4911,6 +4979,7 @@ fn run_picker_row(app: &App, row: &str, source: ReceiptSource) {
             send_run(name, run, Some(source));
         }
         Some((workspace, Ok(project_picker::Pick::Hide(project)))) => {
+            point_picker(project);
             let run = NOTIFICATIONS
                 .with(|stream| stream.borrow_mut().quiet_hide(workspace, vec![project]));
             send_run(name, run, Some(source));
@@ -4938,6 +5007,20 @@ fn run_picker_row(app: &App, row: &str, source: ReceiptSource) {
         }
         None => note_receipt(Some(Sent::action(name, source)), Ending::NotApplicable),
     }
+}
+
+/// Галочку проекта `project` переключили (`flip` прототипа): курсор встаёт на его строку, ввод
+/// возвращается полю запроса с выделенным текстом.
+fn point_picker(project: ProjectId) {
+    PICKER.with(|slot| {
+        if let Some(slot) = slot.borrow_mut().as_mut() {
+            slot.picker.point(project);
+        }
+    });
+    with_window(|owner| {
+        owner.popover.select_picker_query();
+        owner.bump();
+    });
 }
 
 /// Строки поповера воркспейса в строках поповера: у воркспейса — место отметки, у действия —
@@ -5035,6 +5118,7 @@ fn on_notifications_open(source: Option<ReceiptSource>) {
             title: Some("Уведомления".to_owned()),
             width: Some(NOTIFICATIONS_WIDTH),
             body: 0.0,
+            hint: None,
         },
         rows: notification_rows(rows),
         keys: Vec::new(),
@@ -5300,11 +5384,36 @@ fn on_overlay_open(app: &App, kind: OverlayKind, source: Option<ReceiptSource>) 
 /// следует за слоем. `Enter` исполняет строку под курсором. Нажатие контрола и обход фокуса
 /// получат тела с контролами (выбор проектов, формы).
 fn on_popover_key(intent: PopoverIntent) {
+    let picker =
+        with_window(|owner| owner.popover.owner() == Some(PopoverOwner::Picker)) == Some(true);
     match intent {
+        PopoverIntent::Activate(at) if picker => {
+            if let Some(row) = picker_row(at) {
+                defer(move |app| run_picker_row(app, &row, ReceiptSource::Key));
+            }
+        }
         PopoverIntent::Activate(at) => run_popover_row(at, ReceiptSource::Key),
         PopoverIntent::Key(at) => run_popover_key(at),
+        // Курсор выбора держит его модель: тело и слой получают его составом.
+        PopoverIntent::Cursor(at) if picker => {
+            set_picker_cursor(at);
+            with_window(|owner| owner.bump());
+        }
         PopoverIntent::Cancel | PopoverIntent::Cursor(_) => {
             with_window(|owner| owner.bump());
+        }
+        PopoverIntent::FocusNext | PopoverIntent::FocusPrevious if picker => {
+            with_window(|owner| {
+                if owner
+                    .popover
+                    .picker_focus_step(intent == PopoverIntent::FocusNext)
+                {
+                    owner.bump();
+                }
+            });
+        }
+        PopoverIntent::Press if picker => {
+            with_window(|owner| owner.popover.picker_press());
         }
         PopoverIntent::FocusNext
         | PopoverIntent::FocusPrevious
@@ -6542,6 +6651,10 @@ fn overlay_view() -> Option<OverlayView> {
         .as_mut()
         .filter(|view| view.owner == PopoverOwnerView::Picker)
     {
+        view.cursor = with_mirror_state(|state| {
+            let state = state?;
+            PICKER.with(|slot| slot.borrow().as_ref()?.picker.cursor_line(state))
+        });
         view.picker = PICKER.with(|slot| {
             let slot = slot.borrow();
             let picker = &slot.as_ref()?.picker;

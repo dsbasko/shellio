@@ -13,6 +13,8 @@ use shellio_core::{
     Project, ProjectId, Query, SnapshotId, State, TreeScope, WorkspaceId,
 };
 
+use shellio_appkit::{PickerBodyState, PickerButton, PopoverHint, PopoverLead, PopoverRow};
+use shellio_control::{ComponentView, Rect};
 use shellio_plugin_api::{CatalogContext, PageSection};
 
 use crate::catalog_form::Tab;
@@ -25,6 +27,19 @@ pub const TITLE: &str = "Проекты в списке";
 pub const WIDTH: f64 = 380.0;
 /// Предел строк выдачи (`PICK_LIMIT` прототипа).
 pub const LIMIT: u32 = CATALOG_LIMIT;
+/// Подсказка поля запроса (`placeholder` прототипа).
+pub const PLACEHOLDER: &str = "Найти проект";
+/// Кнопка строки «Показано 100 из N».
+const CATALOG_BUTTON: &str = "Открыть каталог";
+
+/// Подсказка шапки (`head` прототипа): `Enter` переключает галочку строки под курсором.
+#[must_use]
+pub fn hint() -> PopoverHint {
+    PopoverHint {
+        key: "Enter".to_owned(),
+        text: "переключить, применяется сразу".to_owned(),
+    }
+}
 
 /// Префикс id строки проекта.
 const PROJECT_ROW: &str = "pr.";
@@ -299,6 +314,88 @@ impl Picker {
             });
         }
         lines
+    }
+}
+
+/// Кадр кнопки `+` раздела «Проекты» навигатора среди узлов `ui.inspect` `nodes` окна высотой
+/// `height`, если она на экране: якорь выбора (`anchor('.nav-add')` прототипа). Кадры узлов —
+/// от нижнего края окна, кадр якоря — от верхнего.
+#[must_use]
+pub fn add_anchor(nodes: &[ComponentView], height: f64) -> Option<Rect> {
+    nodes
+        .iter()
+        .find(|node| {
+            node.class == "TreeAction"
+                && node.id.ends_with(".action.add")
+                && node.visible
+                && node.frame.width > 0.0
+                && node.frame.height > 0.0
+        })
+        .map(|node| Rect {
+            y: height - node.frame.y - node.frame.height,
+            ..node.frame
+        })
+}
+
+/// Строки выбора в строках поповера для `ui.overlay`: у строки проекта — место галочки.
+#[must_use]
+pub fn rows(lines: &[Line]) -> Vec<PopoverRow> {
+    lines
+        .iter()
+        .map(|line| PopoverRow {
+            id: line.id.clone(),
+            title: line.title.clone(),
+            sub: line.sub.clone(),
+            trail: None,
+            action: line.action,
+            lead: line.checked.map(PopoverLead::Check),
+            key: None,
+            separated: line.separated,
+        })
+        .collect()
+}
+
+/// Состав тела выбора по строкам `lines` с запросом `query` и курсором строк проектов `cursor`:
+/// строки проектов — список, «Ничего не найдено» — текст пустой выдачи, «Показано 100 из N» —
+/// подпись с кнопкой «Открыть каталог» (id `more`), строки подвала — малые кнопки с их id;
+/// кнопка без действия недоступна, её подпись — подсказка.
+#[must_use]
+pub fn body(lines: &[Line], query: &str, cursor: Option<usize>) -> PickerBodyState {
+    let projects: Vec<PopoverRow> = rows(lines)
+        .into_iter()
+        .filter(|row| row.id.starts_with(PROJECT_ROW))
+        .collect();
+    let cursor = cursor.filter(|at| *at < projects.len());
+    let line = |id: &str| lines.iter().find(|line| line.id == id);
+    PickerBodyState {
+        query: query.to_owned(),
+        placeholder: PLACEHOLDER.to_owned(),
+        rows: projects,
+        cursor,
+        empty: line(EMPTY_ROW)
+            .map(|line| line.title.clone())
+            .unwrap_or_default(),
+        more: line(MORE_ROW).map(|line| {
+            (
+                line.title.clone(),
+                PickerButton {
+                    id: MORE_ROW.to_owned(),
+                    title: CATALOG_BUTTON.to_owned(),
+                    enabled: line.action,
+                    help: None,
+                },
+            )
+        }),
+        add: ADD_ROWS
+            .iter()
+            .filter_map(|(id, _, _)| line(id))
+            .map(|line| PickerButton {
+                id: line.id.clone(),
+                title: line.title.clone(),
+                enabled: line.action,
+                help: line.sub.clone().filter(|_| !line.action),
+            })
+            .collect(),
     }
 }
 
@@ -763,6 +860,143 @@ mod tests {
         let read = picker.set_query("zzz".to_owned());
         core.deliver(&state, &mut picker, read);
         assert_eq!(picker.cursor(&state), None, "пустая выдача");
+    }
+
+    /// Тело выбора: строки проектов — список с галочками, курсор в их пределах; за пределом —
+    /// подпись «Показано 100 из N» с кнопкой каталога; «Клонировать…» недоступна с подсказкой;
+    /// пустая выдача — текст без строк.
+    #[test]
+    fn the_body_lists_projects_and_puts_the_rest_into_the_footer() {
+        let lines = vec![
+            Line {
+                id: "pr.1".to_owned(),
+                title: "alpha".to_owned(),
+                sub: Some("/src/alpha".to_owned()),
+                checked: Some(true),
+                separated: false,
+                action: true,
+            },
+            Line {
+                id: MORE_ROW.to_owned(),
+                title: "Показано 100 из 105".to_owned(),
+                sub: None,
+                checked: None,
+                separated: true,
+                action: true,
+            },
+        ];
+        let mut lines = lines;
+        for (at, (id, title, sub)) in ADD_ROWS.into_iter().enumerate() {
+            lines.push(Line {
+                id: id.to_owned(),
+                title: title.to_owned(),
+                sub: sub.map(str::to_owned),
+                checked: None,
+                separated: at == 0,
+                action: add_tab(id).is_some(),
+            });
+        }
+        let state = body(&lines, "al", Some(0));
+        assert_eq!(state.query, "al");
+        assert_eq!(state.placeholder, PLACEHOLDER);
+        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.rows[0].lead, Some(PopoverLead::Check(true)));
+        assert_eq!(state.cursor, Some(0));
+        let (label, button) = state.more.clone().unwrap();
+        assert_eq!(label, "Показано 100 из 105");
+        assert_eq!(
+            (button.id.as_str(), button.title.as_str()),
+            ("more", CATALOG_BUTTON)
+        );
+        let add: Vec<_> = state
+            .add
+            .iter()
+            .map(|button| (button.id.as_str(), button.enabled, button.help.is_some()))
+            .collect();
+        assert_eq!(
+            add,
+            [
+                ("add.folders", true, false),
+                ("add.clone", false, true),
+                ("add.scan", true, false),
+            ]
+        );
+        assert_eq!(body(&lines, "", Some(3)).cursor, None, "курсор за краем");
+
+        let empty = vec![Line {
+            id: EMPTY_ROW.to_owned(),
+            title: "Ничего не найдено".to_owned(),
+            sub: None,
+            checked: None,
+            separated: false,
+            action: false,
+        }];
+        let state = body(&empty, "zzz", None);
+        assert!(state.rows.is_empty());
+        assert_eq!(state.empty, "Ничего не найдено");
+        assert_eq!(state.more, None);
+    }
+
+    fn component(id: &str, class: &str, visible: bool, frame: [f64; 4]) -> ComponentView {
+        ComponentView {
+            id: id.to_owned(),
+            class: class.to_owned(),
+            object: 0,
+            parent: None,
+            ck: None,
+            frame: Rect {
+                x: frame[0],
+                y: frame[1],
+                width: frame[2],
+                height: frame[3],
+            },
+            visible,
+            first_responder: false,
+            enabled: None,
+            role: None,
+            label: None,
+            help: None,
+            selected: None,
+            expanded: None,
+            animation_keys: 0,
+            style: None,
+            truncated: None,
+            state: None,
+        }
+    }
+
+    /// Якорь выбора — видимая кнопка `+` раздела навигатора, кадр от верхнего края окна; без неё
+    /// якоря нет, и выбор встаёт у кнопки воркспейса.
+    #[test]
+    fn the_anchor_is_the_visible_plus_of_the_navigator() {
+        let plus = "p.tree.row.s.action.add";
+        let nodes = [
+            component("chrome", "ChromeBar", true, [0.0, 680.0, 1180.0, 40.0]),
+            component(plus, "TreeAction", true, [220.0, 640.0, 20.0, 20.0]),
+        ];
+        assert_eq!(
+            add_anchor(&nodes, 720.0),
+            Some(Rect {
+                x: 220.0,
+                y: 60.0,
+                width: 20.0,
+                height: 20.0,
+            })
+        );
+        let hidden = [component(
+            plus,
+            "TreeAction",
+            false,
+            [220.0, 640.0, 20.0, 20.0],
+        )];
+        assert_eq!(add_anchor(&hidden, 720.0), None);
+        let other = [component(
+            "p.tree.row.s.action.add",
+            "Button",
+            true,
+            [0.0; 4],
+        )];
+        assert_eq!(add_anchor(&other, 720.0), None);
     }
 
     #[test]

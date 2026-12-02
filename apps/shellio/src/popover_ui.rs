@@ -1,11 +1,13 @@
 //! Поповер окна владельца на главном потоке: один вид [`Popover`] со строками [`PopoverRows`] на
 //! всё время окна. Слой поповера ведёт маршрутизатор клавиш (`key_router`): окно открывает и
 //! закрывает их вместе, а вид следует за курсором слоя. Чей поповер открыт, решает, что делает
-//! строка.
+//! строка. Выбор проектов показывает вместо строк своё тело [`PickerBody`]: поле запроса, список
+//! в своей прокрутке и подвал кнопками.
 
 use shellio_appkit::{
-    App, InspectNode, MainWindow, Piece, Popover, PopoverAnchor, PopoverContent, PopoverLead,
-    PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsState,
+    App, InspectNode, MainWindow, PickerBody, PickerBodyIntent, PickerBodyState, Piece, Popover,
+    PopoverAnchor, PopoverContent, PopoverLead, PopoverRow, PopoverRows, PopoverRowsIntent,
+    PopoverRowsState,
 };
 use shellio_control::{PopoverOwnerView, PopoverRowView, PopoverStateView};
 use shellio_core::WorkspaceId;
@@ -47,38 +49,140 @@ pub struct PopoverOpen {
     pub anchor: Option<PopoverAnchor>,
 }
 
+/// Выбор проектов, который открывается: состав плашки, тело, строки чтений и источник.
+pub struct PickerOpen {
+    pub content: PopoverContent,
+    pub body: PickerBodyState,
+    /// Строки выбора для `ui.overlay`, вместе со строками подвала.
+    pub lines: Vec<PopoverRow>,
+    pub anchor: Option<PopoverAnchor>,
+}
+
+/// Линия плашки: тело выбора шире плашки на две линии меньше.
+const BORDER: f64 = 1.0;
+
+/// Высота тела выбора `picker` в плашке состава `content` окна `window`.
+fn picker_height(picker: &PickerBody, window: &MainWindow, content: &PopoverContent) -> f64 {
+    let width = content.width.unwrap_or(shellio_appkit::POPOVER_WIDTH) - 2.0 * BORDER;
+    picker.height(width, window.content_size().1)
+}
+
 /// Поповер окна.
 pub struct PopoverUi {
-    // Порядок полей — порядок освобождения: строки уходят из плашки раньше неё.
+    // Порядок полей — порядок освобождения: строки и тело выбора уходят из плашки раньше неё.
     rows: PopoverRows,
+    picker: PickerBody,
     view: Popover,
     open: Option<Opened>,
 }
 
-/// Открытый поповер: владелец, состав плашки, свои клавиши и источник открытия.
+/// Открытый поповер: владелец, состав плашки, свои клавиши и источник открытия. У выбора
+/// проектов — строки чтений.
 struct Opened {
     owner: PopoverOwner,
     content: PopoverContent,
     keys: Vec<(String, String)>,
     anchor: Option<PopoverAnchor>,
+    lines: Option<Vec<PopoverRow>>,
 }
 
 impl PopoverUi {
     /// `on_row` получает щелчки строк на главном потоке изнутри AppKit и не должен синхронно
     /// трогать поповер.
+    /// `on_picker` — так же намерения тела выбора проектов.
     pub fn new(
         app: &App,
         theme: &AppTheme,
         on_row: impl Fn(PopoverRowsIntent) + 'static,
+        on_picker: impl Fn(PickerBodyIntent) + 'static,
     ) -> PopoverUi {
         let rows = PopoverRows::new(app, theme, on_row);
+        let picker = PickerBody::new(app, theme, on_picker);
         let view = Popover::new(app, theme);
         view.set_body(Piece::from(&rows));
         PopoverUi {
             rows,
+            picker,
             view,
             open: None,
         }
+    }
+
+    /// Показывает выбор проектов `open` вместо открытого поповера; ввод окна получает поле
+    /// запроса. Возвращает число строк проектов: столько строк ведёт курсор слоя.
+    pub fn open_picker(&mut self, window: &MainWindow, open: PickerOpen) -> usize {
+        let PickerOpen {
+            mut content,
+            body,
+            lines,
+            anchor,
+        } = open;
+        let rows = body.rows.len();
+        self.view.set_body(Piece::from(&self.picker));
+        self.picker.set_state(body);
+        content.body = picker_height(&self.picker, window, &content);
+        self.view.set_content(content.clone());
+        self.view.show(window, anchor);
+        self.picker.place();
+        self.picker.reveal_cursor();
+        self.picker.focus_field();
+        self.open = Some(Opened {
+            owner: PopoverOwner::Picker,
+            content,
+            keys: Vec::new(),
+            anchor,
+            lines: Some(lines),
+        });
+        rows
+    }
+
+    /// Новый состав открытого выбора на прежнем месте. `None` — выбор не открыт.
+    pub fn set_picker(
+        &mut self,
+        window: &MainWindow,
+        body: PickerBodyState,
+        lines: Vec<PopoverRow>,
+    ) -> Option<usize> {
+        let opened = self.open.as_mut()?;
+        opened.lines.as_ref()?;
+        let rows = body.rows.len();
+        // Новая выдача или новый курсор: строка под курсором снова на виду (`reveal` прототипа).
+        let shown = self.picker.state();
+        let moved = shown.cursor != body.cursor || shown.rows != body.rows;
+        opened.lines = Some(lines);
+        if self.picker.state() == body {
+            return Some(rows);
+        }
+        self.picker.set_state(body);
+        let mut content = opened.content.clone();
+        content.body = picker_height(&self.picker, window, &content);
+        opened.content = content.clone();
+        self.view.set_content(content);
+        self.view.show(window, opened.anchor);
+        self.picker.place();
+        if moved {
+            self.picker.reveal_cursor();
+        }
+        Some(rows)
+    }
+
+    /// Выделяет запрос выбора и отдаёт ввод полю: следующий ввод заменяет запрос (`flip`
+    /// прототипа).
+    pub fn select_picker_query(&self) {
+        if self.owner() == Some(PopoverOwner::Picker) {
+            self.picker.focus_field();
+            self.picker.select_query();
+        }
+    }
+
+    /// Обход фокуса тела выбора по кругу. `false` — выбор не открыт или фокус не сдвинулся.
+    pub fn picker_focus_step(&self, forward: bool) -> bool {
+        self.owner() == Some(PopoverOwner::Picker) && self.picker.focus_step(forward)
+    }
+
+    /// Нажимает кнопку тела выбора под фокусом.
+    pub fn picker_press(&self) -> bool {
+        self.owner() == Some(PopoverOwner::Picker) && self.picker.press()
     }
 
     /// Показывает поповер `open` в окне `window` вместо открытого. Возвращает число строк с
@@ -91,6 +195,7 @@ impl PopoverUi {
             keys,
             anchor,
         } = open;
+        self.view.set_body(Piece::from(&self.rows));
         self.rows.set_state(PopoverRowsState { rows, cursor: None });
         content.body = self.rows.content_height();
         self.view.set_content(content.clone());
@@ -100,6 +205,7 @@ impl PopoverUi {
             content,
             keys,
             anchor,
+            lines: None,
         });
         self.rows.state().actions()
     }
@@ -107,7 +213,7 @@ impl PopoverUi {
     /// Новые строки открытого поповера на прежнем месте: тело меряется заново, курсор за краем
     /// снимается. Возвращает число строк с действием; `None` — поповер закрыт или строки прежние.
     pub fn set_rows(&mut self, window: &MainWindow, rows: Vec<PopoverRow>) -> Option<usize> {
-        let opened = self.open.as_mut()?;
+        let opened = self.open.as_mut().filter(|opened| opened.lines.is_none())?;
         let mut state = self.rows.state();
         if state.rows == rows {
             return None;
@@ -181,6 +287,10 @@ impl PopoverUi {
 
     /// Курсор строк; тело прокручивается так, чтобы строка под курсором была видна.
     pub fn set_cursor(&self, window: &MainWindow, cursor: Option<usize>) {
+        // Курсор выбора проектов держит его модель: тело получает его составом.
+        if self.owner() == Some(PopoverOwner::Picker) {
+            return;
+        }
         let mut state = self.rows.state();
         if state.cursor == cursor {
             return;
@@ -195,16 +305,24 @@ impl PopoverUi {
     pub fn set_theme(&self, theme: &AppTheme) {
         self.view.set_theme(theme);
         self.rows.set_theme(theme);
+        self.picker.set_theme(theme);
     }
 
     /// Узлы `ui.inspect`: плашка с ключом сверки, тело и строки `<ck>.rows.row.<id>` с ключами
     /// сверки `<ck>.row.<n>`. Пусто, пока поповер закрыт.
     pub fn inspect(&self) -> Vec<InspectNode> {
-        let Some(Opened { content, .. }) = self.open.as_ref() else {
+        let Some(Opened { content, lines, .. }) = self.open.as_ref() else {
             return Vec::new();
         };
         let mut nodes = self.view.inspect();
         let body = format!("{}.body", content.ck);
+        if lines.is_some() {
+            nodes.extend(
+                self.picker
+                    .inspect(&body, &format!("{}.rows", content.ck), &content.ck),
+            );
+            return nodes;
+        }
         nodes.extend(self.rows.inspect(
             &format!("{}.rows", content.ck),
             Some(&body),
@@ -215,8 +333,20 @@ impl PopoverUi {
 
     /// Состав для `ui.overlay` с курсором слоя `cursor` (номер среди строк с действием).
     pub fn view_state(&self, cursor: Option<usize>) -> Option<PopoverStateView> {
-        let Opened { owner, content, .. } = self.open.as_ref()?;
-        let state = self.rows.state();
+        let Opened {
+            owner,
+            content,
+            lines,
+            ..
+        } = self.open.as_ref()?;
+        let mut state = self.rows.state();
+        if let Some(lines) = lines {
+            // Курсор выбора проектов читается из его модели: его ставит окно.
+            state = PopoverRowsState {
+                rows: lines.clone(),
+                cursor: None,
+            };
+        }
         Some(PopoverStateView {
             owner: owner.view(),
             ck: content.ck.clone(),
