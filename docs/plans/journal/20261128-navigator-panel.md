@@ -3946,3 +3946,33 @@
 ### Рубеж
 
 - `cargo clippy -p shellio-conformance --all-targets -- -D warnings` до рубежа — чисто; `make check-fast PKGS="shellio plugin-projects shellio-conformance"` — код 0 (`check-fast.log`, 681 тест); после возврата трёх состояний в списки исключений, которые снял откат правки назначения, — код 0 (`check-fast-2.log`, 681 тест; съём реестр не читает, пересъём не нужен).
+
+## Task 40
+
+Итерация 2026-12-02. Сырые выводы — `target/runs/20261128-navigator-panel/task-40/`.
+
+### Пункты
+
+- `scripts/e2e/navigator.sh`: `DONE_STAGE=10`, пункты этапа 10 обязательны. Новые пункты идут после `root-taken-offer` на основном профиле, каждый заводит свои проекты (`new_project`) и снимает свои причины (`causes set` с пустым набором): `causes set` заменяет весь набор фикстуры, оставленная причина держала бы следующие пункты.
+- `move-sheet`: проекты `mv-main` и `mv-peer`, причины — поручение `mv-main` → `mv-peer` и внешняя запись `mv-main`. `m` на текущем `mv-main` — `navigator.move` от key, sheet `move` «Перенести проект «mv-main»», «Перенести» недоступна, строки `row.e2e-move-task` с «Вместе с mv-peer» и `row.e2e-move-mr`; CLI-перенос — `move_sheet_open`; `Cmd-<n>` второго воркспейса — `workspace.focus.index` с отказом `invalid_argument` и «Открыт диалог: воркспейс не переключается», активный прежний; AXPress «Вместе с mv-peer» — строка `row.peer.<mv-peer>`, внешняя запись осталась, поручения нет, «Перенести» недоступна, CLI-перенос `mv-peer` — `move_sheet_open` (замок расширен); `Esc` — sheet закрыт, CLI-перенос обоих — `move_blocked`.
+- Замок снят судится отказом CLI-переноса без `--preview`: `project_move` ядра возвращает `preview` до проверки замка, а отказы исполнения идут по порядку замок → препятствия → имя, поэтому `move_blocked` при стоящих причинах и значит «замок снят». Замок снимает синхронизация окна после закрытия, поэтому отказ `move_sheet_open` опрашивается до срока `MIRROR_MS`.
+- `move-follow`: `m` на текущем `mf-main`, цель выбирается AXPress по названию второго воркспейса (цель по умолчанию — первый другой живой воркспейс по `(position, id)`, в полном прогоне это не `ws2`), `opt.target.<ws2>` `selected`, «Перенести» доступна; `Enter` — sheet закрыт, активный — второй воркспейс, маршрут — прежняя область, `mf-main` в нём. Квитанцию `project.move` от button пункт не ждёт: в дымовом прогоне задачи 39.1 после `Enter` sheet переноса кольцо показало одну квитанцию `navigator.move`; исход судится по `query.tree`.
+- `cli-move-notify`: перезапуск владельца ради пустого потока (`empty_stream`, как `notify-list`), часы потока стоят; `project move` текущего `cm-main` из CLI — окно в исходном воркспейсе, показано «Проект «cm-main» перенесён в «…»» с «Перейти»; `Cmd-<n>` второго воркспейса и обратно — то же уведомление с действием в потоке и в строке статуса; AXPress «Перейти» — `notification.run` от button, активный — второй воркспейс, маршрут — область `cm-main`.
+- `forget-bulk`: свой воркспейс (в «Убранных» воркспейса пунктов лежат проекты прошлых пунктов), `fg-free-1`, `fg-free-2`, `fg-busy` с внешней записью убраны, `fg-live` открыт ради области с каталогом. Каталог: `t t` — «Убранные», `v j v j v` — «Выбрано: 3», `F` — `projects.forget` от key, sheet «Забыть 3 проекта?»: «Сначала завершите работу» — `fg-busy`, «Будут забыты 2» — свободные. До подтверждения `causes set` добавляет причину `fg-free-1`, `causes clear` снимает причину `fg-busy`. Итог: стёрт только `fg-free-2`, `fg-free-1` и `fg-busy` в «Убранных».
+- «Забыть» sheet — действие `danger` без клавиши (`key: null` в `ui.overlay`): `Enter` его не исполняет. Первая попытка AXPress «Забыть» нажала одноимённую кнопку массовой панели каталога (поиск AX идёт по окну сверху и находит её раньше sheet): квитанция `project.forget` от button — повторный `preview`, sheet прежний, ничего не стёрто (`forget-1.log`). Пункт доходит до действия `Tab` (`focus_action` 1) и нажимает `Space`, как `workspace-popover` с «Удалить».
+- `root-taken-offer`: строки живого `rt-live` и убранных `rt-gone`, `rt-gone2` проверяются и на вторую кнопку «Перенести сюда» (`row.path:<путь>.button.2`); во втором запуске с `rt-gone2` AXPress «Перенести сюда» открывает sheet `move` «Перенести проект «rt-gone2»» с целью — воркспейсом пунктов, `Enter` — `rt-gone2` живой в воркспейсе пунктов (`tree --all`).
+- `AX_PRESS_JS` ищет и `AXRadioButton`: выбор цели sheet переноса — кнопка с ролью радио (задача 39.1).
+
+### Передача задачи 25.1
+
+- Отказ ядра запросу, который каталог отправил сам на клавишу, над проектом под замком переноса без гонки не получить: пока sheet переноса открыт, под sheet проходят только `Cmd-q`, `Cmd-w` и `Cmd-<n>` (`docs/ux.md`, правило 12), клавиши каталога в его тело не попадают. Под замком наблюдаемы только CLI (`move_sheet_open`, пункт `move-sheet`) и `Cmd-<n>` (`sheet_open`, там же).
+
+### Отладка
+
+- Частичные копии сценария (`navigator-part.sh` — подготовка и пункты этапа 10, `navigator-forget.sh` — только `forget-bulk`) на бандле этой задачи (`bundle.log`): `part-1.log` — `root-taken-offer`, `move-sheet`, `move-follow`, `cli-move-notify` `pass` с первого прогона, `forget-bulk` `fail` (Enter); `forget-1.log` — AXPress попал в массовую панель; `forget-2.log` — `pass`.
+- CLI-проба до пунктов (`probe-app.log`): проект с причиной убирается, `causes set` принимает причину убранного проекта, `project forget --preview` даёт `free` и `blocked`, `causes clear` снимает одну причину.
+
+### Прогон и рубеж
+
+- Полный `scripts/e2e/navigator.sh` на бандле этой задачи (`navigator-1.log`, итог — `navigator-1.result.json`, журнал сценария — `navigator-1.run.log`; каталог прогона `target/e2e/navigator/20261202-152143-31476/`): код 0, около 4 минут, все обязательные пункты этапов 4–10 `pass`, в том числе `root-taken-offer` с «Перенести сюда», `move-sheet`, `move-follow`, `cli-move-notify`, `forget-bulk`; `nav-collapse` и пункты этапов 11–13 — `not_run`. Оконных менеджеров нет, источник ввода ABC, экран и частота не судятся: снимков сценарий не делает.
+- Рубеж `make check-fast PKGS="shellio-e2e"` — код 2 (`check-fast.log`): `fmt` и `clippy` workspace прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (ключи `status.hint.*` коммита владельца `412016b7`, как в задачах 8.1–25); `cargo test -p shellio-e2e --no-fail-fast` — тот же единственный отказ (`test-e2e-nff.log`), каркас `navigator_scenario_writes_result_json_without_a_bundle` (36 пунктов `not_run`) проходит.

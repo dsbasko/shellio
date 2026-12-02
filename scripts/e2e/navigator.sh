@@ -10,7 +10,9 @@
 # идут на одном профиле по порядку матрицы, каждый ставит нужное ему состояние сам; nav-rename и notify-list
 # перезапускают владельца на том же профиле ради пустого потока уведомлений, workspace-popover останавливает его
 # ради нового профиля с одним воркспейсом и поднимает снова; picker-limit заводит свой воркспейс с 300 проектами,
-# root-taken-offer запускает бандл второй раз с папкой.
+# root-taken-offer запускает бандл второй раз с папкой, cli-move-notify перезапускает владельца ради пустого потока,
+# forget-bulk заводит свой воркспейс. Препятствия переноса и «Забыть» ставит служебная causes set фикстуры, пункт
+# снимает их сам.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -24,8 +26,8 @@
 # Пункт добавляет задача плана, которая строит его поверхность: до неё пункт получает not_run «пункт этапа N» и
 # необязателен (STAGE и DONE_STAGE). Клавишу пункт судит по имени действия keymap в ui.receipts, нажатие в теле
 # панели — по имени команды ядра с источником button там же; набор текста идёт по латинской раскладке. Кнопки
-# строки статуса, выбора проектов, форм каталога и пустых состояний нажимаются AXPress по описанию или заголовку,
-# кнопка воркспейса и колонка навигатора Home — щелчком мыши (CGEvent) в середину узла ui.inspect; в NSOpenPanel
+# строки статуса, выбора проектов, форм каталога, тела sheet (и выборы-радио) и пустых состояний нажимаются AXPress
+# по описанию или заголовку, кнопка воркспейса и колонка навигатора Home — щелчком мыши (CGEvent) в середину узла ui.inspect; в NSOpenPanel
 # папка выбирается переходом Cmd-Shift-G по пути, готовность панели читается AX; поток уведомлений читается
 # ui.notifications; пункты, которые судят уведомления, останавливают часы потока (ui notifications hold) до событий
 # и пускают их после.
@@ -82,6 +84,8 @@ K_S=1
 K_A=0
 K_TAB=48
 K_SPACE=49
+K_M=46
+K_F=3
 # Цифры 1–5 верхнего ряда: Cmd-<n> — воркспейс n.
 K_DIGITS=(18 19 20 21 23)
 
@@ -101,6 +105,8 @@ DETAIL_BAR="Детали проекта"
 NEW_FORM="Новый воркспейс"
 EDIT_FORM="Воркспейс"
 LAST_NOTE="Последний воркспейс удалить нельзя."
+MOVE_HERE="Перенести сюда"
+GO_ACTION="Перейти"
 # Ширина min_size навигатора (MinSize::DEFAULT манифеста): уже неё — заглушка «Развернуть».
 NAV_MIN_W=200
 
@@ -118,7 +124,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=9
+DONE_STAGE=10
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -1958,7 +1964,7 @@ AX_PRESS_JS='function run(argv) {
     for (const k of kids) {
       let role = "", desc = "";
       try { role = k.role(); } catch (e) {}
-      if (role === "AXButton") {
+      if (role === "AXButton" || role === "AXRadioButton") {
         try { desc = k.description(); } catch (e) {}
         if (desc === argv[1]) return k;
         let title = "";
@@ -3791,10 +3797,11 @@ item_scan_folder() {
   conclude "$item" "«Найти в папке…», своя папка, «Найти» — project.scan от button, две находки $t1 и $t2 зарегистрированы вне списка, маршрут прежний; «Показать слева» у $t1 — «Показать 1 проект», Cmd-Enter — project.show, $t1 в списке, $t2 нет"
 }
 
-# Занятый корень (этап 10 без «Перенести сюда»): путь живого проекта второго воркспейса в форме добавления —
-# «Занят: воркспейс «…»» с «Открыть там», нажатие AX — маршрут туда; путь убранного там — «Убран из каталога в
-# «…»» с «Вернуть там», нажатие — проект снова в каталоге второго воркспейса; второй запуск shellio с папкой
-# другого убранного — та же форма с тем же выбором.
+# Занятый корень: путь живого проекта второго воркспейса в форме добавления — «Занят: воркспейс «…»» с «Открыть
+# там» и «Перенести сюда», нажатие AX «Открыть там» — маршрут туда; путь убранного там — «Убран из каталога в «…»»
+# с «Вернуть там» и «Перенести сюда», нажатие «Вернуть там» — проект снова в каталоге второго воркспейса; второй
+# запуск shellio с папкой другого убранного — та же форма с тем же выбором, «Перенести сюда» — sheet переноса с
+# воркспейсом пунктов целью, Enter — проект живой в воркспейсе пунктов.
 item_root_taken_offer() {
   local item=root-taken-offer dir="$run/root-taken-offer" name id live="" gone="" gone2="" title cat
   failures=()
@@ -3817,8 +3824,8 @@ item_root_taken_offer() {
   core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
   if add_form "$dir" "Добавить папку…"; then
     type_text "$dir" "$CROOTS/rt-live" || fatal "$item: $WHY"
-    if wait_ui "$dir/live" "строка «Занят: воркспейс «${title}»» с «Открыть там»" row_offer "$CROOTS/rt-live" \
-      "Занят: воркспейс «${title}»" "Открыть там"; then
+    if wait_ui "$dir/live" "строка «Занят: воркспейс «${title}»» с «Открыть там» и «Перенести сюда»" offer_here \
+      "$CROOTS/rt-live" "Занят: воркспейс «${title}»" "Открыть там"; then
       receipts_last "$dir/there.before" || fatal "$item: $WHY"
       BEFORE="$LAST"
       ax_press "$dir" "Открыть там" || failures+=("«Открыть там»: $WHY")
@@ -3837,8 +3844,8 @@ item_root_taken_offer() {
   core_cmd "$profile" "$dir/back-1" workspace focus --target "$ws" --all || fatal "$item: $WHY"
   if add_form "$dir" "Добавить папку…"; then
     type_text "$dir" "$CROOTS/rt-gone" || fatal "$item: $WHY"
-    if wait_ui "$dir/gone" "строка «Убран из каталога в «${title}»» с «Вернуть там»" row_offer "$CROOTS/rt-gone" \
-      "Убран из каталога в «${title}»" "Вернуть там"; then
+    if wait_ui "$dir/gone" "строка «Убран из каталога в «${title}»» с «Вернуть там» и «Перенести сюда»" offer_here \
+      "$CROOTS/rt-gone" "Убран из каталога в «${title}»" "Вернуть там"; then
       receipts_last "$dir/restore.before" || fatal "$item: $WHY"
       BEFORE="$LAST"
       ax_press "$dir" "Вернуть там" || failures+=("«Вернуть там»: $WHY")
@@ -3859,12 +3866,435 @@ item_root_taken_offer() {
   mkdir -p "$dir/launch"
   launch_owner "$profile" "$dir/launch" "$CROOTS/rt-gone2" || failures+=("второй запуск: $WHY")
   [[ -z "$OWNER_PID" || "$OWNER_PID" == "$owner_pid" ]] || failures+=("второй запуск: hello — pid $OWNER_PID, владелец $owner_pid")
-  wait_ui "$dir/launched" "форма со строкой «Убран из каталога в «${title}»» и «Вернуть там»" row_offer \
-    "$CROOTS/rt-gone2" "Убран из каталога в «${title}»" "Вернуть там" || failures+=("второй запуск: $WHY")
-  overlay_read "$dir/launched-overlay" && catalog_open "$dir/launched-overlay.stdout" ||
-    failures+=("второй запуск: sheet не форма каталога: $(oneline "$dir/launched-overlay.stdout" | cut -c 1-200)")
+  if wait_ui "$dir/launched" "форма со строкой «Убран из каталога в «${title}»», «Вернуть там» и «Перенести сюда»" \
+    offer_here "$CROOTS/rt-gone2" "Убран из каталога в «${title}»" "Вернуть там"; then
+    overlay_read "$dir/launched-overlay" && catalog_open "$dir/launched-overlay.stdout" ||
+      failures+=("второй запуск: sheet не форма каталога: $(oneline "$dir/launched-overlay.stdout" | cut -c 1-200)")
+    move_here "$dir" "$gone2"
+  else
+    failures+=("второй запуск: $WHY")
+  fi
   overlay_clear "$dir"
-  conclude "$item" "путь rt-live второго воркспейса — «Занят: воркспейс «${title}»», «Открыть там» — project.open, маршрут rt-live там; путь убранного rt-gone — «Вернуть там», project.restore; второй запуск с убранным rt-gone2 — та же форма с «Вернуть там» («Перенести сюда» — этап 10)"
+  conclude "$item" "путь rt-live второго воркспейса — «Занят: воркспейс «${title}»» с «Открыть там» и «Перенести сюда», «Открыть там» — project.open, маршрут rt-live там; путь убранного rt-gone — «Вернуть там» и «Перенести сюда», «Вернуть там» — project.restore; второй запуск с убранным rt-gone2 — та же форма, «Перенести сюда» — sheet переноса с целью — воркспейсом пунктов, Enter — rt-gone2 живой в воркспейсе пунктов"
+}
+# Строка формы по пути с предложением row_offer и второй кнопкой «Перенести сюда»: offer_here <путь> <подпись>
+# <первая кнопка> <файл>.
+offer_here() {
+  row_offer "$1" "$2" "$3" "$4" &&
+    [[ "$(comp "$4" "sheet.body.content.folders.row.path:$1.button.2" label 2>/dev/null || echo нет)" == "$MOVE_HERE" ]]
+}
+# «Перенести сюда» формы: sheet переноса rt-gone2 с воркспейсом пунктов целью, Enter — проект живой там, sheet закрыт.
+# Расхождения — в failures.
+move_here() {
+  local dir="$1" gone2="$2" title="Перенести проект «rt-gone2»"
+  ax_press "$dir" "$MOVE_HERE" || {
+    failures+=("«${MOVE_HERE}»: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/here-sheet" "sheet переноса «${title}»" move_sheet_is "$title" || {
+    failures+=("«${MOVE_HERE}»: $WHY")
+    return 0
+  }
+  wait_ui "$dir/here-target" "цель — воркспейс пунктов" target_selected "$ws" || {
+    failures+=("«${MOVE_HERE}»: $WHY")
+    return 0
+  }
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_overlay "$dir/here-closed" "sheet переноса закрыт" sheet_closed || failures+=("«${MOVE_HERE}», Enter: $WHY")
+  wait_tree "$dir/here-tree" "rt-gone2 живой в воркспейсе пунктов" project_in "$ws" "$gone2" ||
+    failures+=("«${MOVE_HERE}», Enter: $WHY")
+}
+
+# --- перенос и «Забыть» ---
+
+# Sheet переноса (ui.overlay): владелец move с этим заголовком.
+move_sheet_is() {
+  [[ "$(sheet_of "$2" owner)" == move && "$(sheet_of "$2" title)" == "$1" ]]
+}
+# Выбор цели sheet переноса — воркспейс id (ui.inspect).
+target_selected() {
+  [[ "$(comp "$2" "sheet.body.content.opt.target.$1" selected 2>/dev/null || echo нет)" == true ]]
+}
+# Строка тела sheet с этим id есть (ui.inspect).
+sheet_row() {
+  comp "$2" "sheet.body.content.row.$1" id >/dev/null 2>&1
+}
+# Проект живой в воркспейсе (query.tree).
+project_in() {
+  jv "$3" "ok.value.workspaces[id=$1].projects[id=$2]" >/dev/null 2>&1
+}
+
+# Причины фикстуры: causes_put <каталог> <имя> <JSON-массив причин>; набор заменяет прежний, «[]» снимает все.
+# Отказ — ошибка исполнения: без причин пункт судил бы не то.
+causes_put() {
+  printf '{"causes":%s}\n' "$3" >"$1/$2.json"
+  core_cmd "$profile" "$1/$2" causes set "$1/$2.json" || fatal "$item: causes set: $WHY"
+}
+
+# Перенос из CLI: cli_move <prefix> <проект> <воркспейс>; «ok» — перенесено, иначе причина отказа ядра
+# (core_error.details.reason) — в MOVED. Отказ ожидаем, поэтому код shellioctl не роняет прогон.
+MOVED=""
+cli_move() {
+  local prefix="$1" project="$2" to="$3"
+  MOVED=""
+  ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" project move "$project" --to "$to" --all || true
+  if jv "$prefix.stdout" ok.revision >/dev/null 2>&1; then
+    MOVED=ok
+  else
+    MOVED="$(jv "$prefix.stdout" core_error.details.reason 2>/dev/null || echo "?")"
+  fi
+}
+
+# Проект в воркспейсе пунктов: new_project <каталог> <имя>; id — в NEW_ID. Отказ — ошибка исполнения.
+NEW_ID=""
+new_project() {
+  local dir="$1" name="$2" space="${3:-$ws}"
+  mkdir -p "$roots/$name"
+  core_cmd "$profile" "$dir/add-$name" project add "$roots/$name" --title "$name" --workspace "$space" ||
+    fatal "условие пункта: $WHY"
+  NEW_ID="$(jv "$dir/add-$name.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта $name"
+}
+
+# m на текущем проекте и шаги sheet переноса: препятствия фикстуры — поручение mv-main → mv-peer и внешняя запись
+# mv-main. «Перенести» недоступна, перенос из CLI — move_sheet_open, Cmd-<n> второго воркспейса — sheet_open;
+# «Вместе с mv-peer» добавляет связанный проект, внешняя запись остаётся, «Перенести» недоступна, перенос mv-peer из
+# CLI — move_sheet_open; Esc закрывает sheet, перенос из CLI получает уже move_blocked: замок снят.
+item_move_sheet() {
+  local item=move-sheet dir="$run/move-sheet" main peer
+  failures=()
+  log "== $item"
+  new_project "$dir" mv-main
+  main="$NEW_ID"
+  new_project "$dir" mv-peer
+  peer="$NEW_ID"
+  causes_put "$dir" causes "[{\"id\":\"e2e-move-task\",\"kind\":\"assignment\",\"project\":\"$main\",\"title\":\"Поручение mv-peer\",\"related\":[\"$peer\"]},{\"id\":\"e2e-move-mr\",\"kind\":\"external_write\",\"project\":\"$main\",\"title\":\"MR !1\"}]"
+  core_cmd "$profile" "$dir/open" project open "$main" --workspace "$ws" || fatal "условие пункта: $WHY"
+  nav_focus "$dir" "$item"
+  move_sheet_steps "$dir" "$main" "$peer"
+  overlay_clear "$dir"
+  causes_put "$dir" clear "[]"
+  conclude "$item" "m на mv-main — navigator.move от key, sheet «Перенести проект «mv-main»» с поручением («Вместе с mv-peer») и внешней записью, «Перенести» недоступна; CLI-перенос — move_sheet_open, Cmd-<n> второго воркспейса — invalid_argument «${SHEET_BLOCKS}», воркспейс прежний; «Вместе с mv-peer» — раздел с mv-peer, остаётся внешняя запись, «Перенести» недоступна, CLI-перенос mv-peer — move_sheet_open; Esc закрыл sheet, CLI-перенос — move_blocked: замок снят"
+}
+
+# Шаги move-sheet по порядку; первое расхождение, после которого следующий шаг не судится, обрывает их.
+move_sheet_steps() {
+  local dir="$1" main="$2" peer="$3" title="Перенести проект «mv-main»" got deadline
+  cursor_to "$dir" "p:$main" || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" move navigator.move "$K_M" || {
+    failures+=("m: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/sheet-1" "sheet переноса «${title}»" move_sheet_is "$title" || {
+    failures+=("m: $WHY")
+    return 0
+  }
+  got="$(sheet_of "$dir/sheet-1.stdout" 'actions[1].title') $(sheet_of "$dir/sheet-1.stdout" 'actions[1].enabled')"
+  [[ "$got" == "Перенести false" ]] || failures+=("sheet: главное действие «${got}», ожидалось «Перенести false»")
+  wait_ui "$dir/rows-1" "строки поручения с «Вместе с mv-peer» и внешней записи" all_of "sheet_row e2e-move-task" \
+    "sheet_row e2e-move-mr" || failures+=("sheet: $WHY")
+  got="$(comp "$dir/rows-1.stdout" sheet.body.content.row.e2e-move-task.button.1 label 2>/dev/null || echo нет)"
+  [[ "$got" == "Вместе с mv-peer" ]] || failures+=("кнопка строки поручения — «${got}», ожидалась «Вместе с mv-peer»")
+  cli_move "$dir/cli-1" "$main" "$ws2"
+  [[ "$MOVED" == move_sheet_open ]] || failures+=("CLI-перенос mv-main при открытом sheet: «${MOVED}», ожидался отказ move_sheet_open")
+  ws_number "$dir/tree-ws2" "$ws2" || fatal "условие пункта: второй воркспейс: $WHY"
+  if press "$dir" switch workspace.focus.index "${K_DIGITS[NUMBER - 1]}" command; then
+    [[ "$OUTCOME" == invalid_argument ]] ||
+      failures+=("Cmd-$NUMBER под sheet: отказ «${OUTCOME}», ожидался invalid_argument (sheet_open)")
+    wait_ui "$dir/status" "«${SHEET_BLOCKS}» в строке статуса" status_is "$SHEET_BLOCKS" || failures+=("Cmd-$NUMBER: $WHY")
+    wait_tree "$dir/tree-switch" "активный — воркспейс пунктов" active_is "$ws" || failures+=("Cmd-$NUMBER: $WHY")
+  else
+    failures+=("Cmd-$NUMBER под sheet: $WHY")
+  fi
+  wait_overlay "$dir/sheet-2" "sheet переноса после Cmd-$NUMBER" move_sheet_is "$title" || {
+    failures+=("$WHY")
+    return 0
+  }
+  ax_press "$dir" "Вместе с mv-peer" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_ui "$dir/rows-2" "раздел с mv-peer, внешняя запись осталась, поручения нет" together_shown "$peer" || {
+    failures+=("«Вместе с mv-peer»: $WHY")
+    return 0
+  }
+  overlay_read "$dir/sheet-3" || fatal "$item: ui.overlay не прочитан"
+  got="$(sheet_of "$dir/sheet-3.stdout" 'actions[1].enabled')"
+  [[ "$got" == false ]] || failures+=("после «Вместе с mv-peer» «Перенести» доступна (${got}), а внешняя запись стоит")
+  cli_move "$dir/cli-2" "$peer" "$ws2"
+  [[ "$MOVED" == move_sheet_open ]] ||
+    failures+=("CLI-перенос mv-peer после «Вместе с»: «${MOVED}», ожидался отказ move_sheet_open (замок расширен)")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ESC" || fatal "$item: Esc не отправлен"
+  wait_overlay "$dir/closed" "sheet закрыт" sheet_closed || {
+    failures+=("Esc: $WHY")
+    return 0
+  }
+  # Замок снимает синхронизация окна после закрытия: отказ move_sheet_open опрашивается до срока.
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    cli_move "$dir/cli-3" "$main" "$ws2"
+    [[ "$MOVED" == move_sheet_open ]] || break
+    (($(now_ms) < deadline)) || break
+    sleep "$POLL"
+  done
+  [[ "$MOVED" == move_blocked ]] ||
+    failures+=("CLI-перенос mv-main после Esc: «${MOVED}», ожидался move_blocked (замок снят, препятствия стоят)")
+  cli_move "$dir/cli-4" "$peer" "$ws2"
+  [[ "$MOVED" == move_blocked ]] ||
+    failures+=("CLI-перенос mv-peer после Esc: «${MOVED}», ожидался move_blocked (замок снят, поручение стоит)")
+}
+together_shown() {
+  sheet_row "peer.$1" "$2" && sheet_row e2e-move-mr "$2" && ! sheet_row e2e-move-task "$2"
+}
+
+# Перенос текущего проекта из интерфейса: m на mf-main, выбор второго воркспейса нажатием AX, Enter — sheet закрыт,
+# активный — второй воркспейс, маршрут — та же рабочая область, проект там.
+item_move_follow() {
+  local item=move-follow dir="$run/move-follow" main route title2 got
+  failures=()
+  log "== $item"
+  new_project "$dir" mf-main
+  main="$NEW_ID"
+  core_cmd "$profile" "$dir/open" project open "$main" --workspace "$ws" || fatal "условие пункта: $WHY"
+  route="$(route_of "$dir/route-0")"
+  title2="$(jv "$dir/route-0.stdout" "ok.value.workspaces[id=$ws2].title")" || fatal "условие пункта: нет названия воркспейса"
+  nav_focus "$dir" "$item"
+  follow_steps "$dir" "$main" "$route" "$title2"
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  conclude "$item" "m на текущем mf-main — sheet переноса; выбор «${title2}» нажатием AX, «Перенести» доступна; Enter — sheet закрыт, активный — второй воркспейс, маршрут — прежняя область $route, mf-main в нём"
+}
+
+follow_steps() {
+  local dir="$1" main="$2" route="$3" title2="$4" title="Перенести проект «mf-main»" got
+  cursor_to "$dir" "p:$main" || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" move navigator.move "$K_M" || {
+    failures+=("m: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/sheet" "sheet переноса «${title}»" move_sheet_is "$title" || {
+    failures+=("m: $WHY")
+    return 0
+  }
+  ax_press "$dir" "$title2" || {
+    failures+=("выбор цели: $WHY")
+    return 0
+  }
+  wait_ui "$dir/target" "цель — второй воркспейс" target_selected "$ws2" || {
+    failures+=("выбор цели: $WHY")
+    return 0
+  }
+  overlay_read "$dir/sheet-2" || fatal "$item: ui.overlay не прочитан"
+  got="$(sheet_of "$dir/sheet-2.stdout" 'actions[1].title') $(sheet_of "$dir/sheet-2.stdout" 'actions[1].enabled')"
+  [[ "$got" == "Перенести true" ]] || failures+=("главное действие «${got}», ожидалось «Перенести true»")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_overlay "$dir/closed" "sheet закрыт" sheet_closed || failures+=("Enter: $WHY")
+  wait_tree "$dir/followed" "активный — второй воркспейс, mf-main в нём" all_of "active_is $ws2" \
+    "project_in $ws2 $main" || {
+    failures+=("Enter: $WHY")
+    return 0
+  }
+  got="$(jv "$dir/followed.stdout" ok.value.route.workbench 2>/dev/null || echo нет)"
+  [[ "$got" == "$route" ]] || failures+=("после переноса маршрут $got, ожидалась прежняя область $route")
+}
+
+# Перенос текущего проекта из CLI: окно остаётся в исходном воркспейсе, в его потоке — «Проект «cm-main» перенесён в
+# «…»» с «Перейти»; Cmd-<n> второго воркспейса и обратно — уведомление с действием на месте; «Перейти» нажатием AX
+# — notification.run от button, активный — второй воркспейс, маршрут — область cm-main.
+item_cli_move_notify() {
+  local item=cli-move-notify dir="$run/cli-move-notify" main title2
+  failures=()
+  log "== $item"
+  empty_stream "$dir" "$item"
+  new_project "$dir" cm-main
+  main="$NEW_ID"
+  core_cmd "$profile" "$dir/open" project open "$main" --workspace "$ws" || fatal "условие пункта: $WHY"
+  ctl "$profile" "$dir/tree" --json --timeout "$CTL_TIMEOUT_MS" tree --all || fatal "условие пункта: query.tree"
+  title2="$(jv "$dir/tree.stdout" "ok.value.workspaces[id=$ws2].title")" || fatal "условие пункта: нет названия воркспейса"
+  notify_hold "$dir" on
+  cli_notify_steps "$dir" "$main" "Проект «cm-main» перенесён в «${title2}»"
+  notify_hold "$dir" off
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  conclude "$item" "project move cm-main из CLI: окно в воркспейсе пунктов, «Проект «cm-main» перенесён в «${title2}»» с «${GO_ACTION}»; после Cmd-<n> второго воркспейса и возврата то же уведомление с действием в строке статуса; «${GO_ACTION}» — notification.run от button, активный — второй воркспейс, маршрут — область cm-main"
+}
+
+cli_notify_steps() {
+  local dir="$1" main="$2" headline="$3" got
+  core_cmd "$profile" "$dir/move" project move "$main" --to "$ws2" --all || {
+    failures+=("project move: $WHY")
+    return 0
+  }
+  wait_notes "$dir/notes-1" "показано «${headline}» с «${GO_ACTION}»" shown_is "$headline" "$GO_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_tree "$dir/stayed" "активный — воркспейс пунктов" active_is "$ws" || failures+=("после переноса из CLI: $WHY")
+  ws_number "$dir/tree-ws2" "$ws2" || fatal "условие пункта: второй воркспейс: $WHY"
+  if press "$dir" there workspace.focus.index "${K_DIGITS[NUMBER - 1]}" command; then
+    wait_tree "$dir/there" "активный — второй воркспейс" active_is "$ws2" || failures+=("Cmd-$NUMBER: $WHY")
+  else
+    failures+=("Cmd-$NUMBER: $WHY")
+  fi
+  ws_number "$dir/tree-ws" "$ws" || fatal "условие пункта: воркспейс пунктов: $WHY"
+  if press "$dir" back workspace.focus.index "${K_DIGITS[NUMBER - 1]}" command; then
+    wait_tree "$dir/back" "активный — воркспейс пунктов" active_is "$ws" || failures+=("Cmd-$NUMBER: $WHY")
+  else
+    failures+=("Cmd-$NUMBER: $WHY")
+  fi
+  wait_notes "$dir/notes-2" "после возврата показано «${headline}» с «${GO_ACTION}»" shown_is "$headline" \
+    "$GO_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_ui "$dir/toast" "в строке статуса «${headline}» с «${GO_ACTION}»" toast_is "$headline" "$GO_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  receipts_last "$dir/go.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  ax_press "$dir" "$GO_ACTION" || {
+    failures+=("$WHY")
+    return 0
+  }
+  receipts_seq "$dir/go" 1 || {
+    failures+=("«${GO_ACTION}»: $WHY")
+    return 0
+  }
+  [[ "$RECEIPTS" == "notification.run button нет" ]] ||
+    failures+=("«${GO_ACTION}»: квитанция «${RECEIPTS}», ожидалась notification.run от button без отказа")
+  wait_tree "$dir/went" "активный — второй воркспейс" active_is "$ws2" || failures+=("«${GO_ACTION}»: $WHY")
+  got="$(bench_title "$dir/went-route")"
+  [[ "$got" == cm-main ]] || failures+=("«${GO_ACTION}»: маршрут — область «${got}», ожидалась область cm-main")
+}
+
+# Массовый «Забыть» в своём воркспейсе: fg-free-1, fg-free-2 свободны, у fg-busy внешняя запись; все трое убраны.
+# Каталог в «Убранных», v на трёх, F — sheet «Забыть» с двумя свободными и занятым; до подтверждения у fg-free-1
+# появляется причина (causes set), у fg-busy исчезает (causes clear); Tab до «Забыть» и Space — project.forget от
+# button, стёрт только fg-free-2, fg-free-1 и fg-busy в «Убранных».
+item_forget_bulk() {
+  local item=forget-bulk dir="$run/forget-bulk" wsf f1 f2 busy live bench
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/ws" workspace new "e2e-navigator-f-$$" --all || fatal "условие пункта: $WHY"
+  wsf="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "условие пункта: нет id воркспейса"
+  new_project "$dir" fg-free-1 "$wsf"
+  f1="$NEW_ID"
+  new_project "$dir" fg-free-2 "$wsf"
+  f2="$NEW_ID"
+  new_project "$dir" fg-busy "$wsf"
+  busy="$NEW_ID"
+  new_project "$dir" fg-live "$wsf"
+  live="$NEW_ID"
+  causes_put "$dir" causes-1 "[{\"id\":\"e2e-forget-busy\",\"kind\":\"external_write\",\"project\":\"$busy\",\"title\":\"Публикация fg-busy\"}]"
+  core_cmd "$profile" "$dir/remove" project remove "$f1" "$f2" "$busy" --workspace "$wsf" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/focus" workspace focus --target "$wsf" --all || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/open" project open "$live" --workspace "$wsf" || fatal "условие пункта: $WHY"
+  bench="$(route_of "$dir/route")"
+  catalog_focus "$dir" "$bench"
+  forget_steps "$dir" "$wsf" "$f1" "$f2" "$busy"
+  overlay_clear "$dir"
+  causes_put "$dir" clear "[]"
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  conclude "$item" "«Убранные» своего воркспейса, v на трёх («Выбрано: 3»), F — projects.forget от key, sheet «Забыть 3 проекта?» со строками fg-busy (занят) и двух свободных; до подтверждения у fg-free-1 появилась причина, у fg-busy снята; Tab до «Забыть» и Space — project.forget от button без отказа, sheet закрыт; стёрт только fg-free-2, fg-free-1 и fg-busy в «Убранных»"
+}
+
+forget_steps() {
+  local dir="$1" wsf="$2" f1="$3" f2="$4" busy="$5" title="Забыть 3 проекта?" got n id
+  for n in 1 2; do
+    press "$dir" "section-$n" projects.next_section "$K_T" || {
+      failures+=("$WHY")
+      return 0
+    }
+  done
+  wait_ui "$dir/removed" "раздел «Убранные» каталога" section_is "$PJ" removed || {
+    failures+=("$WHY")
+    return 0
+  }
+  ui_cmd "$profile" "$dir/top" ui list top || fatal "$item: $WHY"
+  for n in 1 2 3; do
+    if ((n > 1)); then
+      press "$dir" "down-$n" list.down "$K_J" || {
+        failures+=("$WHY")
+        return 0
+      }
+    fi
+    press "$dir" "pick-$n" projects.select "$K_V" || {
+      failures+=("$WHY")
+      return 0
+    }
+  done
+  wait_ui "$dir/picked" "«Выбрано: 3» в строке выбора каталога" picked_is "Выбрано: 3" || {
+    failures+=("$WHY")
+    return 0
+  }
+  press "$dir" forget projects.forget "$K_F" shift || {
+    failures+=("$WHY")
+    return 0
+  }
+  wait_overlay "$dir/sheet" "sheet «${title}»" sheet_is title "$title" || {
+    failures+=("$WHY")
+    return 0
+  }
+  got="$(sheet_of "$dir/sheet.stdout" 'actions[1].title') $(sheet_of "$dir/sheet.stdout" 'actions[1].enabled')"
+  [[ "$got" == "Забыть true" ]] || failures+=("sheet: главное действие «${got}», ожидалось «Забыть true»")
+  ui_read "$profile" "$dir/rows" inspect || fatal "$item: ui.inspect не прочитан"
+  for id in "$f1" "$f2" "$busy"; do
+    grep -qF "\"id\":\"sheet.body.content.row.$id" "$dir/rows.stdout" || failures+=("в составе sheet нет строки проекта $id")
+  done
+  causes_put "$dir" causes-2 "[{\"id\":\"e2e-forget-busy\",\"kind\":\"external_write\",\"project\":\"$busy\",\"title\":\"Публикация fg-busy\"},{\"id\":\"e2e-forget-new\",\"kind\":\"external_write\",\"project\":\"$f1\",\"title\":\"Публикация fg-free-1\"}]"
+  core_cmd "$profile" "$dir/clear-busy" causes clear e2e-forget-busy || fatal "$item: causes clear: $WHY"
+  wait_overlay "$dir/sheet-2" "sheet «${title}» после смены причин" sheet_is title "$title" || {
+    failures+=("$WHY")
+    return 0
+  }
+  # «Забыть» — опасное действие без клавиши Enter (key null в ui.overlay), а AXPress по заголовку находит
+  # одноимённую кнопку массовой панели каталога раньше sheet: Tab до действия 1 sheet и Space.
+  form_focus "$dir/focus-0" || fatal "$item: $WHY"
+  for n in 1 2 3 4 5 6; do
+    [[ "$FOCUS" != *"|1" ]] || break
+    got="$FOCUS"
+    to_front "$dir" || fatal "$item: $WHY"
+    key "$dir/keys.log" "$K_TAB" || fatal "$item: Tab не отправлен"
+    wait_focus "$dir/focus-$n" "$got" || {
+      failures+=("Tab $n: $WHY")
+      return 0
+    }
+  done
+  [[ "$FOCUS" == *"|1" ]] || {
+    failures+=("Tab не довёл фокус до «Забыть»: first responder и focus_action — $FOCUS")
+    return 0
+  }
+  receipts_last "$dir/confirm.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_SPACE" || fatal "$item: Space не отправлен"
+  receipts_seq "$dir/confirm" 1 || {
+    failures+=("«Забыть»: $WHY")
+    return 0
+  }
+  [[ "$RECEIPTS" == "project.forget button нет" ]] ||
+    failures+=("«Забыть»: квитанция «${RECEIPTS}», ожидалась project.forget от button без отказа")
+  wait_overlay "$dir/closed" "sheet закрыт" sheet_closed || failures+=("«Забыть»: $WHY")
+  ctl "$profile" "$dir/left" --json --timeout "$CTL_TIMEOUT_MS" project list --section removed --workspace "$wsf" ||
+    fatal "$item: project list"
+  got=""
+  for id in "$f1" "$f2" "$busy"; do
+    if jv "$dir/left.stdout" "ok.value.rows[id=$id]" >/dev/null 2>&1; then
+      got="$got kept"
+    else
+      got="$got gone"
+    fi
+  done
+  [[ "$got" == " kept gone kept" ]] ||
+    failures+=("после «Забыть» fg-free-1, fg-free-2, fg-busy:$got, ожидалось kept gone kept (стёрт только оставшийся свободным из показанных свободных)")
 }
 
 prepare
@@ -3893,6 +4323,10 @@ item_clone_unavailable
 item_add_folders
 item_scan_folder
 item_root_taken_offer
+item_move_sheet
+item_move_follow
+item_cli_move_notify
+item_forget_bulk
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"

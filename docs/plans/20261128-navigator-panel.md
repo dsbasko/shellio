@@ -2504,8 +2504,14 @@
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
 
-- [ ] пункты `move-sheet`, `move-follow`, `cli-move-notify`, `forget-bulk`, «Перенести сюда» в `root-taken-offer`; прогон `navigator.sh`: пункты задачи `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 40».
+
+⚠️ Решение исполнителя: «Забыть» sheet — действие `danger` без клавиши (`key: null`), а AXPress по заголовку находит одноимённую кнопку массовой панели каталога раньше sheet; пункт `forget-bulk` доходит до действия `Tab` и нажимает `Space`, как `workspace-popover` с «Удалить»; журнал, «Пункты».
+
+⚠️ Решение исполнителя: передача задачи 25.1 — отказ ядра запросу каталога над проектом под замком переноса без гонки не получить: под sheet проходят только `Cmd-q`, `Cmd-w` и `Cmd-<n>` (`docs/ux.md`, правило 12); под замком наблюдаемы CLI (`move_sheet_open`) и `Cmd-<n>` (`sheet_open`), их судит `move-sheet`; журнал, «Передача задачи 25.1».
+
+- [x] пункты `move-sheet`, `move-follow`, `cli-move-notify`, `forget-bulk`, «Перенести сюда» в `root-taken-offer`; прогон `navigator.sh`: пункты задачи `pass` (`DONE_STAGE=10`; полный прогон на бандле задачи — код 0, все обязательные пункты этапов 4–10 `pass`, `task-40/navigator-1.result.json`; замок снят судится отказом `move_blocked` CLI-переноса без `--preview`, цель `move-follow` выбирается AXPress радио второго воркспейса, `forget-bulk` — в своём воркспейсе)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2, не `pass`: `fmt` и `clippy` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` коммита владельца `412016b7`, как в задачах 8.1–25; `cargo test -p shellio-e2e --no-fail-fast` — тот же единственный отказ, `task-40/test-e2e-nff.log`)
 
 ### Task 41: Рубеж этапа 10
 
