@@ -499,12 +499,14 @@ impl Popover {
                     .rect(),
                 );
                 if content.hint.is_some() {
-                    let text = self.hint_text.intrinsicContentSize();
-                    let (text, key) = hint_frames(
-                        title,
-                        (text.width - 2.0 * style::LABEL_INSET, text.height),
-                        self.hint_key.width(),
-                    );
+                    // Ширина — набор, как у заголовка: округлённый `intrinsicContentSize` уже
+                    // набора и усекает текст.
+                    let typeset = NSAttributedStringNSStringDrawing::size(
+                        &*self.hint_text.attributedStringValue(),
+                    )
+                    .width;
+                    let height = self.hint_text.intrinsicContentSize().height;
+                    let (text, key) = hint_frames(title, (typeset, height), self.hint_key.width());
                     self.hint_text.setFrame(
                         Frame::new(
                             text.x - style::LABEL_INSET,
@@ -553,13 +555,12 @@ impl Popover {
                 inspect::typeset_node(&title, "Label", ck, &self.title).with_ck(title.clone()),
             );
             if content.hint.is_some() {
-                nodes.push(self.hint_key.node(&format!("{ck}.hint.key"), ck));
-                nodes.push(inspect::typeset_node(
-                    &format!("{ck}.hint.text"),
-                    "Label",
-                    ck,
-                    &self.hint_text,
-                ));
+                let (key, text) = (format!("{ck}.hint.key"), format!("{ck}.hint.text"));
+                nodes.push(self.hint_key.node(&key, ck).with_ck(key.clone()));
+                nodes.push(
+                    inspect::typeset_node(&text, "Label", ck, &self.hint_text)
+                        .with_ck(text.clone()),
+                );
             }
         }
         nodes.push(inspect::node(

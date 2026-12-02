@@ -21,7 +21,9 @@ use crate::inspect::{self, InspectNode};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, Detach, bind_target};
 use crate::picker_body::{PickerBodySpec, picker_body_layout, picker_empty_layout};
-use crate::popover_rows::{PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsState, reveal};
+use crate::popover_rows::{
+    PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsState, reveal, typeset,
+};
 use crate::popover_view::{PopoverBox, input_view};
 use crate::sheet::focus_cycle;
 use crate::style;
@@ -322,6 +324,9 @@ impl PickerBody {
                 .setFrame(style::label_field_rect(&self.clip, empty));
             self.line.setFrame(frames.line.rect());
             if let Some(label) = frames.more_label {
+                // Подпись — строчный элемент: ширина набора, не шире места.
+                let width = typeset(&self.more_label).min(label.width);
+                let label = Frame::new(label.x, label.y, width, label.height);
                 self.more_label
                     .setFrame(style::label_field_rect(&self.host, label));
             }
@@ -453,8 +458,12 @@ impl PickerBody {
     }
 
     /// Узлы тела для `ui.inspect` внутри тела поповера `parent`: поле `<parent>.content.field`,
-    /// список `<parent>.content.list` со строками `<rows>` и ключами сверки строк `<ck>.row.<n>`,
-    /// подпись `<parent>.content.more` и кнопки `<parent>.content.button.<id>`.
+    /// список `<parent>.content.list` со строками `<rows>`, подпись `<parent>.content.more` и
+    /// кнопки `<parent>.content.button.<id>`. Ключи сверки — от ключа поповера `ck` (`data-ck`
+    /// `S.projPick` прототипа): поле `<ck>.field`, список `<ck>.list` с текстом пустой выдачи
+    /// `<ck>.list.empty` и строками `<ck>.row.<n>`, подпись предела `<ck>.count`, её кнопка
+    /// `<ck>.catalog`, кнопки добавления `<ck>.action.<n>` по порядку; у кнопок — `.label`. Часть
+    /// строки за границей видимой области списка ключа не несёт, как у съёмщика прототипа.
     pub fn inspect(&self, parent: &str, rows: &str, ck: &str) -> Vec<InspectNode> {
         let content = format!("{parent}.content");
         let mut nodes = vec![inspect::node(
@@ -465,39 +474,62 @@ impl PickerBody {
             None,
             None,
         )];
+        let field = format!("{content}.field");
         nodes.extend(
             self.field
-                .inspect(&format!("{content}.field"), Some(&content)),
+                .inspect(&field, Some(&content))
+                .into_iter()
+                .map(|node| {
+                    if node.id == field {
+                        node.with_ck(format!("{ck}.field"))
+                    } else {
+                        node
+                    }
+                }),
         );
         let list = format!("{content}.list");
-        nodes.push(inspect::node(
-            &list,
-            "PickerList",
-            Some(&content),
-            &self.clip,
-            None,
-            None,
-        ));
+        let clip = inspect::node(&list, "PickerList", Some(&content), &self.clip, None, None)
+            .with_ck(format!("{ck}.list"));
+        let seen = clip.facts.frame;
+        nodes.push(clip);
         let state = self.state.borrow();
         if state.rows.is_empty() {
-            nodes.push(inspect::typeset_node(
-                &format!("{list}.empty"),
-                "Label",
-                &list,
-                &self.empty,
-            ));
+            nodes.push(
+                inspect::typeset_node(&format!("{list}.empty"), "Label", &list, &self.empty)
+                    .with_ck(format!("{ck}.list.empty")),
+            );
         } else {
-            nodes.extend(self.rows.inspect(rows, Some(&list), Some(ck)));
+            nodes.extend(
+                self.rows
+                    .inspect(rows, Some(&list), Some(ck))
+                    .into_iter()
+                    .map(|mut node| {
+                        if !in_view(node.facts.frame, seen) {
+                            node.ck = None;
+                        }
+                        node
+                    }),
+            );
         }
         if state.more.is_some() {
-            nodes.push(inspect::typeset_node(
-                &format!("{content}.more"),
-                "Label",
-                &content,
-                &self.more_label,
-            ));
+            nodes.push(
+                inspect::typeset_node(
+                    &format!("{content}.more"),
+                    "Label",
+                    &content,
+                    &self.more_label,
+                )
+                .with_ck(format!("{ck}.count")),
+            );
         }
-        for (id, button) in self.buttons.borrow().iter() {
+        // Первая кнопка при строке предела — «Открыть каталог», дальше — ряд добавления.
+        let has_more = state.more.is_some();
+        for (at, (id, button)) in self.buttons.borrow().iter().enumerate() {
+            let key = match (has_more, at) {
+                (true, 0) => format!("{ck}.catalog"),
+                (true, at) => format!("{ck}.action.{at}"),
+                (false, at) => format!("{ck}.action.{}", at + 1),
+            };
             let node_id = format!("{content}.button.{id}");
             let mut node = inspect::node(
                 &node_id,
@@ -508,15 +540,49 @@ impl PickerBody {
                 None,
             );
             node.facts.label = Some(button.label().stringValue().to_string());
-            nodes.push(node);
+            nodes.push(node.with_ck(key.clone()));
+            nodes.push(
+                inspect::typeset_node(
+                    &format!("{node_id}.label"),
+                    "Label",
+                    &node_id,
+                    button.label(),
+                )
+                .with_ck(format!("{key}.label")),
+            );
         }
         nodes
     }
+}
+
+/// Узел в кадре `frame` виден в видимой области списка `seen` хотя бы частью по вертикали:
+/// правило `clipped` съёмщика прототипа (`r.bottom <= c.top || r.top >= c.bottom`).
+fn in_view(frame: Frame, seen: Frame) -> bool {
+    frame.y + frame.height > seen.y && frame.y < seen.y + seen.height
 }
 
 impl Drop for PickerBody {
     fn drop(&mut self) {
         self.targets.borrow_mut().run();
         self.host.removeFromSuperview();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Часть строки вне видимой области списка — та, что касается её края или лежит за ним; строка,
+    /// видная хотя бы частью, ключ сохраняет. Ось кадров не важна: правило симметрично.
+    #[test]
+    fn a_part_beyond_the_list_edge_is_out_of_view() {
+        let seen = Frame::new(201.0, 151.25, 378.0, 331.2);
+        let row = |y| Frame::new(205.0, y, 370.0, 36.0);
+        assert!(in_view(row(151.25), seen));
+        assert!(in_view(row(475.25), seen), "строка 10 видна частью");
+        assert!(!in_view(Frame::new(235.0, 495.25, 324.0, 14.0), seen));
+        assert!(!in_view(row(482.45), seen), "строка от нижнего края");
+        assert!(!in_view(row(115.25), seen), "строка до верхнего края");
+        assert!(in_view(row(116.0), seen));
     }
 }

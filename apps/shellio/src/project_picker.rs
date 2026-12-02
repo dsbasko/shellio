@@ -337,7 +337,7 @@ pub fn add_anchor(nodes: &[ComponentView], height: f64) -> Option<Rect> {
         })
 }
 
-/// Строки выбора в строках поповера для `ui.overlay`: у строки проекта — место галочки.
+/// Строки выбора в строках поповера для `ui.overlay`: у строки проекта — флажок `.check`.
 #[must_use]
 pub fn rows(lines: &[Line]) -> Vec<PopoverRow> {
     lines
@@ -348,7 +348,7 @@ pub fn rows(lines: &[Line]) -> Vec<PopoverRow> {
             sub: line.sub.clone(),
             trail: None,
             action: line.action,
-            lead: line.checked.map(PopoverLead::Check),
+            lead: line.checked.map(PopoverLead::Box),
             key: None,
             separated: line.separated,
         })
@@ -361,9 +361,15 @@ pub fn rows(lines: &[Line]) -> Vec<PopoverRow> {
 /// кнопка без действия недоступна, её подпись — подсказка.
 #[must_use]
 pub fn body(lines: &[Line], query: &str, cursor: Option<usize>) -> PickerBodyState {
+    // Пустой текст справа — место числа сессий (`.row-r` прототипа есть и при нуле): промежуток до
+    // него сужает название и подпись.
     let projects: Vec<PopoverRow> = rows(lines)
         .into_iter()
         .filter(|row| row.id.starts_with(PROJECT_ROW))
+        .map(|row| PopoverRow {
+            trail: Some(row.trail.unwrap_or_default()),
+            ..row
+        })
         .collect();
     let cursor = cursor.filter(|at| *at < projects.len());
     let line = |id: &str| lines.iter().find(|line| line.id == id);
@@ -862,7 +868,7 @@ mod tests {
         assert_eq!(picker.cursor(&state), None, "пустая выдача");
     }
 
-    /// Тело выбора: строки проектов — список с галочками, курсор в их пределах; за пределом —
+    /// Тело выбора: строки проектов — список с флажками, курсор в их пределах; за пределом —
     /// подпись «Показано 100 из N» с кнопкой каталога; «Клонировать…» недоступна с подсказкой;
     /// пустая выдача — текст без строк.
     #[test]
@@ -900,7 +906,8 @@ mod tests {
         assert_eq!(state.query, "al");
         assert_eq!(state.placeholder, PLACEHOLDER);
         assert_eq!(state.rows.len(), 1);
-        assert_eq!(state.rows[0].lead, Some(PopoverLead::Check(true)));
+        assert_eq!(state.rows[0].lead, Some(PopoverLead::Box(true)));
+        assert_eq!(state.rows[0].trail.as_deref(), Some(""));
         assert_eq!(state.cursor, Some(0));
         let (label, button) = state.more.clone().unwrap();
         assert_eq!(label, "Показано 100 из 105");

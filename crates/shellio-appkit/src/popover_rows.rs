@@ -1,5 +1,5 @@
-//! Строки тела поповера — `.row` прототипа в `.pop-b` (`K.row`): знак слева (отметка `.ws-check`
-//! или значок `.row-g`), название, подпись под ним, текст и плашка клавиши справа, разделитель
+//! Строки тела поповера — `.row` прототипа в `.pop-b` (`K.row`): знак слева (отметка `.ws-check`,
+//! флажок `.check` или значок `.row-g`), название, подпись под ним, текст и плашка клавиши справа, разделитель
 //! `.pop-sep` над строкой. Курсор ведут только строки с действием (`menuRows` прототипа берёт
 //! `.row[data-do]`), его ставит владелец по [`crate::popover_key_intent`], заливка курсора —
 //! `.pop .row.kb`. Щелчок по строке с действием отдаёт намерение, строка без действия щелчок
@@ -17,6 +17,7 @@ use objc2_foundation::{NSArray, NSObject, NSRect, NSSize, NSString};
 use shellio_theme::AppTheme;
 
 use crate::app::App;
+use crate::check_box::{CHECK_SIDE, CheckBox, CheckState};
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::crumb_bar::{centered, single};
@@ -51,6 +52,8 @@ pub(crate) const TRAIL_GAP: f64 = 6.0;
 pub enum PopoverLead {
     /// Место отметки `.ws-check`: `true` — галочка, `false` — пустое место той же ширины.
     Check(bool),
+    /// Флажок `.check` (`K.check`): рамка у каждой строки, у включённого — заливка и галочка.
+    Box(bool),
     /// Значок набора `.row-g`.
     Icon(String),
 }
@@ -163,6 +166,7 @@ pub fn popover_rows_layout(
 fn lead_width(lead: &PopoverLead) -> f64 {
     match lead {
         PopoverLead::Check(_) => CHECK_SLOT,
+        PopoverLead::Box(_) => CHECK_SIDE,
         PopoverLead::Icon(_) => GLYPH,
     }
 }
@@ -240,10 +244,11 @@ struct RowsModel {
     on_intent: Box<dyn Fn(PopoverRowsIntent)>,
 }
 
-/// Виды строки: заливка курсора, знак слева, тексты и плашка клавиши.
+/// Виды строки: заливка курсора, знак слева (значок или флажок), тексты и плашка клавиши.
 struct RowViews {
     fill: Retained<NSView>,
     lead: Retained<NSImageView>,
+    check: CheckBox,
     title: Retained<NSTextField>,
     sub: Retained<NSTextField>,
     trail: Retained<NSTextField>,
@@ -417,13 +422,22 @@ impl RowsView {
                 );
                 if let (Some(lead), Some(slot)) = (&row.lead, slots.lead) {
                     let side = lead_icon(lead);
-                    // Галочка стоит у левого края места (`inline-flex`), значок — посередине `.row-g`.
+                    // Галочка и флажок стоят у левого края места (`inline-flex`), значок — посередине
+                    // `.row-g`.
                     let x = match lead {
-                        PopoverLead::Check(_) => slot.x,
+                        PopoverLead::Check(_) | PopoverLead::Box(_) => slot.x,
                         PopoverLead::Icon(_) => slot.x + (slot.width - side) / 2.0,
                     };
-                    let icon = Frame::new(x, (frame.height - side) / 2.0, side, side);
-                    views.lead.setFrame(ns_rect(flip(icon, frame.height)));
+                    let icon = flip(
+                        Frame::new(x, (frame.height - side) / 2.0, side, side),
+                        frame.height,
+                    );
+                    match lead {
+                        PopoverLead::Box(_) => views.check.place(icon.x, icon.y),
+                        PopoverLead::Check(_) | PopoverLead::Icon(_) => {
+                            views.lead.setFrame(ns_rect(icon));
+                        }
+                    }
                 }
                 put_in(&views.title, &views.fill, slots.title, frame.height);
                 if let Some(sub) = slots.sub {
@@ -458,10 +472,11 @@ fn shapes(state: &PopoverRowsState) -> impl Iterator<Item = (bool, bool)> + '_ {
         .map(|row| (row.sub.is_some(), row.separated))
 }
 
-/// Часть узла знака слева и его значок; без значка — пустое место отметки.
+/// Часть узла знака слева и его значок; без значка — пустое место отметки или флажок.
 fn lead_part(lead: &PopoverLead) -> (&'static str, Option<&str>) {
     match lead {
         PopoverLead::Check(on) => ("check", on.then_some("check")),
+        PopoverLead::Box(_) => ("check", None),
         PopoverLead::Icon(name) => ("icon", Some(name.as_str())),
     }
 }
@@ -470,6 +485,7 @@ fn lead_part(lead: &PopoverLead) -> (&'static str, Option<&str>) {
 fn lead_icon(lead: &PopoverLead) -> f64 {
     match lead {
         PopoverLead::Check(_) => CHECK_ICON,
+        PopoverLead::Box(_) => CHECK_SIDE,
         PopoverLead::Icon(_) => ROW_ICON,
     }
 }
@@ -607,7 +623,13 @@ impl PopoverRows {
                     "sub",
                 ));
             }
-            if let Some(lead) = &row.lead {
+            if let Some(PopoverLead::Box(_)) = &row.lead {
+                // Флажок несёт ключ в любом состоянии: у прототипа `K.check` рисует рамку всегда.
+                nodes.push(keyed(
+                    views.check.node(&format!("{row_id}.check"), &row_id),
+                    "check",
+                ));
+            } else if let Some(lead) = &row.lead {
                 let (part, name) = lead_part(lead);
                 let node = inspect::node(
                     &format!("{row_id}.{part}"),
@@ -623,7 +645,8 @@ impl PopoverRows {
                     None => node,
                 });
             }
-            if row.trail.is_some() {
+            // Пустой текст справа ключа не несёт: у прототипа ключ `.trail` — только у непустого.
+            if row.trail.as_deref().is_some_and(|trail| !trail.is_empty()) {
                 nodes.push(keyed(
                     inspect::typeset_node(
                         &format!("{row_id}.trail"),
@@ -668,6 +691,7 @@ impl PopoverRows {
             let views = RowViews {
                 fill,
                 lead: NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO),
+                check: CheckBox::new(mtm, ""),
                 title: single(mtm),
                 sub: single(mtm),
                 trail: single(mtm),
@@ -675,6 +699,9 @@ impl PopoverRows {
             };
             views.fill.addSubview(&views.lead);
             views.lead.setAccessibilityElement(false);
+            // Строка — одна кнопка: флажок отдельным элементом доступности не выходит.
+            views.fill.addSubview(views.check.view());
+            views.check.view().setAccessibilityElement(false);
             for label in [&views.title, &views.sub, &views.trail] {
                 views.fill.addSubview(label);
                 label.setAccessibilityElement(false);
@@ -725,7 +752,9 @@ impl PopoverRows {
             views
                 .trail
                 .setStringValue(&NSString::from_str(row.trail.as_deref().unwrap_or("")));
-            views.lead.setHidden(row.lead.is_none());
+            let boxed = matches!(row.lead, Some(PopoverLead::Box(_)));
+            views.lead.setHidden(row.lead.is_none() || boxed);
+            views.check.view().setHidden(!boxed);
             views.key.view().setHidden(row.key.is_none());
             views.key.set_text(row.key.as_deref().unwrap_or(""));
         }
@@ -756,11 +785,17 @@ impl PopoverRows {
             set(&views.sub, &caption, colors.text_3);
             set(&views.trail, &small, colors.text_3);
             views.key.apply_theme(colors);
-            let image = match state.rows.get(index).and_then(|row| row.lead.as_ref()) {
+            let lead = state.rows.get(index).and_then(|row| row.lead.as_ref());
+            let image = match lead {
                 Some(PopoverLead::Check(true)) => Some(("check", CHECK_ICON)),
                 Some(PopoverLead::Icon(name)) => Some((name.as_str(), ROW_ICON)),
-                Some(PopoverLead::Check(false)) | None => None,
+                Some(PopoverLead::Check(false) | PopoverLead::Box(_)) | None => None,
             };
+            let check = match lead {
+                Some(PopoverLead::Box(true)) => CheckState::On,
+                _ => CheckState::Off,
+            };
+            views.check.set_state(check, colors);
             views.lead.setImage(
                 image
                     .map(|(name, side)| {
@@ -879,6 +914,23 @@ mod tests {
         assert_eq!(slots.title.x, 32.0);
         assert_eq!(slots.trail, Some(Frame::new(223.0, 5.0, 30.0, 18.0)));
         assert_eq!(slots.key, Some(Frame::new(259.0, 5.5, 17.0, 17.0)));
+    }
+
+    /// Строка выбора проектов прототипа: флажок 14 у левого поля и промежуток 8 перед названием.
+    #[test]
+    fn a_check_box_lead_takes_its_side_and_the_row_gap() {
+        let slots = row_slots(
+            (372.0, 37.0),
+            LINES,
+            Some(lead_width(&PopoverLead::Box(false))),
+            true,
+            None,
+            None,
+        );
+        assert_eq!(slots.lead, Some(Frame::new(8.0, 11.5, 14.0, 14.0)));
+        assert_eq!(slots.title.x, 30.0);
+        assert_eq!(lead_icon(&PopoverLead::Box(true)), CHECK_SIDE);
+        assert_eq!(lead_part(&PopoverLead::Box(true)), ("check", None));
     }
 
     /// Ключ сверки получает только нарисованный знак: пустое место отметки — без значка.

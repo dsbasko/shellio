@@ -363,7 +363,10 @@ impl PopoverUi {
                     sub: row.sub,
                     trail: row.trail,
                     action: row.action,
-                    current: row.lead == Some(PopoverLead::Check(true)),
+                    current: matches!(
+                        row.lead,
+                        Some(PopoverLead::Check(true) | PopoverLead::Box(true))
+                    ),
                     key: row.key,
                 })
                 .collect(),

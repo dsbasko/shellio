@@ -656,6 +656,9 @@
   };
 
   // Выбор проектов для списка слева. Порядок строк фиксируется при открытии, галочки применяются сразу.
+  // Ключи сверки — от `chrome.picker`: поле, список со строками `row.<n>` и текстом пустой выдачи,
+  // подпись предела `count` с кнопкой `catalog`, кнопки добавления `action.<n>` по порядку.
+  // Клонирования в версии сцены может не быть: кнопка видна недоступной с объяснением.
   const PICK_LIMIT = 100;
   S.projPick = () => {
     const had = S.ov.has('pop');
@@ -678,12 +681,15 @@
     const flip = (id) => { const pr = W.projects[id]; if (!pr || pr.removedAt) return; if (pr.listPos != null) S.projHide(id, { silent: true }); else S.projShow(id); st.cur = id; S.renderNow(); const f = field(); if (f) { f.focus(); f.select(); } };
     const catalog = (o) => { S.ov.pop(o); const c = S.open('projects', { zone: 'center' }); if (c) { c.state.tab = 'all'; c.state.sel = {}; c.filter = st.q.trim(); } S.render(); };
     const add = (tab, o) => { S.ov.pop(o); S.projAdd(tab); };
+    const ck = 'chrome.picker';
     const pop = S.popover(anchor('.nav-add') || anchor('.ws-btn'), {
-      title: 'Проекты в списке', width: 380, state: st,
-      head: `<span class="meter">${K.kbd('Enter')} переключить, применяется сразу</span>`,
+      title: 'Проекты в списке', width: 380, state: st, ck,
+      head: `<span class="meter">${K.kbd('Enter', `${ck}.hint.key`)} <span data-ck="${ck}.hint.text">переключить, применяется сразу</span></span>`,
       body: () => {
         const all = found(); const rows = all.slice(0, PICK_LIMIT);
-        return `<div class="pick-q" style="padding:0 10px 8px">${K.field({ bind: 'q', value: st.q, placeholder: 'Найти проект' }).replace('<input', '<input data-autofocus')}</div><div class="pick-list">${rows.map((p) => { const n = S.sessionsOf(p.id).length; return K.row({ k: p.id, lead: K.check(p.listPos != null), title: esc(p.title), sub: esc(p.roots[0] || ''), on: p.id === st.cur, do: 'flip', arg: p.id, trail: n ? `<span class="meta">${n}</span>` : '' }); }).join('') || '<div class="pad row-s">Ничего не найдено</div>'}</div><div class="pick-foot">${all.length > PICK_LIMIT ? `<div class="pick-more"><span>Показано ${PICK_LIMIT} из ${all.length}</span>${K.btn('Открыть каталог', { small: true, kind: 'flat', do: 'catalog' })}</div>` : ''}<div class="pick-add">${K.btn('Добавить папку…', { small: true, do: 'add', arg: 'folders' })}${K.btn('Клонировать…', { small: true, do: 'add', arg: 'clone' })}${K.btn('Найти в папке…', { small: true, do: 'add', arg: 'scan' })}</div></div>`;
+        const later = S.capLater('clone');
+        const action = (n) => `${ck}.action.${n}`;
+        return `<div class="pick-q" style="padding:0 10px 8px">${K.field({ bind: 'q', value: st.q, placeholder: 'Найти проект', ck: `${ck}.field` }).replace('<input', '<input data-autofocus')}</div><div class="pick-list" data-ck="${ck}.list">${rows.map((p, i) => { const n = S.sessionsOf(p.id).length; const rk = `${ck}.row.${i + 1}`; return K.row({ k: p.id, ck: rk, lead: K.check(p.listPos != null, { ck: `${rk}.check` }), title: esc(p.title), sub: esc(p.roots[0] || ''), on: p.id === st.cur, do: 'flip', arg: p.id, trail: n ? `<span class="meta">${n}</span>` : '' }); }).join('') || `<div class="pad row-s" data-ck="${ck}.list.empty">Ничего не найдено</div>`}</div><div class="pick-foot">${all.length > PICK_LIMIT ? `<div class="pick-more"><span data-ck="${ck}.count">Показано ${PICK_LIMIT} из ${all.length}</span>${K.btn('Открыть каталог', { small: true, kind: 'flat', do: 'catalog', ck: `${ck}.catalog` })}</div>` : ''}<div class="pick-add">${K.btn('Добавить папку…', { small: true, do: 'add', arg: 'folders', ck: action(1) })}${K.btn('Клонировать…', { small: true, do: 'add', arg: 'clone', disabled: !!later, tip: later, ck: action(2) })}${K.btn('Найти в папке…', { small: true, do: 'add', arg: 'scan', ck: action(3) })}</div></div>`;
       },
       on: { flip: (id) => flip(id), catalog: (_, o) => catalog(o), add: (tab, o) => add(tab, o) },
       onKey: (e, tok) => {

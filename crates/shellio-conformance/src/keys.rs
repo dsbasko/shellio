@@ -33,6 +33,25 @@ pub const TEMPLATES: &[&str] = &[
     "chrome.workspace.popover.row.{n}.label",
     "chrome.workspace.popover.row.{n}.sub",
     "chrome.workspace.popover.row.{n}.key",
+    // Выбор «Проекты в списке»: подсказка шапки, поле, список строк с флажком и текст пустой
+    // выдачи, подпись предела с кнопкой каталога, кнопки добавления по порядку.
+    "chrome.picker",
+    "chrome.picker.title",
+    "chrome.picker.hint.key",
+    "chrome.picker.hint.text",
+    "chrome.picker.field",
+    "chrome.picker.list",
+    "chrome.picker.list.empty",
+    "chrome.picker.row.{n}",
+    "chrome.picker.row.{n}.check",
+    "chrome.picker.row.{n}.label",
+    "chrome.picker.row.{n}.sub",
+    "chrome.picker.row.{n}.trail",
+    "chrome.picker.count",
+    "chrome.picker.catalog",
+    "chrome.picker.catalog.label",
+    "chrome.picker.action.{n}",
+    "chrome.picker.action.{n}.label",
     "chrome.search",
     "chrome.search.icon",
     "chrome.search.label",
@@ -683,6 +702,43 @@ mod tests {
             assert!(Surface::Layout.owns(key), "{key}");
         }
         assert!(check_key("chrome.workspace.popover.row.1.trail").is_err());
+    }
+
+    #[test]
+    fn project_picker_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        use crate::registry::Surface;
+        for (tag, key, kind) in [
+            ("div", "chrome.picker", ElementKind::Plate),
+            ("span", "chrome.picker.title", ElementKind::Text),
+            ("kbd", "chrome.picker.hint.key", ElementKind::Badge),
+            ("span", "chrome.picker.hint.text", ElementKind::Text),
+            ("input", "chrome.picker.field", ElementKind::Text),
+            ("div", "chrome.picker.list", ElementKind::Container),
+            ("div", "chrome.picker.list.empty", ElementKind::Text),
+            ("div", "chrome.picker.row.3", ElementKind::Container),
+            ("span", "chrome.picker.row.3.check", ElementKind::Plate),
+            ("span", "chrome.picker.row.3.label", ElementKind::Text),
+            ("span", "chrome.picker.row.3.sub", ElementKind::Text),
+            ("span", "chrome.picker.row.3.trail", ElementKind::Text),
+            ("span", "chrome.picker.count", ElementKind::Text),
+            ("button", "chrome.picker.catalog", ElementKind::Control),
+            ("span", "chrome.picker.catalog.label", ElementKind::Text),
+            ("button", "chrome.picker.action.2", ElementKind::Control),
+            ("span", "chrome.picker.action.2.label", ElementKind::Text),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+            assert!(Surface::Layout.owns(key), "{key}");
+        }
+        assert!(check_key("chrome.picker.body").is_err());
+        assert!(check_key("chrome.picker.row.1.key").is_err());
+        // Отметка строки поповера воркспейса — по-прежнему значок.
+        assert_eq!(
+            kind_of("svg", "chrome.workspace.popover.row.1.check"),
+            ElementKind::Icon
+        );
     }
 
     #[test]

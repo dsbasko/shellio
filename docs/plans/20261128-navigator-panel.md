@@ -2196,8 +2196,16 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`, `crates/shellio-conformance/src/`
 
-- [ ] правка прототипа «`data-ck` выбора; «Клонировать…» недоступно в нижнем действии выбора», шаблоны ключей `chrome.picker.*` в `keys.rs` и род в `cdp.rs`, `ck` узлов выбора в продукте, флажок строки по прототипу; состояние `project-picker` с рецептом, полный `make passports` (перенятые не меняются)
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit plugin-navigator shellio-conformance"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 35.2.1».
+
+⚠️ Решение исполнителя: флажок строки — новый знак `PopoverLead::Box` на `CheckBox`, отметка `Check` поповера воркспейса прежняя; часть строки за краем списка ключа не несёт (правило `clipped` съёмщика), контейнеры `.pick-q`, `.pick-foot`, `.pick-more`, `.pick-add` ключей не получили — у продукта нет их узлов, линия подвала не судится. Журнал, «Ключи выбора», «Продукт».
+
+⚠️ Правка вне задачи: `ws-300` добавлен в шесть списков исключений, где стоит `workspace-edit`, вместе с `project-picker` — задача 35.2 записала это, но не сделала. Журнал, «Реестр и рецепт».
+
+⚠️ Ссылка «Открыть каталог» строки предела фильтра навигатора (`.lnk`, передача задачи 4) не сверяется: ни одно состояние её не показывает, узла в `ui.inspect` нет; `navigator.js` не правился. Журнал, «Передачи».
+
+- [x] правка прототипа «`data-ck` выбора; «Клонировать…» недоступно в нижнем действии выбора», шаблоны ключей `chrome.picker.*` в `keys.rs` и род в `cdp.rs`, `ck` узлов выбора в продукте, флажок строки по прототипу; состояние `project-picker` с рецептом, полный `make passports` (перенятые не меняются) (`S.projPick` с `ck: 'chrome.picker'`, 19 шаблонов, тесты `project_picker_keys_take_their_element_kinds`, `a_check_box_lead_takes_its_side_and_the_row_gap`, `a_part_beyond_the_list_edge_is_out_of_view`; полный `make passports` — код 0 со второго прогона, 200 перенятых паспортов отличаются только `validity`; одиночная сверка в окне: ключи и узлы совпали, по её отчёту исправлены ширина названий строк, подписи предела и подсказки шапки; повторная сверка на исправленном бандле — у `chrome.picker.*` расхождений нет, остаются `status.*` и меры наложения)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit plugin-navigator shellio-conformance"` (код 0 с первого прогона, `task-35.2.1/check-fast.log`; после правки подсказки — код 0, `check-fast-2.log`)
 
 ### Task 35.2.2: ➕ Формы каталога (этап 9): `add-scan-results`, `root-taken` и пересъём
 
@@ -2234,6 +2242,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 37: Рубеж этапа 9
+
+Передача задачи 35.2.1: одиночная сверка `project-picker` (`target/e2e/conformance/20261202-093958-90475`) — у `chrome.picker.*` расхождений нет; вне `status.*` остаются линия вкладки центра под плашкой и маска крестика вкладки низа под тенью (класс бэклогов `conform-overlay-covers-the-tab-underline`, `conform-overlay-shadow-darkens-chrome-ink`), в тёмной контрастной — заливка `::after` низа и правой части, как у `ws-300`. `ws-300` теперь в шести списках исключений.
 
 Передача задачи 32: рубежи этапов 4–8 `make e2e` не судили (AeroSpace запущен, `appkit.sh` — код 1 на предусловии): формальные `conform-*` и пункты этапов 4–8 судит этот рубеж. Копии задачи 32 (`target/runs/20261128-navigator-panel/task-32/`): `navigator.sh`, `plugins.sh`, `layout.sh` — код 0, `keyboard.sh` — код 3 только от `palette-latency`, `appkit.sh` — код 1 на self-check (➕ 32.2), его пункты, в том числе `window-cycle` передачи задачи 28, не судились, `conformance.sh` на встроенном экране — код 3: вне `status.*` только переданный набор `projects-*`, `ws-empty`, `navigator-list-empty` и расхождения задач ➕ 32.1 и 32.2. `make check` наследует отказы коммита `412016b7` (`coverage_subcommand_passes_the_recorded_p15_window`, `shellio-theme --test icons`).
 

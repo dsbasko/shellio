@@ -81,6 +81,8 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "span" if ck.contains(".body.") && (last == "chip" || numbered(".chip.")) => {
             ElementKind::Plate
         }
+        // Флажок строки выбора проектов (`.check`) — плитка с рамкой и радиусом, знак — без ключа.
+        "span" if ck.starts_with("chrome.picker.row.") && last == "check" => ElementKind::Plate,
         // Строка крошек, точка статуса строки тела и правая часть строки списка каталога (число
         // сессий и кнопки) своего текста не несут.
         "span" if ck.contains(".body.list.row.") && last == "trail" => ElementKind::Container,
@@ -109,12 +111,13 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
                     | "whichkey"
                     | "status.toast.list"
                     | "chrome.workspace.popover"
+                    | "chrome.picker"
                     | "sheet"
             ) =>
         {
             ElementKind::Plate
         }
-        "div" if ck == "palette.empty" => ElementKind::Text,
+        "div" if matches!(ck, "palette.empty" | "chrome.picker.list.empty") => ElementKind::Text,
         // Подписи заглушки и пустой части прототип рисует блочными элементами.
         "div" if matches!(last, "label" | "title" | "hint") => ElementKind::Text,
         // Подзаголовок и примечания sheet прототип рисует блочными элементами.
