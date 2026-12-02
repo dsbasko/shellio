@@ -2,6 +2,9 @@
 //! вид или строка поиска просит у хоста. Хост переводит намерение в команду ядра и сам выбирает
 //! её область.
 
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
 /// Намерение из закрытого списка. Имя совпадает с именем действия keymap и команды ядра.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Intent {
@@ -14,6 +17,8 @@ pub enum Intent {
     ProjectOrder,
     /// Оконное действие хоста «Проекты в списке».
     ProjectPicker,
+    /// Оконное действие хоста: форма добавления каталога на вкладке из `args` ([`AddTab`]).
+    ProjectAddForm,
     ProjectRemove,
     ProjectRename,
     ProjectRestore,
@@ -35,7 +40,7 @@ pub enum Intent {
 
 impl Intent {
     /// Все намерения списка.
-    pub const ALL: [Intent; 22] = [
+    pub const ALL: [Intent; 23] = [
         Intent::FolderOpen,
         Intent::ProjectAdd,
         Intent::ProjectForget,
@@ -44,6 +49,7 @@ impl Intent {
         Intent::ProjectOpen,
         Intent::ProjectOrder,
         Intent::ProjectPicker,
+        Intent::ProjectAddForm,
         Intent::ProjectRemove,
         Intent::ProjectRename,
         Intent::ProjectRestore,
@@ -70,6 +76,7 @@ impl Intent {
             Intent::ProjectOpen => "project.open",
             Intent::ProjectOrder => "project.order",
             Intent::ProjectPicker => "project.picker",
+            Intent::ProjectAddForm => "project.add_form",
             Intent::ProjectRemove => "project.remove",
             Intent::ProjectRename => "project.rename",
             Intent::ProjectRestore => "project.restore",
@@ -93,11 +100,57 @@ impl Intent {
     }
 }
 
+/// Вкладка формы добавления каталога в `args` намерения `project.add_form`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddTab {
+    /// «Папки».
+    Folders,
+    /// «Найти в папке».
+    Scan,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddTabArgs {
+    tab: AddTab,
+}
+
+impl AddTab {
+    /// `args` намерения `project.add_form` с этой вкладкой.
+    #[must_use]
+    pub fn args(self) -> Value {
+        json!({ "tab": self })
+    }
+
+    /// Вкладка из `args` намерения `project.add_form`. Без вкладки, с чужим полем или не объект —
+    /// ошибка разбора.
+    pub fn from_args(args: &Value) -> Result<Self, serde_json::Error> {
+        AddTabArgs::deserialize(args).map(|args| args.tab)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    #[test]
+    fn add_tab_args_round_trip_and_reject_the_rest() {
+        for (tab, name) in [(AddTab::Folders, "folders"), (AddTab::Scan, "scan")] {
+            assert_eq!(tab.args(), json!({ "tab": name }));
+            assert_eq!(AddTab::from_args(&tab.args()).unwrap(), tab);
+        }
+        for wrong in [
+            json!({}),
+            json!({"tab": "clone"}),
+            json!({"tab": "scan", "query": "x"}),
+            json!("scan"),
+        ] {
+            assert!(AddTab::from_args(&wrong).is_err(), "{wrong}");
+        }
+    }
 
     #[test]
     fn list_is_closed_and_names_are_unique() {

@@ -2302,10 +2302,18 @@
 **Files:**
 - Modify: `plugins/projects/src/view.rs`, `plugins/projects/src/screen.rs`, `apps/shellio/src/`
 
-- [ ] `projects.add` (`a`) и кнопки каталога «Добавить», «Добавить папку» открывают форму каталога на «Папках», «Найти в папке» — на «Найти в папке», в панели и на Home, тем же обработчиком, что строки выбора; недостающее по правилу «Действия» (команда, CLI, чтение) и `docs/ux.md`; тесты вида и окна; вид окна не меняется
-- [ ] рубеж `make check-fast PKGS="plugin-projects shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 36.1».
+
+⚠️ Решение исполнителя: новое оконное действие `project.add_form` — UI-команда `ProjectAddForm` (имя keymap без клавиши, вкладка «Папки»), запрос `project.add_form {tab?}` с `folders`/`scan`, CLI `ui projects add [--tab <folders|scan>]`, чтение — владелец `catalog` в `ui.overlay` и `selected` вкладок `sheet.body.content.folders.tabs.<n>` в `ui.inspect`; плагин просит форму намерением закрытого списка `project.add_form {tab}` на пути окна, как `project.picker`. Имя `project.add` занято командой ядра, а у строк выбора своего действия не было. Журнал, «Действие».
+
+⚠️ Правка вне файлов задачи: `crates/shellio-core`, `crates/shellio-control` (с эталоном провода `request.ui.project_add_form.json`), `crates/shellio-plugin-api`, `apps/shellioctl`, `docs/ux.md` — команда, провод, намерение и CLI по правилу «Действия»; рубеж расширен их пакетами, потому что тесты имён и провода живут там. Журнал, «Рубеж».
+
+- [x] `projects.add` (`a`) и кнопки каталога «Добавить», «Добавить папку» открывают форму каталога на «Папках», «Найти в папке» — на «Найти в папке», в панели и на Home, тем же обработчиком, что строки выбора; недостающее по правилу «Действия» (команда, CLI, чтение) и `docs/ux.md`; тесты вида и окна; вид окна не меняется (один обработчик окна `open_add_form` у строк добавления выбора, пустого воркспейса выбора, намерения `project.add_form` и действия; `+` верха сбоку и внизу — «Папки», «Клонировать» — ничего; отказ устаревшего воркспейса как у выбора; тесты `add_key_asks_the_window_for_the_folders_form`, `blank_actions_follow_the_order_of_the_card`, `add_buttons_of_the_bar_ask_for_the_form_of_their_tab`, `home_intents_are_bound_to_the_home_workspace`, `host_intents_stay_in_the_window_with_their_source`, `add_form_tabs_become_the_tabs_of_the_add_form`, `project_add_form_keeps_its_wire_shape`, `ui_projects_add_reaches_the_owner`, эталон провода, имена `UiCommand` и `HOST_ACTIONS`; вид в окне — `not_run`, бандл не собирался, судит задача ➕ 36.2)
+- [x] рубеж `make check-fast PKGS="plugin-projects shellio"` (с пакетами `shellio-core shellio-plugin-api shellio-control shellioctl` — код 0 с первого прогона, `task-36.1/check-fast.log`)
 
 ### Task 36.2: ➕ Формы каталога (этап 9): кнопки каталога в пункте `home`
+
+Передача задачи 36.1 (квитанции — вывод по коду, живьём не наблюдалось): `a` каталога пишет квитанцию `projects.add` от `key`; нажатия кнопок каталога идут путём окна и квитанций не дают — открытие судится по владельцу `catalog` в `ui.overlay` и `selected` у `sheet.body.content.folders.tabs.1` («Папки») или `.tabs.3` («Найти в папке») в `ui.inspect`. Та же форма из CLI — `shellioctl ui projects add [--tab scan]` (квитанция `project.add_form`).
 
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
@@ -2498,6 +2506,8 @@
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: все обязательные пункты всех семи сценариев `pass`, код цели 0
 
 ### Task 58: [Final] Документы и дорожная карта (этап 16)
+
+Передача задачи 36.1: в «Уточнено в P1.7» ADR-0007 (таблица оконных действий и строка «есть команда, обработчик, CLI…») и ADR-0008 (новые имена хоста) — `project.add_form {tab?}`, `ui projects add [--tab <folders|scan>]`, намерение `project.add_form` закрытого списка.
 
 Передача задачи 35.1: в «Уточнено в P1.7» ADR-0007 — `projects.manage {section?, query?}` и `ui projects manage --section --query`, ADR-0008 — `PluginView::reopen` и `CatalogContext` в `shellio-plugin-api`.
 

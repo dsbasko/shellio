@@ -17,8 +17,9 @@ use shellio_control::{
     KeymapRequest, Lightness, Motion, PaletteCategory, TreeMutation, UiRequest,
 };
 use shellio_core::{
-    AppearanceChoice, Command, HistoryStep, ListAction, ModeAction, OverlayKind, PanelId,
-    ProjectId, Revision, SplitAxis, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
+    AddFormTab, AppearanceChoice, Command, HistoryStep, ListAction, ModeAction, OverlayKind,
+    PanelId, ProjectId, Revision, SplitAxis, ToggleTarget, TreeScope, UiCommand, WorkbenchId,
+    WorkspaceId,
 };
 use shellio_core::{CATALOG_LIMIT, CatalogMatch, CatalogOrder, CatalogSection, Query};
 use shellio_layout::{Dimension, Direction, Edge, Hideable, Zone};
@@ -105,6 +106,7 @@ pub const USAGE: &str = "\
   ui notifications run <id>
   ui notifications hold <on|off>
   ui projects manage [--section <all|listed|removed>] [--query <текст>]
+  ui projects add [--tab <folders|scan>]
   ui workspace popover
   ui picker open [--query <текст>]
   window close
@@ -296,11 +298,12 @@ enum Flag {
     Limit,
     Preview,
     Path,
+    Tab,
     Help,
 }
 
 impl Flag {
-    const ALL: [Self; 37] = [
+    const ALL: [Self; 38] = [
         Self::Json,
         Self::Timeout,
         Self::Socket,
@@ -337,6 +340,7 @@ impl Flag {
         Self::Limit,
         Self::Preview,
         Self::Path,
+        Self::Tab,
         Self::Help,
     ];
 
@@ -378,6 +382,7 @@ impl Flag {
             Self::Limit => "--limit",
             Self::Preview => "--preview",
             Self::Path => "--path",
+            Self::Tab => "--tab",
             Self::Help => "--help",
         }
     }
@@ -411,7 +416,8 @@ impl Flag {
             | Self::Match
             | Self::Offset
             | Self::Limit
-            | Self::Path => true,
+            | Self::Path
+            | Self::Tab => true,
             Self::Json
             | Self::All
             | Self::Follow
@@ -460,7 +466,8 @@ impl Flag {
             | Self::Offset
             | Self::Limit
             | Self::Preview
-            | Self::Path => false,
+            | Self::Path
+            | Self::Tab => false,
         }
     }
 
@@ -1759,37 +1766,52 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 ))),
             }
         }
-        "ui projects" => {
-            given.only(call, &[Flag::Section, Flag::Query])?;
-            match rest {
-                [verb] if verb == "manage" => {
-                    let section = given
-                        .value(Flag::Section)
-                        .map(|section| {
-                            name_of(
-                                Flag::Section.name(),
-                                section,
-                                &[
-                                    ("all", CatalogSection::All),
-                                    ("listed", CatalogSection::Listed),
-                                    ("removed", CatalogSection::Removed),
-                                ],
-                            )
-                        })
-                        .transpose()?;
-                    let query = given.value(Flag::Query);
-                    Ok(Action::Ui(if section.is_none() && query.is_none() {
-                        UiRequest::Command(UiCommand::ProjectsManage)
-                    } else {
-                        UiRequest::Manage {
-                            section: section.unwrap_or(CatalogSection::All),
-                            query: query.unwrap_or_default().to_owned(),
-                        }
-                    }))
-                }
-                _ => Err(usage(format!("{call}: ожидается manage"))),
+        "ui projects" => match rest {
+            [verb] if verb == "add" => {
+                given.only(call, &[Flag::Tab])?;
+                let tab = given
+                    .value(Flag::Tab)
+                    .map(|tab| {
+                        name_of(
+                            Flag::Tab.name(),
+                            tab,
+                            &AddFormTab::ALL.map(|tab| (tab.as_str(), tab)),
+                        )
+                    })
+                    .transpose()?;
+                Ok(Action::Ui(match tab {
+                    None => UiRequest::Command(UiCommand::ProjectAddForm),
+                    Some(tab) => UiRequest::AddForm { tab },
+                }))
             }
-        }
+            [verb] if verb == "manage" => {
+                given.only(call, &[Flag::Section, Flag::Query])?;
+                let section = given
+                    .value(Flag::Section)
+                    .map(|section| {
+                        name_of(
+                            Flag::Section.name(),
+                            section,
+                            &[
+                                ("all", CatalogSection::All),
+                                ("listed", CatalogSection::Listed),
+                                ("removed", CatalogSection::Removed),
+                            ],
+                        )
+                    })
+                    .transpose()?;
+                let query = given.value(Flag::Query);
+                Ok(Action::Ui(if section.is_none() && query.is_none() {
+                    UiRequest::Command(UiCommand::ProjectsManage)
+                } else {
+                    UiRequest::Manage {
+                        section: section.unwrap_or(CatalogSection::All),
+                        query: query.unwrap_or_default().to_owned(),
+                    }
+                }))
+            }
+            _ => Err(usage(format!("{call}: ожидается manage или add"))),
+        },
         "ui workspace" => {
             given.only(call, &[])?;
             match rest {
@@ -3980,6 +4002,22 @@ mod tests {
             Action::Ui(UiRequest::Command(UiCommand::ProjectPicker))
         );
         assert_eq!(
+            action_of(&["ui", "projects", "add"]),
+            Action::Ui(UiRequest::Command(UiCommand::ProjectAddForm))
+        );
+        assert_eq!(
+            action_of(&["ui", "projects", "add", "--tab", "scan"]),
+            Action::Ui(UiRequest::AddForm {
+                tab: AddFormTab::Scan
+            })
+        );
+        assert_eq!(
+            action_of(&["ui", "projects", "add", "--tab", "folders"]),
+            Action::Ui(UiRequest::AddForm {
+                tab: AddFormTab::Folders
+            })
+        );
+        assert_eq!(
             action_of(&["ui", "picker", "open", "--query", "api"]),
             Action::Ui(UiRequest::Picker {
                 query: "api".into()
@@ -4044,6 +4082,16 @@ mod tests {
             (&["ui", "projects", "open"], "ожидается manage"),
             (&["ui", "projects", "manage", "now"], "ожидается manage"),
             (&["ui", "projects", "manage", "--all"], "не применим"),
+            (
+                &["ui", "projects", "manage", "--tab", "scan"],
+                "не применим",
+            ),
+            (&["ui", "projects", "add", "--query", "x"], "не применим"),
+            (&["ui", "projects", "add", "--tab", "clone"], "--tab"),
+            (
+                &["ui", "projects", "add", "now"],
+                "ожидается manage или add",
+            ),
             (
                 &["ui", "projects", "manage", "--section", "trash"],
                 "--section",

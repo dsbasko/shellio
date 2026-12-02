@@ -396,6 +396,20 @@ mod tests {
                 args: json!({}),
             })
         );
+        // Кнопки добавления каталога Home просят форму у окна в воркспейсе Home.
+        assert_eq!(
+            route(
+                state,
+                workspace,
+                Intent::ProjectAddForm,
+                json!({"tab": "scan"})
+            ),
+            Ok(Routed::Host {
+                intent: HostIntent::ProjectAddForm,
+                source: workspace,
+                args: json!({"tab": "scan"}),
+            })
+        );
         let gone = |state: Option<&State>, workspace| {
             route(state, workspace, Intent::ProjectAdd, args.clone())
                 .map_err(|refusal| refusal.reason)

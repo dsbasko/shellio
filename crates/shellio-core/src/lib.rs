@@ -81,7 +81,8 @@ pub use sheet::SheetMarker;
 pub use title::{Title, TitleError};
 pub use tree::{TreeProject, TreeRoot, TreeScope, TreeView, TreeWorkbench, TreeWorkspace};
 pub use ui_command::{
-    AppearanceChoice, HistoryStep, ListAction, ModeAction, OverlayKind, ToggleTarget, UiCommand,
+    AddFormTab, AppearanceChoice, HistoryStep, ListAction, ModeAction, OverlayKind, ToggleTarget,
+    UiCommand,
 };
 pub use wire::{Event, Origin, Reply, ReplyValue};
 

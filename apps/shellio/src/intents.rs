@@ -26,6 +26,8 @@ pub enum HostIntent {
     ProjectsManage,
     /// Выбор «Проекты в списке» (`project.picker`).
     ProjectPicker,
+    /// Форма добавления каталога на вкладке из `args` (`project.add_form`).
+    ProjectAddForm,
     Notify,
 }
 
@@ -34,6 +36,7 @@ impl HostIntent {
         match self {
             HostIntent::ProjectsManage => Intent::ProjectsManage.name(),
             HostIntent::ProjectPicker => Intent::ProjectPicker.name(),
+            HostIntent::ProjectAddForm => Intent::ProjectAddForm.name(),
             HostIntent::Notify => Intent::Notify.name(),
         }
     }
@@ -79,6 +82,7 @@ pub const fn lane(intent: Intent) -> Lane {
         | Intent::WorkspaceRename => Lane::Core(IntentScope::Source),
         Intent::ProjectsManage => Lane::Host(HostIntent::ProjectsManage),
         Intent::ProjectPicker => Lane::Host(HostIntent::ProjectPicker),
+        Intent::ProjectAddForm => Lane::Host(HostIntent::ProjectAddForm),
         Intent::Notify => Lane::Host(HostIntent::Notify),
     }
 }
@@ -284,6 +288,7 @@ mod tests {
             Intent::WorkspaceOrder => json!({"workspace": workspace, "to": 1}),
             Intent::WorkspaceRename => json!({"workspace": workspace, "title": "имя"}),
             Intent::ProjectsManage | Intent::ProjectPicker => json!({}),
+            Intent::ProjectAddForm => json!({"tab": "scan"}),
             Intent::Notify => json!({"title": "Готово", "tone": "ok"}),
         }
     }
@@ -330,6 +335,7 @@ mod tests {
         for intent in [
             Intent::ProjectsManage,
             Intent::ProjectPicker,
+            Intent::ProjectAddForm,
             Intent::Notify,
         ] {
             assert!(matches!(lane(intent), Lane::Host(_)));
@@ -483,17 +489,26 @@ mod tests {
     #[test]
     fn host_intents_stay_in_the_window_with_their_source() {
         let world = world();
-        for (intent, host) in [
-            (Intent::ProjectsManage, HostIntent::ProjectsManage),
-            (Intent::ProjectPicker, HostIntent::ProjectPicker),
+        for (intent, host, args) in [
+            (
+                Intent::ProjectsManage,
+                HostIntent::ProjectsManage,
+                json!({}),
+            ),
+            (Intent::ProjectPicker, HostIntent::ProjectPicker, json!({})),
+            (
+                Intent::ProjectAddForm,
+                HostIntent::ProjectAddForm,
+                json!({"tab": "scan"}),
+            ),
         ] {
-            let routed = route(Some(&world.state), world.terminal, intent, json!({}));
+            let routed = route(Some(&world.state), world.terminal, intent, args.clone());
             assert_eq!(
                 routed,
                 Ok(Routed::Host {
                     intent: host,
                     source: id(SOURCE),
-                    args: json!({}),
+                    args,
                 })
             );
         }

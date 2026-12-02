@@ -44,6 +44,34 @@ impl AppearanceChoice {
     }
 }
 
+/// Вкладка формы добавления каталога, на которой её открывает `project.add_form`. В JSON —
+/// значение [`Self::as_str`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddFormTab {
+    /// «Папки»: выбор одной или нескольких папок.
+    Folders,
+    /// «Найти в папке»: поиск репозиториев в папке.
+    Scan,
+}
+
+impl AddFormTab {
+    pub const ALL: [Self; 2] = [Self::Folders, Self::Scan];
+
+    /// Значение поля `tab` и флага `--tab` `shellioctl ui projects add`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Folders => "folders",
+            Self::Scan => "scan",
+        }
+    }
+
+    /// Вкладка по значению.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tab| tab.as_str() == value)
+    }
+}
+
 /// Цель действия `layout.toggle.*`: что показать или скрыть в открытой рабочей области.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ToggleTarget {
@@ -287,12 +315,15 @@ pub enum UiCommand {
     /// Выбор «Проекты в списке» активного воркспейса: галочки показывают и скрывают проекты
     /// списка сразу. Повтор при открытом выборе закрывает его.
     ProjectPicker,
+    /// Форма добавления каталога активного воркспейса на вкладке «Папки». Вкладку «Найти в папке»
+    /// задаёт запрос `project.add_form` с полем `tab`.
+    ProjectAddForm,
 }
 
 impl UiCommand {
     /// Все действия: по одному на каждое значение выбора оформления, каждую цель скрытия, каждое
     /// движение списка, каждое действие режима, каждый шаг истории и каждое наложение.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::WindowClose,
         Self::AppQuit,
         Self::AppearanceSet(AppearanceChoice::Light),
@@ -326,6 +357,7 @@ impl UiCommand {
         Self::ProjectsManage,
         Self::WorkspacePopover,
         Self::ProjectPicker,
+        Self::ProjectAddForm,
     ];
 
     /// Имя команды в управляющем API.
@@ -344,7 +376,8 @@ impl UiCommand {
             | Self::NotificationsOpen
             | Self::ProjectsManage
             | Self::WorkspacePopover
-            | Self::ProjectPicker => self.keymap_name(),
+            | Self::ProjectPicker
+            | Self::ProjectAddForm => self.keymap_name(),
         }
     }
 
@@ -371,6 +404,7 @@ impl UiCommand {
             Self::ProjectsManage => "projects.manage",
             Self::WorkspacePopover => "workspace.popover",
             Self::ProjectPicker => "project.picker",
+            Self::ProjectAddForm => "project.add_form",
         }
     }
 
@@ -424,6 +458,7 @@ mod tests {
             ("projects.manage", "projects.manage"),
             ("workspace.popover", "workspace.popover"),
             ("project.picker", "project.picker"),
+            ("project.add_form", "project.add_form"),
         ];
         assert_eq!(UiCommand::ALL.len(), expected.len());
         for (command, (name, keymap)) in UiCommand::ALL.into_iter().zip(expected) {
@@ -500,6 +535,18 @@ mod tests {
             );
         }
         assert_eq!(HistoryStep::parse("get"), None);
+    }
+
+    #[test]
+    fn add_form_tabs_parse_their_values() {
+        for tab in AddFormTab::ALL {
+            assert_eq!(AddFormTab::parse(tab.as_str()), Some(tab));
+            assert_eq!(
+                serde_json::to_value(tab).unwrap(),
+                serde_json::Value::from(tab.as_str())
+            );
+        }
+        assert_eq!(AddFormTab::parse("clone"), None);
     }
 
     #[test]

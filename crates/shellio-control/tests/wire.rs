@@ -52,11 +52,11 @@ use shellio_core::test_support::{
     ManualClock as CoreClock, MemoryPersist, SequentialIds, registry,
 };
 use shellio_core::{
-    AppearanceChoice, Change, Command, CommandValue, Core, CoreError, Entity, ErrorCode, Event,
-    EventsSince, FsRootResolver, HistoryStep, IdGen, LayoutView, ListAction, ModeAction,
-    OpenOutcome, Origin, OverlayKind, PanelId, PanelStatus, PanelView, PluginsView, Query, Reply,
-    ReplyValue, Revision, Route, Snapshot, State, StatusView, Title, ToggleTarget, TreeScope,
-    TreeView, UiCommand, UnixMillis, WindowState, WorkbenchId, Workspace, WorkspaceId,
+    AddFormTab, AppearanceChoice, Change, Command, CommandValue, Core, CoreError, Entity,
+    ErrorCode, Event, EventsSince, FsRootResolver, HistoryStep, IdGen, LayoutView, ListAction,
+    ModeAction, OpenOutcome, Origin, OverlayKind, PanelId, PanelStatus, PanelView, PluginsView,
+    Query, Reply, ReplyValue, Revision, Route, Snapshot, State, StatusView, Title, ToggleTarget,
+    TreeScope, TreeView, UiCommand, UnixMillis, WindowState, WorkbenchId, Workspace, WorkspaceId,
 };
 use shellio_core::{
     CatalogMatch, CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView,
@@ -303,6 +303,9 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Ui(
             UiRequest::Command(UiCommand::ProjectPicker) | UiRequest::Picker { .. },
         ) => "request.ui.project_picker",
+        RequestBody::Ui(
+            UiRequest::Command(UiCommand::ProjectAddForm) | UiRequest::AddForm { .. },
+        ) => "request.ui.project_add_form",
         RequestBody::Ui(UiRequest::NotificationsHold { .. }) => "request.ui.notifications_hold",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
@@ -520,6 +523,13 @@ fn requests() -> Vec<Request> {
             74,
             RequestBody::Ui(UiRequest::Picker {
                 query: "shell".into(),
+            }),
+        ),
+        // `navigator-panel`, задача 36.1: форма добавления каталога на вкладке поиска.
+        request(
+            75,
+            RequestBody::Ui(UiRequest::AddForm {
+                tab: AddFormTab::Scan,
             }),
         ),
         // `navigator-panel`, задача 17.2: часы потока на время съёмки сверки.
@@ -2844,6 +2854,13 @@ fn ui_replies_answer_only_their_request() {
         ),
         (UiRequest::Command(UiCommand::WorkspacePopover), "accepted"),
         (UiRequest::Command(UiCommand::ProjectPicker), "accepted"),
+        (UiRequest::Command(UiCommand::ProjectAddForm), "accepted"),
+        (
+            UiRequest::AddForm {
+                tab: AddFormTab::Scan,
+            },
+            "accepted",
+        ),
         (
             UiRequest::Picker {
                 query: "shell".into(),

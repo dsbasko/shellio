@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 use shellio_core::{
-    AppearanceChoice, CatalogSection, HistoryStep, ListAction, ModeAction, OpenOutcome,
+    AddFormTab, AppearanceChoice, CatalogSection, HistoryStep, ListAction, ModeAction, OpenOutcome,
     OverlayKind, PanelId, PanelStatus, ProjectId, Revision, ToggleTarget, UiCommand, WorkbenchId,
     WorkspaceId,
 };
@@ -57,6 +57,9 @@ pub enum UiRequest {
     /// получает запрос вместо прежнего. Тот же запрос без `query` — действие
     /// [`UiCommand::ProjectPicker`].
     Picker { query: String },
+    /// `project.add_form` с полем `tab`: форма добавления каталога активного воркспейса на этой
+    /// вкладке. Тот же запрос без `tab` — действие [`UiCommand::ProjectAddForm`].
+    AddForm { tab: AddFormTab },
     /// `projects.manage` с полями `section` и `query`: каталог проектов в этом разделе с этим
     /// фильтром, пустой снимает фильтр; без раздела — «Все». Тот же запрос без полей — действие
     /// [`UiCommand::ProjectsManage`] с прежним просмотром каталога.
@@ -368,6 +371,7 @@ impl UiRequest {
             Self::Command(command) => command.name(),
             Self::Filter { .. } => UiCommand::PanelFilter.name(),
             Self::Picker { .. } => UiCommand::ProjectPicker.name(),
+            Self::AddForm { .. } => UiCommand::ProjectAddForm.name(),
             Self::Manage { .. } => UiCommand::ProjectsManage.name(),
             Self::Gallery(command) => command.name(),
             Self::Cell { .. } => "ui.cell",
@@ -402,6 +406,7 @@ impl UiRequest {
             Self::Command(_)
             | Self::Filter { .. }
             | Self::Picker { .. }
+            | Self::AddForm { .. }
             | Self::Manage { .. }
             | Self::Gallery(_)
             | Self::Cell { .. }
@@ -436,6 +441,7 @@ impl UiRequest {
                     Self::Command(_)
                         | Self::Filter { .. }
                         | Self::Picker { .. }
+                        | Self::AddForm { .. }
                         | Self::Manage { .. }
                         | Self::Gallery(_)
                         | Self::WindowSize { .. }
@@ -491,6 +497,13 @@ struct ManageArgs {
 struct PickerArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     query: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddFormArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tab: Option<AddFormTab>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -697,6 +710,8 @@ enum WireUiRequest {
     WorkspacePopover(NoArgs),
     #[serde(rename = "project.picker")]
     ProjectPicker(PickerArgs),
+    #[serde(rename = "project.add_form")]
+    ProjectAddForm(AddFormArgs),
     #[serde(rename = "ui.notifications.hold")]
     NotificationsHold(NotificationsHoldArgs),
     #[serde(rename = "ui.overlay")]
@@ -853,6 +868,10 @@ impl From<WireUiRequest> for UiRequest {
             WireUiRequest::ProjectPicker(PickerArgs { query: Some(query) }) => {
                 Self::Picker { query }
             }
+            WireUiRequest::ProjectAddForm(AddFormArgs { tab: None }) => {
+                Self::Command(UiCommand::ProjectAddForm)
+            }
+            WireUiRequest::ProjectAddForm(AddFormArgs { tab: Some(tab) }) => Self::AddForm { tab },
             WireUiRequest::NotificationRun(NotificationRunArgs { id }) => {
                 Self::NotificationRun { id }
             }
@@ -997,6 +1016,10 @@ impl From<UiRequest> for WireUiRequest {
                 Self::ProjectPicker(PickerArgs { query: None })
             }
             UiRequest::Picker { query } => Self::ProjectPicker(PickerArgs { query: Some(query) }),
+            UiRequest::Command(UiCommand::ProjectAddForm) => {
+                Self::ProjectAddForm(AddFormArgs { tab: None })
+            }
+            UiRequest::AddForm { tab } => Self::ProjectAddForm(AddFormArgs { tab: Some(tab) }),
             UiRequest::NotificationsHold { on } => {
                 Self::NotificationsHold(NotificationsHoldArgs { on })
             }
@@ -2846,6 +2869,18 @@ mod tests {
                 true,
             ),
             (
+                UiRequest::Command(UiCommand::ProjectAddForm),
+                "project.add_form",
+                true,
+            ),
+            (
+                UiRequest::AddForm {
+                    tab: AddFormTab::Scan,
+                },
+                "project.add_form",
+                true,
+            ),
+            (
                 UiRequest::Gallery(GalleryCommand::InputReset),
                 "gallery.input.reset",
                 true,
@@ -3742,6 +3777,33 @@ mod tests {
         for request in [open, query] {
             assert!(request.answered_by(&UiReply::Accepted(Accepted {
                 command: "project.picker".into(),
+                pid: 42,
+                generation: 1,
+            })));
+        }
+    }
+
+    #[test]
+    fn project_add_form_keeps_its_wire_shape() {
+        let open = UiRequest::Command(UiCommand::ProjectAddForm);
+        let frame = json!({"project.add_form": {}});
+        assert_eq!(serde_json::to_value(&open).unwrap(), frame);
+        assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), open);
+        let scan = UiRequest::AddForm {
+            tab: AddFormTab::Scan,
+        };
+        let frame = json!({"project.add_form": {"tab": "scan"}});
+        assert_eq!(serde_json::to_value(&scan).unwrap(), frame);
+        assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), scan);
+        for wrong in [
+            json!({"project.add_form": {"tab": "clone"}}),
+            json!({"project.add_form": {"query": "x"}}),
+        ] {
+            assert!(serde_json::from_value::<UiRequest>(wrong).is_err());
+        }
+        for request in [open, scan] {
+            assert!(request.answered_by(&UiReply::Accepted(Accepted {
+                command: "project.add_form".into(),
                 pid: 42,
                 generation: 1,
             })));

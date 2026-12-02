@@ -4,10 +4,12 @@
 
 use serde_json::json;
 use shellio_appkit::SheetContent;
-use shellio_plugin_api::{CatalogContext, CatalogPage, Intent, PageRequest, PageSection, Refusal};
+use shellio_plugin_api::{
+    AddTab, CatalogContext, CatalogPage, Intent, PageRequest, PageSection, Refusal,
+};
 use shellio_plugin_view::{Answer, ListMove, SheetEvent, ViewIntent};
 
-use crate::browse::{Browse, Catalog, Step};
+use crate::browse::{Browse, Catalog, Empty, Step};
 use crate::bulk::{Action, Ask, Flow, Stage};
 use crate::face::{BulkButton, BulkKind, Face, ListButton, Pane, ProjectAction, face};
 use crate::sheet;
@@ -211,6 +213,32 @@ impl Screen {
         Acted::read(self.catalog.reopen(context.section, &context.query))
     }
 
+    /// Форма добавления каталога на вкладке `tab`: её открывает окно (`S.projAdd` прототипа).
+    /// «Добавить», «+», «Добавить папку» и `a` — «Папки», «Найти в папке» — своя вкладка.
+    pub fn add_form(&self, tab: AddTab) -> Acted {
+        Acted::Ask(Ask {
+            intent: Intent::ProjectAddForm,
+            args: tab.args(),
+        })
+    }
+
+    /// Действие номер `index` пустого состояния `empty` (порядок [`crate::face::blank_card`]):
+    /// «Сбросить фильтр» снимает фильтр, «Добавить папку» и «Найти в папке» открывают форму своей
+    /// вкладки; недоступное «Клонировать» ничего не делает.
+    pub fn blank_action(&mut self, empty: Empty, index: usize, rows: usize) -> Acted {
+        match (empty, index) {
+            (Empty::NoRows { filtered: true }, 0) => self.intent(
+                &ViewIntent::Filter {
+                    text: String::new(),
+                },
+                rows,
+            ),
+            (Empty::NoProjects, 0) => self.add_form(AddTab::Folders),
+            (Empty::NoProjects, 2) => self.add_form(AddTab::Scan),
+            _ => Acted::NotApplicable,
+        }
+    }
+
     /// «Снять выбор».
     pub fn clear_selection(&mut self) -> Acted {
         self.catalog.clear_selection();
@@ -366,7 +394,7 @@ impl Screen {
 
     /// Действие манифеста `name`, вызванное клавишей. `None` — действие не каталога.
     ///
-    /// «Добавить» открывает форму каталога (этап 9), «Перенести» — sheet переноса (этап 10),
+    /// «Добавить» просит у окна форму каталога на «Папках». «Перенести» — sheet переноса (этап 10),
     /// «Переименовать» — поле в строке видимого среза: до них действие ни к чему не относится.
     pub fn act(&mut self, name: &str) -> Option<Acted> {
         let acted = match name {
@@ -377,7 +405,8 @@ impl Screen {
                 Acted::Local
             }
             "projects.select_all" => Acted::read(self.catalog.select_all()),
-            "projects.add" | "projects.rename" | "projects.move" => Acted::NotApplicable,
+            "projects.add" => self.add_form(AddTab::Folders),
+            "projects.rename" | "projects.move" => Acted::NotApplicable,
             "projects.toggle_list" => Acted::ask(self.catalog.toggle_list()),
             "projects.list_up" => Acted::ask(self.catalog.order(-1)),
             "projects.list_down" => Acted::ask(self.catalog.order(1)),
@@ -510,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn toggle_and_order_go_to_the_host_and_forms_are_not_yet_applicable() {
+    fn toggle_and_order_go_to_the_host_and_rename_and_move_are_not_yet_applicable() {
         let mut screen = screen(PageSection::All);
         screen.catalog.step(1);
         let Some(Acted::Ask(ask)) = screen.act("projects.toggle_list") else {
@@ -520,9 +549,74 @@ mod tests {
         assert_eq!(ask.args, json!({"projects": ["b"]}));
         // Порядок — только в «В списке» по позиции.
         assert_eq!(screen.act("projects.list_up"), Some(Acted::NotApplicable));
-        for name in ["projects.add", "projects.rename", "projects.move"] {
+        for name in ["projects.rename", "projects.move"] {
             assert_eq!(screen.act(name), Some(Acted::NotApplicable), "{name}");
         }
+    }
+
+    fn add_form_ask(tab: &str) -> Acted {
+        Acted::Ask(Ask {
+            intent: Intent::ProjectAddForm,
+            args: json!({ "tab": tab }),
+        })
+    }
+
+    /// `a` просит у окна форму на «Папках» в любом разделе, при выборе и в деталях вглубь.
+    #[test]
+    fn add_key_asks_the_window_for_the_folders_form() {
+        for section in [PageSection::All, PageSection::Listed, PageSection::Removed] {
+            let mut screen = screen(section);
+            assert_eq!(
+                screen.act("projects.add"),
+                Some(add_form_ask("folders")),
+                "{section:?}"
+            );
+        }
+        let mut screen = screen(PageSection::All);
+        screen.set_pane(Pane::Side);
+        screen.catalog.toggle(Some("a"));
+        screen.intent(&ViewIntent::List(ListMove::Expand), 5);
+        assert_eq!(screen.act("projects.add"), Some(add_form_ask("folders")));
+        assert_eq!(screen.add_form(AddTab::Scan), add_form_ask("scan"));
+    }
+
+    /// Действия пустого состояния по порядку карточки: «Добавить папку» — «Папки», недоступное
+    /// «Клонировать» — ничего, «Найти в папке» — своя вкладка, «Сбросить фильтр» снимает фильтр.
+    #[test]
+    fn blank_actions_follow_the_order_of_the_card() {
+        let mut screen = screen(PageSection::All);
+        let titles: Vec<&str> = crate::face::blank_card(Empty::NoProjects)
+            .actions
+            .iter()
+            .map(|action| action.title)
+            .collect();
+        assert_eq!(titles, ["Добавить папку", "Клонировать", "Найти в папке"]);
+        assert_eq!(
+            screen.blank_action(Empty::NoProjects, 0, 5),
+            add_form_ask("folders")
+        );
+        assert_eq!(
+            screen.blank_action(Empty::NoProjects, 1, 5),
+            Acted::NotApplicable
+        );
+        assert_eq!(
+            screen.blank_action(Empty::NoProjects, 2, 5),
+            add_form_ask("scan")
+        );
+        assert_eq!(
+            screen.blank_action(Empty::NoProjects, 3, 5),
+            Acted::NotApplicable
+        );
+        assert_eq!(
+            screen.blank_action(Empty::NoRows { filtered: false }, 0, 5),
+            Acted::NotApplicable
+        );
+        screen.intent(&ViewIntent::Filter { text: "zz".into() }, 5);
+        assert!(matches!(
+            screen.blank_action(Empty::NoRows { filtered: true }, 0, 5),
+            Acted::Read(_)
+        ));
+        assert_eq!(screen.catalog().browse().filter, "");
     }
 
     #[test]

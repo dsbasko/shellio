@@ -3629,3 +3629,25 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio-e2e"` (`check-fast.log`) — код 2: `clippy` прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (бэклог `status-line-v2-breaks-recorded-window-coverage`); `cargo test -p shellio-e2e --no-fail-fast` (`no-fail-fast.log`) других отказов не нашёл.
+
+## Task 36.1
+
+Итерация 2026-12-02. Сырые выводы — `target/runs/20261128-navigator-panel/task-36.1/`.
+
+### Действие
+
+- Прототип (`prototype/js/plugins/projects.js:51`, `:82`, `:118`, `:164`–`:166`): «Добавить папку» пустого каталога, «Добавить» центра, «+» компактного верха и `a` — `S.projAdd()` («Папки»), «Найти в папке» — `S.projAdd('scan')`; `a` от раздела и деталей не зависит.
+- У строк выбора `add.folders` и `add.scan` своего действия не было: они открывали форму прямо в `run_picker_row`. Имя `project.add` — команда ядра с корнями (`CATALOG_ACTIONS`), поэтому действие формы названо `project.add_form` в пространстве хоста `project`.
+- Состав по образцу `project.picker`: `UiCommand::ProjectAddForm` (34 действия), `UiRequest::AddForm { tab }` с проводом `{"project.add_form": {"tab": "scan"}}`, без `tab` — действие; `AddFormTab` в `shellio-core`; CLI `ui projects add [--tab <folders|scan>]`, флаг `--tab`; `HOST_ACTIONS` — 80. Протокол не растёт: новый вариант запроса, как у `project.picker`.
+- Плагин: `Intent::ProjectAddForm` (23 намерения) с `AddTab` (`{"tab": "folders"|"scan"}`, строгий разбор) на пути окна `HostIntent::ProjectAddForm`. `run_host` сверяет воркспейс-источник с активным, как выбор, и открывает форму; неоткрывшаяся форма — отказ `unavailable` «Форма добавления сейчас не открывается».
+- Один обработчик окна `open_add_form(workspace, tab)`: строки добавления выбора, пустой воркспейс выбора, намерение и действие `project.add_form` (`on_add_form` — активный воркспейс, квитанция `project.add_form`).
+- `Screen::add_form` и `Screen::blank_action` (порядок карточки `blank_card`: 0 — «Папки», 1 «Клонировать» — ничего, 2 — «Найти в папке», «Сбросить фильтр» — прежнее снятие фильтра); `bar_press` — через `add_tab` (`add` — «Папки», `scan` — «Найти в папке»). Home берёт тот же вид фабрики, его запросы идут `send_home_request`/`home::key_route` к тому же `run_host`.
+- Вид окна не меняется: у имени нет привязки по умолчанию, действия хоста палитры — закрытый список `TITLED` (`apps/shellio/src/palette_source.rs:29`), нового имени в нём нет; тесты пакета `shellio` (паспортные фикстуры, имена keymap) прошли.
+- Отказ намерения на нажатие кнопки окно пишет только в stderr (`deliver_request`, `deliver_home_request`), в строку статуса — только отказ на клавишу (`note_keyed`, `home::key_route`): `docs/ux.md` называет сообщение устаревшего воркспейса только для `a`.
+
+### Рубеж
+
+- `cargo test` пакетов `shellio-core shellio-plugin-api shellio-control shellioctl plugin-projects shellio` (`test.log`) — код 0.
+- `make check-fast PKGS="plugin-projects shellio shellio-core shellio-plugin-api shellio-control shellioctl"` (`check-fast.log`) — код 0 с первого прогона. Пакеты сверх названных задачей добавлены, потому что тесты имён `UiCommand`, провода, намерений и CLI живут в них.
+- Бандл не собирался: нажатия в окне судит пункт `home` задачи ➕ 36.2.
+

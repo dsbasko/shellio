@@ -36,10 +36,11 @@ use shellio_core::test_support::{
     registry_of,
 };
 use shellio_core::{
-    CatalogView, CommandValue, Core, CoreError, Entity, ErrorCode, EventsSince, FolderResult,
-    FsRootResolver, HistoryStep, IdGen, LayoutView, ListSlot, ModeAction, OpenOutcome, OverlayKind,
-    PanelId, PanelStatus, PanelView, PluginsView, ProjectId, ProjectOpenOutcome, Reply, ReplyValue,
-    Revision, Route, TreeView, UiCommand, UnixMillis, WorkbenchId, WorkspaceId,
+    AddFormTab, CatalogView, CommandValue, Core, CoreError, Entity, ErrorCode, EventsSince,
+    FolderResult, FsRootResolver, HistoryStep, IdGen, LayoutView, ListSlot, ModeAction,
+    OpenOutcome, OverlayKind, PanelId, PanelStatus, PanelView, PluginsView, ProjectId,
+    ProjectOpenOutcome, Reply, ReplyValue, Revision, Route, TreeView, UiCommand, UnixMillis,
+    WorkbenchId, WorkspaceId,
 };
 use shellio_layout::{Viewport, Zone};
 use shellio_plugin_api::{Cardinality, Registry};
@@ -2596,6 +2597,86 @@ async fn ui_picker_reaches_the_owner() -> TestResult {
         revision(&dir).await?,
         before,
         "открытие выбора ревизию не меняет"
+    );
+    owner.stop().await
+}
+
+/// Порт UI, который записывает поданные `project.add_form`: `None` — действие без вкладки.
+#[derive(Clone)]
+struct AddFormUi {
+    opened: Arc<Mutex<Vec<Option<AddFormTab>>>>,
+}
+
+impl UiHandler for AddFormUi {
+    fn ui(
+        &self,
+        request: UiRequest,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send {
+        let tab = match &request {
+            UiRequest::Command(UiCommand::ProjectAddForm) => Some(None),
+            UiRequest::AddForm { tab } => Some(Some(*tab)),
+            _ => None,
+        };
+        let reply = match tab {
+            Some(tab) if gate.begin() => {
+                self.opened
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .push(tab);
+                Ok(UiReply::Accepted(Accepted {
+                    command: request.name().to_owned(),
+                    pid: std::process::id(),
+                    generation: 1,
+                }))
+            }
+            _ => Err(UiRefusal::NoUi),
+        };
+        ready(reply)
+    }
+}
+
+/// `ui projects add` и `ui projects add --tab scan` отдельным процессом доходят до порта UI под
+/// именем keymap `project.add_form` и получают квитанцию; чужая вкладка — код 2 без вызова;
+/// ревизия ядра прежняя.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ui_projects_add_reaches_the_owner() -> TestResult {
+    let dir = Dir::new()?;
+    let ui = AddFormUi {
+        opened: Arc::new(Mutex::new(Vec::new())),
+    };
+    let owner = Owner::start_with(&dir, ui.clone()).await?;
+    let before = revision(&dir).await?;
+    match dir
+        .run(&["ui", "projects", "add", "--json"])
+        .await?
+        .expect(0)?
+        .frame()?
+    {
+        Response::Ok {
+            value: OkValue::Ui(UiReply::Accepted(accepted)),
+            ..
+        } => assert_eq!(accepted.command, "project.add_form"),
+        other => {
+            return Err(format!("ui projects add: ожидалась квитанция, получено {other:?}").into());
+        }
+    }
+    dir.run(&["ui", "projects", "add", "--tab", "scan"])
+        .await?
+        .expect(0)?;
+    dir.run(&["ui", "projects", "add", "--tab", "clone"])
+        .await?
+        .expect(2)?;
+    assert_eq!(
+        *ui.opened
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()),
+        [None, Some(AddFormTab::Scan)]
+    );
+    assert_eq!(
+        revision(&dir).await?,
+        before,
+        "открытие формы ревизию не меняет"
     );
     owner.stop().await
 }

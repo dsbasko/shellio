@@ -19,7 +19,8 @@ use shellio_appkit::{
 };
 use shellio_layout::Geometry;
 use shellio_plugin_api::{
-    CatalogContext, CatalogPage, PageRequest, PageSection, Presentation, Projections, Refusal,
+    AddTab, CatalogContext, CatalogPage, PageRequest, PageSection, Presentation, Projections,
+    Refusal,
 };
 use shellio_plugin_view::{
     Handled, KeyAnswer, PageReader, PanelSink, PluginView, SheetEvent, ViewCtx, ViewFactory,
@@ -125,6 +126,16 @@ fn bar_button(id: &str, title: &str, kind: ButtonKind, key: Option<&str>, tip: &
         kind,
         keys: key.iter().map(|key| (*key).to_owned()).collect(),
         tip: tip.to_owned(),
+    }
+}
+
+/// Вкладка формы каталога кнопки строки действий `id`: «Добавить» центра и «+» сбоку и внизу —
+/// «Папки», «Найти в папке» — своя вкладка (`do: 'add'` и `do: 'addScan'` прототипа).
+fn add_tab(id: &str) -> Option<AddTab> {
+    match id {
+        "add" => Some(AddTab::Folders),
+        "scan" => Some(AddTab::Scan),
+        _ => None,
     }
 }
 
@@ -832,7 +843,8 @@ impl Shared {
     }
 
     /// Нажатие в строке действий: сегмент или кнопка раздела, сортировка, «Снять выбор», действия
-    /// выбора и «К списку»; «Добавить» и «Найти в папке» — формы каталога этапа 9.
+    /// выбора и «К списку»; «Добавить» и «+» — форма каталога на «Папках», «Найти в папке» — на
+    /// своей вкладке.
     fn bar_press(&self, id: &str) {
         let section = crate::browse::SECTIONS
             .iter()
@@ -869,26 +881,24 @@ impl Shared {
                     &ViewIntent::List(shellio_plugin_view::ListMove::Collapse),
                     1,
                 ),
-                _ => Acted::NotApplicable,
+                _ => match add_tab(id) {
+                    Some(tab) => self.screen.borrow().add_form(tab),
+                    None => Acted::NotApplicable,
+                },
             }
         };
         self.run(acted);
     }
 
-    /// Действие пустого состояния: «Сбросить фильтр» снимает фильтр; добавление и поиск в папке —
-    /// формы каталога этапа 9.
+    /// Действие показанного пустого состояния: «Сбросить фильтр» снимает фильтр, «Добавить папку»
+    /// и «Найти в папке» — форма каталога своей вкладки.
     fn empty_action(&self, kind: Empty, index: usize) {
-        if self.blank.get() != Some(kind) || kind != (Empty::NoRows { filtered: true }) {
+        if self.blank.get() != Some(kind) {
             return;
         }
-        if index == 0 {
-            let clear = ViewIntent::Filter {
-                text: String::new(),
-            };
-            let rows = self.rows();
-            let acted = self.screen.borrow_mut().intent(&clear, rows);
-            self.run(acted);
-        }
+        let rows = self.rows();
+        let acted = self.screen.borrow_mut().blank_action(kind, index, rows);
+        self.run(acted);
     }
 
     /// Воркспейс панели сменился: просмотр прежнего запоминается, новый начинает со своего.
@@ -1710,6 +1720,49 @@ mod tests {
                 | ContextItem::Crumbs { .. } => None,
             })
             .collect()
+    }
+
+    /// Кнопки добавления строки действий открывают форму своей вкладки: «Найти в папке» и
+    /// «Добавить» центра, «+» сбоку и внизу; прочие кнопки формы не просят.
+    #[test]
+    fn add_buttons_of_the_bar_ask_for_the_form_of_their_tab() {
+        let sections = Face {
+            pane: Pane::Table,
+            head: Head::Sections {
+                current: PageSection::All,
+                counts: None,
+                sort: "Имя",
+            },
+            body: Body::Loading,
+        };
+        let tabs: Vec<(String, Option<AddTab>)> = button_ids(&bar_state(&sections).0.right)
+            .into_iter()
+            .map(|(id, title, _)| (title, add_tab(&id)))
+            .collect();
+        assert_eq!(
+            tabs,
+            [
+                ("Имя".to_owned(), None),
+                ("Найти в папке".to_owned(), Some(AddTab::Scan)),
+                ("Добавить".to_owned(), Some(AddTab::Folders)),
+            ]
+        );
+        let compact = Face {
+            pane: Pane::Side,
+            head: Head::Compact {
+                section: PageSection::All,
+                count: None,
+            },
+            body: Body::Loading,
+        };
+        let (state, _) = bar_state(&compact);
+        let ids = button_ids(&state.right);
+        assert_eq!(ids.len(), 1);
+        assert_eq!(add_tab(&ids[0].0), Some(AddTab::Folders), "«+» — «Папки»");
+        assert_eq!(add_tab(&button_ids(&state.left)[0].0), None);
+        for other in ["sort", "clear", "next_section", "back", "bulk.1"] {
+            assert_eq!(add_tab(other), None, "{other}");
+        }
     }
 
     /// Строка действий центра по прототипу: сегменты разделов со счётчиками и три кнопки верха;

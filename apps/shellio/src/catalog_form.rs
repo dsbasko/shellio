@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use shellio_core::Command;
+use shellio_core::{AddFormTab, Command};
 use shellio_core::{
     CommandValue, CoreError, ErrorCode, FolderRefusal, FolderResult, ProjectId, ProjectOpenOutcome,
     State, Title, TreeScope, WorkspaceId,
@@ -57,6 +57,26 @@ impl Tab {
     #[must_use]
     pub const fn enabled(self) -> bool {
         !matches!(self, Tab::Clone)
+    }
+}
+
+/// Вкладка действия `project.add_form` из CLI или клавиши окна.
+impl From<AddFormTab> for Tab {
+    fn from(tab: AddFormTab) -> Self {
+        match tab {
+            AddFormTab::Folders => Tab::Folders,
+            AddFormTab::Scan => Tab::Scan,
+        }
+    }
+}
+
+/// Вкладка намерения `project.add_form` плагина.
+impl From<shellio_plugin_api::AddTab> for Tab {
+    fn from(tab: shellio_plugin_api::AddTab) -> Self {
+        match tab {
+            shellio_plugin_api::AddTab::Folders => Tab::Folders,
+            shellio_plugin_api::AddTab::Scan => Tab::Scan,
+        }
     }
 }
 
@@ -2284,5 +2304,14 @@ mod tests {
         assert!(!offer.closes());
         assert_eq!(command, Command::WorkspaceRestore { workspace: ws(3) });
         assert_eq!(stage.workspace(), ws(1));
+    }
+
+    /// Вкладки `project.add_form` окна и плагина — «Папки» и «Найти в папке»; клонирования нет.
+    #[test]
+    fn add_form_tabs_become_the_tabs_of_the_add_form() {
+        assert_eq!(Tab::from(AddFormTab::Folders), Tab::Folders);
+        assert_eq!(Tab::from(AddFormTab::Scan), Tab::Scan);
+        assert_eq!(Tab::from(shellio_plugin_api::AddTab::Folders), Tab::Folders);
+        assert_eq!(Tab::from(shellio_plugin_api::AddTab::Scan), Tab::Scan);
     }
 }

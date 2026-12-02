@@ -81,18 +81,18 @@ use shellio_control::{
     UiReply, UiRequest, VirtualListView, WhichItemView, WhichKeyView, WindowView,
 };
 use shellio_core::{
-    AppearanceChoice, Cancel as ScanCancel, CatalogView, Command, CommandValue, CoreError,
-    CoreHandle, Delivery, HistoryStep, ListAction, Mirror, MirrorStep, ModeAction, OverlayKind,
-    PanelId, PluginId, ProjectId, ProjectOpenOutcome, Query, Reply, ReplyValue, SheetMarker,
-    SnapshotId, SnapshotOwner, State, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
-    open_workbench,
+    AddFormTab, AppearanceChoice, Cancel as ScanCancel, CatalogView, Command, CommandValue,
+    CoreError, CoreHandle, Delivery, HistoryStep, ListAction, Mirror, MirrorStep, ModeAction,
+    OverlayKind, PanelId, PluginId, ProjectId, ProjectOpenOutcome, Query, Reply, ReplyValue,
+    SheetMarker, SnapshotId, SnapshotOwner, State, ToggleTarget, TreeScope, UiCommand, WorkbenchId,
+    WorkspaceId, open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
     Mode, Mods, Palette, PaletteRow, StatusText, WhichKey, status_hints, which_key,
     which_key_delay,
 };
-use shellio_plugin_api::{CatalogContext, CatalogPage, PageRequest, Refusal};
+use shellio_plugin_api::{AddTab, CatalogContext, CatalogPage, PageRequest, Refusal};
 use shellio_plugin_view::{Answer, Handled, PanelRequest, SheetEvent, ViewIntent};
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
@@ -579,6 +579,30 @@ fn run_host(
             }
             on_project_picker(None, None);
             Ok(())
+        }
+        // «Добавить», «Добавить папку», «Найти в папке» и `a` каталога: тот же обработчик, что
+        // строки добавления выбора, клавиша и CLI.
+        HostIntent::ProjectAddForm => {
+            let tab = AddTab::from_args(args)
+                .map_err(|error| Refusal::new("args", "invalid_args", error.to_string()))?;
+            let active =
+                with_mirror_state(|state| state.and_then(|state| state.window.active_workspace));
+            if active != Some(source) {
+                return Err(Refusal::new(
+                    "",
+                    "stale",
+                    "Воркспейс уже сменился: действие не выполнено",
+                ));
+            }
+            if open_add_form(source, tab.into()) {
+                Ok(())
+            } else {
+                Err(Refusal::new(
+                    "",
+                    "unavailable",
+                    "Форма добавления сейчас не открывается",
+                ))
+            }
         }
         HostIntent::ProjectsManage => {
             let context = CatalogContext::from_args(args)
@@ -4423,6 +4447,13 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
                 with_window(|owner| owner.accepted(UiCommand::ProjectPicker))
             })
         }
+        UiRequest::AddForm { tab } => {
+            let owner = with_window(|_| ());
+            owner.and_then(|()| {
+                on_add_form(tab, None);
+                with_window(|owner| owner.accepted(UiCommand::ProjectAddForm))
+            })
+        }
         UiRequest::Manage { section, query } => {
             let owner = with_window(|_| ());
             owner.and_then(|()| {
@@ -4556,7 +4587,36 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
         UiCommand::ProjectsManage => on_projects_manage(app, source, None),
         UiCommand::WorkspacePopover => on_workspace_popover(source),
         UiCommand::ProjectPicker => on_project_picker(None, source),
+        UiCommand::ProjectAddForm => on_add_form(AddFormTab::Folders, source),
     }
+}
+
+/// Действие `project.add_form` (`S.projAdd` прототипа): форма добавления каталога активного
+/// воркспейса на вкладке `tab`. Окно без воркспейса и неоткрывшаяся форма — квитанция «не
+/// применимо».
+fn on_add_form(tab: AddFormTab, source: Option<ReceiptSource>) {
+    let tag = source.map(|source| Sent::action(UiCommand::ProjectAddForm.keymap_name(), source));
+    let active = with_mirror_state(|state| {
+        let state = state?;
+        state
+            .live_workspace(state.window.active_workspace?)
+            .map(|workspace| workspace.id)
+    });
+    let opened = active.is_some_and(|workspace| open_add_form(workspace, tab.into()));
+    let ending = if opened {
+        Ending::Done
+    } else {
+        Ending::NotApplicable
+    };
+    note_receipt(tag, ending);
+}
+
+/// Форма добавления каталога воркспейса `workspace` на вкладке `tab`: один обработчик строк
+/// добавления выбора, пустого воркспейса выбора, кнопок и клавиши каталога и действия
+/// `project.add_form`. Открытие sheet снимает поповер. Скрытое окно, галерея и открытое модальное
+/// наложение — `false`.
+fn open_add_form(workspace: WorkspaceId, tab: catalog_form::Tab) -> bool {
+    open_catalog(Stage::Add(catalog_form::Add::new(workspace, tab)))
 }
 
 /// Действие `workspace.popover` (`S.wsPopover` прототипа): поповер у кнопки воркспейса со строками
@@ -4660,12 +4720,8 @@ fn on_project_picker(query: Option<String>, source: Option<ReceiptSource>) {
     });
     // Воркспейс без проектов выбирать не из чего: сразу форма добавления (`projPick` прототипа).
     if let Some((workspace, false)) = active {
-        let opened = !modal
-            && shown == Some(true)
-            && open_catalog(Stage::Add(catalog_form::Add::new(
-                workspace,
-                catalog_form::Tab::Folders,
-            )));
+        let opened =
+            !modal && shown == Some(true) && open_add_form(workspace, catalog_form::Tab::Folders);
         let ending = if opened {
             Ending::Done
         } else {
@@ -4986,7 +5042,7 @@ fn run_picker_row(app: &App, row: &str, source: ReceiptSource) {
         }
         Some((workspace, Ok(project_picker::Pick::Add(tab)))) => {
             // Форма заменяет выбор: открытие sheet снимает поповер.
-            let opened = open_catalog(Stage::Add(catalog_form::Add::new(workspace, tab)));
+            let opened = open_add_form(workspace, tab);
             let ending = if opened {
                 Ending::Done
             } else {
