@@ -155,6 +155,17 @@ pub fn layout(width: f64, height: f64, spec: &SheetSpec) -> SheetLayout {
     }
 }
 
+/// Блок пояснения `.sheet-sub` вокруг его набора `typeset` в точках окна с началом снизу слева:
+/// поля 18 по бокам и 8 снизу (`padding: 0 18px 8px`).
+pub fn sub_block(typeset: Frame) -> Frame {
+    Frame::new(
+        typeset.x - HEAD_X,
+        typeset.y - SUB_BOTTOM,
+        typeset.width + 2.0 * HEAD_X,
+        typeset.height + SUB_BOTTOM,
+    )
+}
+
 /// Ширина набора пояснения в sheet шириной `width`: без линий и полей шапки.
 pub fn sub_width(width: f64) -> f64 {
     ((width - 2.0 * BORDER).max(0.0) - 2.0 * HEAD_X).max(0.0)
@@ -310,6 +321,16 @@ mod tests {
         // Контрол, ушедший из цикла, считается отсутствием фокуса.
         assert_eq!(focus_cycle(2, Some(5), true), Some(0));
         assert_eq!(focus_cycle(2, Some(5), false), Some(1));
+    }
+
+    /// Блок пояснения шире набора на поля шапки и ниже на поле 8: у sheet 480 — 478 × 40 над
+    /// набором 442 × 32.
+    #[test]
+    fn sub_block_wraps_the_typeset_in_its_paddings() {
+        assert_eq!(
+            sub_block(Frame::new(369.0, 651.0, 442.0, 32.0)),
+            Frame::new(351.0, 643.0, 478.0, 40.0)
+        );
     }
 
     fn spec() -> SheetSpec {

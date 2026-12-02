@@ -4041,3 +4041,32 @@
 ### Итог
 
 Вне трёх состояний этапа 10 и известных классов (`status.*` коммита `412016b7`, передачи задач 34, 35.2.2, 35.2.3, внешний экран) нового нет, задача ➕ не нужна. Обязательство встроенного экрана (тёмные снимки, пиксельные поля сверки, `key-latency-120`, `palette-latency`), переданное задачами 37 → 41 → 41.1, снова не выполнено: экрана нет. Получатель — задача 45, следующий `make e2e`.
+
+## Task 41.2
+
+Итерация 2026-12-02, 16:45–17:15. Сырые данные — `target/runs/20261128-navigator-panel/task-41.2/`: `probe-press.sh` и `probe-press-1.log` (проба шага 7), `conformance-three.sh` и `conformance-three.log` (сверка трёх состояний после правок), `bundle.log`, `check-fast.log`, `test-nff.log`. Экран — только внешний «Redmi 27 NU» 60 Гц.
+
+### Причины
+
+- `ws-move-block`, шаг 7 — мера. Проба (копия сценария, одна ячейка, срок фонового AXPress 120 с, время обхода в `press.stdout`, прогон `target/e2e/conformance/20261202-164850-83234/`): обход дерева AX окна — 38 693 мс на 467 элементах, затем `press AXButton Перенести`, sheet открылся. Срок шага — `MIRROR_MS + MENU_OSA_S` = 23 с; `-1728` прежних прогонов — поиск, доживший до срока. Стоящие причины ни при чём: `project-forget` на той же сцене нажимал кнопку за 4 с (вкладка из четырёх строк). Правка `AX_CK_JS`: обход спускается только в элементы, накрывающие точку, а также в элементы без кадра или с пустым кадром; сроки не менялись.
+- `sheet.sub` — продукт: ключ прототипа стоит на блоке `.sheet-sub` с полями (`padding: 0 18px 8px`, 478 × 40 при наборе 442 × 32), продукт отдавал кадр набора. Узел отдаёт кадр блока (`sheet::sub_block`), набор и `truncated` прежние.
+- `sheet.body.content` — продукт: верхнее поле первого `.sec` (`margin-top: 4px`) схлопывается за край содержимого (84 = 76 + 4 + 4, 292 = 312 − 4 − 4 − 12), у `Parts` `lead` был 0. `sheet_rows_lead` даёт 4 при первом заголовке, `sheet_rows_layout` поднимает части на него: абсолютные кадры частей прежние.
+- Выборы `.opt` (видно только после пробы, `ws-move-block`) — продукт: подложка выбора — `PushButton` с перевёрнутой осью, а места радио, названия и подписи переворачивались ещё раз (радио у нижнего поля, подпись над названием). Теперь места ставятся как есть; столбец названия и подписи — шириной большего набора (`option_column`, блок без растяжения в `display: flex`), как у прототипа (65,6 вместо 438).
+- `opened.label`, `folder.label` — известные расхождения эталона (`projects-center`, `projects-bulk`), бэклоги `prototype-when-opened-ignores-scene-offsets`, `prototype-folder-span-measured-past-cell-clip` дополнены. `status.*` — коммит `412016b7`.
+
+### Сверка трёх состояний
+
+Копия `conformance.sh` (абсолютные `here`, `root`, `STATES=(ws-move-block ws-cli-move project-forget)`), бандл рабочего дерева, `target/e2e/conformance/20261202-165308-89967/`, код 1.
+
+- `project-forget` — все четыре ячейки: вне `status.*`, `opened.label` и `folder.label` только пиксельные поля: `::after` центра (светлые), шеврон `chrome.workspace` и линия вкладки под вуалью (тёмные; бэклоги `conform-overlay-covers-the-tab-underline`, `conform-overlay-shadow-darkens-chrome-ink`) — `not_run` «нет встроенного экрана», а не `pass`. `sheet.sub` и `sheet.body.content` ушли.
+- `ws-move-block` — sheet впервые снят и судим во всех четырёх ячейках, `sheet.sub`, выборы и `content.y` по паспорту. Остаток:
+  - переданное задачей 40: нет «Отменить» препятствия (`row.1.button.2`, `row.2.button.1`) и следствия — ширины `row.N.label|sub`, место `row.1.button.1`, `row.1.sub` `truncated`;
+  - новое, неустранимое в продукте P1.7: блок `.add-note` «Нет аккаунта…» прототипа (у сцены нет аккаунтов, у продукта их нет) — тело на 40 выше, сдвиг подвала, примечания и кнопок на 39, высота `sheet`; бэклог `prototype-move-sheet-account-note-without-source`, `fail` с передачей задаче 45;
+  - новое, мера паспорта: `opt.N.radio` `radius` 0 против 7 — `border-radius: 50%` читается как 0; бэклог `passport-percent-radius-read-as-zero`, `fail` с передачей;
+  - пиксельные поля — как у `project-forget`, `not_run`.
+  - ошибка исполнения пункта в `dark-high`: Escape после снимка не закрыл sheet за 3000 мс (в остальных ячейках закрыл). Владелец клавишу не получил — поколение `ui.inspect` 29 до и после, первый ответчик `sheet` (в `dark-normal` 23 → 24): мера, один случай, бэклог `ws-move-block-escape-left-the-sheet-open`. Обход `AX_CK_JS` с отсечением проверен только на трёх состояниях этапа 10; остальные шаги `press_control` и `set_field` реестра им ещё не исполнялись — их судит формальный прогон задачи 45.
+- `ws-cli-move` — постусловие Home, переданное задачей 40.
+
+### Рубеж
+
+`make check-fast PKGS="shellio plugin-projects shellio-e2e shellio-appkit"` — код 2: `fmt` и `clippy` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`412016b7`); `cargo test` четырёх пакетов с `--no-fail-fast` — тот же единственный отказ (`test-nff.log`). `shellio-appkit` добавлен: правка в нём.

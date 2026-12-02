@@ -2167,7 +2167,8 @@ release_state() {
 
 # Элемент AX окон владельца, накрывающий середину кадра x y w h (точки CG, начало сверху слева главного экрана):
 # наименьший по площади с нужным действием — кадр кнопки AX бывает шире кадра узла ui.inspect. press — AXPress
-# (указатель не двигается, наведения в снимке нет), focus — фокус текстовому полю.
+# (указатель не двигается, наведения в снимке нет), focus — фокус текстовому полю. Обход спускается только в
+# элементы, накрывающие точку, и в элементы без кадра или с пустым кадром: полный обход таблицы каталога шёл дольше срока шага.
 AX_CK_JS='function run(argv) {
   const [pid, x, y, w, h, action] = argv;
   const cx = Number(x) + Number(w) / 2, cy = Number(y) + Number(h) / 2;
@@ -2179,11 +2180,12 @@ AX_CK_JS='function run(argv) {
   let found = null, area = Infinity;
   function walk(e, depth) {
     const p = prop(() => e.position()), s = prop(() => e.size());
-    if (p && s && p[0] <= cx && cx <= p[0] + s[0] && p[1] <= cy && cy <= p[1] + s[1] && s[0] * s[1] <= area && fits(e)) {
+    const covers = p && s && p[0] <= cx && cx <= p[0] + s[0] && p[1] <= cy && cy <= p[1] + s[1];
+    if (covers && s[0] * s[1] <= area && fits(e)) {
       found = e;
       area = s[0] * s[1];
     }
-    if (depth >= 16) return;
+    if (depth >= 16 || (p && s && s[0] * s[1] > 0 && !covers)) return;
     let kids = [];
     try { kids = e.uiElements(); } catch (x) {}
     for (const k of kids) walk(k, depth + 1);

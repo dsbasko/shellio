@@ -236,7 +236,7 @@ pub use sheet_form::{
 };
 pub use sheet_rows::{
     RowControl, SheetBodyContent, SheetLines, SheetOption, SheetPart, SheetRow, rows_intent,
-    sheet_option_slots, sheet_rows_layout,
+    sheet_option_slots, sheet_rows_layout, sheet_rows_lead,
 };
 pub use sheet_view::{Sheet, SheetButton, SheetContent};
 pub use split_view::{

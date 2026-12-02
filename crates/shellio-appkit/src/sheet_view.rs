@@ -38,11 +38,11 @@ use crate::piece::{Piece, ns_rect};
 use crate::popover_view::input_view;
 use crate::sheet::{
     SHEET_WIDTH, SheetAction, SheetFocus, SheetSpec, focus_cycle, layout, note_width, reveal,
-    scroll_by, sub_width,
+    scroll_by, sub_block, sub_width,
 };
 use crate::sheet_folders::SheetFoldersView;
 use crate::sheet_form::{FORM_LEAD, SheetFormIntent, SheetFormView};
-use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, sheet_lines};
+use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, sheet_lines, sheet_rows_lead};
 use crate::status_line::key_badges;
 use crate::style::{self, Side};
 use crate::window::MainWindow;
@@ -910,7 +910,8 @@ impl Sheet {
             lead: match &content.body {
                 SheetBodyContent::Form(_) => FORM_LEAD,
                 SheetBodyContent::Folders(folders) => folders.lead(),
-                SheetBodyContent::Blank(_) | SheetBodyContent::Parts(_) => 0.0,
+                SheetBodyContent::Parts(parts) => sheet_rows_lead(parts),
+                SheetBodyContent::Blank(_) => 0.0,
             },
             note,
             buttons: widths,
@@ -1063,7 +1064,10 @@ impl Sheet {
         nodes.push(inspect::typeset_node(&title, "Label", ck, &self.title).with_ck(title.clone()));
         if content.sub.is_some() {
             let id = format!("{ck}.sub");
-            nodes.push(inspect::typeset_node(&id, "SheetSub", ck, &self.sub).with_ck(id.clone()));
+            // Ключ прототипа стоит на блоке `.sheet-sub` вместе с полями, а не на наборе.
+            let mut node = inspect::typeset_node(&id, "SheetSub", ck, &self.sub);
+            node.facts.frame = sub_block(node.facts.frame);
+            nodes.push(node.with_ck(id.clone()));
         }
         let body = format!("{ck}.body");
         nodes.push(

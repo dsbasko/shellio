@@ -117,8 +117,19 @@ impl SheetBodyContent {
     }
 }
 
+/// Верхнее поле первой части, которое схлопывается за край содержимого тела: у заголовка
+/// `margin-top: 4px`, у строки и выбора поля нет.
+#[must_use]
+pub fn sheet_rows_lead(parts: &[SheetPart]) -> f64 {
+    match parts.first() {
+        Some(SheetPart::Section { .. }) => SECTION_MARGIN,
+        Some(SheetPart::Row(_) | SheetPart::Option(_)) | None => 0.0,
+    }
+}
+
 /// Кадры частей шириной `width` в точках с началом сверху слева и высота всех частей. Заголовок —
-/// во всю ширину ниже отступа `margin-top: 4px`, строка — без полей по краям (`margin: 0 4px`),
+/// во всю ширину ниже отступа `margin-top: 4px`; у первого заголовка отступ схлопнут за край
+/// содержимого ([`sheet_rows_lead`]). Строка — без полей по краям (`margin: 0 4px`),
 /// высотой не меньше `--row`; строка с подписью выше на строку подписи. Выбор — во всю ширину,
 /// высотой полей и текста: название и подпись `--lh-sm` под ним.
 #[must_use]
@@ -126,7 +137,7 @@ pub fn sheet_rows_layout(width: f64, parts: &[SheetPart], lines: SheetLines) -> 
     let width = width.max(0.0);
     let small = lines.small;
     let lines = lines.rows;
-    let mut y = 0.0;
+    let mut y = -sheet_rows_lead(parts);
     let frames = parts
         .iter()
         .map(|part| match part {
@@ -175,6 +186,13 @@ pub fn sheet_option_slots(
         Frame::new(x, OPT_PAD_Y, text, lines.rows.body),
         sub.then(|| Frame::new(x, OPT_PAD_Y + lines.rows.body, text, lines.small)),
     )
+}
+
+/// Ширина столбца названия и подписи выбора: блок без растяжения в `.opt` (`display: flex`)
+/// шириной большего набора, не шире места текста `room`.
+#[must_use]
+pub fn option_column(room: f64, title: f64, sub: Option<f64>) -> f64 {
+    title.max(sub.unwrap_or(0.0)).min(room.max(0.0))
 }
 
 /// Нажимаемая часть строк: номер по порядку среди частей своего вида, как в запасе видов.
@@ -717,17 +735,24 @@ impl SheetRows {
                             sheet,
                             option.sub.is_some(),
                         );
-                        // Кнопка без переворота оси: верх места — от её верха.
-                        views.radio.setFrame(ns_rect(Frame::new(
-                            radio.x,
-                            frame.height - radio.y - radio.height,
-                            radio.width,
-                            radio.height,
-                        )));
+                        // Кнопка с перевёрнутой осью (`NSButton`): место ставится от её верха как есть.
+                        views.radio.setFrame(ns_rect(radio));
                         views.fill.label().setFrame(NSRect::ZERO);
-                        put_in(&views.title, &views.fill, title, frame.height);
+                        let column = option_column(
+                            title.width,
+                            typeset(&views.title),
+                            sub.map(|_| typeset(&views.sub)),
+                        );
+                        let place = |field: &NSTextField, slot: Frame| {
+                            let slot = Frame::new(slot.x, slot.y, column, slot.height);
+                            field.setFrame(style::label_field_rect(
+                                &views.fill,
+                                centered(field, slot),
+                            ));
+                        };
+                        place(&views.title, title);
                         if let Some(sub) = sub {
-                            put_in(&views.sub, &views.fill, sub, frame.height);
+                            place(&views.sub, sub);
                         }
                     }
                     _ => {}
@@ -980,16 +1005,25 @@ mod tests {
         assert_eq!(
             frames,
             vec![
-                Frame::new(0.0, 4.0, 482.0, 30.0),
-                Frame::new(0.0, 34.0, 482.0, 50.0),
-                Frame::new(0.0, 84.0, 482.0, 34.0),
+                Frame::new(0.0, 0.0, 482.0, 30.0),
+                Frame::new(0.0, 30.0, 482.0, 50.0),
+                Frame::new(0.0, 80.0, 482.0, 34.0),
             ]
         );
-        assert_eq!(height, 118.0);
+        assert_eq!(height, 114.0);
         let (radio, title, sub) = sheet_option_slots((482.0, 50.0), LINES, true);
         assert_eq!(radio, Frame::new(10.0, 8.0, 14.0, 14.0));
         assert_eq!(title, Frame::new(34.0, 8.0, 438.0, 18.0));
         assert_eq!(sub, Some(Frame::new(34.0, 26.0, 438.0, 16.0)));
+    }
+
+    /// Название и подпись выбора — столбец шириной большего набора, не шире места текста.
+    #[test]
+    fn option_column_is_as_wide_as_the_wider_text() {
+        assert_eq!(option_column(438.0, 65.5, Some(60.0)), 65.5);
+        assert_eq!(option_column(438.0, 40.0, Some(71.5)), 71.5);
+        assert_eq!(option_column(438.0, 40.0, None), 40.0);
+        assert_eq!(option_column(100.0, 240.0, Some(10.0)), 100.0);
     }
 
     /// Выбор и доступная малая кнопка строки нажимаются с id своей части; недоступная кнопка,
@@ -1018,8 +1052,8 @@ mod tests {
         assert_eq!(pressed(RowControl::Option(2)), None);
     }
 
-    /// Заголовок — 4 + 30 во всю ширину, строка — `--row` с полями 4 по краям, строка с подписью —
-    /// 2 + 18 + 15 + 2.
+    /// Заголовок — 4 + 30 во всю ширину (у первого 4 схлопнуты за край содержимого), строка —
+    /// `--row` с полями 4 по краям, строка с подписью — 2 + 18 + 15 + 2.
     #[test]
     fn parts_stack_at_the_prototype_heights() {
         let parts = [
@@ -1033,21 +1067,38 @@ mod tests {
         assert_eq!(
             frames,
             vec![
-                Frame::new(0.0, 4.0, 442.0, 30.0),
-                Frame::new(4.0, 34.0, 434.0, 26.0),
-                Frame::new(4.0, 60.0, 434.0, 37.0),
-                Frame::new(0.0, 101.0, 442.0, 30.0),
-                Frame::new(4.0, 131.0, 434.0, 26.0),
+                Frame::new(0.0, 0.0, 442.0, 30.0),
+                Frame::new(4.0, 30.0, 434.0, 26.0),
+                Frame::new(4.0, 56.0, 434.0, 37.0),
+                Frame::new(0.0, 97.0, 442.0, 30.0),
+                Frame::new(4.0, 127.0, 434.0, 26.0),
             ]
         );
-        assert_eq!(height, 157.0);
+        assert_eq!(height, 153.0);
+    }
+
+    /// Поле первого заголовка уходит за край содержимого; строка и выбор сверху поля не дают.
+    #[test]
+    fn lead_is_the_margin_of_a_leading_section() {
+        assert_eq!(
+            sheet_rows_lead(&[section("Состав", None), row("a", None)]),
+            4.0
+        );
+        assert_eq!(
+            sheet_rows_lead(&[row("a", None), section("Состав", None)]),
+            0.0
+        );
+        assert_eq!(sheet_rows_lead(&[option("a", None, true)]), 0.0);
+        assert_eq!(sheet_rows_lead(&[]), 0.0);
+        let (frames, _) = sheet_rows_layout(442.0, &[row("a", None), section("Б", None)], LINES);
+        assert_eq!(frames[1], Frame::new(0.0, 30.0, 442.0, 30.0));
     }
 
     /// Высота тела из строк не зависит от ширины; пустое место — высота владельца.
     #[test]
     fn body_height_comes_from_the_parts_or_the_owner() {
         let parts = vec![section("Состав", Some("1")), row("a", None)];
-        assert_eq!(SheetBodyContent::Parts(parts).height(LINES), Some(60.0));
+        assert_eq!(SheetBodyContent::Parts(parts).height(LINES), Some(56.0));
         assert_eq!(SheetBodyContent::Parts(Vec::new()).height(LINES), Some(0.0));
         assert_eq!(SheetBodyContent::Blank(900.0).height(LINES), Some(900.0));
     }
