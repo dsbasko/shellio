@@ -49,6 +49,7 @@ use shellio::plugins;
 use shellio::project_picker::{self, Picker};
 use shellio::projections;
 use shellio::receipts::{Ending, Ring, Sent};
+use shellio::restore_sheet::{self, RestorePrompt};
 use shellio::scene::{self, SplitId, ViewportGate};
 use shellio::which_titles;
 use shellio::workspace_form::{self, Form};
@@ -646,6 +647,26 @@ fn run_host(
             }
             open_move_sheet(&projects, None)
         }
+        // `Enter` на «Убран» навигатора и открытие области убранного проекта: сначала вернуть.
+        HostIntent::Restore(prompt) => {
+            let own = with_mirror_state(|state| {
+                state.is_some_and(|state| {
+                    state.window.active_workspace == Some(source)
+                        && state
+                            .projects
+                            .get(&prompt.project())
+                            .is_some_and(|record| record.workspace == source)
+                })
+            });
+            if !own {
+                return Err(Refusal::new(
+                    "",
+                    "stale",
+                    "Воркспейс уже сменился: действие не выполнено",
+                ));
+            }
+            open_restore_sheet(prompt)
+        }
         HostIntent::ProjectsManage => {
             let context = CatalogContext::from_args(args)
                 .map_err(|error| Refusal::new("args", "invalid_args", error.to_string()))?;
@@ -1119,7 +1140,8 @@ impl OwnerWindow {
                 SheetOwner::Gallery
                 | SheetOwner::Workspace(_)
                 | SheetOwner::Catalog(_)
-                | SheetOwner::Move(_),
+                | SheetOwner::Move(_)
+                | SheetOwner::Restore(_),
             )
             | None => {
                 return;
@@ -5657,6 +5679,7 @@ fn run_sheet_action(app: &App, index: usize) {
         Workspace(Form, String),
         Catalog(u64),
         Move(u64),
+        Restore(RestorePrompt),
     }
     let form = with_window(|owner| {
         let kind = owner.sheet.owner()?;
@@ -5672,6 +5695,7 @@ fn run_sheet_action(app: &App, index: usize) {
             }
             SheetOwner::Catalog(generation) => return Some(Window::Catalog(generation)),
             SheetOwner::Move(generation) => return Some(Window::Move(generation)),
+            SheetOwner::Restore(prompt) => return Some(Window::Restore(prompt)),
         }
         owner.bump();
         None
@@ -5681,6 +5705,7 @@ fn run_sheet_action(app: &App, index: usize) {
         Some(Window::Workspace(form, name)) => run_form_action(app, form, &name, index),
         Some(Window::Catalog(generation)) => run_catalog_action(app, generation, index),
         Some(Window::Move(generation)) => run_move_action(generation, index),
+        Some(Window::Restore(prompt)) => run_restore_action(prompt, index),
         None => {}
     }
 }
@@ -5785,7 +5810,13 @@ fn on_form_intent(app: &App, intent: SheetFormIntent) {
         Some(SheetOwner::Workspace(form)) => form,
         Some(SheetOwner::Catalog(generation)) => return on_catalog_intent(app, generation, intent),
         Some(SheetOwner::Move(generation)) => return on_move_intent(generation, intent),
-        Some(SheetOwner::Gallery | SheetOwner::Panel(_) | SheetOwner::Home(_)) | None => return,
+        Some(
+            SheetOwner::Gallery
+            | SheetOwner::Panel(_)
+            | SheetOwner::Home(_)
+            | SheetOwner::Restore(_),
+        )
+        | None => return,
     };
     let up = match intent {
         SheetFormIntent::Changed(name) => {
@@ -6485,6 +6516,157 @@ fn open_move_sheet(projects: &[ProjectId], target: Option<WorkspaceId>) -> Resul
     });
     run_move(generation, effects);
     Ok(())
+}
+
+/// «Вернуть и открыть» (`S.projRestorePrompt` прототипа) вместо открытого sheet. Окно скрыто, в
+/// галерее или под модальным наложением — отказ с сообщением.
+fn open_restore_sheet(prompt: RestorePrompt) -> Result<(), Refusal> {
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    if modal || shown != Some(true) {
+        return Err(Refusal::new(
+            "",
+            "unavailable",
+            "Sheet возврата сейчас не открывается",
+        ));
+    }
+    let face = with_mirror_state(|state| state.and_then(|state| prompt.face(state)))
+        .ok_or_else(|| Refusal::new("", "gone", restore_sheet::Gone.message()))?;
+    with_window(|owner| {
+        owner.open_sheet(SheetOpen {
+            owner: SheetOwner::Restore(prompt),
+            content: catalog_ui::restore_content(&face),
+        });
+        owner.bump();
+    });
+    Ok(())
+}
+
+/// Действие номер `index` «Вернуть и открыть»: sheet закрывается, «Вернуть и открыть» проверяет
+/// проект по зеркалу и тихо возвращает его, затем открывает; уже возвращённый открывается сразу.
+fn run_restore_action(prompt: RestorePrompt, index: usize) {
+    with_window(|owner| {
+        if owner.sheet.owner() == Some(SheetOwner::Restore(prompt)) {
+            owner.close_sheet();
+        }
+        owner.bump();
+    });
+    if index != restore_sheet::CONFIRM {
+        return;
+    }
+    let step = with_mirror_state(|state| {
+        let state = state?;
+        NOTIFICATIONS.with(|stream| Some(prompt.confirm(state, &mut stream.borrow_mut())))
+    });
+    let message = match step {
+        None => bodies::refusal(&Failure::NoCore).message,
+        Some(Err(gone)) => gone.message().to_owned(),
+        Some(Ok(restore_sheet::Step::Open(command, scope))) => return send_open(scope, command),
+        Some(Ok(restore_sheet::Step::Restore(run))) => return send_restore(prompt, run),
+    };
+    with_window(|owner| owner.show_status(Some(&message)));
+}
+
+/// Тихий возврат «Вернуть и открыть»: исход отклика — потоку уведомлений при любом исходе,
+/// возвращённый проект открывается.
+fn send_restore(prompt: RestorePrompt, run: notifications::Run) {
+    let notifications::Run {
+        command,
+        scope,
+        echo,
+    } = run;
+    let tag = Some(Sent::command(
+        command.name(),
+        &command,
+        ReceiptSource::Button,
+    ));
+    let sent = command.clone();
+    let done = move |outcome: Result<Reply, Failure>| {
+        defer(move |app| {
+            if let Some(echo) = echo {
+                let reply = outcome.as_ref().ok().map(|reply| reply.revision);
+                let seen = MIRROR.with(|mirror| mirror.borrow().as_ref().map(Mirror::revision));
+                NOTIFICATIONS.with(|stream| {
+                    stream
+                        .borrow_mut()
+                        .settle(echo, reply, seen.unwrap_or_default());
+                });
+            }
+            match outcome {
+                Ok(reply) => {
+                    note_receipt(tag, Ending::Reply(&reply));
+                    let (command, scope) = prompt.open();
+                    send_open(scope, command);
+                }
+                Err(Failure::Core(error)) => {
+                    on_refused(app, &sent, &error);
+                    note_receipt(tag, Ending::Refused(&error));
+                    with_window(|owner| owner.show_status(Some(error.message())));
+                }
+                Err(failure @ (Failure::NoReply | Failure::NoCore)) => {
+                    if matches!(failure, Failure::NoReply) {
+                        note_receipt(tag, Ending::NoReply);
+                    }
+                    with_window(|owner| {
+                        owner.show_status(Some(&bodies::refusal(&failure).message));
+                    });
+                }
+            }
+        });
+    };
+    let mut done = Some(done);
+    CORE.with(|slot| {
+        if let Ok(link) = slot.try_borrow()
+            && let Some(link) = link.as_ref()
+            && let Some(done) = done.take()
+        {
+            link.request(scope, command, done);
+        }
+    });
+    if let Some(done) = done {
+        done(Err(Failure::NoCore));
+    }
+}
+
+/// Открытие из интерфейса командой `command` в области `scope`: исход `project.open` разбирает
+/// [`open_outcome`], отказ — строка статуса.
+fn send_open(scope: TreeScope, command: Command) {
+    let tag = Some(Sent::command(
+        command.name(),
+        &command,
+        ReceiptSource::Button,
+    ));
+    let sent = command.clone();
+    let done = move |outcome: Result<Reply, Failure>| {
+        defer(move |_| match outcome {
+            Ok(reply) => {
+                note_receipt(tag, Ending::Reply(&reply));
+                open_outcome(&sent, &reply);
+            }
+            Err(Failure::Core(error)) => {
+                note_receipt(tag, Ending::Refused(&error));
+                with_window(|owner| owner.show_status(Some(error.message())));
+            }
+            Err(failure @ (Failure::NoReply | Failure::NoCore)) => {
+                if matches!(failure, Failure::NoReply) {
+                    note_receipt(tag, Ending::NoReply);
+                }
+                with_window(|owner| owner.show_status(Some(&bodies::refusal(&failure).message)));
+            }
+        });
+    };
+    let mut done = Some(done);
+    CORE.with(|slot| {
+        if let Ok(link) = slot.try_borrow()
+            && let Some(link) = link.as_ref()
+            && let Some(done) = done.take()
+        {
+            link.request(scope, command, done);
+        }
+    });
+    if let Some(done) = done {
+        done(Err(Failure::NoCore));
+    }
 }
 
 /// Ячейка sheet переноса поколения `generation` меняется `edit`. `None` — sheet уже другой или

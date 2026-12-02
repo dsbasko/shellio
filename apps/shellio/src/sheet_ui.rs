@@ -7,6 +7,7 @@
 
 use shellio::bodies::SheetBody;
 use shellio::home::HomeSheet;
+use shellio::restore_sheet::RestorePrompt;
 use shellio::workspace_form::Form;
 use shellio_appkit::{
     App, ButtonKind, InspectNode, MainWindow, Sheet, SheetAction, SheetContent, SheetFormIntent,
@@ -31,6 +32,8 @@ pub enum SheetOwner {
     Catalog(u64),
     /// Sheet переноса окна своего поколения: состав и замок держит окно.
     Move(u64),
+    /// «Вернуть и открыть» окна: что открыть после возврата, решает окно.
+    Restore(RestorePrompt),
 }
 
 /// Тело-владелец sheet, которому уходит исход: тело панели или тело Home.
@@ -49,6 +52,7 @@ impl SheetOwner {
             Self::Home(_) => SheetOwnerView::Home,
             Self::Catalog(_) => SheetOwnerView::Catalog,
             Self::Move(_) => SheetOwnerView::Move,
+            Self::Restore(_) => SheetOwnerView::Restore,
         }
     }
 
@@ -58,7 +62,8 @@ impl SheetOwner {
             | Self::Workspace(_)
             | Self::Home(_)
             | Self::Catalog(_)
-            | Self::Move(_) => None,
+            | Self::Move(_)
+            | Self::Restore(_) => None,
             Self::Panel(body) => Some(body),
         }
     }
@@ -66,7 +71,11 @@ impl SheetOwner {
     /// Тело, которому уходит исход sheet; у пробного sheet и форм окна его нет.
     fn teller(self) -> Option<Teller> {
         match self {
-            Self::Gallery | Self::Workspace(_) | Self::Catalog(_) | Self::Move(_) => None,
+            Self::Gallery
+            | Self::Workspace(_)
+            | Self::Catalog(_)
+            | Self::Move(_)
+            | Self::Restore(_) => None,
             Self::Panel(body) => Some(Teller::Panel(body)),
             Self::Home(body) => Some(Teller::Home(body)),
         }

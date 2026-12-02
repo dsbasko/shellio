@@ -185,13 +185,19 @@ impl Screen {
     }
 
     /// Кнопка действия в деталях проекта `id`: обработчик тот же, что у клавиши действия, но цель —
-    /// только этот проект, а не выбор (`applyOne` прототипа). Переименование и перенос — формы
-    /// этапов 9 и 10, как у их клавиш.
+    /// только этот проект, а не выбор (`applyOne` прототипа). Переименование — поле в строке, как
+    /// у его клавиши; перенос — sheet переноса окна.
     pub fn project_action(&mut self, id: &str, action: ProjectAction) -> Acted {
         let bulk = match action {
             ProjectAction::Open => return self.activate_row(id),
             ProjectAction::List(button) => return self.list_row(id, button),
-            ProjectAction::Rename | ProjectAction::Move => return Acted::NotApplicable,
+            ProjectAction::Rename => return Acted::NotApplicable,
+            ProjectAction::Move => {
+                if !self.catalog.set_cursor(id) {
+                    return Acted::NotApplicable;
+                }
+                return self.move_sheet(vec![id.to_owned()]);
+            }
             ProjectAction::Remove => Action::Remove,
             ProjectAction::Restore => Action::Restore,
             ProjectAction::Forget => Action::Forget,
@@ -245,7 +251,7 @@ impl Screen {
         Acted::Local
     }
 
-    /// Кнопка панели массовых действий. Цель переноса выбирает sheet переноса (этап 10).
+    /// Кнопка панели массовых действий. Цель переноса выбирает sheet переноса окна.
     pub fn bulk(&mut self, button: &BulkButton) -> Acted {
         let section = self.catalog.browse().section;
         let projects = self.catalog.selected();
@@ -273,7 +279,12 @@ impl Screen {
                     args: json!({ "projects": projects }),
                 })
             }
-            BulkButton::Sheet(BulkKind::Move) => Acted::NotApplicable,
+            BulkButton::Sheet(BulkKind::Move) => {
+                if matches!(section, PageSection::Removed) {
+                    return Acted::NotApplicable;
+                }
+                self.move_sheet(projects)
+            }
             BulkButton::Sheet(kind) => {
                 let action = kind.action("");
                 if !action.offered_in(section) {
@@ -282,6 +293,18 @@ impl Screen {
                 self.start(action, projects)
             }
         }
+    }
+
+    /// Sheet переноса набора `projects` (`S.projMove` прототипа): намерение `project.move` без цели
+    /// окно ведёт в свой sheet переноса — цель, состав и препятствия показывает он, а не каталог.
+    fn move_sheet(&self, projects: Vec<String>) -> Acted {
+        if projects.is_empty() {
+            return Acted::NotApplicable;
+        }
+        Acted::Ask(Ask {
+            intent: Intent::ProjectMove,
+            args: json!({ "projects": projects }),
+        })
     }
 
     /// Начало массового действия над набором: `preview`, после которого sheet показывает состав.
@@ -394,8 +417,9 @@ impl Screen {
 
     /// Действие манифеста `name`, вызванное клавишей. `None` — действие не каталога.
     ///
-    /// «Добавить» просит у окна форму каталога на «Папках». «Перенести» — sheet переноса (этап 10),
-    /// «Переименовать» — поле в строке видимого среза: до них действие ни к чему не относится.
+    /// «Добавить» просит у окна форму каталога на «Папках», «Перенести» — sheet переноса окна для
+    /// выбора или строки под курсором. «Переименовать» — поле в строке видимого среза: до него
+    /// действие ни к чему не относится.
     pub fn act(&mut self, name: &str) -> Option<Acted> {
         let acted = match name {
             "projects.next_section" => Acted::read(self.catalog.next_section()),
@@ -406,7 +430,14 @@ impl Screen {
             }
             "projects.select_all" => Acted::read(self.catalog.select_all()),
             "projects.add" => self.add_form(AddTab::Folders),
-            "projects.rename" | "projects.move" => Acted::NotApplicable,
+            "projects.rename" => Acted::NotApplicable,
+            "projects.move" => {
+                if matches!(self.catalog.browse().section, PageSection::Removed) {
+                    Acted::NotApplicable
+                } else {
+                    self.move_sheet(self.catalog.targets())
+                }
+            }
             "projects.toggle_list" => Acted::ask(self.catalog.toggle_list()),
             "projects.list_up" => Acted::ask(self.catalog.order(-1)),
             "projects.list_down" => Acted::ask(self.catalog.order(1)),
@@ -539,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn toggle_and_order_go_to_the_host_and_rename_and_move_are_not_yet_applicable() {
+    fn toggle_order_and_move_go_to_the_host_and_rename_is_not_yet_applicable() {
         let mut screen = screen(PageSection::All);
         screen.catalog.step(1);
         let Some(Acted::Ask(ask)) = screen.act("projects.toggle_list") else {
@@ -549,9 +580,17 @@ mod tests {
         assert_eq!(ask.args, json!({"projects": ["b"]}));
         // Порядок — только в «В списке» по позиции.
         assert_eq!(screen.act("projects.list_up"), Some(Acted::NotApplicable));
-        for name in ["projects.rename", "projects.move"] {
-            assert_eq!(screen.act(name), Some(Acted::NotApplicable), "{name}");
-        }
+        assert_eq!(screen.act("projects.rename"), Some(Acted::NotApplicable));
+        // Перенос без цели: цель выбирает sheet переноса окна.
+        assert_eq!(
+            screen.act("projects.move"),
+            Some(Acted::Ask(Ask {
+                intent: Intent::ProjectMove,
+                args: json!({"projects": ["b"]}),
+            }))
+        );
+        let mut removed = self::screen(PageSection::Removed);
+        assert_eq!(removed.act("projects.move"), Some(Acted::NotApplicable));
     }
 
     fn add_form_ask(tab: &str) -> Acted {
@@ -670,13 +709,20 @@ mod tests {
             panic!();
         };
         assert_eq!(show.args, json!({"projects": ["b"]}));
-        for action in [
-            ProjectAction::Rename,
-            ProjectAction::Move,
-            ProjectAction::Restore,
-        ] {
+        for action in [ProjectAction::Rename, ProjectAction::Restore] {
             assert_eq!(all.project_action("a", action), Acted::NotApplicable);
         }
+        assert_eq!(
+            all.project_action("a", ProjectAction::Move),
+            Acted::Ask(Ask {
+                intent: Intent::ProjectMove,
+                args: json!({"projects": ["a"]}),
+            })
+        );
+        assert_eq!(
+            all.catalog.cursor_row().map(|line| line.id.as_str()),
+            Some("a")
+        );
         assert_eq!(
             all.project_action("missing", ProjectAction::Remove),
             Acted::NotApplicable
@@ -875,7 +921,10 @@ mod tests {
         assert_eq!(hide.args, json!({"projects": ["a"]}));
         assert_eq!(
             screen.bulk(&BulkButton::Sheet(BulkKind::Move)),
-            Acted::NotApplicable
+            Acted::Ask(Ask {
+                intent: Intent::ProjectMove,
+                args: json!({"projects": ["a", "b"]}),
+            })
         );
         assert!(matches!(
             screen.bulk(&BulkButton::Sheet(BulkKind::Remove)),

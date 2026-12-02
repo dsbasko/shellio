@@ -2443,9 +2443,28 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/`, `plugins/projects/src/`, `plugins/navigator/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] «Перенести» пункта меню и массовой панели каталога (`ProjectAction::Move`, `Action::Move` плагина `projects`) открывает тот же sheet окна; «Вернуть и открыть» в окне (`Enter` на «Убран», область убранного проекта); `.opt:hover` выбора тела (`prototype/css/app.css:511`); доступ к выбору и «Вместе с …» с клавиатуры в открытом sheet (`Tab`, метки `f`, правило `docs/ux.md`); дымовой прогон бандла обоих входов, возврата и клавиатуры тела
-- [ ] правка прототипа «`data-ck` sheet переноса, "Забыть" и возврата», фикстура причин сцены, состояния `ws-move-block`, `ws-cli-move`, `project-forget`, полный `make passports`; рецепт с причинами готовит профиль штатным CLI, останавливает владельца, пишет `fixtures/causes.json` с полученными id и запускает тот же профиль, наблюдаемая причина проверяется `query.causes` до снимка
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio plugin-projects plugin-navigator shellio-conformance"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 39.2».
+
+⚠️ Решение исполнителя: задача не помещается в итерацию и делится по правилу плана: здесь — входы sheet переноса из каталога, «Вернуть и открыть» в окне, `.opt:hover`, клавиатура тела и дымовой прогон; правка прототипа, фикстура причин, три состояния и полный `make passports` (около 12 минут) — задача ➕ 39.3; журнал, «Task 39.2».
+
+⚠️ Решение исполнителя: «Вернуть и открыть» — свой владелец окна `SheetOwner::Restore` (`owner: "restore"` в `ui.overlay`, протокол прежний по прецеденту `move`); `project.open` и `workbench.open` убранного проекта из интерфейса (`intents::route_in`) хост ведёт в этот sheet (`HostIntent::Restore`), CLI по-прежнему получает отказ ядра; журнал, «Вернуть и открыть».
+
+⚠️ Решение исполнителя: доступ к телу sheet с клавиатуры — `Tab`/`Shift-Tab` и `Enter`/`Space` на контроле под фокусом; меток `f` в sheet нет: правило 12 `docs/ux.md` (остальные клавиши под наложение не проходят, `f` проглатывается); журнал, «Клавиатура и наведение».
+
+- [x] «Перенести» пункта меню и массовой панели каталога (`ProjectAction::Move`, `Action::Move` плагина `projects`) открывает тот же sheet окна; «Вернуть и открыть» в окне (`Enter` на «Убран», область убранного проекта); `.opt:hover` выбора тела (`prototype/css/app.css:511`); доступ к выбору и «Вместе с …» с клавиатуры в открытом sheet (`Tab`, метки `f`, правило `docs/ux.md`); дымовой прогон бандла обоих входов, возврата и клавиатуры тела (`projects.move`, кнопка деталей и «Перенести» массовой панели — намерение `project.move` без цели, тот же `open_move_sheet`; `Enter` на «Убран» навигатора открывает проект, `project.open`/`workbench.open` убранного из интерфейса — sheet `restore`, «Вернуть и открыть» — тихий возврат с `settle` при любом исходе, затем открытие; `.opt:hover` — `HoverFill` кнопки; `Tab` и `Space` по телу; прогоны `task-39.2/smoke-steps.log`, `smoke-2-steps.log`: `m` каталога — sheet `move` «billing», два `v` и `AXPress` «Перенести» массовой панели — «Перенести 2 проекта», `Tab`, `Tab`, `Space` — выбор «Песочница», `Enter` на строке «Убран» — sheet `restore`, его `Enter` — `project.restore` и `project.open`, на строке области — `workbench.open`, проект не убран; кнопка деталей «Перенести в воркспейс…» в окне не нажималась, наведение указателем автоматика не наблюдала)
+- [x] правка прототипа «`data-ck` sheet переноса, "Забыть" и возврата», фикстура причин сцены, состояния `ws-move-block`, `ws-cli-move`, `project-forget`, полный `make passports`; рецепт с причинами готовит профиль штатным CLI, останавливает владельца, пишет `fixtures/causes.json` с полученными id и запускает тот же профиль, наблюдаемая причина проверяется `query.causes` до снимка (перенесено целиком в задачу ➕ 39.3: правка прототипа и полный пересъём в итерацию не вошли)
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio plugin-projects plugin-navigator shellio-conformance"` (с `shellio-control` и `shellioctl` из-за `SheetOwnerView::Restore`: код 0, `task-39.2/check-fast-2.log`, 1421 тест)
+
+### Task 39.3: ➕ Перенос (этап 10): прототип sheet переноса, «Забыть» и возврата, пересъём
+
+Передача задачи 39.2: входы sheet переноса и «Вернуть и открыть» в окне готовы (`open_move_sheet`, `open_restore_sheet` в `apps/shellio/src/window_ui.rs`, состав — `catalog_ui::move_content`, `restore_content`). Тело «Вернуть и открыть» — `SheetBodyContent::Blank(0.0)`, у прототипа `S.sheet` без тела; сверить узлы тела в паспорте. Уведомление «Проект убран… → Вернуть проект» после «Вернуть и открыть» остаётся в потоке, как у прототипа (`projRestore` с `silent` поток не трогает). Не наблюдались в окне: `.opt:hover` под указателем и кнопка деталей «Перенести в воркспейс…» (боковая зона каталога).
+Известные расхождения с `S.projMove` и `S.projForget`: подпись строки препятствия — только слово вида, у прототипа «`kind`. `sub`» (задачи 23.3, 38); «Отменить» строки препятствия в продукте нет (задача 38). Каждое — правка продукта или `fail` с передачей, исключений не добавлять.
+
+**Files:**
+- Modify: `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`, `conformance/scenes/p17.json`, `apps/shellio/src/`, `plugins/projects/src/`
+
+- [ ] правка прототипа «`data-ck` sheet переноса, "Забыть" и возврата» по схеме ключей задачи 39.1 (`sheet.body.content.opt.<n>` с `.radio`, `.label`, `.sub`, `row.<n>.button.1` с `.label`), фикстура причин сцены, состояния `ws-move-block`, `ws-cli-move`, `project-forget`, полный `make passports`; рецепт с причинами готовит профиль штатным CLI, останавливает владельца, пишет `fixtures/causes.json` с полученными id и запускает тот же профиль, наблюдаемая причина проверяется `query.causes` до снимка
+- [ ] рубеж `make check-fast PKGS="shellio plugin-projects shellio-conformance"`
 
 ### Task 40: Перенос (этап 10): пункты
 

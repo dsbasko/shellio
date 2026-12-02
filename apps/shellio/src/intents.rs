@@ -10,6 +10,7 @@ use shellio_core::{Command, PanelId, State, TreeScope, WorkspaceId};
 use shellio_plugin_api::{Intent, Refusal};
 
 use crate::key_actions::catalog_command;
+use crate::restore_sheet::{RestorePrompt, Then};
 
 /// Область команды намерения.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +32,8 @@ pub enum HostIntent {
     Notify,
     /// Sheet переноса окна (`project.move` без воркспейса цели): цель выбирает пользователь.
     MoveSheet,
+    /// «Вернуть и открыть» окна: `project.open` или `workbench.open` убранного проекта.
+    Restore(RestorePrompt),
 }
 
 impl HostIntent {
@@ -41,6 +44,10 @@ impl HostIntent {
             HostIntent::ProjectAddForm => Intent::ProjectAddForm.name(),
             HostIntent::Notify => Intent::Notify.name(),
             HostIntent::MoveSheet => Intent::ProjectMove.name(),
+            HostIntent::Restore(prompt) => match prompt.then() {
+                Then::Project => Intent::ProjectOpen.name(),
+                Then::Workbench(_) => Intent::WorkbenchOpen.name(),
+            },
         }
     }
 }
@@ -170,6 +177,14 @@ pub fn route_in(
     };
     let command = catalog_command(intent.name(), &args)
         .map_err(|message| Refusal::new("args", "invalid_args", message))?;
+    // Открытие убранного проекта сначала предлагает вернуть его: sheet окна, а не отказ ядра.
+    if let Some(prompt) = RestorePrompt::wanted(state, &command) {
+        return Ok(Routed::Host {
+            intent: HostIntent::Restore(prompt),
+            source,
+            args,
+        });
+    }
     let scope = match scope {
         IntentScope::Source => TreeScope::Workspace(source),
         IntentScope::All => {
@@ -495,6 +510,52 @@ mod tests {
                 ("project.restore", json!({"projects": [current]})),
             ]
         );
+    }
+
+    /// Открытие убранного проекта или его области из интерфейса — «Вернуть и открыть» окна, живого —
+    /// команда ядра.
+    #[test]
+    fn opening_a_removed_project_asks_the_window_first() {
+        let mut world = world();
+        let project: ProjectId = id(2);
+        let workbench = world
+            .state
+            .workbenches
+            .values()
+            .find(|workbench| workbench.project == project)
+            .map(|workbench| workbench.id)
+            .unwrap();
+        let open = |state: &State, intent, args| route(Some(state), world.terminal, intent, args);
+        let project_args = json!({"project": project.to_string()});
+        let workbench_args = json!({"workbench": workbench.to_string()});
+        assert!(matches!(
+            open(&world.state, Intent::ProjectOpen, project_args.clone()),
+            Ok(Routed::Core { .. })
+        ));
+        world.state.projects.get_mut(&project).unwrap().removed_at =
+            Some(shellio_core::UnixMillis(1));
+        for (intent, args, then) in [
+            (Intent::ProjectOpen, project_args, Then::Project),
+            (
+                Intent::WorkbenchOpen,
+                workbench_args,
+                Then::Workbench(workbench),
+            ),
+        ] {
+            let Ok(Routed::Host {
+                intent: HostIntent::Restore(prompt),
+                source,
+                ..
+            }) = open(&world.state, intent, args)
+            else {
+                panic!("{intent:?}: ожидался sheet «Вернуть и открыть»");
+            };
+            assert_eq!(
+                (prompt.project(), prompt.then(), source),
+                (project, then, id(SOURCE))
+            );
+            assert_eq!(HostIntent::Restore(prompt).name(), intent.name());
+        }
     }
 
     #[test]

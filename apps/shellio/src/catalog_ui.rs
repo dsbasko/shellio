@@ -3,6 +3,7 @@
 
 use shellio::catalog_form::{self, View};
 use shellio::move_sheet;
+use shellio::restore_sheet;
 use shellio::workspace_form::Kind;
 use shellio_appkit::{
     ButtonKind, SheetBodyContent, SheetButton, SheetContent, SheetFolderField, SheetFolderRow,
@@ -79,6 +80,34 @@ pub fn content(view: &View) -> SheetContent {
                 },
                 enabled: action.enabled,
                 key: action.key.map(str::to_owned),
+            })
+            .collect(),
+    }
+}
+
+/// «Вернуть и открыть» с составом `face` (`S.projRestorePrompt` прототипа): шапка с пояснением
+/// без тела и кнопки «Отменить» и «Вернуть и открыть».
+pub fn restore_content(face: &restore_sheet::Face) -> SheetContent {
+    SheetContent {
+        ck: restore_sheet::CK.to_owned(),
+        icon: Some(restore_sheet::ICON.to_owned()),
+        title: face.title.clone(),
+        sub: Some(face.sub.to_owned()),
+        note: None,
+        width: Some(restore_sheet::WIDTH),
+        body: SheetBodyContent::Blank(0.0),
+        buttons: face
+            .buttons
+            .iter()
+            .map(|button| SheetButton {
+                title: button.title.to_owned(),
+                kind: if button.primary {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Plain
+                },
+                enabled: true,
+                key: Some(button.key.to_owned()),
             })
             .collect(),
     }
@@ -168,6 +197,44 @@ mod tests {
     use shellio::catalog_form::{Button, Field, Find, Row, Tab, TabView};
 
     use super::*;
+
+    /// «Вернуть и открыть»: шапка, пояснение и две кнопки без тела.
+    #[test]
+    fn the_restore_face_becomes_a_header_and_two_buttons() {
+        let face = restore_sheet::Face {
+            title: "Проект «orbit» убран из каталога".to_owned(),
+            sub: restore_sheet::SUB,
+            buttons: [
+                restore_sheet::Button {
+                    title: "Отменить",
+                    primary: false,
+                    key: "Esc",
+                },
+                restore_sheet::Button {
+                    title: "Вернуть и открыть",
+                    primary: true,
+                    key: "Enter",
+                },
+            ],
+        };
+        let content = restore_content(&face);
+        assert_eq!(content.ck, "sheet");
+        assert_eq!(content.icon.as_deref(), Some("folder"));
+        assert_eq!(content.sub.as_deref(), Some(restore_sheet::SUB));
+        assert_eq!(content.width, Some(440.0));
+        assert!(matches!(content.body, SheetBodyContent::Blank(height) if height == 0.0));
+        assert_eq!(
+            content
+                .buttons
+                .iter()
+                .map(|button| (button.title.as_str(), button.kind, button.key.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("Отменить", ButtonKind::Plain, Some("Esc")),
+                ("Вернуть и открыть", ButtonKind::Primary, Some("Enter"))
+            ]
+        );
+    }
 
     /// Sheet переноса: цели выбором с радио, «Сначала разберите» со счётчиком и малой кнопкой
     /// «Вместе с …», примечание и недоступное «Перенести» при препятствиях.

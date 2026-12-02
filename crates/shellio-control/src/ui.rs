@@ -1307,6 +1307,8 @@ pub enum SheetOwnerView {
     Catalog,
     /// Sheet переноса проектов окна.
     Move,
+    /// «Вернуть и открыть» окна: открытие убранного проекта или его рабочей области.
+    Restore,
 }
 
 impl SheetOwnerView {
@@ -1318,6 +1320,7 @@ impl SheetOwnerView {
             Self::Home => "home",
             Self::Catalog => "catalog",
             Self::Move => "move",
+            Self::Restore => "restore",
         }
     }
 }
@@ -3698,6 +3701,11 @@ mod tests {
         assert!(json["overlay"]["sheet"].get("panel").is_none());
         assert_eq!(SheetOwnerView::Catalog.as_str(), "catalog");
         assert_eq!(SheetOwnerView::Move.as_str(), "move");
+        assert_eq!(SheetOwnerView::Restore.as_str(), "restore");
+        assert_eq!(
+            serde_json::to_value(SheetOwnerView::Restore).unwrap(),
+            serde_json::json!("restore")
+        );
         assert_eq!(
             serde_json::to_value(SheetOwnerView::Move).unwrap(),
             serde_json::json!("move")

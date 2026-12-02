@@ -89,9 +89,29 @@ impl RestorePrompt {
         })
     }
 
+    /// Sheet для открытия `command` из интерфейса: `project.open` убранного проекта или
+    /// `workbench.open` рабочей области убранного проекта (`openProject` и `openWb` прототипа).
+    /// `None` — команда открывает сразу или ничего не открывает.
+    #[must_use]
+    pub fn wanted(state: &State, command: &Command) -> Option<Self> {
+        match command {
+            Command::ProjectOpen { project } => Self::start(state, *project, Then::Project),
+            Command::WorkbenchOpen { workbench } => {
+                let project = state.workbenches.get(workbench)?.project;
+                Self::start(state, project, Then::Workbench(*workbench))
+            }
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub const fn project(&self) -> ProjectId {
         self.project
+    }
+
+    #[must_use]
+    pub const fn then(&self) -> Then {
+        self.then
     }
 
     /// Состав sheet по зеркалу. `None` — проекта больше нет.
@@ -150,7 +170,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use serde_json::json;
-    use shellio_core::{Project, Title, UnixMillis, Workspace};
+    use shellio_core::{Project, Title, UnixMillis, Workbench, Workspace};
 
     use super::*;
 
@@ -207,6 +227,49 @@ mod tests {
         assert!(
             RestorePrompt::start(&state, pr(1), Then::Project).is_none(),
             "проект удалённого воркспейса возвращает воркспейс, а не sheet"
+        );
+    }
+
+    #[test]
+    fn opening_a_removed_project_or_its_workbench_asks_first() {
+        let mut state = state();
+        state.workbenches.insert(
+            wb(1),
+            Workbench {
+                id: wb(1),
+                project: pr(1),
+                title: Title::new("main").unwrap(),
+                position: 0,
+            },
+        );
+        state.workbenches.insert(
+            wb(2),
+            Workbench {
+                id: wb(2),
+                project: pr(2),
+                title: Title::new("main").unwrap(),
+                position: 0,
+            },
+        );
+        let wanted =
+            |command| RestorePrompt::wanted(&state, &command).map(|p| (p.project(), p.then()));
+        assert_eq!(
+            wanted(Command::ProjectOpen { project: pr(1) }),
+            Some((pr(1), Then::Project))
+        );
+        assert_eq!(
+            wanted(Command::WorkbenchOpen { workbench: wb(1) }),
+            Some((pr(1), Then::Workbench(wb(1))))
+        );
+        assert_eq!(wanted(Command::ProjectOpen { project: pr(2) }), None);
+        assert_eq!(wanted(Command::WorkbenchOpen { workbench: wb(2) }), None);
+        assert_eq!(wanted(Command::WorkbenchOpen { workbench: wb(9) }), None);
+        assert_eq!(
+            wanted(Command::ProjectRestore {
+                projects: vec![pr(1)],
+                preview: false
+            }),
+            None
         );
     }
 

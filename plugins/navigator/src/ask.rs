@@ -134,7 +134,8 @@ fn set(intent: Intent, project: &str) -> Ask {
 }
 
 /// Намерение клавиши `key` на строке `row`. `None` — клавиша на этой строке не действует.
-/// Убранный проект только возвращается: открыть его даёт возврат, остальное к нему не относится.
+/// Убранный проект возвращается `u` или открывается: окно сначала предлагает вернуть его
+/// («Вернуть и открыть»); остальное к нему не относится.
 #[must_use]
 pub fn row_ask(row: &Row, projections: &Projections, key: RowKeyAction) -> Option<Ask> {
     match (row, key) {
@@ -145,8 +146,8 @@ pub fn row_ask(row: &Row, projections: &Projections, key: RowKeyAction) -> Optio
             let removed = *mark == Some(Mark::Removed);
             match key {
                 RowKeyAction::Restore => removed.then(|| set(Intent::ProjectRestore, id)),
-                _ if removed => None,
                 RowKeyAction::Open => Some(Ask::new(Intent::ProjectOpen, json!({"project": id}))),
+                _ if removed => None,
                 RowKeyAction::ToggleListed => Some(set(
                     if listed(row) {
                         Intent::ProjectHide
@@ -418,13 +419,17 @@ mod tests {
     }
 
     #[test]
-    fn removed_project_is_only_restored() {
+    fn removed_project_is_only_restored_or_opened() {
         let mut world = world();
         let gone = world.projects.remove(1);
         world.removed_current = Some(gone);
         for key in RowKeyAction::ALL {
-            let expected = (key == RowKeyAction::Restore)
-                .then(|| (Intent::ProjectRestore, json!({"projects": ["b"]})));
+            let expected = match key {
+                RowKeyAction::Restore => Some((Intent::ProjectRestore, json!({"projects": ["b"]}))),
+                // Открытие убранного окно ведёт в «Вернуть и открыть».
+                RowKeyAction::Open => Some((Intent::ProjectOpen, json!({"project": "b"}))),
+                _ => None,
+            };
             assert_eq!(on_project(&world, "b", key), expected, "{key:?}");
         }
         // Живой проект `u` не возвращает.

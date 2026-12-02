@@ -17,7 +17,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSRect, NSString};
 use shellio_theme::AppTheme;
 
-use crate::button::{ButtonKind, ButtonPress, ButtonSize, PushButton, button_paint};
+use crate::button::{ButtonKind, ButtonPress, ButtonSize, HoverFill, PushButton, button_paint};
 use crate::chrome_bar::Frame;
 use crate::crumb_bar::{centered, place_small, single, small_width};
 use crate::icon;
@@ -564,13 +564,17 @@ impl SheetRows {
                     set(views.fill.label(), &body, colors.text, 0.0);
                     set(&views.title, &body_medium, colors.text, 0.0);
                     set(&views.sub, &small, colors.text_2, 0.0);
+                    // `.opt.on` — заливка выбора, `.opt:hover` — заливка под указателем.
+                    views.fill.track_hover_fill(HoverFill {
+                        rest: option.on.then_some(colors.selection),
+                        hover: if option.on {
+                            colors.selection
+                        } else {
+                            colors.hover
+                        },
+                    });
                     without_actions(|| {
                         if let Some(fill) = views.fill.layer() {
-                            if option.on {
-                                layer::set_fill(&fill, colors.selection);
-                            } else {
-                                fill.setBackgroundColor(None);
-                            }
                             layer::set_line(&fill, None);
                             layer::set_radius(&fill, OPT_RADIUS);
                         }
@@ -591,6 +595,14 @@ impl SheetRows {
         }
         drop((parts, rows, options));
         self.place();
+    }
+
+    /// Положение указателя забыто: выборы в покое, пока он снова не войдёт. Скрытие sheet
+    /// `mouseExited:` не присылает.
+    pub(crate) fn reset_pointer(&self) {
+        for views in self.options.borrow().iter() {
+            views.fill.reset_pointer();
+        }
     }
 
     /// Части по [`sheet_rows_layout`] на ширине хоста.

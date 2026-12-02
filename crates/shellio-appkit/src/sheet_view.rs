@@ -627,6 +627,7 @@ impl Sheet {
         for button in self.buttons.borrow().iter() {
             button.reset_pointer();
         }
+        self.rows.reset_pointer();
     }
 
     /// Первый ответчик окна, пока он внутри плашки.

@@ -3846,3 +3846,42 @@
 
 - Тесты: `sheet_rows::options_take_the_whole_width_at_the_prototype_heights`, `options_and_row_buttons_press_with_their_ids`, `keys_number_sections_and_rows_in_body_order` (выборы), `catalog_ui::the_move_face_becomes_rows_and_the_footer`.
 - Рубеж `make check-fast PKGS="shellio-appkit shellio plugin-navigator plugin-projects shellio-conformance"` — код 0 (`check-fast.log`); `plugin-projects` добавлен из-за нового поля строки.
+
+## Task 39.2
+
+Итерация 2026-12-02. Сырые выводы — `target/runs/20261128-navigator-panel/task-39.2/`.
+
+### Деление задачи
+
+- В итерацию вошёл первый пункт: входы sheet переноса из каталога, «Вернуть и открыть» в окне, `.opt:hover`, клавиатура тела, дымовой прогон. Правка прототипа с фикстурой причин, три состояния и полный `make passports` (около 12 минут, задачи 30.2.2 и 35.2) перенесены целиком в задачу ➕ 39.3: прототип не уходит вперёд продукта, пересъём не делится.
+
+### Входы sheet переноса из каталога
+
+- `plugins/projects/src/screen.rs`: `projects.move` (`m`, выбор или строка под курсором), кнопка деталей «Перенести в воркспейс…» (`ProjectAction::Move`, курсор на строку) и «Перенести» массовой панели (`BulkKind::Move`, выбор) отдают `Acted::Ask` с намерением `project.move` и только `projects`. Хост (`intents::route_in`) ведёт такое намерение в `HostIntent::MoveSheet` — тот же `open_move_sheet`, что у `m` навигатора; на Home — тем же путём `home::route`. Раздел «Убранные» перенос не предлагает (`actionable` прототипа). `Flow` каталога и `Action::Move` с целью не используются: цель выбирает sheet окна.
+- Тесты: `toggle_order_and_move_go_to_the_host_and_rename_is_not_yet_applicable`, действия деталей, массовая панель — намерение без цели вместо `NotApplicable`.
+
+### «Вернуть и открыть»
+
+- `RestorePrompt::wanted(state, команда)`: `project.open` убранного проекта живого воркспейса — `Then::Project`, `workbench.open` области убранного проекта — `Then::Workbench` (`openProject` и `openWb` прототипа). `intents::route_in` после разбора команды отдаёт такое намерение окну (`HostIntent::Restore(prompt)`), а не ядру; CLI идёт мимо `route_in` и получает отказ ядра, как раньше.
+- Навигатор: `Enter` на строке «Убран» теперь даёт `project.open` (раньше `None`); остальные клавиши строки, кроме `u`, к убранному не относятся.
+- Окно: владелец `SheetOwner::Restore(RestorePrompt)` (`Copy`, ячейка не нужна), `SheetOwnerView::Restore` — `"restore"`. Хост проверяет, что источник активен и проект его. Sheet ставит обычный признак открытого sheet. Действие закрывает sheet (признак снят) до команд: «Отменить» — только закрытие; «Вернуть и открыть» — `confirm` по зеркалу: убран — тихий возврат `quiet_restore` в воркспейсе проекта, исход отдаётся `Notifications::settle` при любом исходе (ответ, отказ, нет ядра), затем `prompt.open()` в области `all`; уже вернули — только открытие; проекта нет — сообщение «Проекта больше нет». Открытие — `send_open`: исход `project.open` разбирает `open_outcome` (папка не найдена и прочее), отказ — строка статуса.
+- Состав — `catalog_ui::restore_content`: ключ `sheet`, значок `folder`, ширина 440, пояснение, тело `Blank(0.0)`, кнопки «Отменить» (`Esc`) и «Вернуть и открыть» (`Enter`, главная).
+- `docs/ux.md`, «Пограничные пути», строка «Открытый проект убран из каталога» — `Enter` на «Убран» и открытие области убранного проекта показывают sheet `restore`.
+
+### Клавиатура и наведение
+
+- Выбор `.opt` и малая кнопка строки — `PushButton` с фокусом (`focusable` по умолчанию): входят в цикл `Tab` тела sheet (`focus_step` → `key_views`), `Enter` и `Space` на кнопке под фокусом маршрутизатор отдаёт `SheetIntent::Press` (тест `sheet_takes_every_key_and_esc_closes_it`), главное действие тогда не исполняется. Меток `f` в sheet нет: правило 12 `docs/ux.md`, `f` под sheet проглатывается.
+- `.opt:hover`: `PushButton::track_hover_fill(HoverFill { rest, hover })` — кнопка-строка под указателем меняет только заливку слоя, линия, радиус 8 и подпись остаются за владельцем. Невыбранный: покой — без заливки, под указателем — `hover`; выбранный — `selection` в обоих (`.opt.on` в CSS идёт после `.opt:hover`). Область слежения ставится один раз, общая с `track_pointer`.
+
+### Дымовой прогон
+
+- `smoke.sh` на бандле этой задачи (`bundle.log`), изолированный `SHELLIO_STATE_DIR` в `/tmp`, три воркспейса, payments и billing. Шаги (`smoke-steps.log`): `ui projects manage`, `ui list top`, `m` (`key code 46`) — sheet `move` «Перенести проект «billing»», `Esc` — закрыт; в навигаторе `m` — sheet `move` «payments», первая цель `selected`; `Tab`, `Tab`, `Space` — `selected` перешёл на вторую цель «Песочница»; `Esc`. `project remove` payments из CLI, `ui list bottom`, `Enter` — sheet `owner: restore` «Проект «payments» убран из каталога»; `Enter` — квитанции `project.restore (button)` и `workbench.open (button)` ревизии 9 (курсор `bottom` стоял на строке области убранного проекта, отсюда `Then::Workbench`), заголовок окна «Основной — payments / main», payments не убран.
+- Второй прогон (`smoke-2-steps.log`, бандл `bundle-2.log`): в каталоге `ui list top`, `v`, `ui list down`, `v` — два `projects.select`, `AXPress` «Перенести» массовой панели — sheet `move` «Перенести 2 проекта»; `ui list bottom`, `ui list up` — строка «Убран», `Enter` — sheet `restore`, его `Enter` — квитанции `project.restore (button)` и `project.open (button)` ревизии 9, проект не убран.
+- Не наблюдалось: наведение указателем (`.opt:hover`) — автоматика прогона мышь не водит; фокус под `Tab` в `ui.inspect` не публикуется, переход виден по `Space`; кнопка деталей «Перенести в воркспейс…» (боковая зона каталога) в окне не нажималась, её путь — тест модели и тот же `move_sheet` каталога.
+- Уведомление «Проект «payments» убран из каталога → Вернуть проект» после «Вернуть и открыть» осталось в потоке (`ui notifications list`). У прототипа так же: `projRestore(id, {silent: true})` только не добавляет «возвращён» и поток не чистит. Передано задаче ➕ 39.3 для сверки.
+- Наведение сбрасывается при скрытии sheet: `SheetRows::reset_pointer` из `Sheet::hide` рядом с кнопками подвала — иначе вновь открытый sheet показал бы заливку под указателем на выборе, с которого указатель ушёл при скрытии.
+
+### Проверки
+
+- Тесты: `intents::opening_a_removed_project_asks_the_window_first`, `restore_sheet::opening_a_removed_project_or_its_workbench_asks_first`, `catalog_ui::the_restore_face_becomes_a_header_and_two_buttons`, `ask::removed_project_is_only_restored_or_opened`, провод `SheetOwnerView::Restore`, тесты каталога выше.
+- Рубеж `make check-fast PKGS="shellio-appkit shellio plugin-projects plugin-navigator shellio-conformance shellio-control shellioctl"` — код 0 (`check-fast.log`, 1420 тестов; после сброса наведения и теста маршрута — `check-fast-2.log`, 1421 тест).

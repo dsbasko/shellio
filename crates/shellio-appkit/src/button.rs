@@ -185,10 +185,20 @@ struct PointerPaint {
     theme: AppTheme,
 }
 
+/// Заливка кнопки-строки под указателем (`.opt:hover`): в покое — `rest`, под указателем —
+/// `hover`; линия, радиус и подпись остаются, как их поставил владелец.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HoverFill {
+    pub rest: Option<Srgb8>,
+    pub hover: Srgb8,
+}
+
 pub(crate) struct ButtonIvars {
     _live: Live,
     /// Краска под указателем: `None` — кнопка за указателем не следит.
     pointer: Cell<Option<PointerPaint>>,
+    /// Заливка строки под указателем: `None` — кнопка перекрашивается краской `pointer`.
+    hover_fill: Cell<Option<HoverFill>>,
     press: Cell<ButtonPress>,
     /// Подпись кнопки: поле внутри неё, ячейка кнопки подписи не рисует.
     label: Retained<NSTextField>,
@@ -303,6 +313,7 @@ impl PushButton {
         let this = PushButton::alloc(mtm).set_ivars(ButtonIvars {
             _live: BUTTON_VIEW.live(),
             pointer: Cell::new(None),
+            hover_fill: Cell::new(None),
             press: Cell::new(ButtonPress::Rest),
             label,
             focusable,
@@ -333,29 +344,14 @@ impl PushButton {
     /// нажатии (`.btn:hover`, `.btn:active`); красит её сразу по текущему положению указателя.
     /// Остальные кнопки за указателем не следят.
     pub(crate) fn track_pointer(&self, kind: ButtonKind, surface: Srgb8, theme: &AppTheme) {
-        let first = self.ivars().pointer.get().is_none();
+        let first = self.ivars().pointer.get().is_none() && self.ivars().hover_fill.get().is_none();
         self.ivars().pointer.set(Some(PointerPaint {
             kind,
             surface,
             theme: *theme,
         }));
         if first {
-            let options = NSTrackingAreaOptions::MouseEnteredAndExited
-                | NSTrackingAreaOptions::ActiveInKeyWindow
-                | NSTrackingAreaOptions::InVisibleRect;
-            let owner: &NSObject = self;
-            // SAFETY: владелец области — сама кнопка, она держит область до освобождения; область
-            // не держит владельца, и после освобождения кнопки события ей не приходят.
-            let area = unsafe {
-                NSTrackingArea::initWithRect_options_owner_userInfo(
-                    NSTrackingArea::alloc(),
-                    NSRect::ZERO,
-                    options,
-                    Some(owner.as_ref()),
-                    None,
-                )
-            };
-            self.addTrackingArea(&area);
+            self.add_pointer_area();
         }
         self.repaint();
     }
@@ -367,10 +363,59 @@ impl PushButton {
     }
 
     fn set_press(&self, press: ButtonPress) {
+        if let Some(fill) = self.ivars().hover_fill.get() {
+            self.ivars().press.set(press);
+            self.paint_hover_fill(fill);
+            return;
+        }
         if self.ivars().pointer.get().is_none() || self.ivars().press.replace(press) == press {
             return;
         }
         self.repaint();
+    }
+
+    /// Кнопка-строка следит за указателем и меняет только заливку слоя (`.opt:hover`): `fill`
+    /// ставится сразу по текущему положению указателя.
+    pub(crate) fn track_hover_fill(&self, fill: HoverFill) {
+        let first = self.ivars().hover_fill.replace(Some(fill)).is_none()
+            && self.ivars().pointer.get().is_none();
+        if first {
+            self.add_pointer_area();
+        }
+        self.paint_hover_fill(fill);
+    }
+
+    fn paint_hover_fill(&self, fill: HoverFill) {
+        let Some(layer) = self.layer() else {
+            return;
+        };
+        let color = match self.ivars().press.get() {
+            ButtonPress::Rest => fill.rest,
+            ButtonPress::Hover | ButtonPress::Pressed => Some(fill.hover),
+        };
+        without_actions(|| match color {
+            Some(color) => layer::set_fill(&layer, color),
+            None => layer.setBackgroundColor(None),
+        });
+    }
+
+    fn add_pointer_area(&self) {
+        let options = NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::ActiveInKeyWindow
+            | NSTrackingAreaOptions::InVisibleRect;
+        let owner: &NSObject = self;
+        // SAFETY: владелец области — сама кнопка, она держит область до освобождения; область
+        // не держит владельца, и после освобождения кнопки события ей не приходят.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                options,
+                Some(owner.as_ref()),
+                None,
+            )
+        };
+        self.addTrackingArea(&area);
     }
 
     fn repaint(&self) {
