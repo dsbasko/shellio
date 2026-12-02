@@ -396,7 +396,7 @@ impl Screen {
         sheet::content(flow.action(), flow.projects(), composition, |id| {
             rows.iter()
                 .find(|line| line.id == id)
-                .map_or_else(|| id.to_owned(), |line| line.title.clone())
+                .map(|line| line.title.clone())
         })
     }
 

@@ -62,8 +62,9 @@ pub fn content(
     action: &Action,
     set: &[String],
     composition: &Composition,
-    title: impl Fn(&str) -> String,
+    known: impl Fn(&str) -> Option<String>,
 ) -> Option<SheetContent> {
+    let title = |id: &str| known(id).unwrap_or_else(|| id.to_owned());
     let cancel = button("Отменить", ButtonKind::Plain, true, Some("Esc"));
     let ready = !confirmed(composition).is_empty();
     match (action, composition) {
@@ -100,7 +101,7 @@ pub fn content(
                 sub: Some(FORGET_SUB.to_owned()),
                 note: None,
                 width: Some(WIDTH),
-                body: SheetBodyContent::Parts(forget_parts(set, free, blocked, &title)),
+                body: SheetBodyContent::Parts(forget_parts(set, free, blocked, &title, &known)),
                 buttons: vec![cancel, button("Забыть", ButtonKind::Danger, ready, None)],
             })
         }
@@ -146,14 +147,36 @@ fn cause_kind(kind: CauseKindView) -> &'static str {
     }
 }
 
+/// Подпись строки причины «вид. пояснение» прототипа (`${w.kind}. ${w.sub}` у `S.projForget`):
+/// поручение связывает свой проект и первый связанный, внешняя запись ещё идёт. У остальных видов
+/// и у поручения, имя проекта которого не прочитано, пояснения нет: подпись — только вид.
+fn cause_sub(cause: &CauseView, known: &impl Fn(&str) -> Option<String>) -> String {
+    let kind = cause_kind(cause.kind);
+    let names = cause
+        .related
+        .first()
+        .and_then(|other| Some((known(&cause.project)?, known(other)?)));
+    match (cause.kind, names) {
+        (CauseKindView::Assignment, Some((one, other))) => {
+            format!("{kind}. Связывает {one} и {other}")
+        }
+        (CauseKindView::ExternalWrite, _) => format!("{kind}. Запрос выполняется"),
+        _ => kind.to_owned(),
+    }
+}
+
 /// Строка причины занятого проекта `project`. Поручение двух проектов набора стоит в разделе
 /// каждого из них: id строки включает проект.
-fn cause_row(project: &str, cause: &CauseView) -> SheetPart {
+fn cause_row(
+    project: &str,
+    cause: &CauseView,
+    known: &impl Fn(&str) -> Option<String>,
+) -> SheetPart {
     SheetPart::Row(SheetRow {
         id: format!("{project}:{}", cause.id),
         icon: None,
         title: cause.title.clone(),
-        sub: Some(cause_kind(cause.kind).to_owned()),
+        sub: Some(cause_sub(cause, known)),
         trail: None,
         button: None,
     })
@@ -167,6 +190,7 @@ fn forget_parts(
     free: &[String],
     blocked: &[Blocked],
     title: &impl Fn(&str) -> String,
+    known: &impl Fn(&str) -> Option<String>,
 ) -> Vec<SheetPart> {
     let place = |id: &str| {
         set.iter()
@@ -186,7 +210,7 @@ fn forget_parts(
                 project
                     .causes
                     .iter()
-                    .map(|cause| cause_row(&project.project, cause)),
+                    .map(|cause| cause_row(&project.project, cause, known)),
             );
         }
     }
@@ -237,8 +261,9 @@ mod tests {
         ids.iter().map(|id| (*id).to_owned()).collect()
     }
 
-    fn titled(id: &str) -> String {
-        id.to_uppercase()
+    /// Название прочитанной строки; строки `x` в выдаче нет.
+    fn titled(id: &str) -> Option<String> {
+        (id != "x").then(|| id.to_uppercase())
     }
 
     fn keys(content: &SheetContent) -> Vec<(&str, ButtonKind, bool, Option<&str>)> {
@@ -322,13 +347,29 @@ mod tests {
     }
 
     #[test]
+    fn assignment_with_an_unread_project_is_explained_by_its_kind_only() {
+        let cause = |related: &str| CauseView {
+            id: "c".to_owned(),
+            kind: CauseKindView::Assignment,
+            project: "b".to_owned(),
+            title: "поручение".to_owned(),
+            related: vec![related.to_owned()],
+        };
+        assert_eq!(
+            cause_sub(&cause("d"), &titled),
+            "Поручение. Связывает B и D"
+        );
+        assert_eq!(cause_sub(&cause("x"), &titled), "Поручение");
+    }
+
+    #[test]
     fn forget_follows_proj_forget() {
         let cause = CauseView {
             id: "c".to_owned(),
             kind: CauseKindView::Assignment,
             project: "b".to_owned(),
             title: "поручение".to_owned(),
-            related: Vec::new(),
+            related: vec!["d".to_owned()],
         };
         let one = Composition::Forget {
             free: set(&["a"]),
@@ -357,6 +398,7 @@ mod tests {
             id: "w".to_owned(),
             kind: CauseKindView::ExternalWrite,
             title: "MR !318: отправка ревью".to_owned(),
+            related: Vec::new(),
             ..cause.clone()
         };
         // Ядро отдаёт свободных и занятых не по порядку набора: тело идёт по нему. Поручение `c`
@@ -382,10 +424,10 @@ mod tests {
             [
                 "§ Сначала завершите работу",
                 "§ B",
-                "b:c: поручение | Поручение | -",
+                "b:c: поручение | Поручение. Связывает B и D | -",
                 "§ D",
-                "d:w: MR !318: отправка ревью | Публикация | -",
-                "d:c: поручение | Поручение | -",
+                "d:w: MR !318: отправка ревью | Публикация. Запрос выполняется | -",
+                "d:c: поручение | Поручение. Связывает B и D | -",
                 "§ Будут забыты [2]",
                 "a: A | - | -",
                 "e: E | - | -",

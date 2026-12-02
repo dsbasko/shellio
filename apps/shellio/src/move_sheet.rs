@@ -417,7 +417,7 @@ impl MoveSheet {
                     .map(|obstacle| Row {
                         id: obstacle.cause.id.clone(),
                         title: obstacle.cause.title.clone(),
-                        sub: Some(kind(obstacle.cause.kind).to_owned()),
+                        sub: Some(cause_sub(&obstacle.cause, &title)),
                         peer: obstacle.peer.map(|peer| (peer, title(&peer))),
                     })
                     .chain(preview.conflicts.iter().map(|project| Row {
@@ -477,6 +477,25 @@ fn peer(
                 .get(project)
                 .is_some_and(|record| record.workspace == source)
         })
+}
+
+/// Подпись строки препятствия «вид. пояснение» прототипа (`${kind}. ${sub}` у `S.projMove`):
+/// поручение связывает свой проект и первый связанный, внешняя запись ещё идёт. У остальных видов
+/// и у поручения, проекта которого в зеркале нет (пустое имя), пояснения нет: подпись — только вид.
+fn cause_sub(cause: &Cause, title: &impl Fn(&ProjectId) -> String) -> String {
+    let kind = kind(cause.kind);
+    let names = cause
+        .related
+        .first()
+        .map(|other| (title(&cause.project), title(other)))
+        .filter(|(one, other)| !one.is_empty() && !other.is_empty());
+    match (cause.kind, names) {
+        (CauseKind::Assignment, Some((one, other))) => {
+            format!("{kind}. Связывает {one} и {other}")
+        }
+        (CauseKind::ExternalWrite, _) => format!("{kind}. Запрос выполняется"),
+        _ => kind.to_owned(),
+    }
 }
 
 /// Вид препятствия словом прототипа (`kind` у `S.moveBlockers`).
@@ -868,6 +887,36 @@ mod tests {
     }
 
     #[test]
+    fn obstacle_sub_explains_only_what_the_cause_names() {
+        let title = |project: &ProjectId| format!("p{project}");
+        let sub =
+            |kind, related: &[ProjectId]| cause_sub(&cause("c", kind, pr(1), related), &title);
+        let named = |project: ProjectId| format!("p{project}");
+        assert_eq!(
+            sub(CauseKind::Assignment, &[pr(2), pr(3)]),
+            format!("Поручение. Связывает {} и {}", named(pr(1)), named(pr(2)))
+        );
+        assert_eq!(sub(CauseKind::Assignment, &[]), "Поручение");
+        let gone = |project: &ProjectId| {
+            if *project == pr(2) {
+                String::new()
+            } else {
+                format!("p{project}")
+            }
+        };
+        assert_eq!(
+            cause_sub(&cause("c", CauseKind::Assignment, pr(1), &[pr(2)]), &gone),
+            "Поручение",
+            "проекта нет в зеркале — только вид"
+        );
+        assert_eq!(
+            sub(CauseKind::ExternalWrite, &[]),
+            "Публикация. Запрос выполняется"
+        );
+        assert_eq!(sub(CauseKind::LiveSession, &[pr(2)]), "Сессия");
+    }
+
+    #[test]
     fn face_follows_proj_move() {
         let mut state = state();
         state.workspaces.extend([workspace(4, "Песочница", 3)]);
@@ -921,8 +970,16 @@ mod tests {
                 ))
                 .collect::<Vec<_>>(),
             [
-                ("Поручение проекту b", "Поручение", Some("b")),
-                ("MR !318: отправка ревью", "Публикация", None),
+                (
+                    "Поручение проекту b",
+                    "Поручение. Связывает a и b",
+                    Some("b")
+                ),
+                (
+                    "MR !318: отправка ревью",
+                    "Публикация. Запрос выполняется",
+                    None
+                ),
                 ("a", "Имя занято в «Личное»", None),
             ]
         );

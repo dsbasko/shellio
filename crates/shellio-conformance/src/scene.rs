@@ -220,7 +220,14 @@ pub struct SceneCause {
     pub project: String,
     /// Вид причины под именем `query.causes`.
     pub kind: String,
-    /// Причина стоит с начала сцены.
+    /// Текст причины; без него текстом служит имя.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Связанные проекты по стабильным именам: другой конец поручения.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<String>,
+    /// Причина стоит с начала сцены: подготовка пишет её в фикстуру профиля до повторного
+    /// запуска владельца.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub on: bool,
 }
@@ -374,6 +381,21 @@ impl World {
                     "причина «{}»: проекта «{}» нет",
                     cause.name, cause.project
                 ));
+            }
+            if cause.title.as_deref().is_some_and(|title| !named(title)) {
+                return Err(format!("причина «{}»: пустой текст", cause.name));
+            }
+            let mut related = BTreeSet::new();
+            for other in &cause.related {
+                if other == &cause.project
+                    || !projects.contains(other.as_str())
+                    || !related.insert(other.as_str())
+                {
+                    return Err(format!(
+                        "причина «{}»: связанного проекта «{other}» нет, он повторяется или совпадает с её проектом",
+                        cause.name
+                    ));
+                }
             }
         }
         let mut fixtures = BTreeSet::new();

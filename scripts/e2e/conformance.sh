@@ -1209,9 +1209,15 @@ world_plan() {
       my @out;
       for my $c (@{ $world->{causes} // [] }) {
         next unless $set{ $c->{name} } // ($c->{on} ? 1 : 0);
-        my ($p) = map { grep { $_->{title} eq $c->{project} } @{ $_->{projects} // [] } } @have;
-        fail("в tree нет проекта «$c->{project}» причины «$c->{name}»") unless $p;
-        push @out, { id => $c->{name}, kind => $c->{kind}, project => $p->{id}, title => $c->{name} };
+        my @ids;
+        for my $name ($c->{project}, @{ $c->{related} // [] }) {
+          my ($p) = map { grep { $_->{title} eq $name } @{ $_->{projects} // [] } } @have;
+          fail("в tree нет проекта «$name» причины «$c->{name}»") unless $p;
+          push @ids, $p->{id};
+        }
+        my $project = shift @ids;
+        push @out, { id => $c->{name}, kind => $c->{kind}, project => $project, title => $c->{title} // $c->{name},
+          related => \@ids };
       }
       print JSON::PP->new->canonical->encode({ causes => \@out }), "\n";
       exit 0;
@@ -1377,16 +1383,27 @@ build_world() {
   fi
 }
 
-# Время открытия проектов мира: смещения сцены пишутся в state.db остановленного владельца, тот же профиль
-# запускается снова, мир сверяется с tree --all.
+# Время открытия проектов мира: смещения сцены пишутся в state.db остановленного владельца, причины, стоящие с
+# начала сцены, — в фикстуру профиля fixtures/causes.json с id из tree, тот же профиль запускается снова, мир
+# сверяется с tree --all, причины — с causes --all.
 stamp_world() {
-  local dir="$1"
+  local dir="$1" ids
   mkdir -p "$dir/stamp"
+  ctl "$profile" "$dir/tree-causes" --json tree --all || fatal "подготовка: tree не прочитан"
+  world_plan causes "$scene" "$dir/tree-causes.stdout" >"$dir/world.causes.json" ||
+    fatal "подготовка: фикстура причин не построена"
+  [[ "$(head -c 6 "$dir/world.causes.json")" != error: ]] ||
+    fatal "подготовка: фикстура причин: $(oneline "$dir/world.causes.json")"
+  ids="$(world_causes_ids "$dir/world.causes.json")" || fatal "подготовка: фикстура причин не прочитана"
   quit_owner "$profile" "$dir/stamp" "$owner_pid"
   owner_pid=""
   world_plan sql "$scene" - >"$dir/world.sql" || fatal "подготовка: правки времени открытия не построены"
   /usr/bin/sqlite3 "$profile/state.db" <"$dir/world.sql" >"$dir/world.sqlite.log" 2>&1 ||
     fatal "подготовка: sqlite3 не записал время открытия: $(oneline "$dir/world.sqlite.log")"
+  if [[ -n "$ids" ]]; then
+    mkdir -p "$profile/fixtures"
+    cp "$dir/world.causes.json" "$profile/fixtures/causes.json"
+  fi
   launch_normal "$profile" "$dir/stamp"
   owner_pid="$OWNER_PID"
   if [[ -n "$wb" ]]; then
@@ -1395,6 +1412,28 @@ stamp_world() {
   ctl "$profile" "$dir/tree-world" --json tree --all || fatal "подготовка: tree не прочитан"
   world_plan verify "$scene" "$dir/tree-world.stdout" >"$dir/world.verify" || fatal "подготовка: мир сцены не сверен"
   [[ ! -s "$dir/world.verify" ]] || fatal "подготовка: мир расходится со сценой: $(oneline "$dir/world.verify")"
+  [[ -n "$ids" ]] || return 0
+  # Наблюдаемая причина до снимка: владелец прочитал фикстуру при запуске.
+  ctl "$profile" "$dir/causes-world" --json --timeout "$CTL_TIMEOUT_MS" causes --all ||
+    fatal "подготовка: causes --all: $(oneline "$dir/causes-world.stdout") $(oneline "$dir/causes-world.stderr")"
+  world_causes_seen "$dir/causes-world.stdout" $ids >"$dir/world.causes.verify" ||
+    fatal "подготовка: ответ causes --all не прочитан"
+  [[ ! -s "$dir/world.causes.verify" ]] ||
+    fatal "подготовка: причины сцены не стоят у владельца: $(oneline "$dir/world.causes.verify")"
+}
+
+# Id причин файла фикстуры через пробел.
+world_causes_ids() {
+  /usr/bin/perl -MJSON::PP -e 'open my $fh, "<", $ARGV[0] or exit 1; local $/;
+    my $v = JSON::PP->new->utf8->decode(<$fh>); print join(" ", map { $_->{id} } @{ $v->{causes} // [] })' "$1"
+}
+
+# Id причин, которых нет в ответе causes --all, по строке на каждую.
+world_causes_seen() {
+  /usr/bin/perl -MJSON::PP -e 'my ($file, @ids) = @ARGV; open my $fh, "<", $file or exit 1; local $/;
+    my $v = JSON::PP->new->utf8->decode(<$fh>); my $value = $v->{ok}{value} // exit 1;
+    my %seen = map { $_->{id} => 1 } @{ ref $value eq "ARRAY" ? $value : $value->{causes} // [] };
+    print "$_\n" for grep { !$seen{$_} } @ids' "$@"
 }
 
 prepare() {

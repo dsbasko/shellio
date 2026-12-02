@@ -1185,7 +1185,9 @@ const WORLD_SCENE: &str = r#"{
       {"name": "Песочница"}],
     "route": {"workspace": "Работа", "project": "orbit", "workbench": "feature-sso"},
     "roots": "/private/tmp/shellio-conformance-t/src",
-    "causes": [{"name": "agent-waiting", "project": "dotfiles", "kind": "agent_waiting"}],
+    "causes": [{"name": "agent-waiting", "project": "dotfiles", "kind": "agent_waiting"},
+      {"name": "sso-task", "project": "orbit", "kind": "assignment", "title": "Поручение SSO",
+       "related": ["dotfiles"], "on": true}],
     "fixtures": [{"name": "scan-300", "prefix": "service", "count": 300}]
   },
   "catalog": [
@@ -1217,10 +1219,13 @@ fn scene_world_names_workspaces_projects_route_and_capabilities() {
             .projects
             .is_empty()
     );
-    assert_eq!(
-        scene.world.cause("agent-waiting").unwrap().project,
-        "dotfiles"
-    );
+    let waiting = scene.world.cause("agent-waiting").unwrap();
+    assert_eq!(waiting.project, "dotfiles");
+    assert_eq!((waiting.title.as_deref(), waiting.on), (None, false));
+    let task = scene.world.cause("sso-task").unwrap();
+    assert_eq!(task.title.as_deref(), Some("Поручение SSO"));
+    assert_eq!(task.related, ["dotfiles"]);
+    assert!(task.on);
     assert_eq!(scene.capabilities_absent, ["clone", "worktree"]);
     // Каноническая запись сцены не теряет полей мира.
     let again: Scene = serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
@@ -1279,6 +1284,26 @@ fn scene_world_rejects_inconsistent_records() {
             r#"["clone", "worktree"]"#,
             r#"["clone", "telepathy"]"#,
             "telepathy",
+        ),
+        (
+            r#""related": ["dotfiles"]"#,
+            r#""related": ["nowhere"]"#,
+            "nowhere",
+        ),
+        (
+            r#""related": ["dotfiles"]"#,
+            r#""related": ["orbit"]"#,
+            "orbit",
+        ),
+        (
+            r#""related": ["dotfiles"]"#,
+            r#""related": ["dotfiles", "dotfiles"]"#,
+            "dotfiles",
+        ),
+        (
+            r#""title": "Поручение SSO""#,
+            r#""title": " ""#,
+            "пустой текст",
         ),
         (r#"["clone", "worktree"]"#, r#"["clone", "clone"]"#, "clone"),
         (r#""name": "billing-core""#, r#""name": "a/b""#, "a/b"),

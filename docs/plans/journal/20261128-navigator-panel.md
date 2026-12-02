@@ -3885,3 +3885,31 @@
 
 - Тесты: `intents::opening_a_removed_project_asks_the_window_first`, `restore_sheet::opening_a_removed_project_or_its_workbench_asks_first`, `catalog_ui::the_restore_face_becomes_a_header_and_two_buttons`, `ask::removed_project_is_only_restored_or_opened`, провод `SheetOwnerView::Restore`, тесты каталога выше.
 - Рубеж `make check-fast PKGS="shellio-appkit shellio plugin-projects plugin-navigator shellio-conformance shellio-control shellioctl"` — код 0 (`check-fast.log`, 1420 тестов; после сброса наведения и теста маршрута — `check-fast-2.log`, 1421 тест).
+
+## Task 39.3
+
+Итерация 2026-12-02, 14:20–14:40. Сырые выводы — `target/runs/20261128-navigator-panel/task-39.3/`.
+
+### Деление задачи
+
+- Задача целиком (прототип, причины `p17`, три рецепта, реестр, полный `make passports` около 12 минут) в итерацию не помещается: у `project-forget` нет готового пути — «Забыть» предлагается только убранным проектам (`isRemoved` прототипа, `Restore | Forget => removed` каталога), а в `p17` убран один `cms-admin-old`; добавить убранных в сцену нельзя — это изменило бы перенятые паспорта `p17` сверх штампа. Рецепту нужен свой путь (`D` каталога до ячеек, выбор в «Убранные», «Забыть» массовой панели через `press_control`), его проверка с обеих сторон — задача ➕ 39.4.
+- Сделана половина без правок `prototype/`, сцены и реестра: штамп паспортов не меняется (каноническая запись сцены без новых полей та же — `skip_serializing_if`).
+
+### Фикстура причин
+
+- `SceneCause` (`crates/shellio-conformance/src/scene.rs`): `title` (без него текстом служит имя, как раньше) и `related` — имена связанных проектов. Проверка мира: текст не пустой, связанный проект существует, не повторяется и не совпадает с проектом причины. Тесты `scene_world_names_workspaces_projects_route_and_capabilities`, `scene_world_rejects_inconsistent_records` (четыре новых отказа).
+- `world_plan causes` (`scripts/e2e/conformance.sh`) пишет `title` сцены (или имя) и `related` — id по `tree`.
+- `stamp_world`: до остановки владельца читает `tree --all` и строит файл причин, стоящих с начала сцены (`on`); после остановки, рядом с правкой времени открытия, кладёт его в `<профиль>/fixtures/causes.json`; после запуска того же профиля и сверки мира читает `causes --all` и требует каждую причину файла (`world_causes_seen`) — иначе ошибка подготовки. Без причин `on` файл не пишется и `causes --all` не читается: `p15` и нынешний `p17` идут прежним путём.
+- Проверено без владельца: функции `world_plan causes`, `world_causes_ids`, `world_causes_seen` на поддельных `tree` и ответе `causes` — файл с `related`, пропуск снятой причины, найденная и отсутствующая причина; `bash -n`. Живым владельцем путь не исполнялся: у `p17` ещё нет причин; первым его исполнит прогон сверки после задачи ➕ 39.4.
+
+### Подпись препятствия
+
+- Расхождение из передачи задачи 39.2: прототип подписывает строку препятствия `${kind}. ${sub}`, продукт — только видом. У `Cause` второй части текста нет, поэтому пояснение выводится тем же правилом, что у прототипа: поручение — «Связывает <проект причины> и <первый связанный>» (`S.moveBlockers` для поручения, пересекающего набор), внешняя запись — «Запрос выполняется» (`opsOf`, идущая публикация; `CauseKind::ExternalWrite` — «идущая внешняя запись»). Поручение без связанного и остальные виды — только вид: у прототипа пояснение сессии — состояние сессии, его в P1.7 нет.
+- `cause_sub` в `apps/shellio/src/move_sheet.rs` (sheet переноса) и в `plugins/projects/src/sheet.rs` (sheet «Забыть», `S.projForget` — `workRows` с той же формой). Тесты: `move_sheet::obstacle_sub_explains_only_what_the_cause_names`, `face_follows_proj_move`, `sheet::forget_follows_proj_forget`, `sheet::assignment_with_an_unread_project_is_explained_by_its_kind_only`.
+- Имя связанного проекта бывает неизвестно: `CauseView.related` — только id, а sheet «Забыть» берёт названия из прочитанных строк каталога (раздел «Убранные»), где связанного обычно нет; прежний запасной вариант — id. Теперь `sheet::content` принимает поиск названия `Option`: без названия любого из двух проектов подпись поручения — только вид, а не id; в sheet переноса так же при пустом имени (проекта нет в зеркале).
+- Гонки старта нет: `load_causes` (`apps/shellio/src/owner.rs`) ставит причины фикстуры до публикации сокета, поэтому одно чтение `causes --all` после запуска их уже видит.
+- «Отменить» строки препятствия по-прежнему нет: прототип даст его каждой строке `pr.blockers`; передано задаче ➕ 39.4 как `fail` с передачей.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio plugin-projects shellio-conformance"` — код 0 (`check-fast.log`, 679 тестов); после отката подписи при неизвестном имени, правки плана и журнала — код 0 (`check-fast-2.log`, 680 тестов).
