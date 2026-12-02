@@ -261,6 +261,8 @@ enum ListEdit {
     /// Регистрация вне списка поиском формы: проекты до ответа неизвестны, отклик узнаётся по
     /// воркспейсу.
     Register,
+    /// Возврат «Вернуть и открыть»: проект сразу открывается, уведомления нет.
+    Restore,
 }
 
 /// Отмена ждёт своё событие: её показ или скрытие не дают нового уведомления, как в прототипе.
@@ -572,6 +574,20 @@ impl Notifications {
         }
     }
 
+    /// Возврат убранного проекта при открытии (`projRestore(id, {silent: true})` прототипа):
+    /// уведомления нет, проект сразу открывается. Исход команды окно отдаёт в [`Self::settle`].
+    pub fn quiet_restore(&mut self, workspace: WorkspaceId, project: ProjectId) -> Run {
+        let echo = self.expect(ListEdit::Restore, workspace, &[project]);
+        Run {
+            command: Command::ProjectRestore {
+                projects: vec![project],
+                preview: false,
+            },
+            scope: TreeScope::Workspace(workspace),
+            echo: Some(echo),
+        }
+    }
+
     /// Поиск в папке формы окна: его регистрация уведомления не даёт, итоги показывает форма.
     /// Исход команды окно отдаёт в [`Self::settle`].
     pub fn quiet_scan(&mut self, workspace: WorkspaceId) -> EchoToken {
@@ -746,6 +762,9 @@ impl Notifications {
             self.post(workspace, draft);
         }
         for (workspace, projects) in restored {
+            if self.echoed(ListEdit::Restore, workspace, &projects) {
+                continue;
+            }
             let title = match projects.as_slice() {
                 [project] => format!("Проект «{}» возвращён", title(*project)),
                 _ => format!("Вернуть: {}", projects_word(projects.len())),
@@ -1609,6 +1628,42 @@ mod tests {
             titles(&stream, ws(1)),
             ["Скрыто из списка: 1 проект", "Забыто 2 проекта"]
         );
+    }
+
+    /// «Вернуть и открыть» возвращает молча, следующий возврат того же проекта — с уведомлением.
+    #[test]
+    fn a_restore_before_opening_is_quiet_and_the_next_restore_is_not() {
+        let (mut stream, mut state) = (Notifications::default(), world());
+        let run = stream.quiet_restore(ws(1), pr(1));
+        assert_eq!(
+            run.command,
+            Command::ProjectRestore {
+                projects: vec![pr(1)],
+                preview: false,
+            }
+        );
+        assert_eq!(run.scope, TreeScope::Workspace(ws(1)));
+        stream.settle(run.echo.unwrap(), Some(Revision(1)), Revision(0));
+        let restored = || Change::ProjectRestored {
+            project: pr(1),
+            workspace: ws(1),
+        };
+        feed(
+            &mut stream,
+            &mut state,
+            1,
+            Some(Origin::Interface),
+            vec![restored()],
+        );
+        assert_eq!(stream.list(ws(1)).count(), 0, "возврат при открытии молчит");
+        feed(
+            &mut stream,
+            &mut state,
+            2,
+            Some(Origin::Interface),
+            vec![restored()],
+        );
+        assert_eq!(titles(&stream, ws(1)), ["Проект «orbit» возвращён"]);
     }
 
     #[test]

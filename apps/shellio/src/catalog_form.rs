@@ -6,7 +6,8 @@
 //! Решает ядро: папку разрешает и сверяет с корнями каталога `project.add` вне главного потока.
 //! Строка папки до добавления — сверка введённого пути с путями корней зеркала, как `classify`
 //! прототипа; занятый корень, о котором форма не знала, приходит отказом `root_taken`, и форма
-//! показывает предложение по владельцу из зеркала. «Перенести сюда» — sheet переноса этапа 10.
+//! показывает предложение по владельцу из зеркала. «Перенести сюда» открывает sheet переноса
+//! ([`crate::move_sheet`]) с целью — воркспейсом формы.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -154,8 +155,12 @@ impl Status {
         match *self {
             Status::New { .. } | Status::Back { .. } => Vec::new(),
             Status::Here { project, .. } => vec![Offer::Open(project)],
-            Status::Away { project, .. } => vec![Offer::OpenThere(project)],
-            Status::AwayRemoved { project, .. } => vec![Offer::RestoreThere(project)],
+            Status::Away { project, .. } => {
+                vec![Offer::OpenThere(project), Offer::MoveHere(project)]
+            }
+            Status::AwayRemoved { project, .. } => {
+                vec![Offer::RestoreThere(project), Offer::MoveHere(project)]
+            }
             Status::AwayDeleted { workspace, .. } => vec![Offer::RestoreWorkspace(workspace)],
         }
     }
@@ -172,6 +177,21 @@ pub enum Offer {
     RestoreThere(ProjectId),
     /// «Вернуть воркспейс»: удалённый воркспейс владельца.
     RestoreWorkspace(WorkspaceId),
+    /// «Перенести сюда»: проект другого воркспейса, живой или убранный, переносится в воркспейс
+    /// формы через sheet переноса (`moveIt` прототипа).
+    MoveHere(ProjectId),
+}
+
+/// Что исполняет предложение.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OfferRun {
+    /// Команда ядра в области.
+    Core(Command, TreeScope),
+    /// Sheet переноса `project` в воркспейс формы `target`.
+    Move {
+        project: ProjectId,
+        target: WorkspaceId,
+    },
 }
 
 impl Offer {
@@ -182,13 +202,14 @@ impl Offer {
             Offer::OpenThere(_) => "Открыть там",
             Offer::RestoreThere(_) => "Вернуть там",
             Offer::RestoreWorkspace(_) => "Вернуть воркспейс",
+            Offer::MoveHere(_) => "Перенести сюда",
         }
     }
 
-    /// Команда предложения и её область. Окно подаёт её после закрытия формы: признак sheet
-    /// снят и переход в другой воркспейс не держит.
+    /// Что исполняет предложение формы воркспейса `workspace`. Команду окно подаёт после
+    /// закрытия формы: признак sheet снят и переход в другой воркспейс не держит.
     #[must_use]
-    pub fn command(self) -> (Command, TreeScope) {
+    pub fn run(self, workspace: WorkspaceId) -> OfferRun {
         let command = match self {
             Offer::Open(project) | Offer::OpenThere(project) => Command::ProjectOpen { project },
             Offer::RestoreThere(project) => Command::ProjectRestore {
@@ -196,8 +217,14 @@ impl Offer {
                 preview: false,
             },
             Offer::RestoreWorkspace(workspace) => Command::WorkspaceRestore { workspace },
+            Offer::MoveHere(project) => {
+                return OfferRun::Move {
+                    project,
+                    target: workspace,
+                };
+            }
         };
-        (command, TreeScope::All)
+        OfferRun::Core(command, TreeScope::All)
     }
 
     /// Форма закрывается до команды: кроме возврата воркспейса, который строку только обновляет
@@ -584,7 +611,7 @@ pub fn offer_run(
     workspace: WorkspaceId,
     row: &PathRow,
     offer: Offer,
-) -> Result<(Command, TreeScope), Refused> {
+) -> Result<OfferRun, Refused> {
     state.live_workspace(workspace).ok_or(Refused::Gone)?;
     let project = match row.status {
         Status::New { .. } => return Err(Refused::Changed),
@@ -598,11 +625,12 @@ pub fn offer_run(
     if !now.offers().contains(&offer) {
         return Err(Refused::Changed);
     }
-    let (command, scope) = offer.command();
     // Возврат — в воркспейсе владельца, как действие «Вернуть проект» уведомления.
-    Ok(match now {
-        Status::AwayRemoved { workspace, .. } => (command, TreeScope::Workspace(workspace)),
-        _ => (command, scope),
+    Ok(match (offer.run(workspace), now) {
+        (OfferRun::Core(command, _), Status::AwayRemoved { workspace, .. }) => {
+            OfferRun::Core(command, TreeScope::Workspace(workspace))
+        }
+        (run, _) => run,
     })
 }
 
@@ -1282,14 +1310,14 @@ pub fn start_scan(stage: &mut Stage) -> bool {
 }
 
 /// Предложение номер `button` строки `row` этапа `stage`, проверенное по зеркалу в момент
-/// нажатия: команда, область и закрывает ли оно форму.
+/// нажатия: что оно исполняет и закрывает ли оно форму.
 pub fn row_offer(
     state: &State,
     stage: &Stage,
     home: Option<&Path>,
     row: &str,
     button: usize,
-) -> Result<(Offer, Command, TreeScope), Refused> {
+) -> Result<(Offer, OfferRun), Refused> {
     let workspace = stage.workspace();
     let rows: Vec<PathRow> = match stage {
         Stage::Add(form) => add_view(state, form, home).ok_or(Refused::Gone)?.rows,
@@ -1302,8 +1330,7 @@ pub fn row_offer(
         .find(|candidate| candidate.path == Path::new(path))
         .ok_or(Refused::Changed)?;
     let offer = *row.status.offers().get(button).ok_or(Refused::Changed)?;
-    let (command, scope) = offer_run(state, workspace, row, offer)?;
-    Ok((offer, command, scope))
+    Ok((offer, offer_run(state, workspace, row, offer)?))
 }
 
 /// Галочка «Показать слева» строки `row` итогов. `false` — галочки у строки нет.
@@ -1471,12 +1498,12 @@ mod tests {
                 (
                     "/src/blog",
                     "Занят: воркспейс «Личное»",
-                    vec!["Открыть там"]
+                    vec!["Открыть там", "Перенести сюда"]
                 ),
                 (
                     "/src/notes",
                     "Убран из каталога в «Личное»",
-                    vec!["Вернуть там"]
+                    vec!["Вернуть там", "Перенести сюда"]
                 ),
                 (
                     "/src/legacy",
@@ -1740,16 +1767,27 @@ mod tests {
         assert_eq!(view.actions.len(), 1);
         let row = &view.rows[0];
         assert_eq!(row.status.sub(), "Убран из каталога в «Личное»");
-        assert_eq!(row.status.offers(), [Offer::RestoreThere(pr(5))]);
+        assert_eq!(
+            row.status.offers(),
+            [Offer::RestoreThere(pr(5)), Offer::MoveHere(pr(5))]
+        );
         assert_eq!(
             offer_run(&state, ws(1), row, Offer::RestoreThere(pr(5))),
-            Ok((
+            Ok(OfferRun::Core(
                 Command::ProjectRestore {
                     projects: vec![pr(5)],
                     preview: false
                 },
                 TreeScope::Workspace(ws(2))
             ))
+        );
+        assert_eq!(
+            offer_run(&state, ws(1), row, Offer::MoveHere(pr(5))),
+            Ok(OfferRun::Move {
+                project: pr(5),
+                target: ws(1)
+            }),
+            "убранный там переносится сюда"
         );
         // Владелец вернулся до нажатия: предложение «Вернуть там» устарело.
         let mut later = state.clone();
@@ -1760,7 +1798,7 @@ mod tests {
         );
         assert_eq!(
             owner_status(&later, ws(1), pr(5)).unwrap().offers(),
-            [Offer::OpenThere(pr(5))]
+            [Offer::OpenThere(pr(5)), Offer::MoveHere(pr(5))]
         );
         // Отказ другого кода предложения не даёт.
         let other = CoreError::not_found(shellio_core::Entity::Workspace, ws(1));
@@ -1779,9 +1817,20 @@ mod tests {
         };
         assert_eq!(
             offer_run(&state, ws(1), &away, Offer::OpenThere(pr(4))),
-            Ok((Command::ProjectOpen { project: pr(4) }, TreeScope::All))
+            Ok(OfferRun::Core(
+                Command::ProjectOpen { project: pr(4) },
+                TreeScope::All
+            ))
         );
         assert!(Offer::OpenThere(pr(4)).closes());
+        assert_eq!(
+            offer_run(&state, ws(1), &away, Offer::MoveHere(pr(4))),
+            Ok(OfferRun::Move {
+                project: pr(4),
+                target: ws(1)
+            })
+        );
+        assert!(Offer::MoveHere(pr(4)).closes());
         assert_eq!(
             offer_run(&state, ws(1), &away, Offer::RestoreThere(pr(4))),
             Err(Refused::Changed),
@@ -1793,10 +1842,15 @@ mod tests {
         };
         assert_eq!(
             offer_run(&state, ws(1), &deleted, Offer::RestoreWorkspace(ws(3))),
-            Ok((
+            Ok(OfferRun::Core(
                 Command::WorkspaceRestore { workspace: ws(3) },
                 TreeScope::All
             ))
+        );
+        assert_eq!(
+            offer_run(&state, ws(1), &deleted, Offer::MoveHere(pr(6))),
+            Err(Refused::Changed),
+            "проект удалённого воркспейса не переносится"
         );
         assert!(!Offer::RestoreWorkspace(ws(3)).closes());
         let mut gone = state.clone();
@@ -1811,7 +1865,10 @@ mod tests {
         };
         assert_eq!(
             offer_run(&state, ws(1), &here, Offer::Open(pr(2))),
-            Ok((Command::ProjectOpen { project: pr(2) }, TreeScope::All))
+            Ok(OfferRun::Core(
+                Command::ProjectOpen { project: pr(2) },
+                TreeScope::All
+            ))
         );
         assert_eq!(
             offer_run(&state, ws(3), &here, Offer::Open(pr(2))),
@@ -1865,7 +1922,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("web", false, false), ("api", true, false)]
         );
-        assert_eq!(view.taken[0].status.offers(), [Offer::OpenThere(pr(4))]);
+        assert_eq!(
+            view.taken[0].status.offers(),
+            [Offer::OpenThere(pr(4)), Offer::MoveHere(pr(4))]
+        );
         assert_eq!(view.primary, "Готово");
         assert_eq!(results_run(&state, &results, PRIMARY), Ok(None));
         // Галочка — только у находки вне списка.
@@ -1942,7 +2002,10 @@ mod tests {
             panic!("предложение");
         };
         let view = taken_view(&state, &taken).unwrap();
-        assert_eq!(view.rows[0].status.offers(), [Offer::RestoreThere(pr(5))]);
+        assert_eq!(
+            view.rows[0].status.offers(),
+            [Offer::RestoreThere(pr(5)), Offer::MoveHere(pr(5))]
+        );
         assert!(matches!(
             open_reply(
                 ws(1),
@@ -2029,7 +2092,7 @@ mod tests {
         );
         let blog = &view.rows[2];
         assert_eq!(blog.id, "path:/src/blog");
-        assert_eq!(blog.buttons, ["Открыть там"]);
+        assert_eq!(blog.buttons, ["Открыть там", "Перенести сюда"]);
         assert_eq!(blog.show, None);
         // Поданное добавление держит главное действие до ответа.
         let Stage::Add(mut form) = stage.clone() else {
@@ -2042,14 +2105,24 @@ mod tests {
             row_offer(&state, &stage, None, "path:/src/blog", 0),
             Ok((
                 Offer::OpenThere(pr(4)),
-                Command::ProjectOpen { project: pr(4) },
-                TreeScope::All
+                OfferRun::Core(Command::ProjectOpen { project: pr(4) }, TreeScope::All)
             ))
         );
         assert_eq!(
             row_offer(&state, &stage, None, "path:/src/blog", 1),
+            Ok((
+                Offer::MoveHere(pr(4)),
+                OfferRun::Move {
+                    project: pr(4),
+                    target: ws(1)
+                }
+            )),
+            "второе предложение — «Перенести сюда»"
+        );
+        assert_eq!(
+            row_offer(&state, &stage, None, "path:/src/blog", 2),
             Err(Refused::Changed),
-            "второго предложения нет"
+            "третьего предложения нет"
         );
         assert_eq!(
             row_offer(&state, &stage, None, "path:/src/gone", 0),
@@ -2113,7 +2186,7 @@ mod tests {
             [
                 ("/src/web", Some(false), vec![]),
                 ("/src/api", None, vec![]),
-                ("/src/blog", None, vec!["Открыть там"]),
+                ("/src/blog", None, vec!["Открыть там", "Перенести сюда"]),
                 ("/src/locked", None, vec![]),
             ]
         );
@@ -2300,9 +2373,15 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Закрыть"]
         );
-        let (offer, command, _) = row_offer(&state, &stage, None, "path:/src/legacy", 0).unwrap();
+        let (offer, run) = row_offer(&state, &stage, None, "path:/src/legacy", 0).unwrap();
         assert!(!offer.closes());
-        assert_eq!(command, Command::WorkspaceRestore { workspace: ws(3) });
+        assert_eq!(
+            run,
+            OfferRun::Core(
+                Command::WorkspaceRestore { workspace: ws(3) },
+                TreeScope::All
+            )
+        );
         assert_eq!(stage.workspace(), ws(1));
     }
 

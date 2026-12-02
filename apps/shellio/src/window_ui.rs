@@ -6091,12 +6091,21 @@ fn on_catalog_intent(app: &App, generation: u64, intent: SheetFormIntent) {
                 catalog_form::row_offer(state, stage, home.as_deref(), &row, button)
             });
             match offer {
-                Some(Ok((offer, command, scope))) => {
+                Some(Ok((offer, catalog_form::OfferRun::Core(command, scope)))) => {
                     if offer.closes() {
                         close_catalog(generation);
                     }
                     let tag = Sent::command(command.name(), &command, ReceiptSource::Button);
                     send_ui_in(app, scope, command, Some(tag));
+                }
+                // Sheet переноса в окне строит задача 39 плана `navigator-panel`: до неё форма
+                // остаётся открытой, а строка статуса объясняет, что действия ещё нет.
+                Some(Ok((offer, catalog_form::OfferRun::Move { .. }))) => {
+                    let message = format!("Действие «{}» пока недоступно", offer.title());
+                    with_window(|owner| {
+                        owner.show_status(Some(&message));
+                        owner.bump();
+                    });
                 }
                 Some(Err(refused)) => refuse_catalog(refused),
                 None => {}
