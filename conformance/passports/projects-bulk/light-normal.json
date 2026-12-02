@@ -10699,9 +10699,9 @@
   "validity": {
     "cell": "light-normal",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "d7ccf99abf316509f5713e9f0c135a190707e7c718e0acb2fbdf452ce5055c4e",
+    "prototype": "8b141f24c31d36869163863626f147958a39c2d8f6d17299565b05d5669379b7",
     "recipe": "ccbd4a5f8d700f16dbb1e089f43780d14221f1404366e39ae90eb548b5db1f6b",
-    "scene": "851a9c8f9853714801573f90b108ce10c3d6b570ec5bdeec85b93c2e6b6a5b06",
+    "scene": "950ead8fc67a1177b7dadf736db76633a184e592fe87c14f804991f44adfe28a",
     "schema": 8
   },
   "window": {

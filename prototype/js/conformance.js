@@ -139,6 +139,24 @@
     St.lastKey = {}; St.histories = {};
   };
 
+  // Препятствия проектов из стоящих причин сцены по правилу продукта: строка «вид. пояснение»,
+  // поручение связывает свой проект и первый связанный и стоит у обоих концов, внешняя запись —
+  // идущий запрос. Другие виды препятствий видам переноса и «Забыть» прототипа не нужны.
+  const CAUSE_KINDS = { assignment: 'Поручение', external_write: 'Публикация' };
+  const sceneBlockers = () => {
+    Object.values(W.projects).forEach((pr) => { delete pr.blockers; });
+    Object.entries(S.st.sceneInputs.causes).forEach(([name, c]) => {
+      const kind = CAUSE_KINDS[c.kind];
+      if (!c.on || !kind) return;
+      const peer = c.kind === 'assignment' ? c.related[0] || null : null;
+      const sub = peer ? `Связывает ${W.projects[c.project].title} и ${W.projects[peer].title}` : 'Запрос выполняется';
+      if (c.kind === 'assignment' && !peer) throw new Error(`у поручения ${name} нет связанного проекта`);
+      const add = (id, other) => { const pr = W.projects[id]; if (!pr) throw new Error(`проекта ${id} причины ${name} в мире нет`); (pr.blockers = pr.blockers || []).push({ id: name, kind, title: c.title, sub, peer: other }); };
+      add(c.project, peer);
+      if (peer) add(peer, c.project);
+    });
+  };
+
   // Поиск в папке сцены: каталог фикстуры отдаёт её папки по порядку, другой каталог — обычный
   // демо-поиск формы.
   const scanFinds = (root) => {
@@ -176,7 +194,7 @@
       capabilities: Object.fromEntries(scene.catalog.map((c) => [c.id, { input: false, list_keys: false, filter: false, hints: [], ...(c.capabilities || {}) }])),
       commandsAbsent: scene.commands_absent || [],
       capabilitiesAbsent: scene.capabilities_absent || [],
-      causes: Object.fromEntries((scene.world.causes || []).map((c) => [c.name, { project: c.project, kind: c.kind, on: !!c.on }])),
+      causes: Object.fromEntries((scene.world.causes || []).map((c) => [c.name, { project: c.project, kind: c.kind, title: c.title || c.name, related: c.related || [], on: !!c.on }])),
       right: { load: (scene.status || {}).load || null },
       // Мир сцены с записями сессий не описывает: терминал сцены — заполнитель, его сессию списки
       // сессий не показывают.
@@ -187,7 +205,7 @@
       keymapText: null,
     };
     // Активный воркспейс сцены — воркспейс маршрута: подпись из сцены, сводок других воркспейсов нет.
-    if (records) loadWorld(scene.world);
+    if (records) { loadWorld(scene.world); sceneBlockers(); }
     else { const ws = S.ws(); ws.title = scene.world.route.workspace; W.workspaces.length = 0; W.workspaces.push(ws); }
     St.overlays = []; St.pending = [];
     S.resetLayouts();
@@ -357,6 +375,7 @@
       const cause = S.st.sceneInputs.causes[s.cause];
       if (!cause) throw new Error(`причины ${s.cause} в сцене нет`);
       cause.on = s.on;
+      sceneBlockers();
     },
     // Текст запроса открытой палитры: выбор возвращается к первой строке.
     query: (s) => {

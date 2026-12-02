@@ -255,6 +255,21 @@ pub const TEMPLATES: &[&str] = &[
     "sheet.body.content.form.order.down",
     "sheet.body.content.form.order.down.label",
     "sheet.body.content.form.note",
+    // Строки тела sheet по `bodyKeys` прототипа: заголовки разделов с правой частью, строки со
+    // значком, подписью, пояснением, текстом справа и малыми кнопками по порядку, выборы с радио.
+    "sheet.body.content.section.{n}.title",
+    "sheet.body.content.section.{n}.detail",
+    "sheet.body.content.row.{n}",
+    "sheet.body.content.row.{n}.icon",
+    "sheet.body.content.row.{n}.label",
+    "sheet.body.content.row.{n}.sub",
+    "sheet.body.content.row.{n}.trail",
+    "sheet.body.content.row.{n}.button.{n}",
+    "sheet.body.content.row.{n}.button.{n}.label",
+    "sheet.body.content.opt.{n}",
+    "sheet.body.content.opt.{n}.radio",
+    "sheet.body.content.opt.{n}.label",
+    "sheet.body.content.opt.{n}.sub",
     // Форма папок каталога: вкладки, подпись и поле с кнопкой, выбор папок, примечание, строки путей
     // с названием, подписью, кнопками по порядку и галочкой «Показать слева».
     "sheet.body.content.folders.tabs",
@@ -723,6 +738,48 @@ mod tests {
             assert!(Surface::Layout.owns(key), "{key}");
         }
         assert!(check_key("chrome.workspace.popover.row.1.trail").is_err());
+    }
+
+    #[test]
+    fn sheet_body_row_and_option_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        for (tag, key, kind) in [
+            (
+                "span",
+                "sheet.body.content.section.2.title",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "sheet.body.content.section.2.detail",
+                ElementKind::Text,
+            ),
+            ("div", "sheet.body.content.row.3", ElementKind::Container),
+            ("svg", "sheet.body.content.row.3.icon", ElementKind::Icon),
+            ("span", "sheet.body.content.row.3.label", ElementKind::Text),
+            ("span", "sheet.body.content.row.3.sub", ElementKind::Text),
+            ("span", "sheet.body.content.row.3.trail", ElementKind::Text),
+            (
+                "button",
+                "sheet.body.content.row.3.button.2",
+                ElementKind::Control,
+            ),
+            (
+                "span",
+                "sheet.body.content.row.3.button.2.label",
+                ElementKind::Text,
+            ),
+            ("div", "sheet.body.content.opt.1", ElementKind::Container),
+            ("span", "sheet.body.content.opt.1.radio", ElementKind::Plate),
+            ("b", "sheet.body.content.opt.1.label", ElementKind::Text),
+            ("span", "sheet.body.content.opt.1.sub", ElementKind::Text),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+        }
+        assert!(check_key("sheet.body.content.section.1").is_err());
+        assert!(check_key("sheet.body.content.opt.1.key").is_err());
     }
 
     #[test]

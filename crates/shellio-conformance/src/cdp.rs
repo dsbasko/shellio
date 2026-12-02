@@ -81,6 +81,10 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "span" if ck.contains(".body.") && (last == "chip" || numbered(".chip.")) => {
             ElementKind::Plate
         }
+        // Радио выбора тела sheet (`.radio`) — круг с линией без своего текста.
+        "span" if ck.starts_with("sheet.body.content.opt.") && last == "radio" => {
+            ElementKind::Plate
+        }
         // Флажок строки выбора проектов (`.check`) — плитка с рамкой и радиусом, знак — без ключа.
         "span" if ck.starts_with("chrome.picker.row.") && last == "check" => ElementKind::Plate,
         // Строка крошек, точка статуса строки тела и правая часть строки списка каталога (число

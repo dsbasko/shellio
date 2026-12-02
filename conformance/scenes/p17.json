@@ -213,6 +213,25 @@
         "prefix": "repo",
         "count": 3
       }
+    ],
+    "causes": [
+      {
+        "name": "pay-task",
+        "project": "payments-gateway",
+        "kind": "assignment",
+        "title": "Поручение проекту billing-core",
+        "related": [
+          "billing-core"
+        ],
+        "on": true
+      },
+      {
+        "name": "pay-mr",
+        "project": "payments-gateway",
+        "kind": "external_write",
+        "title": "MR !318: отправка ревью",
+        "on": true
+      }
     ]
   },
   "catalog": [

@@ -187,7 +187,7 @@
   S.projRestorePrompt = (id, then, sessionTitle) => {
     const pr = W.projects[id];
     S.sheet({
-      icon: 'folder', title: `Проект «${esc(pr.title)}» убран из каталога`, width: 440,
+      ck: 'sheet', icon: 'folder', title: `Проект «${esc(pr.title)}» убран из каталога`, width: 440,
       sub: sessionTitle ? `Сессия ${esc(sessionTitle)} продолжает работу. Чтобы открыть её, верните проект.` : 'Чтобы открыть его, верните проект.',
       actions: [{ label: 'Отменить', key: 'Esc' }, { label: 'Вернуть и открыть', kind: 'primary', key: 'Enter', run: () => { S.projRestore(id, { silent: true }); if (then) then(); else S.openProject(id); } }],
     });
@@ -317,8 +317,12 @@
     Object.keys(St.histories).forEach((ws) => { St.histories[ws] = St.histories[ws].filter((h) => !h.wb || S.wsOf(h.wb)); });
     S.dropToasts(id);
   };
-  // Ключи сверки тела sheet: разделы `<ck>.section.<n>` и строки `<ck>.row.<n>` по порядку тела.
-  const bodyKeys = (ck) => { let sections = 0; let rows = 0; return { sec: () => ck && `${ck}.section.${sections += 1}`, row: () => ck && `${ck}.row.${rows += 1}` }; };
+  // Ключи сверки тела sheet: разделы `<ck>.section.<n>`, строки `<ck>.row.<n>` и выборы `<ck>.opt.<n>` по порядку тела.
+  const bodyKeys = (ck) => { let sections = 0; let rows = 0; let opts = 0; return { sec: () => ck && `${ck}.section.${sections += 1}`, row: () => ck && `${ck}.row.${rows += 1}`, opt: () => ck && `${ck}.opt.${opts += 1}` }; };
+  // Выбор `.opt` тела sheet: радио, название и подпись — части ключа выбора.
+  const opt = (on, act, arg, title, sub, ck) => { const mark = (part) => (ck ? ` data-ck="${ck}${part}"` : ''); return `<div class="${S.cx('opt', on && 'on')}" data-do="${act}" data-arg="${arg}"${mark('')}>${K.radio(on, { ck: ck && `${ck}.radio` })}<div><b${mark('.label')}>${title}</b><span class="s"${mark('.sub')}>${sub}</span></div></div>`; };
+  // Малые кнопки строки тела sheet — `<строка>.button.<n>` слева направо.
+  const rowButtons = (ck, list) => list.filter(Boolean).map(([label, o], i) => K.btn(label, { ...o, small: true, ck: ck && `${ck}.button.${i + 1}` })).join(' ');
   const workRows = (work, keys) => work.map((w, i) => K.row({ k: `w${i}`, title: esc(w.title), sub: `${w.kind}. ${esc(w.sub)}`, quiet: true, ck: keys.row() })).join('');
   S.projForget = (ids) => {
     ids = [].concat(ids);
@@ -376,15 +380,15 @@
       return { lacking, choices };
     };
     S.sheet({
-      icon: 'folder', width: 520, state: st,
+      ck: 'sheet', icon: 'folder', width: 520, state: st,
       title: ids.length === 1 ? `Перенести проект «${esc(W.projects[ids[0]].title)}»` : `Перенести ${projWord(ids.length)}`,
       sub: 'Запущенные процессы продолжат работу и не перезапустятся.',
-      body: () => {
-        const b = blockers(); const acc = accounts();
-        return `${K.sec('В воркспейс')}${targets.map((w) => `<div class="${S.cx('opt', st.target === w.id && 'on')}" data-do="target" data-arg="${w.id}">${K.radio(st.target === w.id)}<div><b>${esc(w.title)}</b><span class="s">${projWord(S.projectsIn(w.id).filter((p) => !p.removedAt).length)}</span></div></div>`).join('')}
-        ${group().length > ids.length ? `${K.sec('Вместе с ним')}${st.peers.map((id) => K.row({ k: id, icon: 'folder', title: esc(W.projects[id].title), quiet: true })).join('')}` : ''}
-        ${b.length ? `${K.sec('Сначала разберите', b.length)}${b.map((x) => K.row({ k: x.id, title: esc(x.title), sub: `${x.kind}. ${esc(x.sub)}`, quiet: true, trail: `${x.peer ? K.btn(`Вместе с ${esc(W.projects[x.peer].title)}`, { small: true, do: 'peer', arg: x.peer }) : ''} ${x.cancel ? K.btn('Отменить', { small: true, do: 'drop', arg: x.id }) : ''}` })).join('')}` : ''}
-        ${acc.choices.map(([host, list]) => `${K.sec(`Аккаунт для ${esc(host)}`)}${list.map((a, i) => { const on = st.picks[host] ? st.picks[host] === a.id : i === 0; return `<div class="${S.cx('opt', on && 'on')}" data-do="acc" data-arg="${esc(`${host}|${a.id}`)}">${K.radio(on)}<div><b>${esc(a.user)}</b><span class="s">${esc(a.host)}</span></div></div>`; }).join('')}`).join('')}
+      body: (_, ck) => {
+        const b = blockers(); const acc = accounts(); const keys = bodyKeys(ck);
+        return `${K.sec('В воркспейс', '', keys.sec())}${targets.map((w) => opt(st.target === w.id, 'target', w.id, esc(w.title), projWord(S.projectsIn(w.id).filter((p) => !p.removedAt).length), keys.opt())).join('')}
+        ${group().length > ids.length ? `${K.sec('Вместе с ним', '', keys.sec())}${st.peers.map((id) => K.row({ k: id, icon: 'folder', title: esc(W.projects[id].title), quiet: true, ck: keys.row() })).join('')}` : ''}
+        ${b.length ? `${K.sec('Сначала разберите', b.length, keys.sec())}${b.map((x) => { const row = keys.row(); return K.row({ k: x.id, title: esc(x.title), sub: `${x.kind}. ${esc(x.sub)}`, quiet: true, ck: row, trailCk: false, trail: rowButtons(row, [x.peer && [`Вместе с ${esc(W.projects[x.peer].title)}`, { do: 'peer', arg: x.peer }], x.cancel && ['Отменить', { do: 'drop', arg: x.id }]]) }); }).join('')}` : ''}
+        ${acc.choices.map(([host, list]) => `${K.sec(`Аккаунт для ${esc(host)}`, '', keys.sec())}${list.map((a, i) => { const on = st.picks[host] ? st.picks[host] === a.id : i === 0; return opt(on, 'acc', esc(`${host}|${a.id}`), esc(a.user), esc(a.host), keys.opt()); }).join('')}`).join('')}
         ${acc.lacking.length ? `<div class="add-note">Нет аккаунта для ${acc.lacking.map(esc).join(', ')} в этом воркспейсе. Операции с этими сервисами приостановятся, пока вы не подключите его в настройках.</div>` : ''}`;
       },
       on: {

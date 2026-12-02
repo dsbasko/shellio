@@ -1,0 +1,96 @@
+{
+  "scene": "p17",
+  "steps": [
+    {
+      "op": "split",
+      "zone": "right",
+      "part": 1,
+      "plugin": "projects"
+    },
+    {
+      "op": "move",
+      "zone": "right",
+      "part": 2,
+      "plugin": "projects",
+      "to": "center"
+    },
+    {
+      "op": "focus",
+      "zone": "center",
+      "part": 1
+    },
+    {
+      "op": "zoom",
+      "zone": "center",
+      "part": 1
+    },
+    {
+      "op": "key",
+      "keys": "s"
+    },
+    {
+      "op": "key",
+      "keys": "j j v j v j v"
+    },
+    {
+      "op": "key",
+      "keys": "D"
+    },
+    {
+      "op": "key",
+      "keys": "Enter"
+    },
+    {
+      "op": "key",
+      "keys": "t t"
+    },
+    {
+      "op": "key",
+      "keys": "V"
+    },
+    {
+      "op": "press_control",
+      "ck": "zone.center.part.1.body.bulk.button.3"
+    }
+  ],
+  "post": {
+    "parts": {
+      "center": 1
+    },
+    "composition": {
+      "zones": {
+        "center": [
+          {
+            "tabs": [
+              "projects"
+            ],
+            "body": "ready",
+            "active": 1,
+            "tools": [
+              "restore",
+              "menu"
+            ]
+          }
+        ]
+      },
+      "focus": {
+        "zone": "center",
+        "part": 1
+      },
+      "titlebar": [
+        "chrome.window.close",
+        "chrome.window.minimize",
+        "chrome.window.zoom",
+        "chrome.workspace",
+        "chrome.search",
+        "chrome.zones.left",
+        "chrome.zones.bottom",
+        "chrome.zones.right",
+        "chrome.appearance"
+      ],
+      "statusline": [
+        "status.mode"
+      ]
+    }
+  }
+}
