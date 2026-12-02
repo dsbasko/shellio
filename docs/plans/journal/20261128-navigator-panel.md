@@ -4879,3 +4879,39 @@
 ### Рубеж
 
 `make check-fast PKGS="shellio-conformance"` — код 0 (`target/runs/20261128-navigator-panel/task-55/check-fast-1.log`). Новые ссылки документов ведут на существующие ADR-0008 и ADR-0010.
+
+## Task 56: Приёмка (этап 15): приёмочный проход
+
+### Способ
+
+- Сценарий `target/runs/20261128-navigator-panel/task-56/accept.sh` (не коммитится): берёт `scripts/e2e/navigator.sh` до строки основной последовательности `prepare` в `lib.sh` с подменой `here`, `root` и каталога прогона, затем задаёт свои пункты. Подготовка, предусловия, клавиши System Events, квитанции `ui.receipts`, чтения `ui.inspect`, `ui.overlay`, `query.tree`, `query.layout`, уборка и `result.json` — функции `navigator.sh`.
+- Запуск — `scripts/e2e/with-latin-input.sh bash …/accept.sh` фоновым режимом инструмента (терминал-предок agterm), бандл `target/bundle/shellio.app` от 02:28 — код задачи 53, после него менялись только документы.
+- Мир: основной профиль `setup_main` (воркспейсы пунктов и второй, alpha…epsilon, a-main, a-feat, b-main, b-feat), третий воркспейс `kilo-<pid>`.
+- Кириллица палитры: JXA режима `select` из `with-latin-input.sh` выбирает `com.apple.keylayout.RussianWin`, `keystroke` набирает «тер» или «тем», затем выбирается прежний латинский источник; отказ возврата — ошибка исполнения.
+- Действия считаются по квитанциям: `Cmd-<n>` — одна `workspace.focus.index`; `x` — одна `navigator.hide`; показ — `navigator.pick` и `project.picker` на три действия (набор квитанции не даёт); палитра — `palette.open` и квитанция строки на `Cmd-k`, набор, `Enter`.
+
+### Пункты (`accept/20261203-032953-68251/`, код 0)
+
+- `f14-switch`: `Cmd-3` — воркспейс 2, `Cmd-2` — назад на a-feat, фокус на навигаторе, режим `navigation`.
+- `f14-show-hide`: `x` на gamma — строки нет, вне списка каталога; `a`, «gam» — курсор на gamma, `Enter` — галочка сразу, выбор открыт, gamma последней; `Esc` закрыл.
+- `f14-order`: `K` на gamma — позиция 4 → 3, `J` вернул порядок.
+- `f14-catalog`: `Space ⇧W`, `c` «Управление проектами…» — квитанция `panel.open` от key, «Все проекты» с фокусом и пятью строками проектов `layout.panel.<id>.list.row.<проект>`.
+- `f3-new`: форма «Новая рабочая область», `opt.template.terminal|agent|review` и `opt.worktree` — `enabled false` с подсказками «Шаблоны рабочей области появятся позже» и «Рабочая область в новом worktree появится позже», «Работа в каталоге проекта»; `acc-wb`, `Enter` — `workbench.new` и `workbench.open` от button, областей alpha 2 → 3, навигатор в раскладке.
+- `f2-project`: «eps» — первая строка `project:<epsilon>` вне списка, `project.open`, маршрут в epsilon.
+- `f2-workbench`: «b-f» — `workbench:<b-feat>`, `workbench.open`.
+- `f2-workspace`: «kil» — `workspace:<kilo>` с подписью «перейти в воркспейс», `window.focus_workspace`, kilo активен; возврат — снова b-feat.
+- `f2-panel`: «тер» — первая строка `panel:open.terminal` («Открыть: Терминал»; открытая панель терминала в группе не выводится — панели сессий провайдер пропускает (`SESSION_PLUGINS`, `apps/shellio/src/search.rs`), в группе ещё «Все проекты» и «Открыть: Все проекты»), `panel.open`, панелей terminal 1 → 2, фокус у новой.
+- `f2-command`: «тем» — `command:ui.appearance.cycle`, квитанция конкретной команды `ui.appearance.light`, `ui.window` `appearance_choice/lightness` system/dark → light/light.
+- `edge-removed-open`: `D` на текущем beta (b-main) — последняя строка «Убран» с «Вернуть проект (u)», маршрут, раскладка, фокус и режим прежние; `u` вернул; второй `D`, `Cmd-3`, `Cmd-2` — маршрут `workspace_home`: возврат берёт только сохранённую последнюю область воркспейса, а она — область убранного beta, поэтому главная (`workspace_route`, `crates/shellio-core/src/handler.rs:588`, тест `focus_workspace_skips_last_workbench_of_removed_project`); других областей воркспейс не перебирает, строки beta нет, `workbench open` b-feat — `not_found`.
+- `edge-all-hidden`: остальные скрыты из CLI, `x` на текущем alpha — единственная строка «Вне списка», список каталога пуст, маршрут a-main прежний; `a` открыл выбор; `x` — alpha снова в списке.
+- `edge-list-empty`: kilo с двумя проектами вне списка — главная, навигатор «В списке пока нет проектов.» с «Выбрать проекты», её AXPress открыл выбор с обеими строками без галочек.
+- `sheet-scroll` (передача задачи 22): поиск в папке с 30 находками, 45 `Tab`; сдвиг `sheet.body.content` против `sheet.body` — −6 (26 шагов), 310,5 (9), 619 (10): тело листается к контролу и возвращается к началу на круге; каждый контрол тела под фокусом внутри видимой области тела (`steps.txt`).
+- `sheet-press-paint` — `not_run`: краски нажатия в `ui.inspect` нет, а шага удержания кнопки мыши со снимком окна в этом проходе нет; открытая передача — в начале задачи 58. `nav-collapse` — `not_run`: у навигатора нет действия, сворачивающего больше одного корня; групповая свёртка — только модель `TreeList` (`collapsing_a_hundred_roots_is_one_operation`), живого числа нет.
+
+### Первый прогон
+
+`accept/20261203-032834-62842/`, `accept-1.log` — код 3 только от `f2-command`: критерий сценария читал несуществующее поле `ui.window.appearance` и ждал квитанцию `ui.appearance.cycle`, а строка исполняется конкретной командой. Критерий исправлен (`appearance_choice`, `lightness.value`, квитанция `ui.appearance.*`), `f2-panel` усилен числом панелей terminal до и после. Остальные пункты в обоих прогонах — `pass`.
+
+### Рубеж
+
+`make check-fast PKGS="shellio"` — код 0, 537 тестов (`task-56/check-fast-1.log`). Владельцев бандла после прогонов нет.
