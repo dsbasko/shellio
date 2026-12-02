@@ -2659,10 +2659,10 @@
         "r": 25
       },
       "frame": {
-        "h": 130.000000,
+        "h": 148.000000,
         "w": 210.671875,
         "x": 484.664062,
-        "y": 556.000000
+        "y": 538.000000
       },
       "kind": "plate",
       "line_color": {
@@ -2739,7 +2739,7 @@
         "h": 17.000000,
         "w": 41.500000,
         "x": 499.664062,
-        "y": 567.500000
+        "y": 549.500000
       },
       "kind": "badge",
       "line_color": {
@@ -2792,7 +2792,7 @@
         "h": 18.000000,
         "w": 56.828125,
         "x": 547.164062,
-        "y": 567.000000
+        "y": 549.000000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2807,7 +2807,7 @@
         "h": 18.000000,
         "w": 180.671875,
         "x": 499.664062,
-        "y": 591.000000
+        "y": 573.000000
       },
       "kind": "container",
       "parent": "whichkey",
@@ -2843,7 +2843,7 @@
         "h": 17.000000,
         "w": 41.500000,
         "x": 499.664062,
-        "y": 591.500000
+        "y": 573.500000
       },
       "kind": "badge",
       "line_color": {
@@ -2896,7 +2896,7 @@
         "h": 18.000000,
         "w": 110.687500,
         "x": 549.164062,
-        "y": 591.000000
+        "y": 573.000000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2911,7 +2911,7 @@
         "h": 18.000000,
         "w": 180.671875,
         "x": 499.664062,
-        "y": 612.000000
+        "y": 594.000000
       },
       "kind": "container",
       "parent": "whichkey",
@@ -2947,7 +2947,7 @@
         "h": 17.000000,
         "w": 17.000000,
         "x": 499.664062,
-        "y": 612.500000
+        "y": 594.500000
       },
       "kind": "badge",
       "line_color": {
@@ -3000,7 +3000,7 @@
         "h": 18.000000,
         "w": 124.132812,
         "x": 524.664062,
-        "y": 612.000000
+        "y": 594.000000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -3015,7 +3015,7 @@
         "h": 18.000000,
         "w": 180.671875,
         "x": 499.664062,
-        "y": 633.000000
+        "y": 615.000000
       },
       "kind": "container",
       "parent": "whichkey",
@@ -3051,7 +3051,7 @@
         "h": 17.000000,
         "w": 17.000000,
         "x": 499.664062,
-        "y": 633.500000
+        "y": 615.500000
       },
       "kind": "badge",
       "line_color": {
@@ -3076,7 +3076,7 @@
       },
       "parent": "whichkey.item.3",
       "radius": 4.000000,
-      "text": "z",
+      "text": "w",
       "truncated": false,
       "visible": true
     },
@@ -3093,7 +3093,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 4
+            "glyphs": 15
           }
         ],
         "family": "-apple-system",
@@ -3102,14 +3102,14 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 32.734375,
+        "w": 106.070312,
         "x": 524.664062,
-        "y": 633.000000
+        "y": 615.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "whichkey.item.3",
-      "text": "Зоны",
+      "text": "Рабочая область",
       "truncated": false,
       "visible": true
     },
@@ -3119,7 +3119,7 @@
         "h": 18.000000,
         "w": 180.671875,
         "x": 499.664062,
-        "y": 654.000000
+        "y": 636.000000
       },
       "kind": "container",
       "parent": "whichkey",
@@ -3155,7 +3155,7 @@
         "h": 17.000000,
         "w": 17.000000,
         "x": 499.664062,
-        "y": 654.500000
+        "y": 636.500000
       },
       "kind": "badge",
       "line_color": {
@@ -3180,12 +3180,116 @@
       },
       "parent": "whichkey.item.4",
       "radius": 4.000000,
-      "text": "W",
+      "text": "z",
       "truncated": false,
       "visible": true
     },
     {
       "ck": "whichkey.item.4.label",
+      "color": {
+        "a": 1.000000,
+        "b": 192,
+        "g": 155,
+        "r": 127
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 4
+          }
+        ],
+        "family": "-apple-system",
+        "size": 13.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 32.734375,
+        "x": 524.664062,
+        "y": 636.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "whichkey.item.4",
+      "text": "Зоны",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "whichkey.item.5",
+      "frame": {
+        "h": 18.000000,
+        "w": 180.671875,
+        "x": 499.664062,
+        "y": 657.000000
+      },
+      "kind": "container",
+      "parent": "whichkey",
+      "visible": true
+    },
+    {
+      "ck": "whichkey.item.5.key",
+      "color": {
+        "a": 1.000000,
+        "b": 192,
+        "g": 203,
+        "r": 208
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 33,
+        "g": 36,
+        "r": 37
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": true,
+            "family": "JetBrainsMono-Regular",
+            "glyphs": 1
+          }
+        ],
+        "family": "JetBrains Mono",
+        "size": 10.500000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 17.000000,
+        "w": 17.000000,
+        "x": 499.664062,
+        "y": 657.500000
+      },
+      "kind": "badge",
+      "line_color": {
+        "a": 1.000000,
+        "b": 112,
+        "g": 122,
+        "r": 127
+      },
+      "line_height": 14.000000,
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 4.000000,
+        "right": 4.000000,
+        "top": 0.000000
+      },
+      "parent": "whichkey.item.5",
+      "radius": 4.000000,
+      "text": "W",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "whichkey.item.5.label",
       "color": {
         "a": 1.000000,
         "b": 202,
@@ -3208,11 +3312,11 @@
         "h": 18.000000,
         "w": 155.671875,
         "x": 524.664062,
-        "y": 654.000000
+        "y": 657.000000
       },
       "kind": "text",
       "line_height": 18.000000,
-      "parent": "whichkey.item.4",
+      "parent": "whichkey.item.5",
       "text": "Переключить воркспейс",
       "truncated": false,
       "visible": true
@@ -3221,7 +3325,7 @@
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "8b141f24c31d36869163863626f147958a39c2d8f6d17299565b05d5669379b7",
+    "prototype": "3a1fc81b58822089a6eacc8052305dc050f2c7580d59a406c488b71e53673ab6",
     "recipe": "f2dc65a1f98ba3f76d02ac6f0259018383870ba79fdeceb5936afa4d5730676d",
     "scene": "d57fc59640fc2e7357035dc0a61ba54bdd3c66bd9e42968d309c530a63d89080",
     "schema": 8

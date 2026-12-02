@@ -167,8 +167,8 @@ mod tests {
             "layout.grow" | "layout.shrink" | "layout.wider" | "layout.narrower" => return None,
             // Без названия у хоста, пока поповер воркспейса не виден в окне.
             "workspace.popover" => return None,
-            // Без названия у хоста, пока переключатель и форма области не видны в окне: группа
-            // `Space w` из одних скрытых продолжений не показывается.
+            // Скрыты в этой таблице названий: группа `Space w` из одних скрытых продолжений не
+            // показывается. Названия хоста — `which_titles` приложения.
             "workbench.switcher" | "workbench.new" => return None,
             action => action,
         };

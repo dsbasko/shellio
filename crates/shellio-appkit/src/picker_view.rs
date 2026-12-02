@@ -557,7 +557,7 @@ impl PickerBody {
 
 /// Узел в кадре `frame` виден в видимой области списка `seen` хотя бы частью по вертикали:
 /// правило `clipped` съёмщика прототипа (`r.bottom <= c.top || r.top >= c.bottom`).
-fn in_view(frame: Frame, seen: Frame) -> bool {
+pub(crate) fn in_view(frame: Frame, seen: Frame) -> bool {
     frame.y + frame.height > seen.y && frame.y < seen.y + seen.height
 }
 

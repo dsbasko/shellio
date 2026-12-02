@@ -2619,8 +2619,29 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/projects.js`, `prototype/js/core/commands.js`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] форма новой рабочей области по прототипу: «Название», «Начать с» — «Терминал», «Агент», «Ревью» недоступны с объяснением по `workbench_templates`, «Новый worktree» недоступен с объяснением по `worktree`; названия which-key `Space w n`, `Space w w`
-- [ ] правка прототипа «`data-ck` переключателя; `Space w n` — переключатель worktree и выбор шаблонов недоступны каждый по своему признаку», состояния `workbench-switcher`, `workbench-new` с рецептами, полный `make passports`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 43.2».
+
+⚠️ Деление задачи: форма с недоступными «Начать с» и «Новый worktree» требует новых частей тела sheet (выборы `.opt` под полем формы, переключатель `.toggle`, которого в `shellio-appkit` нет) и второго состояния — с полным `make passports` в итерацию не помещается. В итерацию вошли переключатель целиком (ключи сверки продукта, `data-ck` прототипа, `workbench-switcher`) и названия which-key; форма, правка `S.newWorkbench` и `workbench-new` — задача ➕ 43.2.1. Журнал, «Деление».
+
+⚠️ Решение исполнителя: текст групп подсказки шапки переключателя ключа не несёт — у прототипа это голый текст между `kbd`, обёртка в `span` сняла бы `kbd + kbd { margin-left: 3px }` у `←` и `⏎` и сдвинула эталон 43.1; сверяются плашки `chrome.switcher.hint.<группа>.key.<n>`. Журнал, «Ключи».
+
+⚠️ Решение исполнителя: привязки `<leader>w n` и `<leader>w w` стоят в таблице по умолчанию после `<leader>t` и до зон, а не после зон (задача 42): порядок продолжений which-key — порядок таблицы, у прототипа группа `w` идёт между `t` и `z` (`wb.*` — `commands.js:114`, зоны — `:139`). Журнал, «Which-key».
+
+⚠️ Правка вне списка файлов: `prototype/js/core/keyboard.js` (`LEADER_P16` с `wb.new` и `wb.switch`), `crates/shellio-keymap/src/` (порядок таблицы, тестовые названия), `crates/shellio-conformance/src/keys.rs` и `cdp.rs` (шаблоны и виды ключей `chrome.switcher.*`), `docs/ux.md` (группа «Рабочая область» лидера); рубеж расширен `shellio-keymap`.
+
+- [x] форма новой рабочей области по прототипу: «Название», «Начать с» — «Терминал», «Агент», «Ревью» недоступны с объяснением по `workbench_templates`, «Новый worktree» недоступен с объяснением по `worktree`; названия which-key `Space w n`, `Space w w` (сделаны названия which-key: `which_titles::HOST` — «Новая рабочая область», «Переключить проект или рабочую область», группа `w` «Рабочая область» между `t` и `z`; форма — задача ➕ 43.2.1)
+- [x] правка прототипа «`data-ck` переключателя; `Space w n` — переключатель worktree и выбор шаблонов недоступны каждый по своему признаку», состояния `workbench-switcher`, `workbench-new` с рецептами, полный `make passports` (сделаны `data-ck` переключателя от `chrome.switcher` и ключи сверки тех же частей в `ui.inspect` продукта, `LEADER_P16` прототипа, состояние `workbench-switcher` с рецептом `hide_zone left` + `key Space w w`, полный `make passports` — код 0, 228 ячеек, перенятые 220 паспортов без `validity` совпадают с HEAD, кроме ожидаемого `whichkey-leader` (группа `w`), новые — `workbench-switcher`; `Space w n` с недоступными и `workbench-new` — задача ➕ 43.2.1)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"` (с `shellio-keymap`: код 0 со второго прогона, 1083 теста, `task-43.2/check-fast-2.log`; первый — `cargo fmt`)
+
+### Task 43.2.1: ➕ Новая область (этап 11): форма по прототипу, правка прототипа и пересъём
+
+Передача задачи 43.2: у `CAP_LATER` прототипа (`commands.js:8`) нет объяснений для `worktree` и `workbench_templates` — `S.capLater` для них пуст, текст выбрать и записать ⚠️; подпись переключателя worktree прототипа берёт `S.wb().repo` и путь `~/src/orbit-api` — выбрать текст, который продукт может дать. Выбор `.opt` с радио — `SheetOption` (`sheet_rows.rs`), форма с полем — `SheetForm` (`sheet_form.rs`, ключи `sheet.body.content.form.*`); переключателя `.toggle` (`K.toggle`, `kit.js:105`) в `shellio-appkit` нет. `LEADER_P16` уже содержит `wb.new`: рецепт `workbench-new` — `key Space w n`.
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `prototype/js/core/commands.js`, `conformance/registry.toml`, `conformance/recipes/`
+
+- [ ] форма новой рабочей области по прототипу: «Название», «Начать с» — «Терминал», «Агент», «Ревью» недоступны с объяснением по `workbench_templates`, «Новый worktree» недоступен с объяснением по `worktree`
+- [ ] правка прототипа «`Space w n` — переключатель worktree и выбор шаблонов недоступны каждый по своему признаку» с `data-ck` частей формы, состояние `workbench-new` с рецептом, полный `make passports`
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-conformance"`
 
 ### Task 44: Переключатель и новая область (этап 11): пункты
@@ -2634,6 +2655,8 @@
 ### Task 45: Рубеж этапа 11
 
 Передача задачи 41.1: встроенного экрана не было в задачах 37, 41 и 41.1 — тёмные снимки `appkit.sh`, `layout.sh`, `plugins.sh`, пиксельные поля сверки, `key-latency-120` и `palette-latency` судит этот рубеж на встроенном дисплее 120 Гц; без него — снова `not_run` «нет встроенного экрана» с передачей. База ключей сверки вне `status.*` — `target/runs/20261128-navigator-panel/task-41.1/cur.keys`.
+
+Передача задачи 43.2: ожидаемый `fail` `workbench-switcher` — подпись ветки строк области прототипа (`feature/sso-login`, `main`; строка 36 против 26 продукта, бэклог `prototype-switcher-workbench-branch-without-source`); текст групп подсказки шапки ключа не несёт.
 
 Передача задачи 41.2: ожидаемые `fail` сверки этапа 10 — `ws-cli-move`: маршрут Home; `ws-move-block`: нет «Отменить» препятствия и его следствия, блок «Нет аккаунта…» прототипа (тело на 40 выше, бэклог `prototype-move-sheet-account-note-without-source`), радиус `opt.N.radio` 0 паспорта (бэклог `passport-percent-radius-read-as-zero`); `project-forget` — только известные классы. Escape не дошёл до владельца в `dark-high` `ws-move-block` один раз (мера, бэклог `ws-move-block-escape-left-the-sheet-open`): ошибка исполнения роняет `conformance.sh` кодом 1 и останавливает `make e2e` до `keyboard.sh` — при повторе это повод перезапустить цель. Отсечение обхода `AX_CK_JS` исполнено только на трёх состояниях этапа 10: остальные шаги `press_control` и `set_field` впервые судит этот рубеж.
 

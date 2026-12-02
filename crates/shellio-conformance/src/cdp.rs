@@ -125,12 +125,17 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
                     | "status.toast.list"
                     | "chrome.workspace.popover"
                     | "chrome.picker"
+                    | "chrome.switcher"
                     | "sheet"
             ) =>
         {
             ElementKind::Plate
         }
         "div" if matches!(ck, "palette.empty" | "chrome.picker.list.empty") => ElementKind::Text,
+        // Текст пустой колонки переключателя — блок `.pad.row-s`.
+        "div" if ck.starts_with("chrome.switcher.") && ck.ends_with(".list.empty") => {
+            ElementKind::Text
+        }
         // Подписи заглушки и пустой части прототип рисует блочными элементами.
         "div" if matches!(last, "label" | "title" | "hint") => ElementKind::Text,
         // Подзаголовок и примечания sheet прототип рисует блочными элементами.

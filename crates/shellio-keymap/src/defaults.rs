@@ -97,9 +97,13 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 65] = [
     // прототипа (`commands.js`): клавиша `:`, в палитре не показывается.
     (Ctx::Navigation, ":", "cmdline.open", None),
     // Лидер P1.6 (ADR-0010, «Уточнено в P1.6 (планирование): наложения») в порядке команд
-    // прототипа: палитра, терминал, зоны, поповер воркспейса.
+    // прототипа: палитра, терминал, рабочая область, зоны, поповер воркспейса.
     (Ctx::Navigation, "<leader><leader>", "palette.open", None),
     (Ctx::Navigation, "<leader>t", "panel.open.terminal", None),
+    // Рабочая область (`wb.new` и `wb.switch` прототипа, `commands.js`): команды прототипа идут
+    // после терминала и до зон, группа `w` which-key стоит между `t` и `z`.
+    (Ctx::Navigation, "<leader>w n", "workbench.new", None),
+    (Ctx::Navigation, "<leader>w w", "workbench.switcher", None),
     (
         Ctx::Navigation,
         "<leader>z h",
@@ -108,9 +112,6 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 65] = [
     ),
     (Ctx::Navigation, "<leader>z j", "layout.toggle.bottom", None),
     (Ctx::Navigation, "<leader>z l", "layout.toggle.side", None),
-    // Рабочая область (`wb.new` и `wb.switch` прототипа, `commands.js`): после зон.
-    (Ctx::Navigation, "<leader>w n", "workbench.new", None),
-    (Ctx::Navigation, "<leader>w w", "workbench.switcher", None),
     // Поповер воркспейса (`ws.switch` прототипа, `Space W`): команда прототипа идёт после зон.
     (Ctx::Navigation, "<leader>W", "workspace.popover", None),
     (Ctx::Navigation, "Ctrl-o", "history.back", None),

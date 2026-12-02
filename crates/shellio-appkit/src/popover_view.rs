@@ -717,10 +717,16 @@ impl Popover {
                         .with_ck(text.clone()),
                 );
             } else {
+                // Ключи плашек — `<ck>.hint.<группа>.key.<n>` с единицы. Текст групп у прототипа —
+                // голый текст между `kbd`: обёртка сняла бы `kbd + kbd`, ключа у него нет.
                 for (at, (keys, text)) in self.meter.borrow().groups.iter().enumerate() {
                     let group = format!("{ck}.meter.{at}");
+                    let keyed = format!("{ck}.hint.{}", at + 1);
                     for (n, key) in keys.iter().enumerate() {
-                        nodes.push(key.node(&format!("{group}.key.{n}"), ck));
+                        nodes.push(
+                            key.node(&format!("{group}.key.{n}"), ck)
+                                .with_ck(format!("{keyed}.key.{}", n + 1)),
+                        );
                     }
                     nodes.push(inspect::typeset_node(
                         &format!("{group}.text"),

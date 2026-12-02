@@ -52,6 +52,35 @@ pub const TEMPLATES: &[&str] = &[
     "chrome.picker.catalog.label",
     "chrome.picker.action.{n}",
     "chrome.picker.action.{n}.label",
+    // Переключатель «Проект и рабочая область»: плашки групп подсказки шапки, строка «Сейчас» с «Вернуть»,
+    // поле, две колонки — заголовок, список со строками и текстом пустой колонки, линия между ними.
+    "chrome.switcher",
+    "chrome.switcher.title",
+    "chrome.switcher.hint.{n}.key.{n}",
+    "chrome.switcher.now.closed",
+    "chrome.switcher.now.label",
+    "chrome.switcher.now.project",
+    "chrome.switcher.now.dot",
+    "chrome.switcher.now.workbench",
+    "chrome.switcher.now.removed",
+    "chrome.switcher.now.restore",
+    "chrome.switcher.now.restore.label",
+    "chrome.switcher.field",
+    "chrome.switcher.projects.title",
+    "chrome.switcher.projects.list",
+    "chrome.switcher.projects.list.empty",
+    "chrome.switcher.projects.row.{n}",
+    "chrome.switcher.projects.row.{n}.icon",
+    "chrome.switcher.projects.row.{n}.label",
+    "chrome.switcher.projects.row.{n}.sub",
+    "chrome.switcher.workbenches.title",
+    "chrome.switcher.workbenches.list",
+    "chrome.switcher.workbenches.list.empty",
+    "chrome.switcher.workbenches.row.{n}",
+    "chrome.switcher.workbenches.row.{n}.icon",
+    "chrome.switcher.workbenches.row.{n}.label",
+    "chrome.switcher.workbenches.row.{n}.sub",
+    "chrome.switcher.divider.{n}",
     "chrome.search",
     "chrome.search.icon",
     "chrome.search.label",
@@ -738,6 +767,63 @@ mod tests {
             assert!(Surface::Layout.owns(key), "{key}");
         }
         assert!(check_key("chrome.workspace.popover.row.1.trail").is_err());
+    }
+
+    #[test]
+    fn switcher_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        use crate::registry::Surface;
+        for (tag, key, kind) in [
+            ("div", "chrome.switcher", ElementKind::Plate),
+            ("span", "chrome.switcher.title", ElementKind::Text),
+            ("kbd", "chrome.switcher.hint.1.key.2", ElementKind::Badge),
+            ("span", "chrome.switcher.now.closed", ElementKind::Text),
+            ("b", "chrome.switcher.now.project", ElementKind::Text),
+            ("span", "chrome.switcher.now.workbench", ElementKind::Text),
+            (
+                "button",
+                "chrome.switcher.now.restore",
+                ElementKind::Control,
+            ),
+            (
+                "span",
+                "chrome.switcher.now.restore.label",
+                ElementKind::Text,
+            ),
+            (
+                "div",
+                "chrome.switcher.projects.list",
+                ElementKind::Container,
+            ),
+            (
+                "div",
+                "chrome.switcher.workbenches.list.empty",
+                ElementKind::Text,
+            ),
+            (
+                "div",
+                "chrome.switcher.projects.row.2",
+                ElementKind::Container,
+            ),
+            (
+                "svg",
+                "chrome.switcher.workbenches.row.1.icon",
+                ElementKind::Icon,
+            ),
+            (
+                "span",
+                "chrome.switcher.projects.row.1.sub",
+                ElementKind::Text,
+            ),
+            ("div", "chrome.switcher.divider.1", ElementKind::Container),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+            assert!(Surface::Layout.owns(key), "{key}");
+        }
+        assert!(check_key("chrome.switcher.hint.1.text").is_err());
+        assert!(check_key("chrome.switcher.now.area").is_err());
     }
 
     #[test]

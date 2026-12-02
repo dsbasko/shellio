@@ -458,10 +458,11 @@ impl PopoverUi {
         let mut nodes = self.view.inspect();
         let body = format!("{}.body", content.ck);
         if switcher.is_some() {
-            nodes.extend(
-                self.switcher
-                    .inspect(&body, &format!("{}.rows", content.ck)),
-            );
+            nodes.extend(self.switcher.inspect(
+                &body,
+                &format!("{}.rows", content.ck),
+                &content.ck,
+            ));
             return nodes;
         }
         if lines.is_some() {

@@ -27,6 +27,7 @@ use crate::layer::{self, without_actions};
 use crate::overview::SECTION_KERN;
 use crate::own::{Callback, Detach, bind_target};
 use crate::picker_body::picker_empty_layout;
+use crate::picker_view::in_view;
 use crate::popover_rows::{
     PopoverRow, PopoverRows, PopoverRowsIntent, PopoverRowsState, reveal, typeset,
 };
@@ -386,9 +387,14 @@ impl SwitcherBody {
             }
             self.field.ns_view().setFrame(frames.field.rect());
             for (at, (views, layout)) in self.columns.iter().zip(&frames.columns).enumerate() {
+                // Заголовок шириной набора, как `.sec-t` прототипа и заголовки разделов обзора.
+                let title = Frame {
+                    width: typeset(&views.title).min(layout.title.width),
+                    ..layout.title
+                };
                 views
                     .title
-                    .setFrame(style::label_field_rect(&self.host, layout.title));
+                    .setFrame(style::label_field_rect(&self.host, title));
                 views.clip.setFrame(layout.list.rect());
                 let content = spec.lists[at];
                 let max = (content - layout.list.height).max(0.0);
@@ -538,9 +544,10 @@ impl SwitcherBody {
     /// Узлы тела для `ui.inspect` внутри тела поповера `parent`: строка «Сейчас»
     /// `<parent>.content.now.*`, поле `<parent>.content.field`, колонки
     /// `<parent>.content.<projects|workbenches>` с заголовком `.title`, списком `.list` и его
-    /// строками `<rows>.<projects|workbenches>`, линия `<parent>.content.divider`. Ключей сверки
-    /// у частей тела нет: `data-ck` переключателя прототип ещё не размечает.
-    pub fn inspect(&self, parent: &str, rows: &str) -> Vec<InspectNode> {
+    /// строками `<rows>.<projects|workbenches>`, линия `<parent>.content.divider`. Ключи сверки —
+    /// от `ck`: `now.<часть>`, `field`, `<колонка>.title|list|list.empty|row.<n>`, `divider.1`;
+    /// строка за видимой областью колонки ключа не несёт.
+    pub fn inspect(&self, parent: &str, rows: &str, ck: &str) -> Vec<InspectNode> {
         let content = format!("{parent}.content");
         let mut nodes = vec![inspect::node(
             &content,
@@ -552,31 +559,31 @@ impl SwitcherBody {
         )];
         let state = self.state.borrow();
         let now = format!("{content}.now");
-        let mut labels: Vec<(&str, &NSTextField)> = Vec::new();
+        let now_ck = format!("{ck}.now");
+        let mut labels: Vec<(&str, &str, &NSTextField)> = Vec::new();
         match &state.now {
-            None => labels.push(("closed", &self.closed)),
+            None => labels.push(("closed", "closed", &self.closed)),
             Some(now) => {
                 labels.extend([
-                    ("label", &*self.label),
-                    ("project", &*self.project),
-                    ("dot", &*self.dot),
-                    ("area", &*self.area),
+                    ("label", "label", &*self.label),
+                    ("project", "project", &*self.project),
+                    ("dot", "dot", &*self.dot),
+                    ("area", "workbench", &*self.area),
                 ]);
                 if now.removed {
-                    labels.push(("removed", &self.removed));
+                    labels.push(("removed", "removed", &self.removed));
                 }
             }
         }
-        for (name, field) in labels {
-            nodes.push(inspect::typeset_node(
-                &format!("{now}.{name}"),
-                "Label",
-                &content,
-                field,
-            ));
+        for (name, key, field) in labels {
+            nodes.push(
+                inspect::typeset_node(&format!("{now}.{name}"), "Label", &content, field)
+                    .with_ck(format!("{now_ck}.{key}")),
+            );
         }
         if state.now.as_ref().is_some_and(|now| now.removed) {
             let id = format!("{now}.restore");
+            let key = format!("{now_ck}.restore");
             let mut node = inspect::node(
                 &id,
                 "Button",
@@ -586,55 +593,79 @@ impl SwitcherBody {
                 None,
             );
             node.facts.label = Some(RESTORE.to_owned());
-            nodes.push(node);
+            nodes.push(node.with_ck(key.clone()));
+            nodes.push(
+                inspect::typeset_node(&format!("{id}.label"), "Label", &id, self.restore.label())
+                    .with_ck(format!("{key}.label")),
+            );
         }
+        let field = format!("{content}.field");
         nodes.extend(
             self.field
-                .inspect(&format!("{content}.field"), Some(&content)),
+                .inspect(&field, Some(&content))
+                .into_iter()
+                .map(|node| {
+                    if node.id == field {
+                        node.with_ck(format!("{ck}.field"))
+                    } else {
+                        node
+                    }
+                }),
         );
         for (name, views, column) in [
             ("projects", &self.columns[0], &state.columns[0]),
             ("workbenches", &self.columns[1], &state.columns[1]),
         ] {
             let base = format!("{content}.{name}");
-            nodes.push(inspect::typeset_node(
-                &format!("{base}.title"),
-                "Label",
-                &content,
-                &views.title,
-            ));
+            let column_ck = format!("{ck}.{name}");
+            nodes.push(
+                inspect::typeset_node(&format!("{base}.title"), "Label", &content, &views.title)
+                    .with_ck(format!("{column_ck}.title")),
+            );
             let list = format!("{base}.list");
-            nodes.push(inspect::node(
+            let clip = inspect::node(
                 &list,
                 "SwitcherList",
                 Some(&content),
                 &views.clip,
                 None,
                 None,
-            ));
+            )
+            .with_ck(format!("{column_ck}.list"));
+            let seen = clip.facts.frame;
+            nodes.push(clip);
             if column.rows.is_empty() {
-                nodes.push(inspect::typeset_node(
-                    &format!("{list}.empty"),
-                    "Label",
-                    &list,
-                    &views.empty,
-                ));
+                nodes.push(
+                    inspect::typeset_node(&format!("{list}.empty"), "Label", &list, &views.empty)
+                        .with_ck(format!("{column_ck}.list.empty")),
+                );
             } else {
                 nodes.extend(
                     views
                         .rows
-                        .inspect(&format!("{rows}.{name}"), Some(&list), None),
+                        .inspect(&format!("{rows}.{name}"), Some(&list), Some(&column_ck))
+                        .into_iter()
+                        .map(|mut node| {
+                            if !in_view(node.facts.frame, seen) {
+                                node.ck = None;
+                            }
+                            node
+                        }),
                 );
             }
         }
-        nodes.push(inspect::node(
-            &format!("{content}.divider"),
-            "Divider",
-            Some(&content),
-            &self.divider,
-            None,
-            None,
-        ));
+        let divider = format!("{content}.divider");
+        nodes.push(
+            inspect::node(
+                &divider,
+                "Divider",
+                Some(&content),
+                &self.divider,
+                None,
+                None,
+            )
+            .with_ck(format!("{ck}.divider.1")),
+        );
         nodes
     }
 }

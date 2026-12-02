@@ -39,8 +39,9 @@
   const starts = (a, p) => a.length > p.length && p.every((x, i) => x === a[i]);
 
   // Лидер мира сцены сверки: продолжения `Space` есть только у действий продукта — палитра,
-  // открытие терминала, зоны и поповер воркспейса. Терминал называется как строка палитры того же действия.
-  const LEADER_P16 = { palette: null, 'terminal.new': 'Открыть: Терминал', 'zone.left': null, 'zone.bottom': null, 'zone.right': null, 'ws.switch': null };
+  // открытие терминала, рабочая область, зоны и поповер воркспейса. Терминал называется как строка
+  // палитры того же действия.
+  const LEADER_P16 = { palette: null, 'terminal.new': 'Открыть: Терминал', 'wb.new': null, 'wb.switch': null, 'zone.left': null, 'zone.bottom': null, 'zone.right': null, 'ws.switch': null };
 
   S.bindings = () => {
     const out = [];

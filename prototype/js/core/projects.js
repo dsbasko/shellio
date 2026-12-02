@@ -732,10 +732,14 @@
     const cur = S.wb(); const ws = St.route.ws;
     const st = { q: '', project: cur ? cur.project : null, wb: cur ? cur.id : null, col: 1 };
     // Строка «Сейчас» описывает открытое место, а не выбранного кандидата.
+    // Ключи сверки — от `chrome.switcher`: части строки «Сейчас» `now.*`, поле, колонки
+    // `projects` и `workbenches` с заголовком, списком, строками и текстом пустой колонки, линия.
+    const ck = 'chrome.switcher';
+    const now = (part) => `data-ck="${ck}.now.${part}"`;
     const here = () => {
-      if (!cur) return '<div class="sw-now">Проект не открыт</div>';
+      if (!cur) return `<div class="sw-now"><span ${now('closed')}>Проект не открыт</span></div>`;
       const pr = W.projects[cur.project];
-      return `<div class="sw-now" title="${esc(pr.title)} · ${esc(cur.title)}"><span>Сейчас:</span><b>${esc(pr.title)}</b><span>·</span><span class="sw-area">${esc(cur.title)}</span>${pr.removedAt ? `<span>· Убран</span>${K.btn('Вернуть', { small: true, kind: 'flat', do: 'restoreHere' })}` : ''}</div>`;
+      return `<div class="sw-now" title="${esc(pr.title)} · ${esc(cur.title)}"><span ${now('label')}>Сейчас:</span><b ${now('project')}>${esc(pr.title)}</b><span ${now('dot')}>·</span><span class="sw-area" ${now('workbench')}>${esc(cur.title)}</span>${pr.removedAt ? `<span ${now('removed')}>· Убран</span>${K.btn('Вернуть', { small: true, kind: 'flat', do: 'restoreHere', ck: `${ck}.now.restore` })}` : ''}</div>`;
     };
     const prL = () => {
       const g = S.projectGroups(ws);
@@ -758,12 +762,12 @@
     };
     const reveal = () => { S.renderNow(); const el = document.querySelector(`.sw-${st.col} .row.on`); if (el) el.scrollIntoView({ block: 'nearest' }); };
     const pop = S.popover(anchor('.ws-btn'), {
-      title: 'Проект и рабочая область', width: 520, state: st,
-      head: `<span class="meter">${K.kbd('Up')}${K.kbd('Down')} строка &nbsp; ${K.kbd('Left')}${K.kbd('Right')} колонка &nbsp; ${K.kbd('Enter')} открыть</span>`,
-      body: () => `${here()}<div style="padding:0 10px 8px">${K.field({ bind: 'q', value: st.q, placeholder: 'Найти проект' }).replace('<input', '<input data-autofocus')}</div>${K.cols([
-        { w: '240px', html: `<div class="sw-1">${K.sec(st.q.trim() ? 'Проекты' : 'Недавние проекты')}<div class="sw-list">${prL().map((p) => K.row({ k: p.id, icon: 'folder', title: esc(p.title), sub: repoWord(p.repos.length), on: st.project === p.id, quiet: st.col !== 1, do: 'pr', arg: p.id })).join('') || '<div class="pad row-s">Ничего не найдено</div>'}</div></div>` },
-        { html: `<div class="sw-2">${K.sec('Рабочая область')}<div class="sw-list">${wbL().map((w) => K.row({ k: w.id, icon: 'grid', title: esc(w.title), sub: w.branch, on: st.wb === w.id, quiet: st.col !== 2, do: 'wb', arg: w.id })).join('') || '<div class="pad row-s">Первая область создастся при открытии</div>'}</div></div>` },
-      ])}`,
+      title: 'Проект и рабочая область', width: 520, state: st, ck,
+      head: `<span class="meter">${K.kbd('Up', `${ck}.hint.1.key.1`)}${K.kbd('Down', `${ck}.hint.1.key.2`)} строка &nbsp; ${K.kbd('Left', `${ck}.hint.2.key.1`)}${K.kbd('Right', `${ck}.hint.2.key.2`)} колонка &nbsp; ${K.kbd('Enter', `${ck}.hint.3.key.1`)} открыть</span>`,
+      body: () => `${here()}<div style="padding:0 10px 8px">${K.field({ bind: 'q', value: st.q, placeholder: 'Найти проект', ck: `${ck}.field` }).replace('<input', '<input data-autofocus')}</div>${K.cols([
+        { w: '240px', html: `<div class="sw-1">${K.sec(st.q.trim() ? 'Проекты' : 'Недавние проекты', '', `${ck}.projects`)}<div class="sw-list" data-ck="${ck}.projects.list">${prL().map((p, i) => K.row({ k: p.id, ck: `${ck}.projects.row.${i + 1}`, icon: 'folder', title: esc(p.title), sub: repoWord(p.repos.length), on: st.project === p.id, quiet: st.col !== 1, do: 'pr', arg: p.id })).join('') || `<div class="pad row-s" data-ck="${ck}.projects.list.empty">Ничего не найдено</div>`}</div></div>` },
+        { html: `<div class="sw-2">${K.sec('Рабочая область', '', `${ck}.workbenches`)}<div class="sw-list" data-ck="${ck}.workbenches.list">${wbL().map((w, i) => K.row({ k: w.id, ck: `${ck}.workbenches.row.${i + 1}`, icon: 'grid', title: esc(w.title), sub: w.branch, on: st.wb === w.id, quiet: st.col !== 2, do: 'wb', arg: w.id })).join('') || `<div class="pad row-s" data-ck="${ck}.workbenches.list.empty">Первая область создастся при открытии</div>`}</div></div>` },
+      ], '', ck)}`,
       on: { pr: (a) => { st.project = a; st.col = 1; st.wb = null; fix(); }, wb: (a, o) => { st.wb = a; go(o); }, restoreHere: (_, o) => { S.ov.pop(o); S.projRestore(cur.project); } },
       onKey: (e, tok, o) => {
         if (tok === 'Left') { st.col = 1; reveal(); return true; }
