@@ -21,6 +21,12 @@ use crate::notifications::projects_word;
 pub const SUB: &str = "Запущенные процессы продолжат работу и не перезапустятся.";
 /// Примечание, пока список препятствий не пуст.
 pub const NOTE: &str = "Перенос станет доступен, когда список будет пуст";
+/// Ширина плашки (`width: 520`).
+pub const WIDTH: f64 = 520.0;
+/// Начало id строки цели: `target.<воркспейс>`.
+pub const TARGET_ROW: &str = "target.";
+/// Начало id строки «Вместе с ним»: `peer.<проект>`.
+pub const PEER_ROW: &str = "peer.";
 
 /// Отказ открыть sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,6 +297,29 @@ impl MoveSheet {
         }
         self.stage = Stage::Preview;
         vec![self.preview()]
+    }
+
+    /// Нажатие строки `row` тела: строка цели выбирает воркспейс, «Вместе с …» строки
+    /// препятствия — «Перенести вместе» с его связанным проектом. Остальное ничего не делает.
+    pub fn press(&mut self, state: &State, row: &str) -> Vec<Effect> {
+        if let Some(target) = row.strip_prefix(TARGET_ROW) {
+            return match target.parse() {
+                Ok(target) => self.choose(state, target),
+                Err(_) => Vec::new(),
+            };
+        }
+        let Stage::Shown(preview) = &self.stage else {
+            return Vec::new();
+        };
+        let peer = preview
+            .obstacles
+            .iter()
+            .find(|obstacle| obstacle.cause.id == row)
+            .and_then(|obstacle| obstacle.peer);
+        match peer {
+            Some(peer) => self.together(peer),
+            None => Vec::new(),
+        }
     }
 
     /// «Перенести»: только при пустом списке препятствий.
@@ -676,6 +705,41 @@ mod tests {
             ]
         );
         assert_eq!(sheet.together(pr(2)), [], "ждёт новый состав");
+    }
+
+    /// Нажатие строки тела: «Вместе с …» препятствия — «Перенести вместе», строка цели — выбор
+    /// воркспейса; строка без связанного проекта и неизвестный id ничего не делают.
+    #[test]
+    fn a_pressed_row_grows_the_set_or_chooses_the_target() {
+        let mut state = state();
+        state.workspaces.extend([workspace(6, "Песочница", 3)]);
+        let (mut sheet, _) = MoveSheet::start(&state, &[pr(1)], None).unwrap();
+        let value = preview(
+            vec![
+                cause("task", CauseKind::Assignment, pr(1), &[pr(2)]),
+                cause("mr", CauseKind::ExternalWrite, pr(1), &[]),
+            ],
+            Vec::new(),
+        );
+        sheet.answered(&state, Ok(&value));
+        assert_eq!(sheet.press(&state, "mr"), []);
+        assert_eq!(sheet.press(&state, "нет"), []);
+        assert_eq!(sheet.press(&state, &format!("{TARGET_ROW}x")), []);
+        let face = sheet.face(&state).unwrap();
+        assert_eq!(face.obstacles[0].id, "task");
+        assert_eq!(
+            sheet.press(&state, "task"),
+            [
+                Effect::Lock(vec![pr(1), pr(2)]),
+                Effect::Preview(mv(&[pr(1), pr(2)], ws(2), true))
+            ]
+        );
+        sheet.answered(&state, Ok(&preview(Vec::new(), Vec::new())));
+        assert_eq!(
+            sheet.press(&state, &format!("{TARGET_ROW}{}", ws(6))),
+            [Effect::Preview(mv(&[pr(1), pr(2)], ws(6), true))]
+        );
+        assert_eq!(sheet.target(), ws(6));
     }
 
     #[test]

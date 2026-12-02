@@ -2403,9 +2403,30 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `plugins/navigator/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`
 
-- [ ] sheet переноса в окне, `m` в навигаторе
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 39».
+
+⚠️ Решение исполнителя: задача не помещается в итерацию и делится по правилу плана: здесь — владелец sheet переноса в окне, замок, шаги и ответы, `m` и «Перенести сюда»; тело sheet с нажимаемыми целью и «Вместе с …», дымовой прогон бандла, правка прототипа, состояния и `make passports` — задача ➕ 39.1; журнал, «Task 39».
+
+⚠️ Решение исполнителя: `m` навигатора — действие `navigator.move` с намерением `project.move` без поля `workspace`; хост ведёт такое намерение в sheet переноса окна (`HostIntent::MoveSheet`), а не в ядро: цель выбирает sheet, область `all` намерение без цели не получает; журнал, «`m` и путь намерения».
+
+⚠️ Решение исполнителя: sheet переноса — свой владелец окна `SheetOwner::Move(поколение)` (`owner: "move"` в `ui.overlay`, протокол прежний по прецеденту `catalog`); признак sheet без набора он не ставит — его замок ставит `MoveLock`, и каждый путь закрытия снимает его в `sync_move_sheet`; журнал, «Владелец и замок».
+
+- [x] sheet переноса в окне, `m` в навигаторе (в итерацию вошло: владелец `SheetOwner::Move`, ячейка `MOVE` с моделью и `MoveLock`, исполнение `Effect` по порядку — отказ замка закрывает sheet, команды sheet через `try_request_in_sheet` с маркером, ответ — модели на главном потоке по поколению, смена причин — `refresh`; один обработчик `open_move_sheet` у `m` навигатора и «Перенести сюда» формы каталога; тело — строки sheet: цели, «Вместе с ним», «Сначала разберите» со счётчиком, «Вместе с …» — текстом справа; нажимаемые цель и «Вместе с …» и дымовой прогон — задача ➕ 39.1)
+- [x] правка прототипа «`data-ck` sheet переноса, "Забыть" и возврата», фикстура причин сцены, состояния `ws-move-block`, `ws-cli-move`, `project-forget`, полный `make passports`; рецепт с причинами готовит профиль штатным CLI, останавливает владельца, пишет `fixtures/causes.json` с полученными id и запускает тот же профиль, наблюдаемая причина проверяется `query.causes` до снимка (перенесено целиком в задачу ➕ 39.1: прототип не уходит вперёд продукта, тело sheet ещё не по эталону)
+- [x] рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance"` (с `shellio-control` из-за `SheetOwnerView::Move`: код 0, `task-39/check-fast-2.log`; первый прогон — код 2 только на `cargo fmt`; потребитель `shellioctl` — `cargo test --locked -p shellioctl`, отказов нет)
+
+### Task 39.1: ➕ Перенос (этап 10): тело sheet переноса и сверка
+
+Передача задачи 39: окно открывает sheet переноса (`open_move_sheet` в `apps/shellio/src/window_ui.rs`, состав — `catalog_ui::move_content`), нажатие строки тела уже разбирает `MoveSheet::press` (`target.<воркспейс>` — выбор цели, id препятствия — «Вместе с …») через `SheetFormIntent::RowButton`, но строки sheet (`SheetPart`) не нажимаются: нужен вид целей `.opt` с `K.radio` и малой кнопки «Вместе с …» в `.row-r` (`shellio-appkit`, `sheet_rows.rs`). «Перенести» массовой панели каталога (`Action::Move` плагина `projects`) окно не открывает.
+`m` дописан в конец `ROW_KEYS` (`plugins/navigator/src/ask.rs`), порядок которого и до этого не совпадал с таблицей ADR-0010 (`a` вторым); порядок на поведение не влияет.
+Не сделано из передачи задачи 38: `RestorePrompt` (`restore_sheet.rs`) в окне не вызывается — `Enter` на строке «Убран» навигатора и открытие области убранного проекта; тихий возврат требует `Notifications::settle` при любом исходе.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/`, `plugins/navigator/src/`, `prototype/js/core/projects.js`, `conformance/registry.toml`, `conformance/recipes/`
+
+- [ ] сначала дымовой прогон бандла с изолированным `SHELLIO_STATE_DIR` на сделанном задачей 39: `m` открывает sheet, CLI `project move` — `move_sheet_open`, после `Esc` CLI-перенос проходит; затем тело sheet переноса по прототипу: цели `.opt` с радио нажатием, «Вместе с …» малой кнопкой строки препятствия, ключи сверки; «Перенести» пункта меню и массовой панели каталога (`ProjectAction::Move`, `Action::Move` плагина `projects`) открывает тот же sheet окна; «Вернуть и открыть» в окне (`Enter` на «Убран», область убранного проекта); тот же прогон после тела: «Перенести вместе» снимает поручение
 - [ ] правка прототипа «`data-ck` sheet переноса, "Забыть" и возврата», фикстура причин сцены, состояния `ws-move-block`, `ws-cli-move`, `project-forget`, полный `make passports`; рецепт с причинами готовит профиль штатным CLI, останавливает владельца, пишет `fixtures/causes.json` с полученными id и запускает тот же профиль, наблюдаемая причина проверяется `query.causes` до снимка
-- [ ] рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance"`
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio plugin-navigator shellio-conformance"`
 
 ### Task 40: Перенос (этап 10): пункты
 

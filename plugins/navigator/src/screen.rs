@@ -402,6 +402,7 @@ impl Screen {
                 RowKeyAction::Open
                 | RowKeyAction::ToggleListed
                 | RowKeyAction::Remove
+                | RowKeyAction::Move
                 | RowKeyAction::OrderUp
                 | RowKeyAction::OrderDown => None,
             },

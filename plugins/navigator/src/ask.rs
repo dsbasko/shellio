@@ -22,16 +22,20 @@ pub enum RowKeyAction {
     OrderUp,
     /// `J`: ниже в списке.
     OrderDown,
+    /// `m`: sheet переноса. Цель выбирает sheet окна: намерение `project.move` уходит без
+    /// воркспейса.
+    Move,
 }
 
 impl RowKeyAction {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Open,
         Self::ToggleListed,
         Self::Remove,
         Self::Restore,
         Self::OrderUp,
         Self::OrderDown,
+        Self::Move,
     ];
 }
 
@@ -62,11 +66,12 @@ pub const RESTORE: &str = "navigator.restore";
 pub const LIST_UP: &str = "navigator.list_up";
 /// `J`: ниже в списке.
 pub const LIST_DOWN: &str = "navigator.list_down";
+/// `m`: sheet переноса проекта.
+pub const MOVE: &str = "navigator.move";
 
 /// Клавиши строки проекта по умолчанию и имена их действий, в порядке таблицы ADR-0010. `Enter`,
-/// `l` и `h` — общий набор `LIST_KEYS`, `/` — `panel.filter`; `m` привязывает задача sheet
-/// переноса.
-pub const ROW_KEYS: [(&str, &str, RowAction); 7] = [
+/// `l` и `h` — общий набор `LIST_KEYS`, `/` — `panel.filter`.
+pub const ROW_KEYS: [(&str, &str, RowAction); 8] = [
     ("x", HIDE, RowAction::Key(RowKeyAction::ToggleListed)),
     ("a", PICK, RowAction::Pick),
     ("r", RENAME, RowAction::Rename),
@@ -74,6 +79,7 @@ pub const ROW_KEYS: [(&str, &str, RowAction); 7] = [
     ("J", LIST_DOWN, RowAction::Key(RowKeyAction::OrderDown)),
     ("K", LIST_UP, RowAction::Key(RowKeyAction::OrderUp)),
     ("u", RESTORE, RowAction::Key(RowKeyAction::Restore)),
+    ("m", MOVE, RowAction::Key(RowKeyAction::Move)),
 ];
 
 /// Действие строки по имени действия keymap. `None` — имя не из [`ROW_KEYS`].
@@ -150,6 +156,7 @@ pub fn row_ask(row: &Row, projections: &Projections, key: RowKeyAction) -> Optio
                     id,
                 )),
                 RowKeyAction::Remove => Some(set(Intent::ProjectRemove, id)),
+                RowKeyAction::Move => Some(set(Intent::ProjectMove, id)),
                 RowKeyAction::OrderUp => order(row, projections, -1),
                 RowKeyAction::OrderDown => order(row, projections, 1),
             }
@@ -403,6 +410,11 @@ mod tests {
             on_project(&world, "b", RowKeyAction::Remove),
             Some((Intent::ProjectRemove, json!({"projects": ["b"]})))
         );
+        // `m`: перенос без цели — её выбирает sheet окна.
+        assert_eq!(
+            on_project(&world, "b", RowKeyAction::Move),
+            Some((Intent::ProjectMove, json!({"projects": ["b"]})))
+        );
     }
 
     #[test]
@@ -494,7 +506,7 @@ mod tests {
     #[test]
     fn row_keys_name_actions_of_the_plugin_once_each() {
         let mut keys: Vec<&str> = ROW_KEYS.iter().map(|(key, _, _)| *key).collect();
-        assert_eq!(keys, ["x", "a", "r", "D", "J", "K", "u"]);
+        assert_eq!(keys, ["x", "a", "r", "D", "J", "K", "u", "m"]);
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), ROW_KEYS.len());

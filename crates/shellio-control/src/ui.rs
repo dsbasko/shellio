@@ -1305,6 +1305,8 @@ pub enum SheetOwnerView {
     /// Форма каталога окна: добавление папок, итоги поиска в папке или предложение для занятого
     /// корня.
     Catalog,
+    /// Sheet переноса проектов окна.
+    Move,
 }
 
 impl SheetOwnerView {
@@ -1315,6 +1317,7 @@ impl SheetOwnerView {
             Self::Workspace => "workspace",
             Self::Home => "home",
             Self::Catalog => "catalog",
+            Self::Move => "move",
         }
     }
 }
@@ -3694,6 +3697,11 @@ mod tests {
         assert_eq!(json["overlay"]["sheet"]["owner"], "catalog");
         assert!(json["overlay"]["sheet"].get("panel").is_none());
         assert_eq!(SheetOwnerView::Catalog.as_str(), "catalog");
+        assert_eq!(SheetOwnerView::Move.as_str(), "move");
+        assert_eq!(
+            serde_json::to_value(SheetOwnerView::Move).unwrap(),
+            serde_json::json!("move")
+        );
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
             UiReply::Overlay(Box::new(catalog))

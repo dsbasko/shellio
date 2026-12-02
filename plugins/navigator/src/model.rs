@@ -110,6 +110,8 @@ pub enum Command {
     ListUp {},
     #[serde(rename = "navigator.restore")]
     Restore {},
+    #[serde(rename = "navigator.move")]
+    Move {},
 }
 
 pub struct Model;
@@ -151,7 +153,8 @@ impl PanelModel for Model {
             | Command::Remove {}
             | Command::ListDown {}
             | Command::ListUp {}
-            | Command::Restore {} => Err(Refusal::new(
+            | Command::Restore {}
+            | Command::Move {} => Err(Refusal::new(
                 "name",
                 VIEW_ACTION,
                 "действие исполняет вид панели",

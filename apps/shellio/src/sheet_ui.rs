@@ -29,6 +29,8 @@ pub enum SheetOwner {
     /// Форма каталога окна своего поколения: этап формы держит окно, что делает действие, решает
     /// оно же.
     Catalog(u64),
+    /// Sheet переноса окна своего поколения: состав и замок держит окно.
+    Move(u64),
 }
 
 /// Тело-владелец sheet, которому уходит исход: тело панели или тело Home.
@@ -46,12 +48,17 @@ impl SheetOwner {
             Self::Workspace(_) => SheetOwnerView::Workspace,
             Self::Home(_) => SheetOwnerView::Home,
             Self::Catalog(_) => SheetOwnerView::Catalog,
+            Self::Move(_) => SheetOwnerView::Move,
         }
     }
 
     fn panel(self) -> Option<SheetBody> {
         match self {
-            Self::Gallery | Self::Workspace(_) | Self::Home(_) | Self::Catalog(_) => None,
+            Self::Gallery
+            | Self::Workspace(_)
+            | Self::Home(_)
+            | Self::Catalog(_)
+            | Self::Move(_) => None,
             Self::Panel(body) => Some(body),
         }
     }
@@ -59,7 +66,7 @@ impl SheetOwner {
     /// Тело, которому уходит исход sheet; у пробного sheet и форм окна его нет.
     fn teller(self) -> Option<Teller> {
         match self {
-            Self::Gallery | Self::Workspace(_) | Self::Catalog(_) => None,
+            Self::Gallery | Self::Workspace(_) | Self::Catalog(_) | Self::Move(_) => None,
             Self::Panel(body) => Some(Teller::Panel(body)),
             Self::Home(body) => Some(Teller::Home(body)),
         }
@@ -375,6 +382,8 @@ mod tests {
     fn catalog_form_is_a_window_form_of_its_generation() {
         let form = SheetOwner::Catalog(4);
         assert_eq!(form.view(), SheetOwnerView::Catalog);
+        assert_eq!(SheetOwner::Move(1).view(), SheetOwnerView::Move);
+        assert_eq!(SheetOwner::Move(1).teller(), None);
         assert_eq!(form.panel(), None);
         assert_eq!(form.teller(), None);
         let mut owners = Owners::default();

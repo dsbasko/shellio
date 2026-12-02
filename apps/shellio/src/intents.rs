@@ -29,6 +29,8 @@ pub enum HostIntent {
     /// Форма добавления каталога на вкладке из `args` (`project.add_form`).
     ProjectAddForm,
     Notify,
+    /// Sheet переноса окна (`project.move` без воркспейса цели): цель выбирает пользователь.
+    MoveSheet,
 }
 
 impl HostIntent {
@@ -38,6 +40,7 @@ impl HostIntent {
             HostIntent::ProjectPicker => Intent::ProjectPicker.name(),
             HostIntent::ProjectAddForm => Intent::ProjectAddForm.name(),
             HostIntent::Notify => Intent::Notify.name(),
+            HostIntent::MoveSheet => Intent::ProjectMove.name(),
         }
     }
 }
@@ -147,7 +150,15 @@ pub fn route_in(
     intent: Intent,
     args: Value,
 ) -> Result<Routed, Refusal> {
-    let scope = match lane(intent) {
+    // Перенос без цели (`m` навигатора, пункт меню) открывает sheet переноса окна: цель, состав и
+    // препятствия показывает sheet, команду с целью подаёт он же.
+    let lane = match lane(intent) {
+        Lane::Core(_) if intent == Intent::ProjectMove && args.get("workspace").is_none() => {
+            Lane::Host(HostIntent::MoveSheet)
+        }
+        lane => lane,
+    };
+    let scope = match lane {
         Lane::Host(intent) => {
             return Ok(Routed::Host {
                 intent,
@@ -500,6 +511,12 @@ mod tests {
                 Intent::ProjectAddForm,
                 HostIntent::ProjectAddForm,
                 json!({"tab": "scan"}),
+            ),
+            // `m` навигатора: перенос без цели открывает sheet переноса окна.
+            (
+                Intent::ProjectMove,
+                HostIntent::MoveSheet,
+                json!({"projects": [uuid(2)]}),
             ),
         ] {
             let routed = route(Some(&world.state), world.terminal, intent, args.clone());

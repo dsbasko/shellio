@@ -40,6 +40,7 @@ use shellio::key_actions::{self, KeyAction};
 use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, WindowMode};
+use shellio::move_sheet::{self, MoveLock, MoveSheet};
 use shellio::notifications::{self, NotificationId, Notifications, Tone};
 use shellio::owner;
 use shellio::palette_latency::{self, Change, PaletteLatency, Sample, Shown};
@@ -166,6 +167,10 @@ thread_local! {
     static CATALOG: RefCell<Option<CatalogSlot>> = const { RefCell::new(None) };
     /// Номер последней открытой формы каталога.
     static CATALOG_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// Sheet переноса окна (`SheetOwner::Move`): поколение, модель и замок в акторе.
+    static MOVE: RefCell<Option<MoveSlot>> = const { RefCell::new(None) };
+    /// Номер последнего открытого sheet переноса.
+    static MOVE_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Системный выбор папок на экране: события ввода идут ему, а не маршрутизатору.
     static FOLDER_PANEL: Cell<bool> = const { Cell::new(false) };
 }
@@ -177,6 +182,14 @@ struct CatalogSlot {
     stage: Stage,
     /// Отмена поданного `project.scan`.
     scan: Option<ScanCancel>,
+}
+
+/// Открытый sheet переноса: модель и замок не `Copy`, поэтому живут здесь, а владелец sheet несёт
+/// только номер поколения. Поздний ответ сверяет номер.
+struct MoveSlot {
+    generation: u64,
+    sheet: MoveSheet,
+    lock: MoveLock,
 }
 
 /// Серия измерителя задержки палитры обычного окна. Строки пишутся только после `ui.latency`:
@@ -604,6 +617,35 @@ fn run_host(
                 ))
             }
         }
+        // `m` навигатора: перенос без цели открывает sheet переноса окна.
+        HostIntent::MoveSheet => {
+            let projects: Vec<ProjectId> = args
+                .get("projects")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| Refusal::new("args", "invalid_args", error.to_string()))?
+                .unwrap_or_default();
+            let own = with_mirror_state(|state| {
+                state.is_some_and(|state| {
+                    state.window.active_workspace == Some(source)
+                        && projects.iter().all(|project| {
+                            state
+                                .projects
+                                .get(project)
+                                .is_some_and(|record| record.workspace == source)
+                        })
+                })
+            });
+            if !own {
+                return Err(Refusal::new(
+                    "",
+                    "stale",
+                    "Воркспейс уже сменился: действие не выполнено",
+                ));
+            }
+            open_move_sheet(&projects, None)
+        }
         HostIntent::ProjectsManage => {
             let context = CatalogContext::from_args(args)
                 .map_err(|error| Refusal::new("args", "invalid_args", error.to_string()))?;
@@ -985,6 +1027,7 @@ impl OwnerWindow {
         self.sync_project_picker();
         self.sync_workspace_form();
         self.sync_catalog_form();
+        self.sync_move_sheet();
         self.sync_which_view();
         self.sync_hint_view();
         self.sync_cmdline_view();
@@ -1021,7 +1064,11 @@ impl OwnerWindow {
     /// Тело, чей sheet заменён другим владельцем, получает закрытие без действия.
     fn open_sheet(&mut self, open: SheetOpen) {
         self.close_popover();
-        let marks = !matches!(open.owner, SheetOwner::Gallery);
+        // Sheet переноса ставит свой замок на набор: признак без набора заменил бы его в акторе.
+        let marks = !matches!(open.owner, SheetOwner::Gallery | SheetOwner::Move(_));
+        if matches!(open.owner, SheetOwner::Move(_)) {
+            unmark_sheet(self.sheet_marker.take());
+        }
         let (actions, replaced) = self.sheet.open(&self.window, open);
         with_router(|router| router.open_sheet(actions));
         // Пробный sheet галереи признака не ставит: воркспейсов в галерее нет.
@@ -1059,6 +1106,7 @@ impl OwnerWindow {
     fn sync_sheet_owner(&mut self) {
         self.sync_workspace_form();
         self.sync_catalog_form();
+        self.sync_move_sheet();
         let layout = self.layout.as_ref();
         let holder = match self.sheet.owner() {
             Some(SheetOwner::Panel(body)) => {
@@ -1067,7 +1115,12 @@ impl OwnerWindow {
             Some(SheetOwner::Home(body)) => {
                 layout.map_or(Holder::Gone, |layout| layout.home_sheet_holder(body))
             }
-            Some(SheetOwner::Gallery | SheetOwner::Workspace(_) | SheetOwner::Catalog(_))
+            Some(
+                SheetOwner::Gallery
+                | SheetOwner::Workspace(_)
+                | SheetOwner::Catalog(_)
+                | SheetOwner::Move(_),
+            )
             | None => {
                 return;
             }
@@ -1188,6 +1241,51 @@ impl OwnerWindow {
             None => self.finish_sheet(Closing::Dismiss),
             Some(view) => {
                 if let Some(actions) = self.sheet.update(&self.window, form_content(&view, &name)) {
+                    with_router(|router| router.set_sheet_actions(actions));
+                }
+            }
+        }
+    }
+
+    /// Sheet переноса следует за sheet окна и зеркалом. Ячейка, чей sheet уже не открыт любым
+    /// путём (`Esc`, действие, замена, закрытие окна), освобождается и снимает замок; воркспейса
+    /// источника больше нет — sheet закрывается без действия; иначе состав обновляется на месте.
+    fn sync_move_sheet(&mut self) {
+        let open = match self.sheet.owner() {
+            Some(SheetOwner::Move(generation)) => Some(generation),
+            _ => None,
+        };
+        let stale = MOVE.with(|slot| {
+            let mut slot = slot.try_borrow_mut().ok()?;
+            let generation = slot.as_ref()?.generation;
+            (open != Some(generation)).then(|| slot.take()).flatten()
+        });
+        if let Some(stale) = stale {
+            release_move(stale);
+        }
+        let Some(generation) = open else {
+            return;
+        };
+        let face = with_mirror_state(|state| {
+            let state = state?;
+            MOVE.with(|slot| {
+                let slot = slot.try_borrow().ok()?;
+                let slot = slot.as_ref().filter(|slot| slot.generation == generation)?;
+                Some(slot.sheet.face(state))
+            })
+        });
+        match face {
+            // Зеркало или ячейка заняты: состав обновит следующий оборот.
+            None => {}
+            Some(None) => {
+                self.finish_sheet(Closing::Dismiss);
+                if let Some(slot) = MOVE.with(|slot| slot.borrow_mut().take()) {
+                    release_move(slot);
+                }
+            }
+            Some(Some(face)) => {
+                let content = catalog_ui::move_content(&face);
+                if let Some(actions) = self.sheet.update(&self.window, content) {
                     with_router(|router| router.set_sheet_actions(actions));
                 }
             }
@@ -3642,6 +3740,7 @@ fn read_causes() {
                 let changed = CAUSES.with(|causes| causes.borrow_mut().accept(revision, view));
                 if changed {
                     with_window(|owner| owner.render_layout(app));
+                    refresh_move();
                 }
             }),
             Ok(_) => {}
@@ -5557,6 +5656,7 @@ fn run_sheet_action(app: &App, index: usize) {
     enum Window {
         Workspace(Form, String),
         Catalog(u64),
+        Move(u64),
     }
     let form = with_window(|owner| {
         let kind = owner.sheet.owner()?;
@@ -5571,6 +5671,7 @@ fn run_sheet_action(app: &App, index: usize) {
                 return Some(Window::Workspace(form, owner.sheet.form_name().to_owned()));
             }
             SheetOwner::Catalog(generation) => return Some(Window::Catalog(generation)),
+            SheetOwner::Move(generation) => return Some(Window::Move(generation)),
         }
         owner.bump();
         None
@@ -5579,6 +5680,7 @@ fn run_sheet_action(app: &App, index: usize) {
     match form {
         Some(Window::Workspace(form, name)) => run_form_action(app, form, &name, index),
         Some(Window::Catalog(generation)) => run_catalog_action(app, generation, index),
+        Some(Window::Move(generation)) => run_move_action(generation, index),
         None => {}
     }
 }
@@ -5682,6 +5784,7 @@ fn on_form_intent(app: &App, intent: SheetFormIntent) {
     let form = match owner {
         Some(SheetOwner::Workspace(form)) => form,
         Some(SheetOwner::Catalog(generation)) => return on_catalog_intent(app, generation, intent),
+        Some(SheetOwner::Move(generation)) => return on_move_intent(generation, intent),
         Some(SheetOwner::Gallery | SheetOwner::Panel(_) | SheetOwner::Home(_)) | None => return,
     };
     let up = match intent {
@@ -6098,14 +6201,14 @@ fn on_catalog_intent(app: &App, generation: u64, intent: SheetFormIntent) {
                     let tag = Sent::command(command.name(), &command, ReceiptSource::Button);
                     send_ui_in(app, scope, command, Some(tag));
                 }
-                // Sheet переноса в окне строит задача 39 плана `navigator-panel`: до неё форма
-                // остаётся открытой, а строка статуса объясняет, что действия ещё нет.
-                Some(Ok((offer, catalog_form::OfferRun::Move { .. }))) => {
-                    let message = format!("Действие «{}» пока недоступно", offer.title());
-                    with_window(|owner| {
-                        owner.show_status(Some(&message));
-                        owner.bump();
-                    });
+                // Sheet переноса заменяет форму; отказ его открыть оставляет форму с сообщением.
+                Some(Ok((_, catalog_form::OfferRun::Move { project, target }))) => {
+                    if let Err(refusal) = open_move_sheet(&[project], Some(target)) {
+                        with_window(|owner| {
+                            owner.show_status(Some(&refusal.message));
+                            owner.bump();
+                        });
+                    }
                 }
                 Some(Err(refused)) => refuse_catalog(refused),
                 None => {}
@@ -6327,6 +6430,229 @@ const fn opens(command: &Command) -> bool {
         command,
         Command::ProjectOpen { .. } | Command::FolderOpen { .. }
     )
+}
+
+/// Sheet переноса `projects` в воркспейс `target` или в первый другой живой воркспейс: `m`
+/// навигатора и «Перенести сюда» формы каталога. Открывается новым поколением вместо открытого
+/// sheet, затем ставит замок на набор и спрашивает состав. Окно скрыто, в галерее или под
+/// модальным наложением, набор не переносится — отказ с сообщением.
+fn open_move_sheet(projects: &[ProjectId], target: Option<WorkspaceId>) -> Result<(), Refusal> {
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    if modal || shown != Some(true) {
+        return Err(Refusal::new(
+            "",
+            "unavailable",
+            "Sheet переноса сейчас не открывается",
+        ));
+    }
+    let started = with_mirror_state(|state| {
+        let state = state?;
+        Some(
+            MoveSheet::start(state, projects, target).and_then(|(sheet, effects)| {
+                match sheet.face(state) {
+                    Some(face) => Ok((sheet, effects, face)),
+                    None => Err(move_sheet::Refused::Gone),
+                }
+            }),
+        )
+    });
+    let (sheet, effects, face) = match started {
+        None => return Err(bodies::refusal(&Failure::NoCore)),
+        Some(Err(refused)) => return Err(Refusal::new("", "move_refused", refused.message())),
+        Some(Ok(started)) => started,
+    };
+    let generation = MOVE_GENERATION.with(|last| {
+        last.set(last.get() + 1);
+        last.get()
+    });
+    let replaced = MOVE.with(|slot| {
+        slot.borrow_mut().replace(MoveSlot {
+            generation,
+            sheet,
+            lock: MoveLock::default(),
+        })
+    });
+    if let Some(replaced) = replaced {
+        release_move(replaced);
+    }
+    with_window(|owner| {
+        owner.open_sheet(SheetOpen {
+            owner: SheetOwner::Move(generation),
+            content: catalog_ui::move_content(&face),
+        });
+        owner.bump();
+    });
+    run_move(generation, effects);
+    Ok(())
+}
+
+/// Ячейка sheet переноса поколения `generation` меняется `edit`. `None` — sheet уже другой или
+/// закрыт.
+fn edit_move<R>(generation: u64, edit: impl FnOnce(&mut MoveSlot) -> R) -> Option<R> {
+    MOVE.with(|slot| {
+        let mut slot = slot.try_borrow_mut().ok()?;
+        slot.as_mut()
+            .filter(|slot| slot.generation == generation)
+            .map(edit)
+    })
+}
+
+/// Снимает замок закрытого sheet переноса.
+fn release_move(mut slot: MoveSlot) {
+    CORE.with(|core| {
+        if let Ok(core) = core.try_borrow()
+            && let Some(link) = core.as_ref()
+            && let Err(error) = slot.lock.release(&link.core)
+        {
+            owner::say_err(format_args!(
+                "shellio: замок sheet переноса не снят: {error}"
+            ));
+        }
+    });
+}
+
+/// Закрывает sheet переноса поколения `generation`, если он ещё открыт, с сообщением строки
+/// статуса: замок снимет синхронизация.
+fn close_move(generation: u64, message: Option<&str>) {
+    with_window(|owner| {
+        if owner.sheet.owner() == Some(SheetOwner::Move(generation)) {
+            owner.close_sheet();
+        }
+        if let Some(message) = message {
+            owner.show_status(Some(message));
+        }
+        owner.bump();
+    });
+}
+
+/// Шаги sheet переноса поколения `generation` по порядку: замок на набор, команды с маркером
+/// замка, закрытие, сообщение. Замок не поставлен — sheet закрывается: команды под прежним
+/// замком не подаются.
+fn run_move(generation: u64, effects: Vec<move_sheet::Effect>) {
+    for effect in effects {
+        match effect {
+            move_sheet::Effect::Lock(projects) => {
+                let locked = CORE.with(|core| {
+                    let core = core.try_borrow().ok()?;
+                    let link = core.as_ref()?;
+                    edit_move(generation, |slot| slot.lock.lock(&link.core, projects))
+                });
+                if !matches!(locked, Some(Ok(()))) {
+                    close_move(generation, Some("Ядро занято: перенос не начат"));
+                    return;
+                }
+            }
+            move_sheet::Effect::Preview(command) | move_sheet::Effect::Execute(command) => {
+                send_move(generation, command);
+            }
+            move_sheet::Effect::Close => close_move(generation, None),
+            move_sheet::Effect::Say(message) => close_move(generation, Some(&message)),
+        }
+    }
+    with_window(OwnerWindow::bump);
+}
+
+/// Команда sheet переноса поколения `generation` с маркером его замка: вход интерфейса, ядро
+/// пересчитывает препятствия и уводит окно за проектом. Ответ уходит модели на главном потоке.
+fn send_move(generation: u64, command: Command) {
+    let marker = MOVE.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        slot.as_ref()
+            .filter(|slot| slot.generation == generation)?
+            .lock
+            .marker()
+    });
+    let Some(marker) = marker else {
+        return close_move(generation, Some("Замок переноса не поставлен"));
+    };
+    let sent = CORE.with(|core| {
+        let core = core.try_borrow().ok()?;
+        let link = core.as_ref()?;
+        match link.core.try_request_in_sheet(marker, command) {
+            Ok(receipt) => {
+                link.runtime.spawn(async move {
+                    let outcome = match receipt.await {
+                        Ok(Ok(reply)) => Ok(reply),
+                        Ok(Err(error)) => Err(Failure::Core(error)),
+                        Err(_) => Err(Failure::NoReply),
+                    };
+                    defer(move |_| move_answered(generation, outcome));
+                });
+            }
+            Err(error) => defer(move |_| move_answered(generation, Err(Failure::Core(error)))),
+        }
+        Some(())
+    });
+    if sent.is_none() {
+        defer(move |_| move_answered(generation, Err(Failure::NoCore)));
+    }
+}
+
+/// Исход команды sheet переноса поколения `generation`: модель решает, показать состав, вернуть
+/// sheet с новым списком или закрыть его.
+fn move_answered(generation: u64, outcome: Result<Reply, Failure>) {
+    let effects = with_mirror_state(|state| {
+        let state = state?;
+        edit_move(generation, |slot| match &outcome {
+            Ok(Reply {
+                value: ReplyValue::Command(value),
+                ..
+            }) => slot.sheet.answered(state, Ok(value)),
+            Ok(_) => vec![
+                move_sheet::Effect::Close,
+                move_sheet::Effect::Say("Ядро ответило не так, как ожидалось".to_owned()),
+            ],
+            Err(Failure::Core(error)) => slot.sheet.answered(state, Err(error)),
+            Err(Failure::NoReply | Failure::NoCore) => vec![
+                move_sheet::Effect::Close,
+                move_sheet::Effect::Say("Ядро не ответило".to_owned()),
+            ],
+        })
+    });
+    if let Some(effects) = effects {
+        run_move(generation, effects);
+    }
+}
+
+/// Действие номер `index` sheet переноса: «Отменить» или «Перенести».
+fn run_move_action(generation: u64, index: usize) {
+    let effects = edit_move(generation, |slot| match index {
+        1 => slot.sheet.confirm(),
+        _ => slot.sheet.cancel(),
+    });
+    match effects {
+        Some(effects) => run_move(generation, effects),
+        None => close_move(generation, None),
+    }
+}
+
+/// Нажатие строки тела sheet переноса: выбор цели или «Вместе с …».
+fn on_move_intent(generation: u64, intent: SheetFormIntent) {
+    let SheetFormIntent::RowButton { row, .. } = intent else {
+        return;
+    };
+    let effects = with_mirror_state(|state| {
+        let state = state?;
+        edit_move(generation, |slot| slot.sheet.press(state, &row))
+    });
+    if let Some(effects) = effects {
+        run_move(generation, effects);
+    }
+}
+
+/// Причины в ядре сменились: открытый sheet переноса спрашивает состав заново.
+fn refresh_move() {
+    let refreshed = MOVE.with(|slot| {
+        let mut slot = slot.try_borrow_mut().ok()?;
+        let slot = slot.as_mut()?;
+        Some((slot.generation, slot.sheet.refresh()))
+    });
+    if let Some((generation, effects)) = refreshed
+        && !effects.is_empty()
+    {
+        run_move(generation, effects);
+    }
 }
 
 /// Признак открытого sheet в акторе без набора проектов. Очередь ядра занята или ядра нет — sheet

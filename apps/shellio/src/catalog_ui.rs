@@ -2,10 +2,11 @@
 //! папок, примечание и строки тела формы папок, кнопки подвала.
 
 use shellio::catalog_form::{self, View};
+use shellio::move_sheet;
 use shellio::workspace_form::Kind;
 use shellio_appkit::{
     ButtonKind, SheetBodyContent, SheetButton, SheetContent, SheetFolderField, SheetFolderRow,
-    SheetFolders, SheetFormButton, SheetShow, SheetTab,
+    SheetFolders, SheetFormButton, SheetPart, SheetRow, SheetShow, SheetTab,
 };
 
 /// Подпись кнопки системного выбора папок.
@@ -83,6 +84,81 @@ pub fn content(view: &View) -> SheetContent {
     }
 }
 
+/// Sheet переноса с составом `face` (`S.projMove` прототипа): «В воркспейс», «Вместе с ним»,
+/// «Сначала разберите» со счётчиком, примечание и кнопки «Отменить» и «Перенести». Строка цели
+/// несёт id `target.<воркспейс>`, строка «Вместе с ним» — `peer.<проект>`.
+pub fn move_content(face: &move_sheet::Face) -> SheetContent {
+    let mut parts = vec![SheetPart::Section {
+        title: "В воркспейс".to_owned(),
+        count: None,
+    }];
+    parts.extend(face.targets.iter().map(|target| {
+        SheetPart::Row(SheetRow {
+            id: format!("{}{}", move_sheet::TARGET_ROW, target.workspace),
+            icon: None,
+            title: target.title.clone(),
+            sub: Some(target.count.clone()),
+            trail: target.on.then(|| "✓".to_owned()),
+        })
+    }));
+    if !face.peers.is_empty() {
+        parts.push(SheetPart::Section {
+            title: "Вместе с ним".to_owned(),
+            count: None,
+        });
+        parts.extend(face.peers.iter().map(|peer| {
+            SheetPart::Row(SheetRow {
+                id: format!("{}{}", move_sheet::PEER_ROW, peer.id),
+                icon: Some(catalog_form::ICON.to_owned()),
+                title: peer.title.clone(),
+                sub: None,
+                trail: None,
+            })
+        }));
+    }
+    if !face.obstacles.is_empty() {
+        parts.push(SheetPart::Section {
+            title: "Сначала разберите".to_owned(),
+            count: Some(face.obstacles.len().to_string()),
+        });
+        parts.extend(face.obstacles.iter().map(|row| {
+            SheetPart::Row(SheetRow {
+                id: row.id.clone(),
+                icon: None,
+                title: row.title.clone(),
+                sub: row.sub.clone(),
+                trail: row
+                    .peer
+                    .as_ref()
+                    .map(|(_, title)| format!("Вместе с {title}")),
+            })
+        }));
+    }
+    SheetContent {
+        ck: catalog_form::CK.to_owned(),
+        icon: Some(catalog_form::ICON.to_owned()),
+        title: face.title.clone(),
+        sub: Some(face.sub.to_owned()),
+        note: face.note.map(str::to_owned),
+        width: Some(move_sheet::WIDTH),
+        body: SheetBodyContent::Parts(parts),
+        buttons: vec![
+            SheetButton {
+                title: "Отменить".to_owned(),
+                kind: ButtonKind::Plain,
+                enabled: true,
+                key: Some("Esc".to_owned()),
+            },
+            SheetButton {
+                title: "Перенести".to_owned(),
+                kind: ButtonKind::Primary,
+                enabled: face.ready,
+                key: Some("Enter".to_owned()),
+            },
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -90,6 +166,63 @@ mod tests {
     use shellio::catalog_form::{Button, Field, Find, Row, Tab, TabView};
 
     use super::*;
+
+    /// Sheet переноса: цели с отметкой выбранной, «Сначала разберите» со счётчиком и
+    /// «Вместе с …», примечание и недоступное «Перенести» при препятствиях.
+    #[test]
+    fn the_move_face_becomes_rows_and_the_footer() {
+        let face = move_sheet::Face {
+            title: "Перенести проект «payments-gateway»".to_owned(),
+            sub: move_sheet::SUB,
+            targets: vec![move_sheet::TargetRow {
+                workspace: "00000000-0000-0000-0000-0000000000a2".parse().unwrap(),
+                title: "Личное".to_owned(),
+                count: "2 проекта".to_owned(),
+                on: true,
+            }],
+            peers: Vec::new(),
+            obstacles: vec![move_sheet::Row {
+                id: "task".to_owned(),
+                title: "billing-core".to_owned(),
+                sub: Some("Поручение".to_owned()),
+                peer: Some((
+                    "00000000-0000-0000-0000-0000000000b2".parse().unwrap(),
+                    "billing-core".to_owned(),
+                )),
+            }],
+            note: Some(move_sheet::NOTE),
+            ready: false,
+        };
+        let content = move_content(&face);
+        assert_eq!(content.ck, "sheet");
+        assert_eq!(content.width, Some(move_sheet::WIDTH));
+        assert_eq!(content.note.as_deref(), Some(move_sheet::NOTE));
+        let SheetBodyContent::Parts(parts) = &content.body else {
+            panic!("тело — строки sheet");
+        };
+        let titles: Vec<String> = parts
+            .iter()
+            .map(|part| match part {
+                SheetPart::Section { title, count } => format!("{title} {count:?}"),
+                SheetPart::Row(row) => format!("{} {:?}", row.id, row.trail),
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "В воркспейс None",
+                "target.00000000-0000-0000-0000-0000000000a2 Some(\"✓\")",
+                "Сначала разберите Some(\"1\")",
+                "task Some(\"Вместе с billing-core\")",
+            ]
+        );
+        let buttons: Vec<(&str, bool)> = content
+            .buttons
+            .iter()
+            .map(|button| (button.title.as_str(), button.enabled))
+            .collect();
+        assert_eq!(buttons, [("Отменить", true), ("Перенести", false)]);
+    }
 
     #[test]
     fn the_model_view_becomes_the_folders_body_and_the_footer() {
