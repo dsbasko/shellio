@@ -135,12 +135,13 @@
   // Палитра
   const GROUPS = [['sess', 'Сессии'], ['prj', 'Проекты'], ['cmd', 'Команды'], ['proj', 'Рабочие области'], ['ws', 'Воркспейсы'], ['panel', 'Панели'], ['file', 'Файлы'], ['mr', 'Ревью'], ['demo', 'Сценарии']];
   const CATS = [['all', 'Всё'], ...GROUPS];
-  // Мир P1.6 сцены сверки: палитра выполняет команды и открывает панели, провайдеры поиска
-  // сущностей приходят в P1.7. Демо-мир прототипа сохраняет все группы.
-  const GROUPS_P16 = [['cmd', 'Команды'], ['panel', 'Панели']];
-  const CATS_P16 = [['all', 'Всё'], ...GROUPS_P16];
-  const groupsNow = () => (St.scene ? GROUPS_P16 : GROUPS);
-  const catsNow = () => (St.scene ? CATS_P16 : CATS);
+  // Мир P1.7 сцены сверки: группы — выдача провайдеров поиска продукта. Сессий до P2.1 нет,
+  // файлов и ревью мир сцены не описывает, новая группа «Демо» идёт после известных. Демо-мир
+  // прототипа сохраняет все группы.
+  const GROUPS_P17 = [['prj', 'Проекты'], ['cmd', 'Команды'], ['proj', 'Рабочие области'], ['ws', 'Воркспейсы'], ['panel', 'Панели'], ['demo', 'Демо']];
+  const CATS_P17 = [['all', 'Всё'], ...GROUPS_P17];
+  const groupsNow = () => (St.scene ? GROUPS_P17 : GROUPS);
+  const catsNow = () => (St.scene ? CATS_P17 : CATS);
   // Команды мира P1.6 в порядке commands.js; у выхода продукта есть Cmd-q.
   const COMMANDS_P16 = ['split.v', 'split.s', 'part.next', 'panel.close', 'panel.only', 'layout.equal', 'zoom', 'app.quit'];
   const KEYS_P16 = { 'app.quit': 'Cmd-q' };
@@ -211,8 +212,22 @@
     return S.panelsOf().filter((p) => { const def = S.plugins[p.plugin]; return !def.chromeless && !p.state.sid; }).map((p) => { const def = S.plugins[p.plugin]; return { cat: 'panel', icon: def.icon, title: def.tabTitle ? def.tabTitle(p) : def.title, sub: `панель · ${ZONE[S.groupOf(S.layout(), p.id).zone] || ''}`, run: () => S.focus(p.id) }; });
   }
 
+  // Строки провайдеров мира сцены по правилу продукта: проекты активного воркспейса (в списке, затем
+  // вне списка, без убранных; пять недавно открытых видны в «Всё» без запроса), их рабочие области
+  // с подписью проекта, другие воркспейсы. Проекты ранжируются общим совпадением по названию и
+  // подписи, как все строки.
+  function sceneItems() {
+    const g = S.projectGroups(St.route.ws);
+    const shown = [...g.listed, ...g.outside];
+    const recent = new Set(shown.filter((p) => p.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt).slice(0, 5).map((p) => p.id));
+    const projects = shown.map((p) => ({ cat: 'prj', near: recent.has(p.id), icon: 'folder', title: p.title, sub: `${S.fmt.plural(p.roots.length, 'репозиторий', 'репозитория', 'репозиториев')}${S.listed(p) ? '' : ', вне списка'}`, run: () => S.openProject(p.id) }));
+    const benches = shown.flatMap((p) => p.workbenches.map((id) => W.workbenches[id]).filter(Boolean).map((w) => ({ cat: 'proj', icon: 'branch', title: w.title, sub: p.title, run: () => S.go(w.id) })));
+    const spaces = S.workspaces().filter((w) => w.id !== St.route.ws).map((w) => ({ cat: 'ws', near: false, icon: 'folder', title: w.title, sub: 'перейти в воркспейс', run: () => S.goWs(w.id) }));
+    return [...projects, ...benches, ...spaces];
+  }
+
   function paletteItems() {
-    if (St.scene) return [...commandItems(), ...panelItems(), ...St.scene.catalog.map((c) => ({ cat: 'panel', icon: c.icon, title: `Открыть: ${c.title}`, sub: '', run: () => S.open(c.id, {}) }))];
+    if (St.scene) return [...sceneItems(), ...commandItems(), ...panelItems(), ...St.scene.catalog.map((c) => ({ cat: 'panel', icon: c.icon, title: `Открыть: ${c.title}`, sub: '', run: () => S.open(c.id, {}) }))];
     const out = [...sessionItems(), ...commandItems()];
     const g = S.projectGroups(St.route.ws);
     const shown = [...g.listed, ...g.outside];
@@ -243,6 +258,16 @@
       const shown = groups.map((g) => { const items = g.items.slice(0, Math.max(0, left)); left -= items.length; return { ...g, items }; }).filter((g) => g.items.length);
       return { groups: shown, flat: shown.flatMap((g) => g.items) };
     };
+    // Мир сцены: `Tab` идёт по кругу категорий к ближайшей непустой — у группы есть строки,
+    // совпавшие с запросом, без запроса любые, тихие тоже. Демо-мир перебирает все категории.
+    const stepCat = (st, dir) => {
+      const CATS = catsNow();
+      const q = (st.q || '').trim();
+      const full = (id) => id === 'all' || !St.scene || all.some((i) => i.cat === id && (!q || S.match(`${i.title} ${i.sub}`, q) > 0));
+      const n = Math.max(0, CATS.findIndex(([id]) => id === st.cat));
+      for (let k = 1; k <= CATS.length; k++) { const [id] = CATS[(n + dir * k + CATS.length * k) % CATS.length]; if (full(id)) return id; }
+      return 'all';
+    };
     const o = {
       type: 'palette', state: { q: '', cat, i: 0 },
       on: { pick: (a, x) => { const it = compute(x.state).flat[+a]; S.ov.pop(x); if (it) it.run(); } },
@@ -262,7 +287,7 @@
         if (tok === 'Esc' || tok === 'Cmd-k') { S.ov.pop(o); return true; }
         if (tok === 'Down' || tok === 'Ctrl-n' || tok === 'Ctrl-j') { o.state.i = Math.min(list.length - 1, o.state.i + 1); S.render(); return true; }
         if (tok === 'Up' || tok === 'Ctrl-p' || tok === 'Ctrl-k') { o.state.i = Math.max(0, o.state.i - 1); S.render(); return true; }
-        if (tok === 'Tab' || tok === 'Shift-Tab') { const CATS = catsNow(); const n = CATS.findIndex(([id]) => id === o.state.cat); o.state.cat = CATS[(n + (tok === 'Tab' ? 1 : CATS.length - 1)) % CATS.length][0]; o.state.i = 0; S.render(); return true; }
+        if (tok === 'Tab' || tok === 'Shift-Tab') { o.state.cat = stepCat(o.state, tok === 'Tab' ? 1 : -1); o.state.i = 0; S.render(); return true; }
         if (tok === 'Enter') { const it = list[o.state.i]; S.ov.pop(o); if (it) it.run(); return true; }
         return 'native';
       },

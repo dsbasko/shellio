@@ -400,6 +400,32 @@ pub fn recheck(fresh: &SearchResults, row: &SearchRow) -> Result<SearchAction, S
     }
 }
 
+/// Исход строки палитры перед исполнением.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaletteRun {
+    /// Строка провайдера прошла проверку: действие keymap и аргументы по свежей выдаче.
+    Run(String, Option<Value>),
+    /// Строка провайдера устарела: сообщение строки статуса, действия нет.
+    Stale(String),
+    /// Не строка провайдера (действие панели с фокусом): исполняется как есть.
+    Own,
+}
+
+/// Проверка строки палитры `id` перед исполнением: строка выдачи `shown`, по которой палитра была
+/// открыта, сверяется со свежей выдачей `fresh` ([`recheck`]).
+pub fn palette_run(shown: &SearchResults, fresh: &SearchResults, id: &str) -> PaletteRun {
+    let Some(row) = shown.row(id) else {
+        return PaletteRun::Own;
+    };
+    match recheck(fresh, row) {
+        Ok(action) => {
+            let (name, args) = row_action(&action);
+            PaletteRun::Run(name, args)
+        }
+        Err(stale) => PaletteRun::Stale(stale.message),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -921,6 +947,40 @@ mod tests {
         assert!(recheck(&after, &forged).is_err());
     }
 
+    /// Строка палитры перед исполнением: строка провайдера сверяется со свежей выдачей, действие
+    /// панели с фокусом не строка провайдера и идёт как есть.
+    #[test]
+    fn palette_row_is_checked_against_the_fresh_results() {
+        let registry = crate::plugins::registry().unwrap();
+        let mut state = world();
+        let shown = search(&registry, &projections(&state, 5));
+        if let Some(project) = state.projects.get_mut(&pr(2)) {
+            project.removed_at = Some(UnixMillis(2));
+        }
+        let fresh = search(&registry, &projections(&state, 6));
+
+        let shellio = format!("project:{}", wire(pr(1)));
+        assert_eq!(
+            palette_run(&shown, &fresh, &shellio),
+            PaletteRun::Run(
+                "project.open".to_owned(),
+                Some(json!({ "project": wire(pr(1)) }))
+            )
+        );
+        assert_eq!(
+            palette_run(&shown, &fresh, &format!("project:{}", wire(pr(2)))),
+            PaletteRun::Stale("«notes» больше нет: строка поиска устарела".to_owned())
+        );
+        assert_eq!(
+            palette_run(&shown, &fresh, "command:mode.toggle"),
+            PaletteRun::Run("mode.toggle".to_owned(), None)
+        );
+        assert_eq!(
+            palette_run(&shown, &fresh, "demo-native.set"),
+            PaletteRun::Own
+        );
+    }
+
     /// Провайдер нового плагина объединяет строки с хостом в известной группе и с демо-плагином
     /// в новой группе «Демо», а пространство id держит одинаковые местные id раздельно.
     #[test]
@@ -988,6 +1048,7 @@ mod tests {
     #[test]
     fn panels_and_commands_come_from_the_scene_of_the_palette() {
         use shellio_core::{Panel, PanelId, PluginId, layout_metrics};
+        use shellio_keymap::{Category, Keymap, Palette};
         use shellio_layout::{Part, SHARE_TOTAL};
 
         use crate::scene::Scene;
@@ -1078,6 +1139,22 @@ mod tests {
                 .iter()
                 .all(|row| row.title.starts_with("Открыть: "))
         );
+
+        // Рецепт `palette-tab-narrowed` в мире с проектами, областями и воркспейсами: «скрыть»
+        // совпадает только с командами сцены, `Tab` сужает до них.
+        let world = self::projections(&world(), 5);
+        let results = self::results(&registry, &world, &facts);
+        let source = palette_source(&results, &world, lists);
+        let keymap = Keymap::defaults(&[]).unwrap();
+        let mut palette = Palette::new(&source, &keymap, "скрыть", Category::All);
+        let names: Vec<String> = palette
+            .categories()
+            .iter()
+            .map(|category| category.name().to_owned())
+            .collect();
+        assert_eq!(names, ["all", "cmd"]);
+        palette.next_category();
+        assert_eq!(palette.category().name(), "cmd");
     }
 
     /// Мир `ws-300`: 45 зарегистрированных проектов, 4 в списке, один убранный и 300 вне списка.

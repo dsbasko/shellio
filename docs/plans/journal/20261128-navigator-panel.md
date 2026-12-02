@@ -4518,3 +4518,37 @@
 - `key_actions::tests::binding_args_are_parsed_strictly`: `panel.open.demo-list {"key": "c"}` — `Open` с аргументами, массив и строка — отказ; `every_action_of_the_table_and_of_the_registry_has_a_path` — `Open` без аргументов у каждого плагина; `scene::tests::open_panel_item_targets_the_workbench_open_at_the_press` — `PanelOpen` с аргументами; `empty_workbench` — «Терминал» тем же `Open`.
 - `make check-fast PKGS="shellio-keymap shellio shellio-conformance"` — код 0, 707 тестов (`target/runs/20261128-navigator-panel/task-48.1/check-fast-2.log`); прогон 1 — код 0 до отката галереи (`check-fast-1.log`).
 - Живое окно чтение ещё не исполняло: `:go` на живом владельце судит пункт `cmdline-go` задачи 49, палитру — ➕ 48.2.
+
+## Task 48.2
+
+Итерация 2026-12-02: видимая смена палитры окна — выдача провайдеров, проверка строки перед исполнением, правка прототипа сцены P1.7 и пересъём паспортов. Строки «Демо» сцены и `palette-providers` — задача ➕ 48.3, пункты `keyboard.sh` — ➕ 48.4.
+
+### Разделение
+
+- Граница взята из передачи задачи: окно, прототип и пересъём `palette-*` — одним коммитом, состояние `palette-providers` и пункты `keyboard.sh` отделяются.
+- Строки «Демо» уходят вместе с `palette-providers`: сцена должна их назвать, а `Plugin` каталога сцены (`crates/shellio-conformance/src/scene.rs`) объявлен с `deny_unknown_fields`, значит нужно новое поле схемы и правка `p15`, `p17`. В трёх пересъёмных состояниях «Демо» не видна: без запроса группа тихая, «скрыть» и «xyzzy» с её строками не совпадают.
+- `keyboard.sh` на этом коммите с продуктом расходится: пункты палитры читают `mode.toggle`, `layout.split.row`, `open.<плагин>` и цикл двух групп. Это пункты `scripts/e2e/`, они идут своей задачей ➕ 48.4, до неё `make e2e` не запускается (рубеж — задача 50).
+
+### Окно
+
+- `palette_search(panel, mode, then)` — выдача `search::results` по проекциям `active_projections()` (кэш тел, без зеркала — `Projections::default()`) и по фактам сцены той же панели и режима; `new_palette` строит из неё источник `search::palette_source(.., palette_source::lists(facts))` и возвращает палитру вместе с выдачей. Выдача хранится в `OverlayState.search` только у палитры; `cmdline_run` берёт одну палитру, проверки строки у него нет.
+- `run_palette_row` (единый путь `Enter` и щелчка) забирает показанную выдачу, читает `modal_source()` до `KeyRouter::close` и строит свежую выдачу по тем же панели и режиму. Решение — чистая `search::palette_run(shown, fresh, id)`: `Run(действие, аргументы)` по свежей строке, `Stale(сообщение)` — строка статуса ««<название>» больше нет: строка поиска устарела» без действия, `Own` — строка не из выдачи (действие панели с фокусом, `demo-native.set`), идёт как есть.
+
+### Прототип
+
+- `GROUPS_P17` сцены вместо `GROUPS_P16`: «Проекты», «Команды», «Рабочие области», «Воркспейсы», «Панели», «Демо» — порядок выдачи продукта (известные группы прототипа, затем новая). Сессий в мире сцены нет (`sessionsAbsent`), файлов и ревью сцена не описывает.
+- `sceneItems`: проекты активного воркспейса (`S.projectGroups` — в списке, затем вне списка, без убранных), подпись — число корней словом и «, вне списка», пять недавно открытых не тихие; рабочие области этих проектов в их порядке с подписью-проектом (ветки у продукта P1.7 нет); другие воркспейсы с подписью «перейти в воркспейс», тихие. Команды и панели — прежние строки сцены.
+- Ранжирование: строки сцены без `score`, общий `S.match` по «название подпись» — правило продукта задачи 48 (`projScore` не переносится, `SearchItem` корней не несёт). Демо-мир прототипа `projScore` сохраняет.
+- `Tab` и `Shift-Tab` сцены: по кругу категорий к ближайшей непустой — у группы есть строки, совпавшие с запросом, без запроса любые, тихие тоже (правило `Palette::categories` задачи 48). Демо-мир перебирает все категории, как раньше.
+- Сцена `p15`: проект `conformance-p` без `opened_ago_s` — `conformance.sh` пишет `last_opened_at = NULL` и сверяет это (`verify`), прототип даёт `lastOpenedAt` 0: в обоих «Проекты» без запроса тихие. В «Всё» без запроса добавляется группа «Рабочие области» с `conformance-wb` (подпись `conformance-p`) между «Командами» и «Панелями».
+- Сообщения `:go` задачи 47 в `overlays.js` уже стоят, правки нет.
+
+### Проверки
+
+- `search::tests::palette_row_is_checked_against_the_fresh_results` — `Run` для живого проекта и команды, `Stale` для убранного проекта, `Own` для действия панели.
+- `panels_and_commands_come_from_the_scene_of_the_palette` дополнен рецептом `palette-tab-narrowed` на сцене теста с проектами, областями и воркспейсами: «скрыть» оставляет категории `all`, `cmd`, `Tab` — `cmd`.
+- `make passports` — код 0, набор опубликован (`target/runs/20261128-navigator-panel/task-48.2/passports.log`); `palette-groups` получил группу «Рабочие области» с `conformance-wb`, «Проектов» в нём нет; прочие паспорта — новый штамп `prototype/`.
+- `make check-fast PKGS="shellio-keymap shellio shellio-conformance"` — код 0, 708 тестов (`check-fast-2.log`); прогон 1 — код 2 на `cargo fmt --check` (`check-fast-1.log`).
+- Живое окно палитру на провайдерах ещё не показывало: сверку `palette-*` с продуктом судит `make e2e` задачи 50, пункты палитры `keyboard.sh` — после ➕ 48.4.
+- `cargo test -p shellio-e2e` — 120 прошли, 1 упал: `coverage_subcommand_passes_the_recorded_p15_window` (`status.hint.1` записи окна `p15` против паспорта `layout-all-zones`), известный долг бэклога `status-line-v2-breaks-recorded-window-coverage`; паспорт `layout-all-zones` в коммите задачи изменил только штамп (`shellio-e2e.log`). Другие сценарии `scripts/e2e/` старые id палитры не читают.
+- Устаревшая строка палитры не пишет квитанцию: `run_palette_row` выходит до `run_action_with`. Передано задаче 49 (`search-stale`).

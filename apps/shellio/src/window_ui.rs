@@ -226,6 +226,9 @@ struct WhichState {
 struct OverlayState {
     kind: Option<OverlayKind>,
     palette: Option<Palette>,
+    /// Выдача провайдеров, по которой построена палитра: строка провайдера перед исполнением
+    /// сверяется с ней и со свежей выдачей.
+    search: Option<shellio_plugin_api::SearchResults>,
     /// Панель-источник палитры в момент открытия: строки её действий выполняются для неё, даже
     /// если маршрутизатор уже снял закрытую панель из источника.
     panel: Option<PanelId>,
@@ -6148,16 +6151,18 @@ fn on_overlay_open(app: &App, kind: OverlayKind, source: Option<ReceiptSource>) 
     }
     let fresh = OVERLAY.with(|state| state.borrow().kind != Some(kind));
     if fresh {
-        let (palette, panel) = match kind {
+        let (built, panel) = match kind {
             OverlayKind::Palette => modal_source()
                 .map(|(panel, mode)| (new_palette(panel, mode), panel))
                 .unwrap_or_default(),
             OverlayKind::Hints | OverlayKind::Cmdline => (None, None),
         };
+        let (palette, search) = built.unzip();
         OVERLAY.with(|state| {
             let mut state = state.borrow_mut();
             *state = OverlayState::fresh(kind);
             state.palette = palette;
+            state.search = search;
             state.panel = panel;
         });
     }
@@ -8062,10 +8067,20 @@ fn modal_source() -> Option<(Option<PanelId>, Mode)> {
     .flatten()
 }
 
-/// Палитра из сцены, реестра и действующей таблицы для панели-источника `panel` в режиме `mode`.
-fn new_palette(panel: Option<PanelId>, mode: Mode) -> Option<Palette> {
+/// Выдача провайдеров поиска по проекциям активного воркспейса и сцене палитры панели-источника
+/// `panel` в режиме `mode`; `then` получает выдачу, проекции и факты сцены.
+fn palette_search<R>(
+    panel: Option<PanelId>,
+    mode: Mode,
+    then: impl FnOnce(
+        shellio_plugin_api::SearchResults,
+        &shellio_plugin_api::Projections,
+        &Facts<'_>,
+    ) -> R,
+) -> Option<R> {
     let registry = plugins::shared_registry().ok()?;
-    let source = with_window(|owner| {
+    let projections = active_projections().unwrap_or_default();
+    with_window(|owner| {
         let dark = matches!(
             owner.window.selection().cell.cell.appearance,
             Appearance::Dark
@@ -8073,19 +8088,33 @@ fn new_palette(panel: Option<PanelId>, mode: Mode) -> Option<Palette> {
         let layout = owner.layout.as_ref();
         let scene = layout.and_then(LayoutUi::scene);
         let resolve = |name: &str| layout?.resolve_args(panel?, name);
-        palette_source::source(&Facts {
+        let facts = Facts {
             scene,
             registry: &registry,
             panel,
             mode,
             dark,
             resolve: &resolve,
-        })
+        };
+        let results = search::results(&registry, &projections, &facts);
+        then(results, &projections, &facts)
+    })
+}
+
+/// Палитра из выдачи провайдеров поиска, сцены и действующей таблицы для панели-источника
+/// `panel` в режиме `mode` вместе с выдачей, по которой она построена.
+fn new_palette(
+    panel: Option<PanelId>,
+    mode: Mode,
+) -> Option<(Palette, shellio_plugin_api::SearchResults)> {
+    let (source, results) = palette_search(panel, mode, |results, projections, facts| {
+        let source = search::palette_source(&results, projections, palette_source::lists(facts));
+        (source, results)
     })?;
     KEYMAP.with(|slot| {
         let slot = slot.borrow();
         let keymap = &slot.as_ref()?.keymap;
-        Some(Palette::new(&source, keymap, "", Category::All))
+        Some((Palette::new(&source, keymap, "", Category::All), results))
     })
 }
 
@@ -8128,14 +8157,37 @@ fn palette_key(palette: &mut Palette, chord: Chord) -> Option<PaletteRow> {
 /// Выполнение строки палитры по правилу «Выполнение»: палитра закрывается, источнику
 /// возвращаются фокус и режим, затем действие идёт тем же обработчиком, что клавиша, с одной
 /// записью кольца квитанций: `source` — клавиша `Enter` или щелчок по строке.
+///
+/// Строка провайдера поиска перед исполнением сверяется со свежей выдачей по фактам той же
+/// панели и режима (`search::palette_run`): устаревшая называется в строке статуса без действия.
 fn run_palette_row(app: &App, row: PaletteRow, source: ReceiptSource) {
-    let panel = OVERLAY.with(|state| state.borrow().panel);
+    let (panel, shown) = OVERLAY.with(|state| {
+        let mut state = state.borrow_mut();
+        (state.panel, state.search.take())
+    });
+    let checked = shown.and_then(|shown| {
+        let (from, mode) = modal_source()?;
+        palette_search(from, mode, |fresh, _, _| {
+            search::palette_run(&shown, &fresh, &row.id)
+        })
+    });
     if let Some(modal) = with_router(KeyRouter::close).flatten() {
         restore_source(modal);
     }
-    let action = Action {
-        name: row.action,
-        args: row.args,
+    let action = match checked {
+        Some(search::PaletteRun::Stale(message)) => {
+            with_window(|owner| {
+                owner.show_status(Some(&message));
+                owner.bump();
+            });
+            mark_status();
+            return;
+        }
+        Some(search::PaletteRun::Run(name, args)) => Action { name, args },
+        Some(search::PaletteRun::Own) | None => Action {
+            name: row.action,
+            args: row.args,
+        },
     };
     run_action_with(app, action, Some(source), false, panel);
 }
@@ -8189,7 +8241,7 @@ fn cmdline_run(app: &App, text: String) -> Option<CmdlineRunView> {
         });
         (panel, Mode::Navigation)
     });
-    let palette = new_palette(source.0, source.1);
+    let palette = new_palette(source.0, source.1).map(|(palette, _)| palette);
     let rows = palette.as_ref().map_or(&[][..], Palette::rows);
     let resolved = shellio_keymap::resolve_cmdline(&text, rows);
     let mut view = CmdlineRunView {

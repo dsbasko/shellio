@@ -3272,7 +3272,7 @@
     {
       "ck": "palette.group.2",
       "frame": {
-        "h": 270.000000,
+        "h": 66.000000,
         "w": 638.000000,
         "x": 271.000000,
         "y": 497.390625
@@ -3294,7 +3294,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght2580000",
-            "glyphs": 6
+            "glyphs": 15
           }
         ],
         "family": "-apple-system",
@@ -3311,7 +3311,7 @@
       "letter_spacing": 0.660000,
       "line_height": 18.000000,
       "parent": "palette.group.2",
-      "text": "Панели",
+      "text": "Рабочие области",
       "truncated": false,
       "visible": true
     },
@@ -3356,7 +3356,7 @@
         "y": 539.390625
       },
       "icon": {
-        "name": "field",
+        "name": "branch",
         "size": 14.000000
       },
       "kind": "icon",
@@ -3376,7 +3376,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
-            "glyphs": 10
+            "glyphs": 14
           }
         ],
         "family": "-apple-system",
@@ -3385,14 +3385,14 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 73.531250,
+        "w": 105.851562,
         "x": 313.000000,
         "y": 537.390625
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "palette.group.2.row.1",
-      "text": "Демо: поле",
+      "text": "conformance-wb",
       "truncated": false,
       "visible": true
     },
@@ -3409,7 +3409,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 14
+            "glyphs": 13
           }
         ],
         "family": "-apple-system",
@@ -3418,41 +3418,61 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 86.343750,
-        "x": 396.531250,
+        "w": 87.281250,
+        "x": 428.851562,
         "y": 537.390625
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "palette.group.2.row.1",
-      "text": "панель · центр",
+      "text": "conformance-p",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "palette.group.2.row.2",
-      "color": {
-        "a": 1.000000,
-        "b": 192,
-        "g": 203,
-        "r": 208
-      },
+      "ck": "palette.group.3",
       "frame": {
-        "h": 34.000000,
-        "w": 626.000000,
-        "x": 277.000000,
+        "h": 270.000000,
+        "w": 638.000000,
+        "x": 271.000000,
         "y": 563.390625
       },
-      "kind": "control",
-      "line_width": 0.000000,
-      "padding": {
-        "bottom": 0.000000,
-        "left": 12.000000,
-        "right": 12.000000,
-        "top": 0.000000
+      "kind": "container",
+      "parent": "palette.list",
+      "visible": true
+    },
+    {
+      "ck": "palette.group.3.title",
+      "color": {
+        "a": 1.000000,
+        "b": 161,
+        "g": 173,
+        "r": 179
       },
-      "parent": "palette.group.2",
-      "radius": 6.000000,
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght2580000",
+            "glyphs": 6
+          }
+        ],
+        "family": "-apple-system",
+        "size": 11.000000,
+        "weight": 600.000000
+      },
+      "frame": {
+        "h": 32.000000,
+        "w": 638.000000,
+        "x": 271.000000,
+        "y": 563.390625
+      },
+      "kind": "text",
+      "letter_spacing": 0.660000,
+      "line_height": 18.000000,
+      "parent": "palette.group.3",
+      "text": "Панели",
+      "truncated": false,
       "visible": true
     },
     {
@@ -3858,7 +3878,7 @@
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "b58f4c6c493dae33e2e31fb46a7c332c3c37a1dc475e2892e32490f51abea88c",
+    "prototype": "443e5c1c06713170b9e4db989935a33d4eff6af6d48745a90f5d8f6befe0edda",
     "recipe": "8f70b0d1effb0d48505ece722b6e18ab0a6f98ecb55009a884e1ea0fc847fcdc",
     "scene": "d57fc59640fc2e7357035dc0a61ba54bdd3c66bd9e42968d309c530a63d89080",
     "schema": 8
