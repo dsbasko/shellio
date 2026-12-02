@@ -4813,3 +4813,42 @@
 ### Рубеж
 
 `make check-fast PKGS="shellio-e2e"` — код 2: `fmt` и `clippy` прошли, тесты остановил унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`check-fast-1.log`); `cargo test -p shellio-e2e --no-fail-fast` — 170 прошли, отказ тот же (`test-e2e-nff.log`).
+
+## Task 54: Рубеж этапа 13
+
+Итерация 2026-12-03, с 02:24. Сырые данные — `target/runs/20261128-navigator-panel/task-54/`: `check.log`, `e2e-1.log`, `e2e-1.code`, `e2e-2.log`, `e2e-2.code`, `test-rest.log`, `power.txt`, ключи сверки (`keys.sh`, `cur.keys`, `cur.vals`, `new.keys`, `gone.keys`, `changed.keys`). Код — `9486b9f6` (задача 53), бандл собран вторым `make e2e` в 02:28. AeroSpace не запущен, Low Power Mode выключен, питание от сети с 00:20:32 (`pmset -g log`), тепловых предупреждений нет. Экран — встроенный (120 Гц), внешнего нет.
+
+### `make check`
+
+- `make check` (`check.log`, 02:24–02:27) — код 2: `--verify`, `fmt`, `clippy` всего workspace прошли; тесты остановил унаследованный `shellio-e2e --test conform`, `coverage_subcommand_passes_the_recorded_p15_window` (`status.hint.*` коммита `412016b7`). Перемежающийся `leftover_sockets_are_replaced_by_new_owner_only` не проявился.
+- Добор после `make e2e` (`test-rest.log`) — `cargo test --locked --workspace --no-fail-fast` без семи пакетов `SPIKE_PACKAGES` — код 101 ровно от `shellio-e2e --test conform` (`coverage_subcommand_passes_the_recorded_p15_window`) и `shellio-theme --test icons` (`every_prototype_icon_has_contours`, `product_icons_equal_prototype_icons`), 89 целей прошли. Ровно база задач 45 и 50; регрессий этапа 13 в тестах нет. Первая попытка добора в zsh передала строку исключений одним аргументом, cargo принял её за фильтр имён и не запустил ни одного теста — перезапущена с массивом, в счёт не идёт.
+
+### `make e2e`
+
+- Первый запуск (`e2e-1.log`) — ошибка запуска на стороне исполнителя, не прогон продукта: цель отсоединена `( … ) &`, родительская оболочка вышла, и предусловие `single-instance.sh` «make e2e запущен из приложения терминала» не нашло терминал-предка (код 1, остальные сценарии не запускались). Перезапуск — фоновым режимом инструмента, без изменений.
+- Второй прогон (`e2e-2.log`, 02:28–03:03) — код цели 2: «single-instance.sh — код 0, appkit.sh — код 0, layout.sh — код 0, plugins.sh — код 0, conformance.sh — код 3, keyboard.sh — код 3, navigator.sh — код 0, итог 3». Ошибки исполнения нет.
+  - `single-instance.sh` (`target/e2e/single-instance/20261203-022822-87369/`) — код 0: 12 `pass`, 1 необязательный `not_run`.
+  - `appkit.sh` (`target/e2e/appkit/20261203-022856-91247/`) — код 0: 26 `pass`, тёмные снимки и `key-latency-120` (блоки B — p95 12,21 и 11,90 мс, задача 50 — 11,59 и 12,44); `not_run` — 4 необязательных. Сбой измерителя задачи 50 не повторился.
+  - `layout.sh` (`target/e2e/layout/20261203-023207-5194/`) — код 0: 20 `pass`. `plugins.sh` (`target/e2e/plugins/20261203-023453-10974/`) — код 0: 26 `pass`.
+  - `conformance.sh` (`target/e2e/conformance/20261203-023727-17670/`) — код 3: `pass` 5, `voiceover-speech` — `not_run`, `fail` 59. Против задачи 50 (`pass` 5, `fail` 57): статусы всех прежних пунктов совпали, новые — `conform-ws-other-wait` и `conform-ws-other-wait-on`, оба `fail`, разбор ниже.
+  - `keyboard.sh` (`target/e2e/keyboard/20261203-024834-80486/`) — код 3: 49 `pass`, `fail` 1 — `palette-latency`; `exit-chord-hid`, `folder-drop-hid` — `not_run` (наблюдает человек).
+  - `navigator.sh` (`target/e2e/navigator/20261203-025957-21131/`) — код 0: 35 `pass` — все обязательные пункты этапов 4–13, в том числе `attention-quiet` и `attention`; `nav-collapse` — необязательный `not_run`.
+
+### `palette-latency`
+
+Блоки B — открытие p95 17,71 и 17,67 мс, закрытие 24,17 и 24,47 мс; блок a1 — открытие 23,34, закрытие 24,31. По правилу задачи 50.1 (рост среднего p95 закрытия блоков B против 22,71 мс больше 4 мс — вне разброса): рост +1,61 мс — в разбросе. Перенятый `fail` бэклога `palette-close-latency-over-budget` без регрессии.
+
+### Первый живой прогон шага `cross_attention`
+
+Шаг мира `prefs` (`ui prefs cross-attention on`) на живом владельце прошёл без ошибки исполнения в обоих состояниях.
+
+- `conform-ws-other-wait` — во всех четырёх ячейках 16 расхождений, все в `status.*`: `status.mode` (рамка и текст «НАВИ» против «НАВИГАЦИЯ») и 14 узлов `status.hint.*` — тот же набор, что у `layout-all-zones` в `check.log`, класс коммита `412016b7`. Узлов числа нет ни у продукта (`2.inspect.stdout`), ни в паспорте: активный воркспейс тихий, уведомлений в строке статуса нет.
+- `conform-ws-other-wait-on` — 49–50 расхождений в ячейке. Вне `status.*` 134 новых ключа сверки, все этого состояния. `chrome.workspace.count` на кнопке у продукта и паспорта есть, расхождений по нему нет; `chrome.workspace.popover.row.2.count` есть у обоих, расхождение только в рамке. Остальное — известные классы задачи 45: сдвиг поповера от кнопки воркспейса (бэклог `workspace-popover-shifted-with-the-workspace-button`; плашка (84, 36,5) против (81, 37), части на 3 точки левее и на 0,5–1,5 ниже, высота подписей 18 против 16), линия вкладки центра под наложением (`conform-overlay-covers-the-tab-underline`), шеврон под тенью плашки в тёмных ячейках (`conform-overlay-shadow-darkens-chrome-ink`, те же значения, что у `workspace-popover`). Проверка: строки `ws-other-wait-on` вне линии и шеврона с именем состояния `workspace-popover` против базы задачи 50 отличаются только `row.2.count`, `row.2.label` и `row.2.sub` — подпись строки «Личное» уже на ширину числа (195,8 против 195,5 у паспорта и продукта), смещение то же.
+
+### Сверка
+
+База — `target/runs/20261128-navigator-panel/task-50/cur.keys`, тот же `keys.sh`. В базе 1252 ключа, сейчас 1386; ушедших нет (`gone.keys` пуст), у 1252 общих ключей значения совпали все (`changed.keys` пуст); новые 134 — только `ws-other-wait-on`, разбор выше.
+
+### Итог
+
+Вне известных классов нового нет; обязательные пункты этапов 4–13 `navigator.sh` — `pass`; `palette-latency` — перенятый `fail` без регрессии. Наблюдение `ws-other-wait-on` дописано в бэклог сдвига поповера.

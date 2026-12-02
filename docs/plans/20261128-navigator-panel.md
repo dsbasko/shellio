@@ -2907,8 +2907,12 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 Передача задачи 50.1: `palette-latency` — перенятый `fail`; закрытие блоков B p95 на одном коде колеблется от 23,2 до 27,5 мс между прогонами, регрессия — рост среднего блоков B против 22,71 мс больше 4 мс в двух прогонах. Журнал, «Task 50.1».
 Передача задачи 50: `palette-latency` — перенятый `fail`, вердикт о регрессии провайдеров — задача ➕ 50.1; питание прогона записывать (`pmset -g log`). Первый `make e2e` задачи 50 остановила ошибка исполнения измерителя `key-latency-120` (бэклог `key-latency-measurer-lost-press`) — при повторе перезапустить цель, около 4 минут до сбоя. Новые `fail` `palette-groups` и `palette-providers` — край списка палитры (бэклог `palette-edge-row-parts-only-when-whole`). База ключей сверки вне `status.*` — `target/runs/20261128-navigator-panel/task-50/cur.keys`.
 
-- [ ] `make check`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–13 `pass`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 54: Рубеж этапа 13».
+
+⚠️ Решение исполнителя: первые `conform-ws-other-wait` и `conform-ws-other-wait-on` — `fail` только по известным классам, а не по поведению этапа 13: у первого только `status.*` коммита `412016b7`, узлов числа нет ни у продукта, ни в паспорте; у второго число на кнопке совпало с паспортом, остальное — сдвиг поповера от кнопки воркспейса, линия вкладки под наложением и шеврон под тенью; задача ➕ не заводится, наблюдение дописано в бэклог `workspace-popover-shifted-with-the-workspace-button`; журнал, «Task 54».
+
+- [x] `make check` (код 2, не `pass`: `fmt` и `clippy` прошли, тесты остановил унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`status.hint.*` коммита `412016b7`); добор `cargo test --workspace --no-fail-fast` без проб — код 101 ровно от унаследованных `shellio-e2e --test conform` и `shellio-theme --test icons`, других отказов нет; `task-54/check.log`, `test-rest.log`)
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–13 `pass` (код цели 2, итог сценариев 3; первый запуск — ошибка запуска исполнителя: цель отсоединена от терминала, отказ предусловия `single-instance.sh`, не прогон продукта; второй прогон: `navigator.sh` — код 0, все 35 обязательных пунктов этапов 4–13 `pass`, включая `attention-quiet` и `attention`; `single-instance.sh`, `appkit.sh`, `layout.sh`, `plugins.sh` — код 0, `key-latency-120` `pass`; `keyboard.sh` — 49 `pass`, `palette-latency` — перенятый `fail` без регрессии по правилу задачи 50.1 (закрытие блоков B 24,17 и 24,47 мс, рост +1,61 при пороге 4); `conform-*` — статусы прежних пунктов как у задачи 50, новые `conform-ws-other-wait*` — `fail` по известным классам, ⚠️ выше; шаг мира `cross_attention` на живом владельце прошёл; у общих с базой задачи 50 ключей значения совпали, ушедших нет; `task-54/e2e-2.log`)
 
 ### Task 55: Документы поведения (этап 14)
 
@@ -2931,6 +2935,8 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 - [ ] рубеж `make check-fast PKGS="shellio"`
 
 ### Task 57: Приёмка (этап 15): формальный рубеж
+
+Передача задачи 54: на коде задачи 53 `make check` — код 2 от унаследованных `shellio-e2e --test conform` и `shellio-theme --test icons`; `make e2e` — код 2 от перенятых `fail` `conform-*` (известные классы, в том числе новые `conform-ws-other-wait*`) и `palette-latency` (правило вердикта задачи 50.1, база 22,71 мс); `navigator.sh` — 35 обязательных `pass`. `make e2e` запускать фоновым режимом инструмента, не `( … ) &`: без терминала-предка отказывает предусловие. Журнал, «Task 54».
 
 - [ ] `make check` и `make check-spikes`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: все обязательные пункты всех семи сценариев `pass`, код цели 0
