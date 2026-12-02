@@ -2676,8 +2676,10 @@
 
 Передача задачи 41.2: ожидаемые `fail` сверки этапа 10 — `ws-cli-move`: маршрут Home; `ws-move-block`: нет «Отменить» препятствия и его следствия, блок «Нет аккаунта…» прототипа (тело на 40 выше, бэклог `prototype-move-sheet-account-note-without-source`), радиус `opt.N.radio` 0 паспорта (бэклог `passport-percent-radius-read-as-zero`); `project-forget` — только известные классы. Escape не дошёл до владельца в `dark-high` `ws-move-block` один раз (мера, бэклог `ws-move-block-escape-left-the-sheet-open`): ошибка исполнения роняет `conformance.sh` кодом 1 и останавливает `make e2e` до `keyboard.sh` — при повторе это повод перезапустить цель. Отсечение обхода `AX_CK_JS` исполнено только на трёх состояниях этапа 10: остальные шаги `press_control` и `set_field` впервые судит этот рубеж.
 
-- [ ] `make check`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–11 `pass`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 45: Рубеж этапа 11».
+
+- [x] `make check` (код 2, не `pass`: `fmt` и `clippy` прошли, тесты остановил перемежающийся `leftover_sockets_are_replaced_by_new_owner_only` (`shellio-control --test instance`; пять повторов — `pass`, бэклог `instance-leftover-socket-test-accepts-connect`); добор `cargo test --workspace --no-fail-fast` без проб — ровно унаследованные `shellio-e2e --test conform` (`412016b7`) и `shellio-theme --test icons`, других отказов нет; `task-45/check.log`, `test-rest.log`)
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–11 `pass` (код цели 2, итог сценариев 3, ошибки исполнения нет, все семь сценариев запущены, впервые с задачи 37 на встроенном экране 120 Гц: `navigator.sh` — код 0, все 28 обязательных пунктов этапов 4–11 `pass`, в том числе `switcher` и `workbench-new`; `single-instance.sh`, `appkit.sh`, `layout.sh`, `plugins.sh` — код 0, тёмные снимки и `key-latency-120` `pass`; `keyboard.sh` — 48 `pass`, `fail` только `palette-latency` — перенятый `fail` бэклога `palette-close-latency-over-budget` по решению владельца 2026-11-29 (закрытие p95 блоков B 22,99 и 22,43 мс); `conform-*` — `fail` только по известным классам: `status.*` коммита `412016b7`, переданные задачами 34, 35.2.2, 35.2.3, 40, 41.2, 43.2 и 43.2.1, сдвиг поповера от кнопки воркспейса у `workbench-switcher`, пиксельные поля под наложением и кнопки зон Home; вне них нового нет; `task-45/e2e-1.log`)
 
 ### Task 46: Поиск (этап 12): провайдеры хоста и `SearchCtx`
 
@@ -2718,6 +2720,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 50: Рубеж этапа 12
+
+Передача задачи 45: `palette-latency` на встроенном экране 120 Гц до провайдеров уже `fail` — закрытие p95 блоков B 22,99 и 22,43 мс, открытие 17,31 и 14,98 мс (`target/e2e/keyboard/20261202-211557-8135/`); это перенятый отказ бэклога `palette-close-latency-over-budget` с решением владельца 2026-11-29, сравнивать с этой базой. `make check` может остановить перемежающийся `leftover_sockets_are_replaced_by_new_owner_only` (бэклог `instance-leftover-socket-test-accepts-connect`) — добирать `--no-fail-fast`. База ключей сверки вне `status.*` — `target/runs/20261128-navigator-panel/task-45/cur.keys` (встроенный экран).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–12 `pass`, `palette-latency` — `pass`
