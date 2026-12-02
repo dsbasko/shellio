@@ -918,10 +918,10 @@ pub fn results_view(state: &State, results: &Results) -> Option<ResultsView> {
         },
         kind: Kind::Primary,
         enabled: true,
-        key: Some("Enter"),
+        key: None,
     };
     Some(ResultsView {
-        title: format!("Найдено в «{}»", workspace.title.as_str()),
+        title: format!("Добавить проект в «{}»", workspace.title.as_str()),
         width: WIDTH,
         note,
         found,
@@ -2024,6 +2024,11 @@ mod tests {
         let next = scan_reply(ws(1), Path::new("/src"), Ok(&scanned()));
         assert_eq!(after_scan(&mut stage, next.clone(), false), Ok(()));
         let view = view(&state, &stage, None).unwrap();
+        assert_eq!(view.title, "Добавить проект в «Работа»");
+        assert_eq!(
+            view.buttons[PRIMARY].key, None,
+            "без плашки, как у прототипа"
+        );
         assert_eq!(view.note.as_deref(), Some("Найдено: 3 репозитория"));
         assert_eq!(
             view.rows

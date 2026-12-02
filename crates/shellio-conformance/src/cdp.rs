@@ -86,14 +86,19 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         // Строка крошек, точка статуса строки тела и правая часть строки списка каталога (число
         // сессий и кнопки) своего текста не несут.
         "span" if ck.contains(".body.list.row.") && last == "trail" => ElementKind::Container,
+        // «Показать слева» строки находки — флажок и подпись, своего текста не несёт.
+        "span" if ck.starts_with("sheet.body.content.folders.row.") && last == "show" => {
+            ElementKind::Container
+        }
         "span" if ck.contains(".body.") && matches!(last, "crumbs" | "status") => {
             ElementKind::Container
         }
         // Сегменты и флажок тела (`.seg`, `.check`) — плитки с рамкой и радиусом без своего
         // текста: подписи сегментов — дети-тексты, знак флажка — без ключа. Вкладки формы папок
-        // sheet — те же сегменты.
+        // sheet — те же сегменты, флажок отбора находки (`.pick`) — тот же флажок.
         "span"
-            if ck.contains(".body.") && matches!(last, "sections" | "box" | "check" | "tabs") =>
+            if ck.contains(".body.")
+                && matches!(last, "sections" | "box" | "check" | "tabs" | "pick") =>
         {
             ElementKind::Plate
         }

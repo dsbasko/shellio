@@ -207,6 +207,11 @@
         "name": "services",
         "prefix": "service",
         "count": 300
+      },
+      {
+        "name": "incoming",
+        "prefix": "repo",
+        "count": 3
       }
     ]
   },

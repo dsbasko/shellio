@@ -272,6 +272,7 @@ pub const TEMPLATES: &[&str] = &[
     "sheet.body.content.folders.row.{n}.sub",
     "sheet.body.content.folders.row.{n}.button.{n}",
     "sheet.body.content.folders.row.{n}.button.{n}.label",
+    "sheet.body.content.folders.row.{n}.pick",
     "sheet.body.content.folders.row.{n}.show",
     "sheet.body.content.folders.row.{n}.show.check",
     "sheet.body.content.folders.row.{n}.show.label",
@@ -782,7 +783,10 @@ mod tests {
             ("span", "row.1.sub", ElementKind::Text),
             ("button", "row.1.button.2", ElementKind::Control),
             ("span", "row.1.button.2.label", ElementKind::Text),
+            ("span", "row.1.pick", ElementKind::Plate),
+            ("span", "row.1.show", ElementKind::Container),
             ("span", "row.1.show.check", ElementKind::Plate),
+            ("span", "row.1.show.label", ElementKind::Text),
         ] {
             let key = format!("{base}.{part}");
             assert_eq!(check_key(&key), Ok(()), "{key}");

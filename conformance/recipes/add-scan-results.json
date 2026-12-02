@@ -1,0 +1,105 @@
+{
+  "scene": "p17",
+  "steps": [
+    {
+      "op": "press_control",
+      "ck": "zone.left.part.1.body.section.1.action.1"
+    },
+    {
+      "op": "press_control",
+      "ck": "chrome.picker.action.3"
+    },
+    {
+      "op": "set_field",
+      "ck": "sheet.body.content.folders.field",
+      "text": "/private/tmp/shellio-conformance-p17/incoming"
+    },
+    {
+      "op": "press_control",
+      "ck": "sheet.body.content.folders.field.button"
+    }
+  ],
+  "post": {
+    "parts": {
+      "left": 1,
+      "center": 1,
+      "right": 1,
+      "bottom": 1
+    },
+    "composition": {
+      "zones": {
+        "left": [
+          {
+            "tabs": [
+              "navigator"
+            ],
+            "active": 1,
+            "body": "ready"
+          }
+        ],
+        "center": [
+          {
+            "tabs": [
+              "terminal",
+              "demo-native"
+            ],
+            "body": "ready",
+            "active": 1,
+            "tools": [
+              "split",
+              "zoom",
+              "menu"
+            ]
+          }
+        ],
+        "right": [
+          {
+            "tabs": [
+              "demo-list",
+              "terminal"
+            ],
+            "body": "ready",
+            "active": 1,
+            "tools": [
+              "split",
+              "zoom",
+              "menu"
+            ]
+          }
+        ],
+        "bottom": [
+          {
+            "tabs": [
+              "terminal"
+            ],
+            "body": "ready",
+            "active": 1,
+            "tools": [
+              "split",
+              "zoom",
+              "menu"
+            ]
+          }
+        ]
+      },
+      "focus": {
+        "zone": "center",
+        "part": 1
+      },
+      "titlebar": [
+        "chrome.window.close",
+        "chrome.window.minimize",
+        "chrome.window.zoom",
+        "chrome.workspace",
+        "chrome.search",
+        "chrome.zones.left",
+        "chrome.zones.bottom",
+        "chrome.zones.right",
+        "chrome.appearance"
+      ],
+      "statusline": [
+        "status.mode"
+      ]
+    }
+  }
+}

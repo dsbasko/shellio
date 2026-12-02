@@ -452,20 +452,25 @@
     };
     const clonePath = () => `${st.dest.replace(/\/+$/, '')}/${st.url.trim().split('/').pop().replace(/\.git$/, '')}`;
     const cloneCheck = () => (st.url.trim() ? classify(clonePath(), ws) : null);
+    const scanDone = (found) => { st.scan.found = found; st.scan.done = true; st.picked = Object.fromEntries(found.filter((p) => classify(p, ws).kind !== 'here').map((p) => [p, true])); };
+    // Сцена сверки отдаёт находки своего каталога сразу: часы сцены идут только явным шагом.
     const startScan = () => {
       st.scan = { seen: 0, found: [], done: false };
       stop();
+      const finds = S.scanFinds && S.scanFinds(st.root);
+      if (finds) { st.scan.seen = finds.length; scanDone(finds); return; }
       timer = setInterval(() => {
         st.scan.seen += 180;
         const n = Math.min(SCAN.length, Math.floor(st.scan.seen / 240));
         st.scan.found = SCAN.slice(0, n);
-        if (n >= SCAN.length) { stop(); st.scan.done = true; st.picked = Object.fromEntries(SCAN.filter((p) => classify(p, ws).kind !== 'here').map((p) => [p, true])); }
+        if (n >= SCAN.length) { stop(); scanDone(SCAN); }
         S.render();
       }, 160);
     };
     S.sheet({
       ck: 'sheet', icon: 'folder', width: 600, state: st, title: `Добавить проект в «${esc(S.ws().title)}»`,
-      // Ключи сверки формы — `<ck>.folders.tabs[.<n>]`, `.label`, `.field[.button]`, `.note`, строки `.row.<n>`.
+      // Ключи сверки формы — `<ck>.folders.tabs[.<n>]`, `.label`, `.field[.button]`, `.note`, строки `.row.<n>`;
+      // у строки находки ещё флажок отбора `.pick` и «Показать слева» `.show[.check|.label]`.
       body: (_, content) => {
         const ck = content && `${content}.folders`;
         const k = (part) => (ck ? ` data-ck="${ck}.${part}"` : '');
@@ -475,7 +480,7 @@
         let main = '';
         if (st.tab === 'folders') main = `<label class="form-l"${k('label')}>Папки, по одной на строку</label>${K.field({ bind: 'paths', value: st.paths, rows: 3, placeholder: '~/src/my-project', ck: at('field') }).replace('<textarea', '<textarea data-autofocus')}${parsePaths(st.paths).length ? `<div class="add-list">${parsePaths(st.paths).map((p, i) => statusRow(classify(p, ws), at(`row.${i + 1}`))).join('')}</div>` : ''}`;
         if (st.tab === 'clone') main = `<label class="form-l">Адрес репозитория</label>${K.field({ bind: 'url', value: st.url, placeholder: 'git@gitlab.com:team/project.git' }).replace('<input', '<input data-autofocus')}<label class="form-l">Куда</label>${K.field({ bind: 'dest', value: st.dest })}${cloneCheck() && cloneCheck().kind !== 'new' ? `<div class="add-list">${statusRow(cloneCheck())}</div>` : ''}${st.clone != null ? `<div class="add-progress"><i style="width:${st.clone}%"></i></div><div class="add-note">Клонирую, ${st.clone}%. Окно можно закрыть, клонирование отменится.</div>` : ''}`;
-        if (st.tab === 'scan') main = `<label class="form-l"${k('label')}>Папка</label><div style="display:flex;gap:8px">${K.field({ bind: 'root', value: st.root, ck: at('field') })}${st.scan && !st.scan.done ? K.btn('Отменить поиск', { do: 'cancelScan', ck: at('field.button') }) : K.btn('Найти', { do: 'scan', disabled: !st.root.trim(), ck: at('field.button') })}</div>${st.scan ? `<div class="add-note"${k('note')}>${st.scan.done ? `Найдено: ${repoWord(st.scan.found.length)}` : `Просмотрено папок: ${st.scan.seen}, найдено: ${st.scan.found.length}`}</div>` : ''}${st.scan && st.scan.found.length ? `<div class="add-list">${st.scan.found.map((p) => { const c = classify(p, ws); return `<div class="scan-row">${c.kind === 'here' ? '<span style="width:14px"></span>' : K.check(!!st.picked[p], { do: 'pick', arg: p })}<div style="flex:1;min-width:0">${statusRow(c)}</div>${c.kind === 'new' && st.picked[p] ? `<span class="scan-show">${K.check(!!st.show[p], { do: 'show', arg: p })}Показать слева</span>` : ''}</div>`; }).join('')}</div>` : ''}`;
+        if (st.tab === 'scan') main = `<label class="form-l"${k('label')}>Папка</label><div style="display:flex;gap:8px">${K.field({ bind: 'root', value: st.root, ck: at('field') })}${st.scan && !st.scan.done ? K.btn('Отменить поиск', { do: 'cancelScan', ck: at('field.button') }) : K.btn('Найти', { do: 'scan', disabled: !st.root.trim(), ck: at('field.button') })}</div>${st.scan ? `<div class="add-note"${k('note')}>${st.scan.done ? `Найдено: ${repoWord(st.scan.found.length)}` : `Просмотрено папок: ${st.scan.seen}, найдено: ${st.scan.found.length}`}</div>` : ''}${st.scan && st.scan.found.length ? `<div class="add-list">${st.scan.found.map((p, i) => { const c = classify(p, ws); const rk = at(`row.${i + 1}`); return `<div class="scan-row">${c.kind === 'here' ? '<span style="width:14px"></span>' : K.check(!!st.picked[p], { do: 'pick', arg: p, ck: rk && `${rk}.pick` })}<div style="flex:1;min-width:0">${statusRow(c, rk)}</div>${c.kind === 'new' && st.picked[p] ? `<span class="scan-show"${rk ? ` data-ck="${rk}.show"` : ''}>${K.check(!!st.show[p], { do: 'show', arg: p, ck: rk && `${rk}.show.check` })}<span${rk ? ` data-ck="${rk}.show.label"` : ''}>Показать слева</span></span>` : ''}</div>`; }).join('')}</div>` : ''}`;
         return `<div style="margin:2px 0 10px">${tabs}</div>${main}`;
       },
       on: {

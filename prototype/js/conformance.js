@@ -139,6 +139,17 @@
     St.lastKey = {}; St.histories = {};
   };
 
+  // Поиск в папке сцены: каталог фикстуры отдаёт её папки по порядку, другой каталог — обычный
+  // демо-поиск формы.
+  const scanFinds = (root) => {
+    const world = S.st.scene && S.st.scene.world;
+    if (!world || !world.roots) return null;
+    const base = world.roots.replace(/\/[^/]*$/, '');
+    const fixture = (world.fixtures || []).find((f) => `${base}/${f.name}` === root.trim().replace(/\/+$/, ''));
+    if (!fixture) return null;
+    return Array.from({ length: fixture.count }, (_, i) => `${base}/${fixture.name}/${fixture.prefix}-${String(i + 1).padStart(3, '0')}`);
+  };
+
   // Сцена заменяет стартовый мир: каталог только из сцены, сценариев нет, раскладка из сцены.
   const load = async (scene) => {
     const St = S.st;
@@ -158,6 +169,7 @@
     });
     S.scenarios.length = 0;
     St.scene = scene; St.statusMessage = null;
+    S.scanFinds = scanFinds;
     // Возможности плагинов, отсутствующие действия и сводки правой части строки статуса — входы
     // сцены: по ним общая отрисовка строки статуса считает подсказки.
     St.sceneInputs = {

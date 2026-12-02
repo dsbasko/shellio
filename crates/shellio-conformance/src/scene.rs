@@ -225,8 +225,9 @@ pub struct SceneCause {
     pub on: bool,
 }
 
-/// Подготовленный каталог шага `register_projects`: `count` папок с `.git` под именами
-/// `<prefix>-001`… в каталоге `<каталог сцены>/<name>`, где каталог сцены — родитель `roots`.
+/// Подготовленный каталог шага `register_projects` и поиска в папке: `count` папок с `.git`
+/// под именами `<prefix>-001`… в каталоге `<каталог сцены>/<name>`, где каталог сцены —
+/// родитель `roots`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SceneFixture {

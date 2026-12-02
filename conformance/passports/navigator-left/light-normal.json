@@ -3125,9 +3125,9 @@
   "validity": {
     "cell": "light-normal",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "3755e496c51bbd93ea095c137ca6343bca5966209bf50505d665767ecfac163f",
+    "prototype": "d7ccf99abf316509f5713e9f0c135a190707e7c718e0acb2fbdf452ce5055c4e",
     "recipe": "87fbb1e7e0043f99c3558191f778a0ded58bd3c8cb3336256b8fa3ac1aa1b92e",
-    "scene": "6764bad9634d67536c94972b884cf08325f96e9935dcb6bfe6222a6ba645c070",
+    "scene": "851a9c8f9853714801573f90b108ce10c3d6b570ec5bdeec85b93c2e6b6a5b06",
     "schema": 8
   },
   "window": {
