@@ -2284,10 +2284,38 @@
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
 
-- [ ] пункты `picker-toggle`, `picker-limit`, `clone-unavailable` (выбор и форма), `add-folders`, `scan-folder`, `root-taken-offer` (без «Перенести сюда»), остаток `home`, `nav-show-hide` целиком; прогон `navigator.sh`: пункты задачи `pass`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 36».
+
+⚠️ Решение исполнителя: «три действия на показ» `nav-show-hide` — `a`, галочка строки нажатием AX, `Esc`; квитанций две (`navigator.pick` от `key`, `project.picker` от `button`), `Esc` выбора квитанции не пишет, `Down` выбора — тоже. Журнал, «nav-show-hide».
+
+⚠️ Решение исполнителя: две папки `add-folders` выбираются двумя проходами `NSOpenPanel` по одной папке: колоночный вид панели две папки клавишами не выделил (`Cmd-A` и `Down`, `Shift-Down` дали одну), выбор строк AX-атрибутом не пробовался. Журнал, «add-folders».
+
+⚠️ Задача разделена по правилу деления: кнопки каталога `projects` — «Добавить» и «Найти в папке» строки действий, «Добавить папку» и «Найти в папке» пустого состояния — формы не открывают ни на Home, ни в панели (`bar_press`, `empty_action` в `plugins/projects/src/view.rs` оставляют их без действия), правка продукта вне файлов задачи; `home` судит добавление кнопкой «Добавить проект» навигатора Home, кнопки каталога — задача ➕ 36.1, их часть пункта `home` — задача ➕ 36.2. Журнал, «Деление».
+
+- [x] пункты `picker-toggle`, `picker-limit`, `clone-unavailable` (выбор и форма), `add-folders`, `scan-folder`, `root-taken-offer` (без «Перенести сюда»), остаток `home`, `nav-show-hide` целиком; прогон `navigator.sh`: пункты задачи `pass` (`DONE_STAGE=9`, запись `not_run` `clone-unavailable` снята, `ax_press` ищет и по заголовку; копия без проверки оконного менеджера на бандле `HEAD` — код 0, все обязательные пункты этапов 4–9 `pass`, `root-taken-offer` — `pass` своей частью и необязателен до этапа 10, `task-36/navigator-1.log`; кнопки каталога в `home` — задачи ➕ 36.1 и 36.2)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2, `task-36/check-fast.log`: `clippy` прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, бэклог `status-line-v2-breaks-recorded-window-coverage`; `cargo test -p shellio-e2e --no-fail-fast` других отказов нет, `no-fail-fast.log`)
+
+### Task 36.1: ➕ Формы каталога (этап 9): кнопки каталога `projects`
+
+Передача задачи 36: «Добавить», «Найти в папке» строки действий и «Добавить папку», «Найти в папке» пустого состояния каталога `projects` нажимаются (AXPress — `pressed`), но квитанции и формы нет ни на Home, ни в панели: `bar_press` отдаёт им `Acted::NotApplicable`, `empty_action` обрабатывает только «Сбросить фильтр»; действие манифеста `projects.add` (клавиша `a`) тоже `Acted::NotApplicable` (`screen.rs`, `act`). Форма каталога открывается из строк выбора `add.folders` и `add.scan` (`Pick::Add(Tab)`, `window_ui.rs`) и кнопкой «Добавить проект» навигатора; плагин просит её только командой шины.
+
+**Files:**
+- Modify: `plugins/projects/src/view.rs`, `plugins/projects/src/screen.rs`, `apps/shellio/src/`
+
+- [ ] `projects.add` (`a`) и кнопки каталога «Добавить», «Добавить папку» открывают форму каталога на «Папках», «Найти в папке» — на «Найти в папке», в панели и на Home, тем же обработчиком, что строки выбора; недостающее по правилу «Действия» (команда, CLI, чтение) и `docs/ux.md`; тесты вида и окна; вид окна не меняется
+- [ ] рубеж `make check-fast PKGS="plugin-projects shellio"`
+
+### Task 36.2: ➕ Формы каталога (этап 9): кнопки каталога в пункте `home`
+
+**Files:**
+- Modify: `scripts/e2e/navigator.sh`
+
+- [ ] часть «кнопки каталога» пункта `home`: «Добавить папку» и «Найти в папке» пустого каталога Home, «Добавить» строки действий и `a` — форма своей вкладки; прогон `navigator.sh`: пункт `pass`
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 37: Рубеж этапа 9
+
+Передача задачи 36: в `navigator.sh` `DONE_STAGE=9` — пункты этапа 9 обязательны, `root-taken-offer` судится без «Перенести сюда» и необязателен до этапа 10; `picker-limit` заводит воркспейс с 300 проектами и 11 открытыми, прогон сценария занял 3,5 минуты. Копия задачи 36 — `target/runs/20261128-navigator-panel/task-36/navigator-1.log`, код 0.
 
 Передача задачи 35.2.1: одиночная сверка `project-picker` (`target/e2e/conformance/20261202-093958-90475`) — у `chrome.picker.*` расхождений нет; вне `status.*` остаются линия вкладки центра под плашкой и маска крестика вкладки низа под тенью (класс бэклогов `conform-overlay-covers-the-tab-underline`, `conform-overlay-shadow-darkens-chrome-ink`), в тёмной контрастной — заливка `::after` низа и правой части, как у `ws-300`. `ws-300` теперь в шести списках исключений.
 

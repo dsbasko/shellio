@@ -9,7 +9,8 @@
 # два воркспейса, пять проектов и четыре рабочие области основного профиля; сцену пункта готовит сам пункт. Пункты
 # идут на одном профиле по порядку матрицы, каждый ставит нужное ему состояние сам; nav-rename и notify-list
 # перезапускают владельца на том же профиле ради пустого потока уведомлений, workspace-popover останавливает его
-# ради нового профиля с одним воркспейсом и поднимает снова.
+# ради нового профиля с одним воркспейсом и поднимает снова; picker-limit заводит свой воркспейс с 300 проектами,
+# root-taken-offer запускает бандл второй раз с папкой.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -23,9 +24,11 @@
 # Пункт добавляет задача плана, которая строит его поверхность: до неё пункт получает not_run «пункт этапа N» и
 # необязателен (STAGE и DONE_STAGE). Клавишу пункт судит по имени действия keymap в ui.receipts, нажатие в теле
 # панели — по имени команды ядра с источником button там же; набор текста идёт по латинской раскладке. Кнопки
-# строки статуса нажимаются AXPress по описанию, кнопка воркспейса и колонка навигатора Home — щелчком мыши
-# (CGEvent) в середину узла ui.inspect; поток уведомлений читается ui.notifications; пункты, которые судят
-# уведомления, останавливают часы потока (ui notifications hold) до событий и пускают их после.
+# строки статуса, выбора проектов, форм каталога и пустых состояний нажимаются AXPress по описанию или заголовку,
+# кнопка воркспейса и колонка навигатора Home — щелчком мыши (CGEvent) в середину узла ui.inspect; в NSOpenPanel
+# папка выбирается переходом Cmd-Shift-G по пути, готовность панели читается AX; поток уведомлений читается
+# ui.notifications; пункты, которые судят уведомления, останавливают часы потока (ui notifications hold) до событий
+# и пускают их после.
 #
 # Сигналы и уборка адресуют только PID, полученные через hello сокетов прогона и сверенные с бинарём бандла
 # прогона. Внешние условия опрашиваются с крайним сроком, фиксированных пауз вместо условия нет.
@@ -115,7 +118,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=8
+DONE_STAGE=9
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -1297,7 +1300,7 @@ toast_more() {
   toast_is "$1" "$2" "$4" && [[ "$(ck_label "$4" status.toast.more)" == "$3" ]]
 }
 
-# AXPress кнопки окна по описанию с записью в журнал клавиш: ax_press <каталог> <описание>; иначе WHY.
+# AXPress кнопки окна по описанию или заголовку с записью в журнал клавиш: ax_press <каталог> <описание>; иначе WHY.
 ax_press() {
   printf '%s AXPress «%s»\n' "$(now_ms)" "$2" >>"$1/keys.log"
   osascript -l JavaScript -e "$AX_PRESS_JS" "$owner_pid" "$2" >>"$1/keys.log" 2>&1 || {
@@ -1438,9 +1441,11 @@ item_nav_open() {
 }
 
 # x на текущем проекте (beta, область b-feat): одно действие, строка «Вне списка» последней, маршрут, раскладка и
-# фокус прежние. Показ через выбор — этап 9.
+# фокус прежние. Показ — три действия: a (navigator.pick от key), галочка строки beta выбора нажатием AX
+# (project.picker от button), Esc закрывает выбор без квитанции; beta — последней в списке без отметки, раскладка и
+# фокус прежние.
 item_nav_show_hide() {
-  local item=nav-show-hide dir="$run/nav-show-hide" before after listed
+  local item=nav-show-hide dir="$run/nav-show-hide" before after listed shown=""
   failures=()
   log "== $item"
   nav_focus "$dir" "$item"
@@ -1460,11 +1465,54 @@ item_nav_show_hide() {
     [[ "$(route_of "$dir/route")" == "$B2" ]] || failures+=("маршрут сменился: $(route_of "$dir/route")")
     after="$(layout_canon "$dir/after.layout")"
     [[ "$before" != "?" && "$after" == "$before" ]] || failures+=("раскладка или фокус изменились: $before → $after")
+    show_steps "$dir" && shown=1
   else
     failures+=("$WHY")
   fi
-  core_cmd "$profile" "$dir/show" project show "$P_B" --workspace "$ws" || fatal "$item: возврат beta в список: $WHY"
-  conclude "$item" "x — одна квитанция navigator.hide; beta — последняя строка «${MARK_UNLISTED}», маршрут b-feat, раскладка и фокус прежние (показ через выбор — этап 9)"
+  if [[ -z "$shown" ]]; then
+    overlay_clear "$dir"
+    core_cmd "$profile" "$dir/show" project show "$P_B" --workspace "$ws" || fatal "$item: возврат beta в список: $WHY"
+  fi
+  after="$(layout_canon "$dir/shown.layout")"
+  [[ -z "$shown" || "$after" == "$before" ]] || failures+=("после показа раскладка или фокус изменились: $before → $after")
+  conclude "$item" "x — одна квитанция navigator.hide; beta — последняя строка «${MARK_UNLISTED}», маршрут b-feat, раскладка и фокус прежние; показ — a (navigator.pick от key), галочка beta (project.picker от button), Esc — две квитанции на три действия, beta последней в списке без отметки"
+}
+
+# Показ beta через выбор: a, галочка строки нажатием AX, Esc. Расхождения — в failures; 0 — beta показана.
+show_steps() {
+  local dir="$1" first n
+  press "$dir" pick navigator.pick "$K_A" || {
+    failures+=("a: $WHY")
+    return 1
+  }
+  first="$BEFORE"
+  wait_overlay "$dir/picker" "выбор со строкой beta без галочки" all_of "pop_is owner picker" \
+    "pick_row pr.$P_B false" || {
+    failures+=("a: $WHY")
+    return 1
+  }
+  ax_press "$dir" beta || {
+    failures+=("галочка beta: $WHY")
+    return 1
+  }
+  wait_receipts "$dir/check" "$first" 2 || {
+    failures+=("галочка beta: $WHY")
+    return 1
+  }
+  [[ "$(rc "$dir/check.stdout" 1 action) $(rc "$dir/check.stdout" 1 source) $(rc "$dir/check.stdout" 1 error)" == \
+    "project.picker button нет" ]] ||
+    failures+=("галочка beta: квитанция «$(rc "$dir/check.stdout" 1 action) от $(rc "$dir/check.stdout" 1 source)», ожидалась project.picker от button без отказа")
+  wait_overlay "$dir/checked" "галочка у beta, выбор открыт" all_of "pop_is owner picker" \
+    "pick_row pr.$P_B true" || failures+=("галочка beta: $WHY")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ESC" || fatal "$item: Esc не отправлен"
+  wait_overlay "$dir/closed" "выбор закрыт" pop_closed || failures+=("Esc: $WHY")
+  BEFORE="$first"
+  receipts_count "$dir" show 2 || failures+=("показ: $WHY")
+  wait_ui "$dir/shown" "beta — последняя строка проекта без отметки" all_of "no_mark p:$P_B" \
+    "last_project_is p:$P_B" || failures+=("после выбора: $WHY")
+  n="$(catalog "$dir/listed-2" listed)"
+  [[ "${n##* }" == beta:* ]] || failures+=("beta не последней в списке каталога: $n")
 }
 
 # J и K с убранным gamma между beta и delta: живые меняются местами, позиция убранного не трогается; при фильтре K
@@ -1913,6 +1961,9 @@ AX_PRESS_JS='function run(argv) {
       if (role === "AXButton") {
         try { desc = k.description(); } catch (e) {}
         if (desc === argv[1]) return k;
+        let title = "";
+        try { title = k.title(); } catch (e) {}
+        if (title === argv[1]) return k;
       }
       const hit = find(k, depth + 1);
       if (hit) return hit;
@@ -2842,14 +2893,17 @@ sort_not() {
   [[ "$(sort_at "$3" "$1")" != "$2" && "$(sort_at "$3" "$1")" != нет ]]
 }
 
-# Home пустого воркспейса: маршрут workspace_home без рабочей области, колонка навигатора и пустой каталог. Два
-# проекта из CLI окно на Home оставляют. Щелчок в колонку навигатора снимает фокус с каталога, «Управление
-# проектами…» поповера (c) возвращает его телу каталога. t и s на Home — раздел «В списке» и следующая сортировка;
-# первая панель projects первой области воркспейса начинает с них. Добавление папки кнопкой Home — задача 36.
+# Home пустого воркспейса: маршрут workspace_home без рабочей области, колонка навигатора и пустой каталог.
+# «Добавить проект» пустого навигатора нажатием AX — форма каталога; две папки и Cmd-Enter — один project.add без
+# открытия, окно на Home. Кнопки каталога Home («Добавить», «Найти в папке», «Добавить папку») формы не открывают —
+# задача 36.1. Щелчок в колонку навигатора снимает фокус с каталога, «Управление проектами…» поповера (c)
+# возвращает его телу каталога. t, s и / «one» на Home — раздел «В списке», следующая сортировка и запрос; первая
+# панель projects первой области воркспейса начинает с них.
 item_home() {
-  local item=home dir="$run/home" ws3 name id h1="" code sort bench pj2
+  local item=home dir="$run/home" ws3 name h1="" h2="" code sort bench pj2
   failures=()
   log "== $item"
+  canon_roots
   core_cmd "$profile" "$dir/ws" workspace new "e2e-navigator-h-$$" --all || fatal "условие пункта: $WHY"
   ws3="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "условие пункта: нет id воркспейса: $(oneline "$dir/ws.stdout")"
   core_cmd "$profile" "$dir/focus" workspace focus --target "$ws3" --all || fatal "условие пункта: $WHY"
@@ -2859,20 +2913,26 @@ item_home() {
   [[ $code -ne 0 && "$(jv "$dir/layout.stdout" core_error.details.reason || echo нет)" == no_open_workbench ]] ||
     failures+=("на Home есть открытая рабочая область: $(oneline "$dir/layout.stdout" | cut -c 1-200)")
   wait_ui "$dir/empty" "Home: колонка навигатора и пустой каталог" home_empty || failures+=("пустой воркспейс: $WHY")
-  for name in hone htwo; do
-    mkdir -p "$roots/$name"
-    core_cmd "$profile" "$dir/add-$name" project add "$roots/$name" --title "$name" --workspace "$ws3" ||
-      fatal "условие пункта: $WHY"
-    id="$(jv "$dir/add-$name.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта $name"
-    [[ -n "$h1" ]] || h1="$id"
-  done
-  wait_ui "$dir/rows" "строка hone в каталоге Home" home_row "$h1" || {
+  mkdir -p "$roots/hone" "$roots/htwo"
+  home_add "$dir" || {
+    record "$item" fail "добавление папок с Home: $WHY"
+    overlay_clear "$dir"
+    core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+    return 0
+  }
+  ctl "$profile" "$dir/ids" --json --timeout "$CTL_TIMEOUT_MS" tree --all || fatal "$item: query.tree не прочитан"
+  h1="$(id_by_title "$dir/ids.stdout" hone)" || fatal "$item: нет проекта hone после добавления"
+  h2="$(id_by_title "$dir/ids.stdout" htwo)" || fatal "$item: нет проекта htwo после добавления"
+  wait_ui "$dir/rows" "строки hone и htwo в каталоге Home" all_of "home_row $h1" "home_row $h2" || {
     record "$item" fail "$WHY"
     return 0
   }
   wait_tree "$dir/route-2" "маршрут workspace_home после добавления" route_home || failures+=("после добавления: $WHY")
   home_steps "$dir"
   sort="$SORT"
+  if [[ -n "$sort" ]]; then
+    home_query "$dir" "$h1" "$h2"
+  fi
   core_cmd "$profile" "$dir/bench" workbench new --target "$h1" h-main --workspace "$ws3" || fatal "условие пункта: $WHY"
   bench="$(jv "$dir/bench.stdout" ok.value.workbench)" || fatal "условие пункта: нет id области h-main"
   core_cmd "$profile" "$dir/bench-open" workbench open --target "$bench" --workspace "$ws3" ||
@@ -2882,10 +2942,59 @@ item_home() {
   if [[ -n "$sort" ]]; then
     wait_ui "$dir/panel" "панель каталога области — «В списке», «${sort}»" browse_is "layout.panel.$pj2" listed "$sort" ||
       failures+=("первая панель projects: $WHY")
+    ui_cmd "$profile" "$dir/panel-filter" ui filter || failures+=("ui filter: $WHY")
+    wait_ui "$dir/panel-query" "строка фильтра панели $pj2 с запросом «one»" panel_query_is "$pj2" one ||
+      failures+=("первая панель projects: $WHY")
+    to_front "$dir" || fatal "$item: $WHY"
+    key "$dir/keys.log" "$K_ESC" || true
   fi
   overlay_clear "$dir"
   core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
-  conclude "$item" "пустой воркспейс — маршрут workspace_home, layout get — no_open_workbench, колонка навигатора и пустой каталог; щелчок в колонку снял фокус каталога, Space ⇧W и c — projects.manage от key, фокус в теле каталога; t и s на Home — «В списке» и «${sort}»; ui projects manage в первой области — панель $pj2 с тем же разделом и сортировкой"
+  conclude "$item" "пустой воркспейс — маршрут workspace_home, layout get — no_open_workbench, колонка навигатора и пустой каталог; «Добавить проект» навигатора Home — форма, hone и htwo — project.add без открытия, окно на Home; щелчок в колонку снял фокус каталога, Space ⇧W и c — projects.manage от key, фокус в теле каталога; t, s и / «one» на Home — «В списке», «${sort}» и только hone; ui projects manage в первой области — панель $pj2 с тем же разделом, сортировкой и запросом"
+}
+
+# Две папки кнопкой «Добавить проект» пустого навигатора Home: форма, набор путей, Cmd-Enter — один project.add от
+# button без отказа, форма закрыта. Иначе WHY.
+home_add() {
+  local dir="$1"
+  to_front "$dir" || return 1
+  ax_press "$dir" "Добавить проект" || return 1
+  wait_overlay "$dir/form" "форма каталога" catalog_open || return 1
+  type_text "$dir" "$CROOTS/hone" || return 1
+  key "$dir/keys.log" "$K_ENTER" || return 1
+  type_text "$dir" "$CROOTS/htwo" || return 1
+  wait_overlay "$dir/two" "главное действие «Добавить 2 проекта»" primary_is "Добавить 2 проекта" || return 1
+  add_submit "$dir" home 1 || return 1
+  [[ "$RECEIPTS" == "project.add button нет" ]] || {
+    WHY="квитанция «${RECEIPTS}», ожидался project.add от button без отказа"
+    return 1
+  }
+  wait_overlay "$dir/closed" "форма закрыта" sheet_closed
+}
+
+# / на Home: строка фильтра каталога, «one», Enter — в выдаче только hone, режим навигации. Расхождения — в failures.
+home_query() {
+  local dir="$1" h1="$2" h2="$3"
+  press "$dir" slash panel.filter "$K_SLASH" || {
+    failures+=("/: $WHY")
+    return 0
+  }
+  wait_mode "$dir/typing" input || {
+    failures+=("/: $WHY")
+    return 0
+  }
+  type_text "$dir" one || fatal "$item: $WHY"
+  wait_ui "$dir/query" "в каталоге Home только hone" all_of "home_row $h1" "home_no_row $h2" ||
+    failures+=("запрос «one»: $WHY")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+  wait_mode "$dir/query-left" navigation || failures+=("Enter: $WHY")
+}
+home_no_row() {
+  [[ "$(comp "$2" "home.catalog.list.row.$1" visible 2>/dev/null || echo нет)" != true ]]
+}
+panel_query_is() {
+  [[ "$(comp "$3" "layout.panel.$1.filter.input" state.text_field.value 2>/dev/null || echo нет)" == "$2" ]]
 }
 
 # Шаги Home с клавиатуры; сортировка после s — в SORT (пусто — не дошли). Расхождения — в failures.
@@ -3054,6 +3163,659 @@ item_list_restore() {
   conclude "$item" "s каталога — «${sort}»; навигатор: / «om», курсор и раскрытие omega; Cmd-$n_ws2 и Cmd-$n_ws — workspace.focus.index от key, маршрут a-feat; курсор, раскрытие, запрос и сортировка восстановлены"
 }
 
+# --- выбор проектов, формы каталога и занятый корень (этап 9) ---
+
+# Подсказка недоступного клонирования: help узла ui.inspect и AX-help кнопки.
+CLONE_LATER="Клонирование по URL пока не поддерживается"
+ADD_LABEL="Папки, по одной на строку"
+K_G=5
+
+# Строка выбора с галочкой или без: pick_row <id> true|false <файл>; строки нет — ложь.
+pick_row() {
+  local got
+  got="$(pop "$3" "rows[id=$1].id")"
+  [[ "$got" == "$1" ]] || return 1
+  got="$(pop "$3" "rows[id=$1].current")"
+  [[ "$got" != нет ]] || got=false
+  [[ "$got" == "$2" ]]
+}
+# id строк проектов выбора (pr.*) через пробел по порядку.
+pick_ids() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    my $p = $v->{ok}{ui}{overlay}{popover} or exit 1;
+    print join(" ", grep { /^pr\./ } map { $_->{id} } @{ $p->{rows} }), "\n"' <"$1"
+}
+pick_ids_are() {
+  [[ "$(pick_ids "$2" 2>/dev/null || echo нет)" == "$1" ]]
+}
+pick_cursor_is() {
+  [[ "$(pop "$2" cursor)" == "$1" ]]
+}
+# Итоги выдачи выбора: pick_found <запрос> <показано> <совпало> <файл>.
+pick_found() {
+  pop_is owner picker "$4" && [[ "$(pop "$4" picker.query)" == "$1" && "$(pop "$4" picker.shown)" == "$2" &&
+    "$(pop "$4" picker.found)" == "$3" ]]
+}
+
+# Кнопка окна по AX-описанию: «доступна|AX-help» печатается; иначе WHY.
+AX_INFO_JS='function run(argv) {
+  const se = Application("System Events");
+  const proc = se.processes.whose({unixId: Number(argv[0])})[0];
+  const g = (f) => { try { return f(); } catch (e) { return null; } };
+  const find = (el, depth) => {
+    if (depth > 14) return null;
+    let kids = [];
+    try { kids = el.uiElements(); } catch (e) { return null; }
+    for (const k of kids) {
+      if (g(() => k.role()) === "AXButton" && g(() => k.description()) === argv[1]) return k;
+      const hit = find(k, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const b = find(proc.windows[0], 0);
+  if (!b) throw new Error("кнопки «" + argv[1] + "» нет в окне");
+  return g(() => b.enabled()) + "|" + g(() => b.help());
+}'
+ax_info() {
+  osascript -l JavaScript -e "$AX_INFO_JS" "$owner_pid" "$2" 2>>"$1/keys.log" || {
+    WHY="кнопка «${2}» не прочитана по AX: $(tail -n 1 "$1/keys.log")"
+    return 1
+  }
+}
+
+# Число sheet главного окна в AX (NSOpenPanel — sheet окна) и роль со значением элемента с фокусом.
+AX_PANEL_JS='function run(argv) {
+  const se = Application("System Events");
+  const proc = se.processes.whose({unixId: Number(argv[0])})[0];
+  const g = (f) => { try { return f(); } catch (e) { return null; } };
+  const sheets = g(() => proc.windows[0].sheets().length);
+  const f = g(() => proc.attributes.byName("AXFocusedUIElement").value());
+  return sheets + "|" + (f ? g(() => f.role()) : "") + "|" + (f ? g(() => f.value()) : "");
+}'
+# Опрос AX-состояния панели до истинности проверки: wait_panel_ax <каталог> <что ждём> <проверка>; проверка
+# получает «sheet|роль|значение». Иначе WHY.
+PANEL_AX=""
+wait_panel_ax() {
+  local dir="$1" what="$2" check="$3" deadline
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    PANEL_AX="$(osascript -l JavaScript -e "$AX_PANEL_JS" "$owner_pid" 2>>"$dir/keys.log" || echo "?||")"
+    if "$check" "$PANEL_AX"; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс AX окна не показал: $what (последнее «${PANEL_AX}»)"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+panel_shown() {
+  [[ "${1%%|*}" =~ ^[1-9] ]]
+}
+panel_gone() {
+  [[ "${1%%|*}" == 0 ]]
+}
+goto_field() {
+  panel_shown "$1" && [[ "$1" == *"|AXTextField|"* || "$1" == *"|AXComboBox|"* ]]
+}
+goto_typed() {
+  goto_field "$1" && [[ "${1##*|}" == "$GOTO_PATH" || "${1##*|}" == "$GOTO_PATH/" ]]
+}
+goto_left() {
+  panel_shown "$1" && ! goto_typed "$1"
+}
+
+# Значение поля формы каталога.
+form_text() {
+  comp "$1" sheet.body.content.folders.field state.text_field.value 2>/dev/null || echo нет
+}
+form_has_line() {
+  local line
+  while IFS= read -r line; do
+    [[ "$line" != "$1" ]] || return 0
+  done <<<"$(form_text "$2")"
+  return 1
+}
+form_text_is() {
+  [[ "$(form_text "$2")" == "$1" ]]
+}
+catalog_open() {
+  sheet_is owner catalog "$1"
+}
+primary_is() {
+  catalog_open "$2" && [[ "$(sheet_of "$2" 'actions[1].title')" == "$1" ]]
+}
+# Строка формы по пути: подпись и кнопка предложения; row_offer <путь> <подпись> <кнопка> <файл>.
+row_offer() {
+  [[ "$(comp "$4" "sheet.body.content.folders.row.path:$1.sub" label 2>/dev/null || echo нет)" == "$2" &&
+    "$(comp "$4" "sheet.body.content.folders.row.path:$1.button.1" label 2>/dev/null || echo нет)" == "$3" ]]
+}
+# id находок поиска (found:*) через пробел по порядку строк.
+found_ids() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    my @ids = map { $_->{id} =~ /^sheet\.body\.content\.folders\.row\.found:([^.]+)$/ ? $1 : () }
+      @{ $v->{ok}{ui}{inspect}{components} // [] };
+    print join(" ", @ids), "\n"' <"$1"
+}
+found_count() {
+  local ids n=0 x
+  ids="$(found_ids "$2" 2>/dev/null)" || return 1
+  for x in $ids; do
+    n=$((n + 1))
+  done
+  ((n == $1))
+}
+
+# Выбор проектов открыт через CLI (ui picker open), владелец впереди; иначе WHY.
+picker_open() {
+  local dir="$1"
+  shift
+  to_front "$dir" || return 1
+  ui_cmd "$profile" "$dir/picker-open" ui picker open "$@" || return 1
+  wait_overlay "$dir/picker" "выбор проектов открыт" pop_is owner picker
+}
+# Форма каталога из строки выбора: add_form <каталог> «Добавить папку…»|«Найти в папке…»; иначе WHY.
+add_form() {
+  local dir="$1" row="$2"
+  picker_open "$dir" --query zzzz || return 1
+  ax_press "$dir" "$row" || return 1
+  wait_overlay "$dir/form" "форма каталога" catalog_open
+}
+
+# Папка через NSOpenPanel формы: «Выбрать папки…» нажатием AX, Cmd-Shift-G, путь, Enter (переход в папку), Enter
+# (выбор текущей папки); путь — в поле формы. Иначе WHY.
+GOTO_PATH=""
+panel_choose() {
+  local dir="$1" path="$2" canon="$3"
+  GOTO_PATH="$path"
+  ax_press "$dir" "Выбрать папки…" || return 1
+  wait_panel_ax "$dir" "NSOpenPanel — sheet окна" panel_shown || return 1
+  key "$dir/keys.log" "$K_G" command shift || return 1
+  wait_panel_ax "$dir" "поле перехода к папке" goto_field || return 1
+  printf '%s keystroke %s\n' "$(now_ms)" "$path" >>"$dir/keys.log"
+  osascript -e "tell application \"System Events\" to keystroke \"$path\"" >>"$dir/keys.log" 2>&1
+  wait_panel_ax "$dir" "путь $path в поле перехода" goto_typed || return 1
+  key "$dir/keys.log" "$K_ENTER" || return 1
+  wait_panel_ax "$dir" "переход в папку $path" goto_left || return 1
+  key "$dir/keys.log" "$K_ENTER" || return 1
+  wait_panel_ax "$dir" "NSOpenPanel закрыта" panel_gone || return 1
+  wait_ui "$dir/chosen" "путь $canon в поле формы" form_has_line "$canon"
+}
+
+# Название проекта, которому принадлежит рабочая область, по query.tree; «?» — нет.
+bench_title() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" tree --all || {
+    echo "?"
+    return 0
+  }
+  /usr/bin/perl -MJSON::PP -e 'my ($b) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    binmode STDOUT, ":utf8"; my $r = $v->{ok}{value}{route}{workbench} // "";
+    for my $w (@{ $v->{ok}{value}{workspaces} }) { for my $p (@{ $w->{projects} }) {
+      for my $x (@{ $p->{workbenches} // [] }) { if ($x->{id} eq $r) { print "$p->{title}\n"; exit 0 } } } }
+    print "?\n"' <"$1.stdout" 2>/dev/null || echo "?"
+}
+# Число рабочих областей проекта с названием title по query.tree; «?» — проекта нет.
+benches_of() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" tree --all || {
+    echo "?"
+    return 0
+  }
+  /usr/bin/perl -MJSON::PP -e 'my ($t) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    for my $w (@{ $v->{ok}{value}{workspaces} }) { for my $p (@{ $w->{projects} }) {
+      if ($p->{title} eq $t) { print scalar(@{ $p->{workbenches} // [] }), "\n"; exit 0 } } }
+    print "?\n"' -- "$2" <"$1.stdout" 2>/dev/null || echo "?"
+}
+
+# Квитанции после BEFORE по порядку: «действие источник отказ» через «|»; ждёт want записей. Иначе WHY.
+RECEIPTS=""
+receipts_seq() {
+  local prefix="$1" want="$2" i
+  RECEIPTS=""
+  wait_receipts "$prefix" "$BEFORE" "$want" || return 1
+  for ((i = 0; i < want; i++)); do
+    RECEIPTS="${RECEIPTS:+$RECEIPTS|}$(rc "$prefix.stdout" "$i" action) $(rc "$prefix.stdout" "$i" source) $(rc "$prefix.stdout" "$i" error)"
+  done
+}
+
+# Канонический путь каталога проектов (NSOpenPanel и корни ядра — /private/tmp/…).
+canon_roots() {
+  [[ -n "${CROOTS:-}" ]] || CROOTS="$(cd "$roots" && pwd -P)"
+}
+CROOTS=""
+
+# Выбор «Проекты в списке»: + раздела навигатора нажатием AX открывает выбор, запрос «zz-pick» — две строки;
+# Enter на первой и, после Down, на второй — по одной квитанции project.picker от key, проект сразу вне списка,
+# галочка снята, порядок строк прежний, выбор открыт; Esc закрывает.
+item_picker_toggle() {
+  local item=picker-toggle dir="$run/picker-toggle" t1="" t2="" name id rows target cat
+  failures=()
+  log "== $item"
+  for name in zz-pick-1 zz-pick-2; do
+    mkdir -p "$roots/$name"
+    core_cmd "$profile" "$dir/add-$name" project add "$roots/$name" --title "$name" --workspace "$ws" ||
+      fatal "условие пункта: $WHY"
+    id="$(jv "$dir/add-$name.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта $name"
+    [[ -n "$t1" ]] && t2="$id" || t1="$id"
+  done
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  nav_focus "$dir" "$item"
+  ax_press "$dir" "Выбрать проекты для списка (a)" || {
+    record "$item" fail "+: $WHY"
+    return 0
+  }
+  wait_overlay "$dir/picker" "выбор проектов открыт" pop_is owner picker || {
+    record "$item" fail "+: $WHY"
+    return 0
+  }
+  type_text "$dir" zz-pick || fatal "$item: $WHY"
+  wait_overlay "$dir/query" "выдача «zz-pick»: две строки" pick_found zz-pick 2 2 || {
+    record "$item" fail "запрос: $WHY"
+    overlay_clear "$dir"
+    return 0
+  }
+  rows="$(pick_ids "$dir/query.stdout")"
+  [[ "$rows" == "pr.$t1 pr.$t2" || "$rows" == "pr.$t2 pr.$t1" ]] || {
+    record "$item" fail "выдача «zz-pick» — «${rows}», ожидались строки zz-pick-1 и zz-pick-2"
+    overlay_clear "$dir"
+    return 0
+  }
+  pick_cursor_is "${rows%% *}" "$dir/query.stdout" || failures+=("курсор не на первой строке: $(pop "$dir/query.stdout" cursor)")
+  for target in $rows; do
+    name=zz-pick-1
+    [[ "$target" != "pr.$t2" ]] || name=zz-pick-2
+    if [[ "$target" != "${rows%% *}" ]]; then
+      to_front "$dir" || fatal "$item: $WHY"
+      key "$dir/keys.log" "$K_DOWN" || fatal "$item: Down не отправлен"
+      wait_overlay "$dir/down" "курсор на второй строке" pick_cursor_is "$target" || {
+        failures+=("Down: $WHY")
+        break
+      }
+    fi
+    press "$dir" "toggle-$name" project.picker "$K_ENTER" || {
+      failures+=("Enter на $name: $WHY")
+      break
+    }
+    [[ "$OUTCOME" == ok ]] || failures+=("Enter на $name: отказ $OUTCOME")
+    receipts_count "$dir" "toggle-$name" 1 || failures+=("Enter на $name: $WHY")
+    wait_overlay "$dir/toggled-$name" "галочка $name снята, выбор открыт" pick_row "$target" false ||
+      failures+=("Enter на $name: $WHY")
+    pick_ids_are "$rows" "$dir/toggled-$name.stdout" ||
+      failures+=("Enter на $name: порядок строк сменился: $(pick_ids "$dir/toggled-$name.stdout")")
+    cat="$(catalog "$dir/listed-$name" listed)"
+    [[ "$(pos_in "$cat" "$name")" == нет ]] || failures+=("Enter на $name: проект всё ещё в списке: $cat")
+  done
+  cat="$(catalog "$dir/listed" listed)"
+  for name in zz-pick-1 zz-pick-2; do
+    [[ "$(pos_in "$cat" "$name")" == нет ]] || failures+=("$name в списке после двух Enter: $cat")
+  done
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_ESC" || fatal "$item: Esc не отправлен"
+  wait_overlay "$dir/closed" "выбор закрыт" pop_closed || failures+=("Esc: $WHY")
+  conclude "$item" "+ навигатора нажатием AX — выбор; «zz-pick» — две строки; Enter на каждой — одна квитанция project.picker от key, проект сразу вне списка, галочка снята, порядок строк прежний, выбор открыт; Esc закрыл"
+}
+
+# Предел выбора: 300 проектов (alpha001…150, beta001…150) нового воркспейса вне списка, 11 из них (beta140…150)
+# открыты; выбор без запроса — 100 строк, открытые среди них, хотя по имени они за первой сотней, «Показано 100 из
+# 300»; запрос «beta» — «Показано 100 из 150»; «Открыть каталог» — панель projects в разделе «Все» с запросом
+# «beta» и только строками beta.
+item_picker_limit() {
+  local item=picker-limit dir="$run/picker-limit" wsb n paths=() ids opened=() id hit rows pj missing
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/ws" workspace new "e2e-navigator-l-$$" --all || fatal "условие пункта: $WHY"
+  wsb="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "условие пункта: нет id воркспейса"
+  for n in $(seq -w 1 150); do
+    mkdir -p "$roots/limit/alpha$n" "$roots/limit/beta$n"
+    paths+=("$roots/limit/alpha$n" "$roots/limit/beta$n")
+  done
+  ctl "$profile" "$dir/add" --json --timeout 60000 project add "${paths[@]}" --workspace "$wsb" ||
+    fatal "условие пункта: project add 300 папок: $(oneline "$dir/add.stdout" | cut -c 1-300)"
+  ids="$(/usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    print join(" ", map { $_->{project} } @{ $v->{ok}{value}{added} }), "\n"' <"$dir/add.stdout")" ||
+    fatal "условие пункта: нет id добавленных: $(oneline "$dir/add.stdout" | cut -c 1-300)"
+  n=0
+  for id in $ids; do
+    n=$((n + 1))
+  done
+  ((n == 300)) || fatal "условие пункта: добавлено $n проектов, ожидалось 300"
+  # shellcheck disable=SC2086
+  core_cmd "$profile" "$dir/hide" project hide $ids --workspace "$wsb" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/focus" workspace focus --target "$wsb" --all || fatal "условие пункта: $WHY"
+  for n in $(seq 140 150); do
+    id="$(/usr/bin/perl -MJSON::PP -e 'my ($p) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+      for (@{ $v->{ok}{value}{added} }) { if ($_->{path} =~ m{/\Q$p\E$}) { print "$_->{project}\n"; exit 0 } } exit 1' \
+      "beta$n" <"$dir/add.stdout")" || fatal "условие пункта: нет id beta$n"
+    core_cmd "$profile" "$dir/open-$n" project open "$id" --workspace "$wsb" || fatal "условие пункта: $WHY"
+    opened+=("$id")
+  done
+  picker_open "$dir" || {
+    record "$item" fail "выбор: $WHY"
+    core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+    return 0
+  }
+  wait_overlay "$dir/limit" "выдача без запроса: показано 100 из 300" pick_found "" 100 300 ||
+    failures+=("без запроса: $WHY")
+  rows=" $(pick_ids "$dir/limit.stdout" 2>/dev/null) "
+  n=0
+  for id in $rows; do
+    n=$((n + 1))
+  done
+  ((n == 100)) || failures+=("строк проектов $n, ожидалось 100")
+  missing=""
+  for id in "${opened[@]}"; do
+    [[ "$rows" == *" pr.$id "* ]] || missing="$missing $id"
+  done
+  [[ -z "$missing" ]] || failures+=("недавно открытых нет в выдаче:$missing")
+  hit="$(pop "$dir/limit.stdout" 'rows[id=more].title')"
+  [[ "$hit" == "Показано 100 из 300" ]] || failures+=("строка предела — «${hit}», ожидалась «Показано 100 из 300»")
+  type_text "$dir" beta || fatal "$item: $WHY"
+  wait_overlay "$dir/beta" "запрос «beta»: показано 100 из 150" pick_found beta 100 150 || failures+=("beta: $WHY")
+  receipts_last "$dir/more.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  if ax_press "$dir" "Открыть каталог"; then
+    receipts_seq "$dir/more" 1 || failures+=("«Открыть каталог»: $WHY")
+    [[ "$RECEIPTS" == "panel.open button нет" ]] ||
+      failures+=("«Открыть каталог»: квитанция «${RECEIPTS}», ожидалась panel.open от button без отказа")
+    wait_overlay "$dir/more-closed" "выбор закрыт" pop_closed || failures+=("«Открыть каталог»: $WHY")
+    if pj="$(wait_panel "$dir" projects)"; then
+      ui_cmd "$profile" "$dir/filter" ui filter || failures+=("ui filter: $WHY")
+      wait_ui "$dir/catalog" "каталог $pj: «Все», запрос «beta», строки только beta" catalog_beta "$pj" ||
+        failures+=("каталог: $WHY")
+    else
+      failures+=("«Открыть каталог»: $WHY")
+    fi
+  else
+    failures+=("$WHY")
+  fi
+  overlay_clear "$dir"
+  to_front "$dir" || true
+  key "$dir/keys.log" "$K_ESC" || true
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  conclude "$item" "300 проектов вне списка, beta140…150 открыты: выбор — 100 строк с открытыми, «Показано 100 из 300»; «beta» — «Показано 100 из 150»; «Открыть каталог» — panel.open от button, панель projects в «Все» с запросом «beta» и только строками beta"
+}
+# Каталог pj: раздел «Все», строка фильтра с «beta», видимые строки — только beta (хотя бы одна).
+catalog_beta() {
+  section_is "$1" all "$2" &&
+    [[ "$(comp "$2" "layout.panel.$1.filter.input" state.text_field.value 2>/dev/null || echo нет)" == beta ]] &&
+    /usr/bin/perl -MJSON::PP -e 'my ($pj) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+      my @l = map { $_->{label} // "" } grep { $_->{visible} && $_->{id} =~ /^layout\.panel\.\Q$pj\E\.list\.row\.[^.]+$/ }
+        @{ $v->{ok}{ui}{inspect}{components} };
+      exit 1 unless @l; for (@l) { exit 1 unless /^beta/ } exit 0' "$1" <"$2"
+}
+
+# «Клонировать» недоступна в трёх местах: строка выбора, вкладка формы добавления, пустой каталог на Home. У
+# каждой — недоступность и AX-help с объяснением, нажатие AX не даёт квитанции и не меняет наложение.
+item_clone_unavailable() {
+  local item=clone-unavailable dir="$run/clone-unavailable" info wse
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  if picker_open "$dir"; then
+    [[ "$(pop "$dir/picker.stdout" 'rows[id=add.clone].action')" == false &&
+      "$(pop "$dir/picker.stdout" 'rows[id=add.clone].sub')" == "$CLONE_LATER" ]] ||
+      failures+=("строка выбора add.clone: действие $(pop "$dir/picker.stdout" 'rows[id=add.clone].action'), подпись «$(pop "$dir/picker.stdout" 'rows[id=add.clone].sub')»")
+    clone_press "$dir" picker "Клонировать…" "pop_is owner picker"
+    overlay_clear "$dir"
+  else
+    failures+=("выбор: $WHY")
+  fi
+  if add_form "$dir" "Добавить папку…"; then
+    ui_read "$profile" "$dir/form-tabs" inspect || fatal "$item: ui.inspect не прочитан"
+    info="$(comp "$dir/form-tabs.stdout" sheet.body.content.folders.tabs.2 enabled 2>/dev/null)|$(comp "$dir/form-tabs.stdout" sheet.body.content.folders.tabs.2 help 2>/dev/null)"
+    [[ "$info" == "false|$CLONE_LATER" ]] || failures+=("вкладка «Клонировать» в ui.inspect: «${info}»")
+    clone_press "$dir" form "Клонировать" "catalog_open"
+    wait_ui "$dir/form-after" "форма на вкладке «Папки»" form_label_is "$ADD_LABEL" || failures+=("форма: $WHY")
+    overlay_clear "$dir"
+  else
+    failures+=("форма: $WHY")
+  fi
+  core_cmd "$profile" "$dir/ws" workspace new "e2e-navigator-c-$$" --all || fatal "условие пункта: $WHY"
+  wse="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "условие пункта: нет id воркспейса"
+  core_cmd "$profile" "$dir/focus" workspace focus --target "$wse" --all || fatal "условие пункта: $WHY"
+  if wait_ui "$dir/empty" "Home: пустой каталог" home_empty; then
+    info="$(comp "$dir/empty.stdout" home.catalog.empty.block.action.2 label 2>/dev/null)|$(comp "$dir/empty.stdout" home.catalog.empty.block.action.2 enabled 2>/dev/null)|$(comp "$dir/empty.stdout" home.catalog.empty.block.action.2 help 2>/dev/null)"
+    [[ "$info" == "Клонировать|false|$CLONE_LATER" ]] || failures+=("пустой каталог в ui.inspect: «${info}»")
+    clone_press "$dir" home "Клонировать" overlay_none
+  else
+    failures+=("Home: $WHY")
+  fi
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  conclude "$item" "«Клонировать» в строке выбора, во вкладке формы добавления и в пустом каталоге Home: недоступна, AX-help «${CLONE_LATER}», нажатие AX квитанций не дало, наложение прежнее"
+}
+form_label_is() {
+  [[ "$(comp "$2" sheet.body.content.folders.label label 2>/dev/null || echo нет)" == "$1" ]]
+}
+# Недоступная кнопка по AX: clone_press <каталог> <место> <описание> <проверка ui.overlay после нажатия>.
+clone_press() {
+  local dir="$1" where="$2" desc="$3" check="$4" info
+  info="$(ax_info "$dir" "$desc")" || {
+    failures+=("$where: $WHY")
+    return 0
+  }
+  [[ "$info" == "false|$CLONE_LATER" ]] || failures+=("$where: AX «${desc}» — «${info}», ожидалось «false|${CLONE_LATER}»")
+  receipts_last "$dir/$where.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  ax_press "$dir" "$desc" || log "$item: $where: AXPress недоступной кнопки отказал: $WHY"
+  # shellcheck disable=SC2086
+  wait_overlay "$dir/$where-after" "наложение прежнее" $check || failures+=("$where: после нажатия: $WHY")
+  receipts_count "$dir" "$where" 0 || failures+=("$where: $WHY")
+}
+
+# Добавление папок через NSOpenPanel формы: одна папка — project.add и project.open, маршрут — её область; две
+# (два прохода панели) — один project.add без открытия, уведомление «Добавлено 2 проекта», маршрут прежний.
+item_add_folders() {
+  local item=add-folders dir="$run/add-folders" route name
+  failures=()
+  log "== $item"
+  canon_roots
+  mkdir -p "$roots/add-one" "$roots/add-a" "$roots/add-b"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  notify_hold "$dir" on
+  if add_form "$dir" "Добавить папку…" && panel_choose "$dir" "$roots/add-one" "$CROOTS/add-one"; then
+    wait_overlay "$dir/one" "главное действие «Добавить»" primary_is Добавить || failures+=("одна: $WHY")
+    add_submit "$dir" one 2 &&
+      [[ "$RECEIPTS" == "project.add button нет|project.open button нет" ]] ||
+      failures+=("одна: квитанции «${RECEIPTS}», ожидались project.add и project.open от button без отказа")
+    wait_overlay "$dir/one-closed" "форма закрыта" sheet_closed || failures+=("одна: $WHY")
+    [[ "$(bench_title "$dir/one-route")" == add-one ]] ||
+      failures+=("одна: маршрут — область «$(bench_title "$dir/one-route")», ожидалась область add-one")
+  else
+    failures+=("одна: $WHY")
+  fi
+  overlay_clear "$dir"
+  route="$(route_of "$dir/route-0")"
+  if add_form "$dir" "Добавить папку…" && panel_choose "$dir" "$roots/add-a" "$CROOTS/add-a" &&
+    panel_choose "$dir" "$roots/add-b" "$CROOTS/add-b"; then
+    wait_overlay "$dir/two" "главное действие «Добавить 2 проекта»" primary_is "Добавить 2 проекта" ||
+      failures+=("две: $WHY")
+    add_submit "$dir" two 1 && [[ "$RECEIPTS" == "project.add button нет" ]] ||
+      failures+=("две: квитанции «${RECEIPTS}», ожидался один project.add от button без отказа")
+    wait_overlay "$dir/two-closed" "форма закрыта" sheet_closed || failures+=("две: $WHY")
+    wait_notes "$dir/notes" "уведомление «Добавлено 2 проекта»" note_titled "Добавлено 2 проекта" ||
+      failures+=("две: $WHY")
+    [[ "$(route_of "$dir/route-1")" == "$route" ]] || failures+=("две: маршрут сменился: $(route_of "$dir/route-1")")
+    for name in add-a add-b; do
+      [[ "$(benches_of "$dir/benches-$name" "$name")" == 0 ]] ||
+        failures+=("две: у $name рабочих областей $(benches_of "$dir/benches-$name" "$name"), ожидался зарегистрированный без открытия")
+    done
+  else
+    failures+=("две: $WHY")
+  fi
+  overlay_clear "$dir"
+  notify_hold "$dir" off
+  conclude "$item" "«Добавить папку…» выбора, «Выбрать папки…» — NSOpenPanel (Cmd-Shift-G, путь, Enter): одна папка — project.add и project.open, маршрут — область add-one; две папки двумя проходами панели — «Добавить 2 проекта», один project.add, «Добавлено 2 проекта», без открытия"
+}
+# В потоке есть уведомление с этим заголовком (селектор jv сравнивает байты с символами, поэтому поиск по выводу).
+note_titled() {
+  jv "$2" ok.ui.notifications.items 2>/dev/null | grep -qF "\"title\":\"$1\""
+}
+# Главное действие формы каталога Cmd-Enter и квитанции после него: add_submit <каталог> <имя> <число>; в RECEIPTS.
+add_submit() {
+  local dir="$1" name="$2" want="$3"
+  RECEIPTS=""
+  to_front "$dir" || return 1
+  receipts_last "$dir/$name-submit.before" || return 1
+  BEFORE="$LAST"
+  key "$dir/keys.log" "$K_ENTER" command || return 1
+  receipts_seq "$dir/$name-submit" "$want"
+}
+
+# «Найти в папке…»: своя папка с двумя репозиториями, «Найти» нажатием AX — итоги с двумя находками; они
+# зарегистрированы вне списка, маршрут прежний; Tab до «Показать слева» первой находки, Space — «Показать 1
+# проект», Cmd-Enter — project.show, первая в списке, вторая нет.
+item_scan_folder() {
+  local item=scan-folder dir="$run/scan-folder" route ids f1 f2 cat t1 t2 n
+  failures=()
+  log "== $item"
+  canon_roots
+  mkdir -p "$roots/scan/r1/.git" "$roots/scan/r2/.git"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  route="$(route_of "$dir/route-0")"
+  add_form "$dir" "Найти в папке…" || {
+    record "$item" fail "форма: $WHY"
+    overlay_clear "$dir"
+    return 0
+  }
+  wait_ui "$dir/scan-tab" "вкладка поиска: подпись «Папка»" form_label_is Папка || failures+=("вкладка: $WHY")
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$K_A" command || fatal "$item: Cmd-A не отправлен"
+  type_text "$dir" "$CROOTS/scan" || fatal "$item: $WHY"
+  wait_ui "$dir/typed" "папка поиска $CROOTS/scan в поле" form_text_is "$CROOTS/scan" || {
+    record "$item" fail "поле папки: $WHY (значение «$(form_text "$dir/typed.stdout")»)"
+    overlay_clear "$dir"
+    return 0
+  }
+  receipts_last "$dir/find.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  ax_press "$dir" Найти || {
+    record "$item" fail "$WHY"
+    overlay_clear "$dir"
+    return 0
+  }
+  receipts_seq "$dir/find" 1 || failures+=("«Найти»: $WHY")
+  [[ "$RECEIPTS" == "project.scan button нет" ]] ||
+    failures+=("«Найти»: квитанция «${RECEIPTS}», ожидалась project.scan от button без отказа")
+  wait_ui "$dir/results" "итоги: две находки" found_count 2 || {
+    record "$item" fail "итоги: $WHY"
+    overlay_clear "$dir"
+    return 0
+  }
+  ids="$(found_ids "$dir/results.stdout")"
+  f1="${ids%% *}"
+  f2="${ids##* }"
+  t1="$(title_of "$dir/title-1" "$f1")"
+  t2="$(title_of "$dir/title-2" "$f2")"
+  cat="$(catalog "$dir/listed-0" listed)"
+  [[ "$(pos_in "$cat" "$t1")" == нет && "$(pos_in "$cat" "$t2")" == нет ]] || failures+=("находки в списке: $cat")
+  cat="$(catalog "$dir/all-0" all)"
+  [[ "$(pos_in "$cat" "$t1")" != нет && "$(pos_in "$cat" "$t2")" != нет ]] ||
+    failures+=("находок $t1 и $t2 нет в каталоге: $cat")
+  [[ "$(route_of "$dir/route-1")" == "$route" ]] || failures+=("поиск сменил маршрут: $(route_of "$dir/route-1")")
+  form_focus "$dir/focus-0" || failures+=("$WHY")
+  for ((n = 1; n <= 8; n++)); do
+    [[ "${FOCUS%%|*}" != "sheet.body.content.folders.row.found:$f1.show" ]] || break
+    key "$dir/keys.log" "$K_TAB" || fatal "$item: Tab не отправлен"
+    wait_focus "$dir/focus-$n" "$FOCUS" || {
+      failures+=("Tab: $WHY")
+      break
+    }
+  done
+  if [[ "${FOCUS%%|*}" == "sheet.body.content.folders.row.found:$f1.show" ]]; then
+    key "$dir/keys.log" "$K_SPACE" || fatal "$item: Space не отправлен"
+    wait_overlay "$dir/checked" "главное действие «Показать 1 проект»" primary_is "Показать 1 проект" ||
+      failures+=("галочка: $WHY")
+    add_submit "$dir" show 1 && [[ "$RECEIPTS" == "project.show button нет" ]] ||
+      failures+=("Cmd-Enter: квитанция «${RECEIPTS}», ожидалась project.show от button без отказа")
+    wait_overlay "$dir/closed" "форма закрыта" sheet_closed || failures+=("Cmd-Enter: $WHY")
+    cat="$(catalog "$dir/listed-1" listed)"
+    [[ "$(pos_in "$cat" "$t1")" != нет && "$(pos_in "$cat" "$t2")" == нет ]] ||
+      failures+=("после «Показать 1 проект» в списке должна быть только $t1: $cat")
+  else
+    failures+=("фокус не дошёл до «Показать слева» первой находки: ${FOCUS}")
+  fi
+  overlay_clear "$dir"
+  conclude "$item" "«Найти в папке…», своя папка, «Найти» — project.scan от button, две находки $t1 и $t2 зарегистрированы вне списка, маршрут прежний; «Показать слева» у $t1 — «Показать 1 проект», Cmd-Enter — project.show, $t1 в списке, $t2 нет"
+}
+
+# Занятый корень (этап 10 без «Перенести сюда»): путь живого проекта второго воркспейса в форме добавления —
+# «Занят: воркспейс «…»» с «Открыть там», нажатие AX — маршрут туда; путь убранного там — «Убран из каталога в
+# «…»» с «Вернуть там», нажатие — проект снова в каталоге второго воркспейса; второй запуск shellio с папкой
+# другого убранного — та же форма с тем же выбором.
+item_root_taken_offer() {
+  local item=root-taken-offer dir="$run/root-taken-offer" name id live="" gone="" gone2="" title cat
+  failures=()
+  log "== $item"
+  canon_roots
+  for name in rt-live rt-gone rt-gone2; do
+    mkdir -p "$roots/$name"
+    core_cmd "$profile" "$dir/add-$name" project add "$roots/$name" --title "$name" --workspace "$ws2" ||
+      fatal "условие пункта: $WHY"
+    id="$(jv "$dir/add-$name.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта $name"
+    case "$name" in
+      rt-live) live="$id" ;;
+      rt-gone) gone="$id" ;;
+      rt-gone2) gone2="$id" ;;
+    esac
+  done
+  core_cmd "$profile" "$dir/remove" project remove "$gone" "$gone2" --workspace "$ws2" || fatal "условие пункта: $WHY"
+  ctl "$profile" "$dir/tree" --json --timeout "$CTL_TIMEOUT_MS" tree --all || fatal "условие пункта: query.tree"
+  title="$(jv "$dir/tree.stdout" "ok.value.workspaces[id=$ws2].title")" || fatal "условие пункта: нет названия воркспейса"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  if add_form "$dir" "Добавить папку…"; then
+    type_text "$dir" "$CROOTS/rt-live" || fatal "$item: $WHY"
+    if wait_ui "$dir/live" "строка «Занят: воркспейс «${title}»» с «Открыть там»" row_offer "$CROOTS/rt-live" \
+      "Занят: воркспейс «${title}»" "Открыть там"; then
+      receipts_last "$dir/there.before" || fatal "$item: $WHY"
+      BEFORE="$LAST"
+      ax_press "$dir" "Открыть там" || failures+=("«Открыть там»: $WHY")
+      receipts_seq "$dir/there" 1 && [[ "$RECEIPTS" == "project.open button нет" ]] ||
+        failures+=("«Открыть там»: квитанция «${RECEIPTS}», ожидалась project.open от button без отказа")
+      wait_tree "$dir/there-tree" "активный — второй воркспейс" active_is "$ws2" || failures+=("«Открыть там»: $WHY")
+      [[ "$(bench_title "$dir/there-route")" == rt-live ]] ||
+        failures+=("«Открыть там»: маршрут — область «$(bench_title "$dir/there-route")», ожидалась rt-live")
+    else
+      failures+=("живой: $WHY")
+    fi
+  else
+    failures+=("форма: $WHY")
+  fi
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back-1" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  if add_form "$dir" "Добавить папку…"; then
+    type_text "$dir" "$CROOTS/rt-gone" || fatal "$item: $WHY"
+    if wait_ui "$dir/gone" "строка «Убран из каталога в «${title}»» с «Вернуть там»" row_offer "$CROOTS/rt-gone" \
+      "Убран из каталога в «${title}»" "Вернуть там"; then
+      receipts_last "$dir/restore.before" || fatal "$item: $WHY"
+      BEFORE="$LAST"
+      ax_press "$dir" "Вернуть там" || failures+=("«Вернуть там»: $WHY")
+      receipts_seq "$dir/restore" 1 && [[ "$RECEIPTS" == "project.restore button нет" ]] ||
+        failures+=("«Вернуть там»: квитанция «${RECEIPTS}», ожидалась project.restore от button без отказа")
+      ctl "$profile" "$dir/removed" --json --timeout "$CTL_TIMEOUT_MS" project list --section removed --workspace "$ws2" ||
+        fatal "$item: project list"
+      ! jv "$dir/removed.stdout" "ok.value.rows[id=$gone]" >/dev/null 2>&1 ||
+        failures+=("«Вернуть там»: rt-gone всё ещё в «Убранных» второго воркспейса")
+    else
+      failures+=("убранный: $WHY")
+    fi
+  else
+    failures+=("форма: $WHY")
+  fi
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back-2" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  mkdir -p "$dir/launch"
+  launch_owner "$profile" "$dir/launch" "$CROOTS/rt-gone2" || failures+=("второй запуск: $WHY")
+  [[ -z "$OWNER_PID" || "$OWNER_PID" == "$owner_pid" ]] || failures+=("второй запуск: hello — pid $OWNER_PID, владелец $owner_pid")
+  wait_ui "$dir/launched" "форма со строкой «Убран из каталога в «${title}»» и «Вернуть там»" row_offer \
+    "$CROOTS/rt-gone2" "Убран из каталога в «${title}»" "Вернуть там" || failures+=("второй запуск: $WHY")
+  overlay_read "$dir/launched-overlay" && catalog_open "$dir/launched-overlay.stdout" ||
+    failures+=("второй запуск: sheet не форма каталога: $(oneline "$dir/launched-overlay.stdout" | cut -c 1-200)")
+  overlay_clear "$dir"
+  conclude "$item" "путь rt-live второго воркспейса — «Занят: воркспейс «${title}»», «Открыть там» — project.open, маршрут rt-live там; путь убранного rt-gone — «Вернуть там», project.restore; второй запуск с убранным rt-gone2 — та же форма с «Вернуть там» («Перенести сюда» — этап 10)"
+}
+
 prepare
 preconditions
 setup_main
@@ -3074,7 +3836,12 @@ item_projects_zones
 item_workspace_popover
 item_home
 item_list_restore
-record clone-unavailable not_run "пункт этапа 9; часть «пустой каталог» до Home недостижима: каталог открывается панелью рабочей области, область принадлежит проекту своего воркспейса, а пустое состояние каталога — ни одного зарегистрированного и убранного проекта; «Забыть» последнего проекта стирает его области и уводит маршрут на Home (этап 8). Пустой каталог на Home, выбор и форма — задача 36"
+item_picker_toggle
+item_picker_limit
+item_clone_unavailable
+item_add_folders
+item_scan_folder
+item_root_taken_offer
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"
