@@ -26,6 +26,9 @@ pub enum PopoverOwner {
     /// Выбор «Проекты в списке» `project.picker`: строка переключает галочку и поповер не
     /// закрывает. Воркспейс выбора и его выдачу держит окно.
     Picker,
+    /// Переключатель «Проект и рабочая область» `workbench.switcher`, открытый в этом
+    /// воркспейсе. Модель переключателя держит окно.
+    Switcher(WorkspaceId),
 }
 
 impl PopoverOwner {
@@ -35,6 +38,7 @@ impl PopoverOwner {
             Self::Notifications => PopoverOwnerView::Notifications,
             Self::Workspace(_) => PopoverOwnerView::Workspace,
             Self::Picker => PopoverOwnerView::Picker,
+            Self::Switcher(_) => PopoverOwnerView::Switcher,
         }
     }
 }
@@ -372,6 +376,7 @@ impl PopoverUi {
                 .collect(),
             focused: self.view.holds_focus(),
             picker: None,
+            switcher: None,
         })
     }
 }

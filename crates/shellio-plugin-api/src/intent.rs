@@ -33,6 +33,8 @@ pub enum Intent {
     WorkbenchCreate,
     WorkbenchOpen,
     WorkbenchRename,
+    /// Оконное действие хоста: форма новой рабочей области в проекте с фокусом.
+    WorkbenchNew,
     WorkspaceDelete,
     WorkspaceOrder,
     WorkspaceRename,
@@ -40,7 +42,7 @@ pub enum Intent {
 
 impl Intent {
     /// Все намерения списка.
-    pub const ALL: [Intent; 23] = [
+    pub const ALL: [Intent; 24] = [
         Intent::FolderOpen,
         Intent::ProjectAdd,
         Intent::ProjectForget,
@@ -61,6 +63,7 @@ impl Intent {
         Intent::WorkbenchCreate,
         Intent::WorkbenchOpen,
         Intent::WorkbenchRename,
+        Intent::WorkbenchNew,
         Intent::WorkspaceDelete,
         Intent::WorkspaceOrder,
         Intent::WorkspaceRename,
@@ -88,6 +91,7 @@ impl Intent {
             Intent::WorkbenchCreate => "workbench.create",
             Intent::WorkbenchOpen => "workbench.open",
             Intent::WorkbenchRename => "workbench.rename",
+            Intent::WorkbenchNew => "workbench.new",
             Intent::WorkspaceDelete => "workspace.delete",
             Intent::WorkspaceOrder => "workspace.order",
             Intent::WorkspaceRename => "workspace.rename",

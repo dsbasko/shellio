@@ -895,6 +895,19 @@ fn overlay_text(view: &OverlayView) -> String {
                 picker.query, picker.shown, picker.found
             ));
         }
+        if let Some(switcher) = &popover.switcher {
+            let column = match switcher.column {
+                shellio_control::SwitcherColumnView::Projects => "проекты",
+                shellio_control::SwitcherColumnView::Workbenches => "рабочие области",
+            };
+            let id = |id: Option<String>| id.unwrap_or_else(|| "—".to_owned());
+            out.push_str(&format!(
+                "запрос «{}», колонка: {column}, проект {}, область {}\n",
+                switcher.query,
+                id(switcher.project.map(|project| project.to_string())),
+                id(switcher.workbench.map(|workbench| workbench.to_string())),
+            ));
+        }
         for row in &popover.rows {
             let mark = if popover.cursor.as_deref() == Some(row.id.as_str()) {
                 '*'
@@ -1573,6 +1586,7 @@ mod tests {
                 cursor: Some("r1".to_owned()),
                 focused: true,
                 picker: None,
+                switcher: None,
             }),
             ..closed
         };
@@ -1598,6 +1612,25 @@ mod tests {
             overlay_text(&picker),
             "наложение: нет, PID 7\nпоповер chrome.picker (picker) Проекты в списке, ввод у него\n\
              запрос «api»: показано 100 из 151\n\
+             * ✓ Проект скрыт [Показать] <⌘1> (r1)\n"
+        );
+        let mut switcher = picker.clone();
+        if let Some(popover) = switcher.popover.as_mut() {
+            popover.owner = shellio_control::PopoverOwnerView::Switcher;
+            popover.ck = "chrome.switcher".to_owned();
+            popover.title = Some("Проект и рабочая область".to_owned());
+            popover.picker = None;
+            popover.switcher = Some(shellio_control::SwitcherView {
+                query: "orb".to_owned(),
+                column: shellio_control::SwitcherColumnView::Workbenches,
+                project: None,
+                workbench: None,
+            });
+        }
+        assert_eq!(
+            overlay_text(&switcher),
+            "наложение: нет, PID 7\nпоповер chrome.switcher (switcher) Проект и рабочая область, \
+             ввод у него\nзапрос «orb», колонка: рабочие области, проект —, область —\n\
              * ✓ Проект скрыт [Показать] <⌘1> (r1)\n"
         );
         let action = |title: &str, kind: &str, enabled, key: Option<&str>| {

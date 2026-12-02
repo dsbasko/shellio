@@ -712,6 +712,10 @@ enum WireUiRequest {
     ProjectPicker(PickerArgs),
     #[serde(rename = "project.add_form")]
     ProjectAddForm(AddFormArgs),
+    #[serde(rename = "workbench.switcher")]
+    WorkbenchSwitcher(NoArgs),
+    #[serde(rename = "workbench.new")]
+    WorkbenchNew(NoArgs),
     #[serde(rename = "ui.notifications.hold")]
     NotificationsHold(NotificationsHoldArgs),
     #[serde(rename = "ui.overlay")]
@@ -872,6 +876,10 @@ impl From<WireUiRequest> for UiRequest {
                 Self::Command(UiCommand::ProjectAddForm)
             }
             WireUiRequest::ProjectAddForm(AddFormArgs { tab: Some(tab) }) => Self::AddForm { tab },
+            WireUiRequest::WorkbenchSwitcher(NoArgs {}) => {
+                Self::Command(UiCommand::WorkbenchSwitcher)
+            }
+            WireUiRequest::WorkbenchNew(NoArgs {}) => Self::Command(UiCommand::WorkbenchNew),
             WireUiRequest::NotificationRun(NotificationRunArgs { id }) => {
                 Self::NotificationRun { id }
             }
@@ -1020,6 +1028,8 @@ impl From<UiRequest> for WireUiRequest {
                 Self::ProjectAddForm(AddFormArgs { tab: None })
             }
             UiRequest::AddForm { tab } => Self::ProjectAddForm(AddFormArgs { tab: Some(tab) }),
+            UiRequest::Command(UiCommand::WorkbenchSwitcher) => Self::WorkbenchSwitcher(NoArgs {}),
+            UiRequest::Command(UiCommand::WorkbenchNew) => Self::WorkbenchNew(NoArgs {}),
             UiRequest::NotificationsHold { on } => {
                 Self::NotificationsHold(NotificationsHoldArgs { on })
             }
@@ -1228,6 +1238,8 @@ pub enum PopoverOwnerView {
     Workspace,
     /// Выбор «Проекты в списке» `project.picker`.
     Picker,
+    /// Переключатель «Проект и рабочая область» `workbench.switcher`.
+    Switcher,
 }
 
 impl PopoverOwnerView {
@@ -1237,6 +1249,7 @@ impl PopoverOwnerView {
             Self::Notifications => "notifications",
             Self::Workspace => "workspace",
             Self::Picker => "picker",
+            Self::Switcher => "switcher",
         }
     }
 }
@@ -1277,6 +1290,27 @@ pub struct PopoverStateView {
     /// Запрос и итоги выдачи выбора проектов; у прочих поповеров нет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picker: Option<PickerView>,
+    /// Запрос, колонка и выбор переключателя «Проект и рабочая область»; у прочих поповеров нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switcher: Option<SwitcherView>,
+}
+
+/// Колонка курсора переключателя.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitcherColumnView {
+    Projects,
+    Workbenches,
+}
+
+/// Запрос, колонка курсора и выбранные проект и область переключателя.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SwitcherView {
+    pub query: String,
+    pub column: SwitcherColumnView,
+    pub project: Option<ProjectId>,
+    pub workbench: Option<WorkbenchId>,
 }
 
 /// Запрос и итоги выдачи выбора «Проекты в списке».
@@ -1309,6 +1343,8 @@ pub enum SheetOwnerView {
     Move,
     /// «Вернуть и открыть» окна: открытие убранного проекта или его рабочей области.
     Restore,
+    /// Форма новой рабочей области окна `workbench.new`.
+    Workbench,
 }
 
 impl SheetOwnerView {
@@ -1321,6 +1357,7 @@ impl SheetOwnerView {
             Self::Catalog => "catalog",
             Self::Move => "move",
             Self::Restore => "restore",
+            Self::Workbench => "workbench",
         }
     }
 }
@@ -2887,6 +2924,16 @@ mod tests {
                 true,
             ),
             (
+                UiRequest::Command(UiCommand::WorkbenchSwitcher),
+                "workbench.switcher",
+                true,
+            ),
+            (
+                UiRequest::Command(UiCommand::WorkbenchNew),
+                "workbench.new",
+                true,
+            ),
+            (
                 UiRequest::Gallery(GalleryCommand::InputReset),
                 "gallery.input.reset",
                 true,
@@ -3564,6 +3611,7 @@ mod tests {
                 cursor: Some("r1".into()),
                 focused: true,
                 picker: None,
+                switcher: None,
             }),
             ..closed.clone()
         };
@@ -3609,7 +3657,29 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
-            UiReply::Overlay(Box::new(picker))
+            UiReply::Overlay(Box::new(picker.clone()))
+        );
+        // Переключатель несёт запрос, колонку и выбор; без выбора — `null`.
+        let mut switcher = picker;
+        if let Some(popover) = switcher.popover.as_mut() {
+            popover.owner = PopoverOwnerView::Switcher;
+            popover.picker = None;
+            popover.switcher = Some(SwitcherView {
+                query: "orb".into(),
+                column: SwitcherColumnView::Workbenches,
+                project: None,
+                workbench: None,
+            });
+        }
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(switcher.clone()))).unwrap();
+        assert_eq!(json["overlay"]["popover"]["owner"], "switcher");
+        assert_eq!(
+            json["overlay"]["popover"]["switcher"],
+            json!({"query": "orb", "column": "workbenches", "project": null, "workbench": null})
+        );
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(switcher))
         );
         // Sheet — свой модальный слой: `kind` при нём `null`, клавиша действия без привязки — `null`.
         let sheet = OverlayView {
@@ -3702,6 +3772,7 @@ mod tests {
         assert_eq!(SheetOwnerView::Catalog.as_str(), "catalog");
         assert_eq!(SheetOwnerView::Move.as_str(), "move");
         assert_eq!(SheetOwnerView::Restore.as_str(), "restore");
+        assert_eq!(SheetOwnerView::Workbench.as_str(), "workbench");
         assert_eq!(
             serde_json::to_value(SheetOwnerView::Restore).unwrap(),
             serde_json::json!("restore")
@@ -3841,6 +3912,27 @@ mod tests {
             pid: 42,
             generation: 1,
         })));
+    }
+
+    #[test]
+    fn workbench_switcher_and_new_keep_their_wire_shape() {
+        for (request, name) in [
+            (
+                UiRequest::Command(UiCommand::WorkbenchSwitcher),
+                "workbench.switcher",
+            ),
+            (UiRequest::Command(UiCommand::WorkbenchNew), "workbench.new"),
+        ] {
+            let frame = json!({ name: {} });
+            assert_eq!(serde_json::to_value(&request).unwrap(), frame);
+            assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), request);
+            assert!(serde_json::from_value::<UiRequest>(json!({ name: {"title": "x"} })).is_err());
+            assert!(request.answered_by(&UiReply::Accepted(Accepted {
+                command: name.into(),
+                pid: 42,
+                generation: 1,
+            })));
+        }
     }
 
     #[test]

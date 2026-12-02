@@ -80,7 +80,7 @@ pub fn lines(state: &State, opened: WorkspaceId) -> Vec<Line> {
             "branch",
             "Проект и рабочая область…",
             "s",
-            false,
+            true,
         ),
         (NEW_ROW, "plus", "Новый воркспейс", "n", true),
         (EDIT_ROW, "gear", edit.as_str(), "e", true),
@@ -122,6 +122,8 @@ pub enum Pick {
     Current,
     /// «Управление проектами…»: действие `projects.manage`.
     Manage,
+    /// «Проект и рабочая область…»: действие `workbench.switcher`.
+    Switcher,
     /// «Новый воркспейс»: форма создания.
     New,
     /// «Изменить «X»…»: форма воркспейса `X`, в котором открыт поповер.
@@ -170,6 +172,7 @@ pub fn pick(state: &State, opened: WorkspaceId, row: &str) -> Result<Pick, Refus
     }
     match row {
         MANAGE_ROW => Ok(Pick::Manage),
+        SWITCHER_ROW => Ok(Pick::Switcher),
         NEW_ROW => Ok(Pick::New),
         EDIT_ROW => Ok(Pick::Edit(opened)),
         _ => Err(Refused::NoAction),
@@ -261,7 +264,7 @@ mod tests {
                 ("Личное", Some("1 проект"), Some("⌘1"), false, true),
                 ("Работа", Some("2 проекта"), Some("⌘2"), true, true),
                 ("Песочница", Some("0 проектов"), Some("⌘3"), false, true),
-                ("Проект и рабочая область…", None, Some("s"), false, false),
+                ("Проект и рабочая область…", None, Some("s"), false, true),
                 ("Новый воркспейс", None, Some("n"), false, true),
                 ("Изменить «Работа»…", None, Some("e"), false, true),
                 ("Управление проектами…", None, Some("c"), false, true),
@@ -314,7 +317,8 @@ mod tests {
         assert_eq!(pick(&state, ws(1), "cat"), Ok(Pick::Manage));
         assert_eq!(pick(&state, ws(1), "new"), Ok(Pick::New));
         assert_eq!(pick(&state, ws(1), "edit"), Ok(Pick::Edit(ws(1))));
-        for disabled in ["sw", "ws.x", "other"] {
+        assert_eq!(pick(&state, ws(1), "sw"), Ok(Pick::Switcher));
+        for disabled in ["ws.x", "other"] {
             assert_eq!(
                 pick(&state, ws(1), disabled),
                 Err(Refused::NoAction),

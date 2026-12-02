@@ -1005,6 +1005,8 @@ mod tests {
             UiRequest::Picker {
                 query: "api".into(),
             },
+            UiRequest::Command(UiCommand::WorkbenchSwitcher),
+            UiRequest::Command(UiCommand::WorkbenchNew),
             UiRequest::Command(UiCommand::ProjectAddForm),
             UiRequest::AddForm {
                 tab: AddFormTab::Scan,

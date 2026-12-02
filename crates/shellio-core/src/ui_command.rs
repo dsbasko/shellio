@@ -318,12 +318,18 @@ pub enum UiCommand {
     /// Форма добавления каталога активного воркспейса на вкладке «Папки». Вкладку «Найти в папке»
     /// задаёт запрос `project.add_form` с полем `tab`.
     ProjectAddForm,
+    /// Переключатель «Проект и рабочая область» активного воркспейса: строка «Сейчас», поле,
+    /// колонки проектов и областей. Повтор при открытом переключателе закрывает его.
+    WorkbenchSwitcher,
+    /// Форма новой рабочей области в проекте с фокусом: поле имени, `Enter` — `workbench.create`
+    /// и `workbench.open`. Без открытого проекта — сообщение строки статуса.
+    WorkbenchNew,
 }
 
 impl UiCommand {
     /// Все действия: по одному на каждое значение выбора оформления, каждую цель скрытия, каждое
     /// движение списка, каждое действие режима, каждый шаг истории и каждое наложение.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 36] = [
         Self::WindowClose,
         Self::AppQuit,
         Self::AppearanceSet(AppearanceChoice::Light),
@@ -358,6 +364,8 @@ impl UiCommand {
         Self::WorkspacePopover,
         Self::ProjectPicker,
         Self::ProjectAddForm,
+        Self::WorkbenchSwitcher,
+        Self::WorkbenchNew,
     ];
 
     /// Имя команды в управляющем API.
@@ -377,7 +385,9 @@ impl UiCommand {
             | Self::ProjectsManage
             | Self::WorkspacePopover
             | Self::ProjectPicker
-            | Self::ProjectAddForm => self.keymap_name(),
+            | Self::ProjectAddForm
+            | Self::WorkbenchSwitcher
+            | Self::WorkbenchNew => self.keymap_name(),
         }
     }
 
@@ -405,6 +415,8 @@ impl UiCommand {
             Self::WorkspacePopover => "workspace.popover",
             Self::ProjectPicker => "project.picker",
             Self::ProjectAddForm => "project.add_form",
+            Self::WorkbenchSwitcher => "workbench.switcher",
+            Self::WorkbenchNew => "workbench.new",
         }
     }
 
@@ -459,6 +471,8 @@ mod tests {
             ("workspace.popover", "workspace.popover"),
             ("project.picker", "project.picker"),
             ("project.add_form", "project.add_form"),
+            ("workbench.switcher", "workbench.switcher"),
+            ("workbench.new", "workbench.new"),
         ];
         assert_eq!(UiCommand::ALL.len(), expected.len());
         for (command, (name, keymap)) in UiCommand::ALL.into_iter().zip(expected) {

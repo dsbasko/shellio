@@ -109,6 +109,8 @@ pub const USAGE: &str = "\
   ui projects add [--tab <folders|scan>]
   ui workspace popover
   ui picker open [--query <текст>]
+  ui switcher open
+  ui workbench new
   window close
   app quit
   gallery cell <light|dark|auto> <normal|increased|auto>
@@ -1820,6 +1822,22 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 }
                 _ => Err(usage(format!("{call}: ожидается popover"))),
             }
+        }
+        "ui switcher" => {
+            given.only(call, &[])?;
+            let [verb] = operands(call, rest)?;
+            if verb != "open" {
+                return Err(usage(format!("{call}: ожидается open, получено «{verb}»")));
+            }
+            Ok(Action::Ui(UiRequest::Command(UiCommand::WorkbenchSwitcher)))
+        }
+        "ui workbench" => {
+            given.only(call, &[])?;
+            let [verb] = operands(call, rest)?;
+            if verb != "new" {
+                return Err(usage(format!("{call}: ожидается new, получено «{verb}»")));
+            }
+            Ok(Action::Ui(UiRequest::Command(UiCommand::WorkbenchNew)))
         }
         "ui picker" => {
             given.only(call, &[Flag::Query])?;
@@ -4002,6 +4020,14 @@ mod tests {
             Action::Ui(UiRequest::Command(UiCommand::ProjectPicker))
         );
         assert_eq!(
+            action_of(&["ui", "switcher", "open"]),
+            Action::Ui(UiRequest::Command(UiCommand::WorkbenchSwitcher))
+        );
+        assert_eq!(
+            action_of(&["ui", "workbench", "new"]),
+            Action::Ui(UiRequest::Command(UiCommand::WorkbenchNew))
+        );
+        assert_eq!(
             action_of(&["ui", "projects", "add"]),
             Action::Ui(UiRequest::Command(UiCommand::ProjectAddForm))
         );
@@ -4104,6 +4130,12 @@ mod tests {
             (&["ui", "picker", "close"], "ожидается open"),
             (&["ui", "picker", "open", "now"], "ui picker"),
             (&["ui", "picker", "open", "--all"], "не применим"),
+            (&["ui", "switcher"], "ui switcher"),
+            (&["ui", "switcher", "close"], "ожидается open"),
+            (&["ui", "switcher", "open", "--query", "x"], "не применим"),
+            (&["ui", "workbench"], "ui workbench"),
+            (&["ui", "workbench", "open"], "ожидается new"),
+            (&["ui", "workbench", "new", "x"], "ui workbench"),
         ] {
             let message = refused(args);
             assert!(message.contains(part), "{args:?}: {message}");

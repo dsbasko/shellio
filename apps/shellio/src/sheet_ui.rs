@@ -13,6 +13,7 @@ use shellio_appkit::{
     App, ButtonKind, InspectNode, MainWindow, Sheet, SheetAction, SheetContent, SheetFormIntent,
 };
 use shellio_control::{SheetActionView, SheetOwnerView, SheetStateView};
+use shellio_core::ProjectId;
 use shellio_plugin_view::SheetEvent;
 use shellio_theme::AppTheme;
 
@@ -34,6 +35,8 @@ pub enum SheetOwner {
     Move(u64),
     /// «Вернуть и открыть» окна: что открыть после возврата, решает окно.
     Restore(RestorePrompt),
+    /// Форма новой рабочей области окна в этом проекте: что делает действие, решает окно.
+    Workbench(ProjectId),
 }
 
 /// Тело-владелец sheet, которому уходит исход: тело панели или тело Home.
@@ -53,6 +56,7 @@ impl SheetOwner {
             Self::Catalog(_) => SheetOwnerView::Catalog,
             Self::Move(_) => SheetOwnerView::Move,
             Self::Restore(_) => SheetOwnerView::Restore,
+            Self::Workbench(_) => SheetOwnerView::Workbench,
         }
     }
 
@@ -63,7 +67,8 @@ impl SheetOwner {
             | Self::Home(_)
             | Self::Catalog(_)
             | Self::Move(_)
-            | Self::Restore(_) => None,
+            | Self::Restore(_)
+            | Self::Workbench(_) => None,
             Self::Panel(body) => Some(body),
         }
     }
@@ -75,7 +80,8 @@ impl SheetOwner {
             | Self::Workspace(_)
             | Self::Catalog(_)
             | Self::Move(_)
-            | Self::Restore(_) => None,
+            | Self::Restore(_)
+            | Self::Workbench(_) => None,
             Self::Panel(body) => Some(Teller::Panel(body)),
             Self::Home(body) => Some(Teller::Home(body)),
         }

@@ -328,6 +328,28 @@ fn lower(text: &str) -> Vec<char> {
     text.to_lowercase().chars().collect()
 }
 
+/// Балл проекта `project` по запросу `query` — тот же `projScore`, что ранжирует `query.catalog`:
+/// имя и пути корней проекта без учёта регистра. Пустой запрос — ноль.
+pub fn project_query_score(state: &State, project: &Project, query: &str) -> i64 {
+    let query = lower(query.trim());
+    if query.is_empty() {
+        return 0;
+    }
+    let mut roots: Vec<_> = state
+        .roots
+        .values()
+        .filter(|root| root.project == project.id)
+        .map(|root| (&root.path, root.id))
+        .collect();
+    roots.sort();
+    let paths: Vec<String> = roots
+        .iter()
+        .map(|(path, _)| path.to_string_lossy().to_lowercase())
+        .collect();
+    let joined: Vec<char> = paths.join(" ").chars().collect();
+    project_score(&lower(project.title.as_str()), &joined, &query)
+}
+
 impl CatalogView {
     /// Страница каталога в области `scope`. Снимок `snapshot` берётся из `snapshots`.
     pub fn build(

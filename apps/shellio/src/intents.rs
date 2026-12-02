@@ -29,6 +29,8 @@ pub enum HostIntent {
     ProjectPicker,
     /// Форма добавления каталога на вкладке из `args` (`project.add_form`).
     ProjectAddForm,
+    /// Форма новой рабочей области в проекте с фокусом (`workbench.new`).
+    WorkbenchNew,
     Notify,
     /// Sheet переноса окна (`project.move` без воркспейса цели): цель выбирает пользователь.
     MoveSheet,
@@ -42,6 +44,7 @@ impl HostIntent {
             HostIntent::ProjectsManage => Intent::ProjectsManage.name(),
             HostIntent::ProjectPicker => Intent::ProjectPicker.name(),
             HostIntent::ProjectAddForm => Intent::ProjectAddForm.name(),
+            HostIntent::WorkbenchNew => Intent::WorkbenchNew.name(),
             HostIntent::Notify => Intent::Notify.name(),
             HostIntent::MoveSheet => Intent::ProjectMove.name(),
             HostIntent::Restore(prompt) => match prompt.then() {
@@ -93,6 +96,7 @@ pub const fn lane(intent: Intent) -> Lane {
         Intent::ProjectsManage => Lane::Host(HostIntent::ProjectsManage),
         Intent::ProjectPicker => Lane::Host(HostIntent::ProjectPicker),
         Intent::ProjectAddForm => Lane::Host(HostIntent::ProjectAddForm),
+        Intent::WorkbenchNew => Lane::Host(HostIntent::WorkbenchNew),
         Intent::Notify => Lane::Host(HostIntent::Notify),
     }
 }
@@ -313,7 +317,7 @@ mod tests {
             Intent::WorkspaceDelete => json!({"workspace": workspace}),
             Intent::WorkspaceOrder => json!({"workspace": workspace, "to": 1}),
             Intent::WorkspaceRename => json!({"workspace": workspace, "title": "имя"}),
-            Intent::ProjectsManage | Intent::ProjectPicker => json!({}),
+            Intent::ProjectsManage | Intent::ProjectPicker | Intent::WorkbenchNew => json!({}),
             Intent::ProjectAddForm => json!({"tab": "scan"}),
             Intent::Notify => json!({"title": "Готово", "tone": "ok"}),
         }
@@ -362,6 +366,7 @@ mod tests {
             Intent::ProjectsManage,
             Intent::ProjectPicker,
             Intent::ProjectAddForm,
+            Intent::WorkbenchNew,
             Intent::Notify,
         ] {
             assert!(matches!(lane(intent), Lane::Host(_)));
@@ -568,6 +573,7 @@ mod tests {
                 json!({}),
             ),
             (Intent::ProjectPicker, HostIntent::ProjectPicker, json!({})),
+            (Intent::WorkbenchNew, HostIntent::WorkbenchNew, json!({})),
             (
                 Intent::ProjectAddForm,
                 HostIntent::ProjectAddForm,

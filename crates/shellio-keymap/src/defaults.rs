@@ -32,7 +32,7 @@ enum Ctx {
     Input,
 }
 
-const HOST: [(Ctx, &str, &str, Option<&str>); 63] = [
+const HOST: [(Ctx, &str, &str, Option<&str>); 65] = [
     (Ctx::Global, "Cmd-w", "window.close", None),
     (Ctx::Global, "Cmd-q", "app.quit", None),
     (Ctx::Global, "Cmd-0", "layout.toggle.navigator", None),
@@ -108,6 +108,9 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 63] = [
     ),
     (Ctx::Navigation, "<leader>z j", "layout.toggle.bottom", None),
     (Ctx::Navigation, "<leader>z l", "layout.toggle.side", None),
+    // Рабочая область (`wb.new` и `wb.switch` прототипа, `commands.js`): после зон.
+    (Ctx::Navigation, "<leader>w n", "workbench.new", None),
+    (Ctx::Navigation, "<leader>w w", "workbench.switcher", None),
     // Поповер воркспейса (`ws.switch` прототипа, `Space W`): команда прототипа идёт после зон.
     (Ctx::Navigation, "<leader>W", "workspace.popover", None),
     (Ctx::Navigation, "Ctrl-o", "history.back", None),

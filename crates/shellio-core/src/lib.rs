@@ -40,6 +40,7 @@ pub use actor::{QUEUE_CAPACITY, SUBSCRIBER_CAPACITY};
 pub use catalog::{
     CATALOG_LIMIT, CatalogMatch, CatalogOrder, CatalogRequest, CatalogRow, CatalogSection,
     CatalogTotals, CatalogView, SNAPSHOT_LIMIT, SnapshotId, SnapshotOwner, Snapshots,
+    project_query_score,
 };
 pub use causes::{AttentionCount, Cause, CauseKind, CauseProvider, Causes, CausesFile, CausesView};
 pub use change::Change;

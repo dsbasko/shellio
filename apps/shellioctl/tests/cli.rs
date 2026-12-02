@@ -2522,6 +2522,79 @@ async fn ui_workspace_popover_reaches_the_owner() -> TestResult {
     owner.stop().await
 }
 
+/// Порт UI, который записывает имена поданных `workbench.switcher` и `workbench.new`.
+#[derive(Clone)]
+struct WorkbenchUi {
+    seen: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl UiHandler for WorkbenchUi {
+    fn ui(
+        &self,
+        request: UiRequest,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send {
+        let reply = match request {
+            UiRequest::Command(
+                command @ (UiCommand::WorkbenchSwitcher | UiCommand::WorkbenchNew),
+            ) if gate.begin() => {
+                self.seen
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .push(command.keymap_name());
+                Ok(UiReply::Accepted(Accepted {
+                    command: request.name().to_owned(),
+                    pid: std::process::id(),
+                    generation: 1,
+                }))
+            }
+            _ => Err(UiRefusal::NoUi),
+        };
+        ready(reply)
+    }
+}
+
+/// `ui switcher open` и `ui workbench new` отдельным процессом доходят до порта UI под именами
+/// keymap и получают квитанцию; чужой глагол и лишний операнд — код 2 без вызова; ревизия ядра
+/// прежняя.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ui_switcher_and_workbench_new_reach_the_owner() -> TestResult {
+    let dir = Dir::new()?;
+    let ui = WorkbenchUi {
+        seen: Arc::new(Mutex::new(Vec::new())),
+    };
+    let owner = Owner::start_with(&dir, ui.clone()).await?;
+    let before = revision(&dir).await?;
+    for (args, name) in [
+        (["ui", "switcher", "open"], "workbench.switcher"),
+        (["ui", "workbench", "new"], "workbench.new"),
+    ] {
+        let mut json = args.to_vec();
+        json.push("--json");
+        match dir.run(&json).await?.expect(0)?.frame()? {
+            Response::Ok {
+                value: OkValue::Ui(UiReply::Accepted(accepted)),
+                ..
+            } => assert_eq!(accepted.command, name),
+            other => {
+                return Err(format!("{args:?}: ожидалась квитанция, получено {other:?}").into());
+            }
+        }
+    }
+    dir.run(&["ui", "switcher", "close"]).await?.expect(2)?;
+    dir.run(&["ui", "workbench", "new", "x"]).await?.expect(2)?;
+    assert_eq!(
+        *ui.seen.lock().unwrap_or_else(|poison| poison.into_inner()),
+        ["workbench.switcher", "workbench.new"]
+    );
+    assert_eq!(
+        revision(&dir).await?,
+        before,
+        "открытие переключателя и формы ревизию не меняет"
+    );
+    owner.stop().await
+}
+
 /// Порт UI, который записывает поданные `project.picker`: `None` — действие без запроса.
 #[derive(Clone)]
 struct PickerUi {

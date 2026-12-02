@@ -4070,3 +4070,48 @@
 ### Рубеж
 
 `make check-fast PKGS="shellio plugin-projects shellio-e2e shellio-appkit"` — код 2: `fmt` и `clippy` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`412016b7`); `cargo test` четырёх пакетов с `--no-fail-fast` — тот же единственный отказ (`test-nff.log`). `shellio-appkit` добавлен: правка в нём.
+
+## Task 42
+
+Итерация 2026-12-02, 17:00–17:40. Сырые данные — `target/runs/20261128-navigator-panel/task-42/`: `test-pre.log`, `test-pre-2.log` (тесты изменённых пакетов до рубежа), `check-fast.log`, `check-fast-2.log`.
+
+### Команды
+
+- `UiCommand::WorkbenchSwitcher` (`workbench.switcher`) и `UiCommand::WorkbenchNew` (`workbench.new`) в `shellio-core` (`ALL` 34 → 36). Провод `workbench.switcher {}` и `workbench.new {}` (`shellio-control`, эталоны `request.ui.workbench_switcher` и `request.ui.workbench_new`, id 76 и 77). CLI `ui switcher open` и `ui workbench new` (`shellioctl`, справка, отказы чужого глагола, лишнего операнда и флага). Имена keymap в `HOST_ACTIONS` (80 → 82), привязки `<leader>w n` и `<leader>w w` в контексте навигации (`shellio-keymap`, `HOST` 63 → 65), после зон и перед `<leader>W`, в порядке `wb.new`, `wb.switch` прототипа.
+- Протокол не растёт: новые варианты запроса, владельцы `ui.overlay.popover.owner` (`switcher`) и `ui.overlay.sheet.owner` (`workbench`) и необязательный ключ `ui.overlay.popover.switcher` аддитивны, как у задач 15, 16 и 29.
+- Клавиша, CLI, строка поповера воркспейса и «+» навигатора зовут один обработчик: `handle` → `on_workbench_switcher` и `on_workbench_new`.
+- Which-key: `<leader>w` без названий у хоста (`which_titles::HOST` их не знает), группа из одних скрытых продолжений не показывается (`which_key` отбирает продолжения с названием) — паспорт `whichkey-leader` не меняется. Тестовые названия `which_key.rs` скрывают оба действия так же. Названия «Новая рабочая область» и «Переключить проект или рабочую область» появятся в задаче 43 вместе с видом. Цели меток `hints-f-label` не добавлены: переключатель и форма — поповер и sheet, открытые только действием.
+
+### Переключатель
+
+- Модель — `apps/shellio/src/switcher.rs`, без интерфейса (`S.switcher` прототипа). Открытие — проект и область открытого места активного воркспейса. Строка «Сейчас» — проект и область маршрута с признаком «Убран», без маршрута — «Проект не открыт». Колонка проектов без запроса — открывавшиеся и текущий по времени открытия, затем по имени; с запросом — все неубранные проекты воркспейса с баллом `projScore` больше нуля по убыванию балла, при равенстве — порядок списка, затем имя; до 100. Колонка областей — области выбранного проекта по `(position, id)`. `fix` прототипа: выбор вне колонок переходит на первые строки, проект без областей держит курсор в колонке проектов.
+- Балл — `shellio_core::project_query_score`: тот же `project_score`, что ранжирует `query.catalog`, корни по пути и id, как в каталоге. Второго ранжирования в продукте нет.
+- `go` (`Enter`): выбранная область — `workbench.open`, проект без областей — `project.open`. Щелчок по области выбирает её и открывает. «Вернуть» убранного текущего — `project.restore {projects: [id]}`. Отказы: воркспейс сменился с открытия (`Stale`), выбранного нет (`Gone`), проект не выбран (`Empty`) — сообщение строки статуса без команды.
+- Окно: поповер `PopoverOwner::Switcher(WorkspaceId)` у кнопки воркспейса, ключ сверки `chrome.switcher`, ширина 520. Модель — `SWITCHER` окна. `sync_switcher` в `bump`: смена активного воркспейса закрывает переключатель, иначе выбор приводится к новому составу и строки обновляются на месте. Строка проекта выбирает проект и оставляет переключатель открытым (как галочка выбора проектов), строка области и «Вернуть» закрывают его и шлют команду. История `Ctrl-o` пишется наблюдением доставки (`History::observe`), отдельного пути не нужно.
+- ⚠️ Вид до задачи 43 — список `PopoverRows` одним столбцом: «Сейчас» без действия, «Вернуть» у убранного текущего, затем проекты (`p:<id>`) и области выбранного проекта (`w:<id>`) с отметкой выбора. Поля запроса, двух колонок, `Left`/`Right` и подсказки шапки нет: это тело нового компонента, его строит задача 43 вместе с прототипом (`data-ck` переключателя). Модель запрос, колонки и шаги уже держит, `ui.overlay.popover.switcher` читает `query`, `column`, `project` и `workbench`. Основание — правило плана «невидимая часть раньше видимой»: открытое действием наложение ни одного паспорта не меняет.
+- Строка `sw` поповера воркспейса («Проект и рабочая область…», передача задачи 29) получила действие: `Pick::Switcher` → `handle(WorkbenchSwitcher)`. Вид строки не меняется: строка без действия рисуется так же, меняется только ход курсора.
+
+### Новая рабочая область
+
+- Модель — `apps/shellio/src/workbench_form.rs`, без интерфейса (`S.newWorkbench` прототипа). Проект с фокусом — живой проект открытой области активного воркспейса; на Home и в убранном проекте его нет — сообщение «Откройте проект, чтобы создать рабочую область» и квитанция `not_applicable`. «Создать» доступна при непустом имени (`Title::new`), как `disabled` прототипа. Занятое имя среди областей того же проекта без учёта регистра — сообщение «Рабочая область «X» уже есть», форма остаётся открытой (строка матрицы `workbench-new`); ядро отказало бы тем же `name_taken`.
+- Окно: sheet `SheetOwner::Workbench(ProjectId)` (`ui.overlay.sheet.owner` — `workbench`), тело — поле имени формы `SheetBodyContent::Form` без строки порядка, подпись «В проекте X. Панели откроются сразу…», ширина 480, значок `grid`. Признак sheet в акторе ставит `open_sheet`. `sync_workbench_form` пересобирает доступность кнопок по введённому имени; проекта больше нет — форма закрывается без действия. `Enter` закрывает форму, затем `workbench.create` через `request_jump`, за ответом `CommandValue::Workbench` — `workbench.open` новой области (её раскладку по умолчанию создаёт `workbench.create`), как `workspace.create` → `window.focus_workspace` формы воркспейса.
+- Переключатель worktree и выбор шаблонов не строились: они видны недоступными с объяснением по `capabilities_absent` сцены — вид задачи 43.
+
+### «+» навигатора
+
+- Передача задачи 11.2 (кнопка «+» нижней зоны до задачи 42 команды не слала): намерение `Intent::WorkbenchNew` (`shellio-plugin-api`, `ALL` 23 → 24) идёт путём хоста `HostIntent::WorkbenchNew` с проверкой воркспейса-источника, как `project.picker`, и зовёт тот же `on_workbench_new`. Навигатор: `bar_press(ACTION_NEW)` → `ask::new_workbench()`. Правка вне списка файлов задачи: `crates/shellio-plugin-api/src/intent.rs`, `plugins/navigator/src/`; пакеты добавлены в рубеж.
+
+### Тесты
+
+- Модели: `switcher::tests` (4: открытие на текущем месте и недавние, запрос по всем неубранным с совпадением по пути, шаги колонок и щелчки, убранный текущий и устаревший выбор), `workbench_form::tests` (3: проект с фокусом, доступность «Создать», команда и занятое имя). `workspace_popover::tests` — строка `sw` ведёт к переключателю. Навигатор — «+» шлёт `workbench.new`; `intents.rs` — путь хоста `WorkbenchNew`.
+- Провод — `workbench_switcher_and_new_keep_their_wire_shape`, имена запросов, `ui.overlay` с владельцем `switcher` и ключом `switcher`, `SheetOwnerView::Workbench`, эталоны. CLI — разбор и отказы в `args.rs`, текст `ui overlay` с составом переключателя, `ui_switcher_and_workbench_new_reach_the_owner` (оба действия доходят до порта UI, ревизия прежняя). Ядро — имена `UiCommand`.
+- Вид окна не меняется: ни один паспорт не снимает открытый переключатель или форму, `whichkey-leader` прежний (тесты `which_key`).
+- Дымовой прогон бандла (Space w w, Space w n, CLI, `ui overlay`, создание области и занятое имя) не запускался: `make bundle` берёт блокировку набора ghostty, а итерация ушла на рубеж. `not_run`, передача задаче 43, которая собирает бандл для видимого среза.
+
+### Рубеж
+
+`make check-fast PKGS="shellio shellioctl shellio-control shellio-core shellio-keymap shellio-plugin-api plugin-navigator"`: первый прогон (`check-fast.log`) — код 2, единственный отказ `workspace_popover::tests::rows_list_workspaces_in_order_then_the_actions` ждал строку `sw` без действия; ожидание поправлено. Второй прогон (`check-fast-2.log`) — код 0, `fmt`, `clippy` всего workspace и 1391 тест названных пакетов.
+
+Потребители изменённого API вне рубежа: `cargo test --locked --no-fail-fast -p plugin-projects -p shellio-conformance -p shellio-e2e` (`test-consumers.log`) — единственный отказ унаследованный `coverage_subcommand_passes_the_recorded_p15_window` коммита `412016b7`.
+
+Прочитано из кода, в окне не наблюдалось: строка переключателя идёт общим путём `PopoverRows` (`on_popover_key` → `run_popover_row` → `run_switcher_row`), как у поповера воркспейса; строка проекта оставляет поповер открытым, `set_popover_rows` держит курсор слоя в пределах новых строк, но номер курсора после смены состава может указывать на другую строку. `Switcher::go`, `set_query`, `step` и `set_column` в окне до вида задачи 43 не зовутся: `project.open` проекта без областей из переключателя пока недостижим.

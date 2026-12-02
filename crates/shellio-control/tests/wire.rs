@@ -300,6 +300,10 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Ui(UiRequest::Command(UiCommand::WorkspacePopover)) => {
             "request.ui.workspace_popover"
         }
+        RequestBody::Ui(UiRequest::Command(UiCommand::WorkbenchSwitcher)) => {
+            "request.ui.workbench_switcher"
+        }
+        RequestBody::Ui(UiRequest::Command(UiCommand::WorkbenchNew)) => "request.ui.workbench_new",
         RequestBody::Ui(
             UiRequest::Command(UiCommand::ProjectPicker) | UiRequest::Picker { .. },
         ) => "request.ui.project_picker",
@@ -531,6 +535,15 @@ fn requests() -> Vec<Request> {
             RequestBody::Ui(UiRequest::AddForm {
                 tab: AddFormTab::Scan,
             }),
+        ),
+        // `navigator-panel`, задача 42: переключатель и форма новой рабочей области.
+        request(
+            76,
+            RequestBody::Ui(UiRequest::Command(UiCommand::WorkbenchSwitcher)),
+        ),
+        request(
+            77,
+            RequestBody::Ui(UiRequest::Command(UiCommand::WorkbenchNew)),
         ),
         // `navigator-panel`, задача 17.2: часы потока на время съёмки сверки.
         request(
@@ -1706,6 +1719,7 @@ fn overlay_popover_view() -> OverlayView {
             cursor: Some("r1".into()),
             focused: true,
             picker: None,
+            switcher: None,
         }),
         sheet: None,
     }
@@ -2853,6 +2867,8 @@ fn ui_replies_answer_only_their_request() {
             "accepted",
         ),
         (UiRequest::Command(UiCommand::WorkspacePopover), "accepted"),
+        (UiRequest::Command(UiCommand::WorkbenchSwitcher), "accepted"),
+        (UiRequest::Command(UiCommand::WorkbenchNew), "accepted"),
         (UiRequest::Command(UiCommand::ProjectPicker), "accepted"),
         (UiRequest::Command(UiCommand::ProjectAddForm), "accepted"),
         (

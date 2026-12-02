@@ -2560,11 +2560,19 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `apps/shellio/src/key_actions.rs`, `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`
 
-- [ ] действия `workbench.switcher` (`Space w w`) и `workbench.new` (`Space w n`) по правилам «Переключатель» и «Создание рабочей области»: команда, обработчик, CLI `ui switcher` и `ui workbench new`, чтение `ui.overlay`, имя в keymap; без worktree и шаблонов
-- [ ] тесты; вид окна не меняется
-- [ ] рубеж `make check-fast PKGS="shellio shellioctl shellio-control"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 42».
+
+⚠️ Правка вне списка файлов: `crates/shellio-core/src/ui_command.rs` и `catalog.rs` (`project_query_score` — балл `query.catalog` для переключателя), `crates/shellio-keymap/src/` (`<leader>w n`, `<leader>w w`), `crates/shellio-plugin-api/src/intent.rs` и `plugins/navigator/src/` («+» нижней зоны, передача задачи 11.2); рубеж расширен этими пакетами. Протокол остаётся 8 по прецеденту задач 15, 16 и 29; журнал, «Команды».
+
+⚠️ Решение исполнителя: до задачи 43 переключатель — список `PopoverRows` одним столбцом («Сейчас», «Вернуть», проекты, области выбранного проекта) без поля и двух колонок, форма — поле имени `SheetBodyContent::Form` без worktree и шаблонов; модель уже держит запрос, колонки и шаги, `ui.overlay` их читает. Основание — правило «невидимая часть раньше видимой»: наложение, открытое только действием, паспортов не меняет; журнал, «Переключатель».
+
+- [x] действия `workbench.switcher` (`Space w w`) и `workbench.new` (`Space w n`) по правилам «Переключатель» и «Создание рабочей области»: команда, обработчик, CLI `ui switcher` и `ui workbench new`, чтение `ui.overlay`, имя в keymap; без worktree и шаблонов (модели `apps/shellio/src/switcher.rs` и `workbench_form.rs`; `ui switcher open` и `ui workbench new`; `ui.overlay.popover.owner` `switcher` с ключом `switcher`, `ui.overlay.sheet.owner` `workbench`; `<leader>w w`, `<leader>w n` без названия which-key до задачи 43; строка `sw` поповера воркспейса и «+» навигатора ведут к тем же обработчикам; занятое имя — сообщение, форма остаётся; без проекта — сообщение строки статуса)
+- [x] тесты; вид окна не меняется (`switcher::tests` 4, `workbench_form::tests` 3, `workspace_popover`, «+» навигатора, путь хоста `intents.rs`, провод и эталоны `request.ui.workbench_switcher|new`, `ui.overlay`, CLI `ui_switcher_and_workbench_new_reach_the_owner`, which-key без группы `w`; дымовой прогон бандла — `not_run`, в итерацию не вошёл, передача задаче 43)
+- [x] рубеж `make check-fast PKGS="shellio shellioctl shellio-control"` (с `shellio-core`, `shellio-keymap`, `shellio-plugin-api`, `plugin-navigator`: код 0, 1391 тест, `task-42/check-fast-2.log`; первый прогон — код 2 на ожидании строки `sw` в тесте поповера воркспейса, исправлено)
 
 ### Task 43: Переключатель и новая область (этап 11): видимый срез
+
+Передача задачи 42: переключатель сейчас — список `PopoverRows` одним столбцом (`switcher_rows` в `window_ui.rs`), модель `apps/shellio/src/switcher.rs` уже держит запрос, колонки, `step` и `set_column`; поле запроса, две колонки, `Left`/`Right`/`Up`/`Down` и шапку строит вид. Форма — `SheetBodyContent::Form` (`workbench_content`), worktree и шаблоны недоступными по `capabilities_absent` добавляет вид. Названия which-key `workbench.new`/`workbench.switcher` — в `which_titles::HOST` и тестовых названиях `which_key.rs` вместе с паспортом `whichkey-leader`. В окне пока не зовутся `Switcher::go`, `set_query`, `step` и `set_column`: `Enter` на строке проекта только выбирает его, `project.open` проекта без областей из переключателя недостижим до вида. Дымовой прогон бандла задачи 42 не запускался: путь строки переключателя (`run_popover_row` → `run_switcher_row`, `set_rows` с сохранением курсора слоя) прочитан из кода.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `prototype/js/core/projects.js`, `prototype/js/core/commands.js`, `conformance/registry.toml`

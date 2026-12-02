@@ -51,7 +51,9 @@ use shellio::projections;
 use shellio::receipts::{Ending, Ring, Sent};
 use shellio::restore_sheet::{self, RestorePrompt};
 use shellio::scene::{self, SplitId, ViewportGate};
+use shellio::switcher::{self, Column, Switcher};
 use shellio::which_titles;
+use shellio::workbench_form;
 use shellio::workspace_form::{self, Form};
 use shellio::workspace_popover::{self, Pick};
 use shellio_appkit::{
@@ -78,9 +80,10 @@ use shellio_control::{
     OverlayView, OverlayViewKind, OwnedWindowRole, OwnedWindowView, PaletteCategory, PaletteChange,
     PaletteGroupView, PaletteLatencyView, PaletteRowView, PaletteSampleView, PaletteStateView,
     PanelMode, PickerView, PopoverOwnerView, ReceiptSource, Rect, RunLoopView, ScreenView,
-    SheetView, Size, StartupView, StatsView, StripButtonView, TabAxis, TabItemView, TabRegime,
-    TabStatusView, TabStripView, TabZone, TextFieldView, TreeListView, TreeRowView, UiRefusal,
-    UiReply, UiRequest, VirtualListView, WhichItemView, WhichKeyView, WindowView,
+    SheetView, Size, StartupView, StatsView, StripButtonView, SwitcherColumnView, SwitcherView,
+    TabAxis, TabItemView, TabRegime, TabStatusView, TabStripView, TabZone, TextFieldView,
+    TreeListView, TreeRowView, UiRefusal, UiReply, UiRequest, VirtualListView, WhichItemView,
+    WhichKeyView, WindowView,
 };
 use shellio_core::{
     AddFormTab, AppearanceChoice, Cancel as ScanCancel, CatalogView, Command, CommandValue,
@@ -174,6 +177,8 @@ thread_local! {
     static MOVE_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Системный выбор папок на экране: события ввода идут ему, а не маршрутизатору.
     static FOLDER_PANEL: Cell<bool> = const { Cell::new(false) };
+    /// Модель открытого переключателя «Проект и рабочая область» (`PopoverOwner::Switcher`).
+    static SWITCHER: RefCell<Option<Switcher>> = const { RefCell::new(None) };
 }
 
 /// Открытая форма каталога: этап не `Copy`, поэтому живёт здесь, а владелец sheet несёт только
@@ -592,6 +597,20 @@ fn run_host(
                 ));
             }
             on_project_picker(None, None);
+            Ok(())
+        }
+        // «+» нижней зоны навигатора: тот же обработчик, что клавиша и CLI.
+        HostIntent::WorkbenchNew => {
+            let active =
+                with_mirror_state(|state| state.and_then(|state| state.window.active_workspace));
+            if active != Some(source) {
+                return Err(Refusal::new(
+                    "",
+                    "stale",
+                    "Воркспейс уже сменился: действие не выполнено",
+                ));
+            }
+            on_workbench_new(None);
             Ok(())
         }
         // «Добавить», «Добавить папку», «Найти в папке» и `a` каталога: тот же обработчик, что
@@ -1045,8 +1064,10 @@ impl OwnerWindow {
         self.sync_sheet_view();
         self.sync_notifications();
         self.sync_workspace_popover();
+        self.sync_switcher();
         self.sync_project_picker();
         self.sync_workspace_form();
+        self.sync_workbench_form();
         self.sync_catalog_form();
         self.sync_move_sheet();
         self.sync_which_view();
@@ -1141,7 +1162,8 @@ impl OwnerWindow {
                 | SheetOwner::Workspace(_)
                 | SheetOwner::Catalog(_)
                 | SheetOwner::Move(_)
-                | SheetOwner::Restore(_),
+                | SheetOwner::Restore(_)
+                | SheetOwner::Workbench(_),
             )
             | None => {
                 return;
@@ -1243,6 +1265,69 @@ impl OwnerWindow {
                 }
                 if let Some(actions) = self.popover.set_rows(&self.window, workspace_rows(lines)) {
                     with_router(|router| router.set_popover_rows(actions));
+                }
+            }
+        }
+    }
+
+    /// Переключатель следует за зеркалом: смена активного воркспейса закрывает его, иначе выбор
+    /// приводится к новому составу и строки обновляются на месте.
+    fn sync_switcher(&mut self) {
+        let Some(PopoverOwner::Switcher(opened)) = self.popover.owner() else {
+            SWITCHER.with(|slot| slot.borrow_mut().take());
+            return;
+        };
+        let rows = MIRROR.with(|mirror| {
+            let mirror = mirror.try_borrow().ok()?;
+            let state = mirror.as_ref()?.state();
+            if state.window.active_workspace != Some(opened) {
+                return Some(None);
+            }
+            SWITCHER.with(|slot| {
+                let mut slot = slot.try_borrow_mut().ok()?;
+                let switcher = slot.as_mut()?;
+                switcher.refresh(state);
+                Some(Some(switcher_rows(state, switcher)))
+            })
+        });
+        match rows {
+            None => {}
+            Some(None) => {
+                self.close_popover();
+                SWITCHER.with(|slot| slot.borrow_mut().take());
+            }
+            Some(Some(rows)) => {
+                if let Some(actions) = self.popover.set_rows(&self.window, rows) {
+                    with_router(|router| router.set_popover_rows(actions));
+                }
+            }
+        }
+    }
+
+    /// Форма новой рабочей области следует за зеркалом и введённым именем: доступность кнопок и
+    /// подпись проекта. Проекта формы больше нет — форма закрывается без действия.
+    fn sync_workbench_form(&mut self) {
+        let Some(SheetOwner::Workbench(project)) = self.sheet.owner() else {
+            return;
+        };
+        let name = self.sheet.form_name().to_owned();
+        let view = MIRROR.with(|mirror| {
+            let mirror = mirror.try_borrow().ok()?;
+            Some(workbench_form::view(
+                mirror.as_ref()?.state(),
+                project,
+                &name,
+            ))
+        });
+        match view {
+            None => {}
+            Some(None) => self.finish_sheet(Closing::Dismiss),
+            Some(Some(view)) => {
+                if let Some(actions) = self
+                    .sheet
+                    .update(&self.window, workbench_content(&view, &name))
+                {
+                    with_router(|router| router.set_sheet_actions(actions));
                 }
             }
         }
@@ -4709,7 +4794,297 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
         UiCommand::WorkspacePopover => on_workspace_popover(source),
         UiCommand::ProjectPicker => on_project_picker(None, source),
         UiCommand::ProjectAddForm => on_add_form(AddFormTab::Folders, source),
+        UiCommand::WorkbenchSwitcher => on_workbench_switcher(source),
+        UiCommand::WorkbenchNew => on_workbench_new(source),
     }
+}
+
+/// Строки переключателя: «Сейчас» (без действия) и «Вернуть» у убранного текущего, затем
+/// проекты колонки и рабочие области выбранного проекта. Вид двух колонок с полем запроса
+/// строится задачей видимого среза; до неё строки идут одним списком поповера.
+fn switcher_rows(state: &State, switcher: &Switcher) -> Vec<PopoverRow> {
+    let row = |id: String, title: String, sub: Option<String>, on: bool| PopoverRow {
+        id,
+        title,
+        sub,
+        trail: None,
+        action: true,
+        lead: Some(PopoverLead::Check(on)),
+        key: None,
+        separated: false,
+    };
+    let now = switcher.now(state);
+    let mut rows = vec![PopoverRow {
+        id: SWITCHER_NOW.to_owned(),
+        title: match &now {
+            Some(now) => format!(
+                "Сейчас: {} · {}{}",
+                now.project_title,
+                now.workbench_title,
+                if now.removed { " · Убран" } else { "" }
+            ),
+            None => "Проект не открыт".to_owned(),
+        },
+        sub: None,
+        trail: None,
+        action: false,
+        lead: None,
+        key: None,
+        separated: false,
+    }];
+    if now.as_ref().is_some_and(|now| now.removed) {
+        rows.push(row(
+            SWITCHER_RESTORE.to_owned(),
+            "Вернуть".to_owned(),
+            None,
+            false,
+        ));
+    }
+    let projects = switcher.project_lines(state);
+    let first = rows.len();
+    rows.extend(projects.into_iter().map(|line| {
+        row(
+            format!("{SWITCHER_PROJECT}{}", line.id),
+            line.title,
+            line.sub,
+            line.on,
+        )
+    }));
+    if let Some(row) = rows.get_mut(first) {
+        row.separated = true;
+    }
+    let first = rows.len();
+    rows.extend(switcher.workbench_lines(state).into_iter().map(|line| {
+        row(
+            format!("{SWITCHER_WORKBENCH}{}", line.id),
+            line.title,
+            line.sub,
+            line.on,
+        )
+    }));
+    if let Some(row) = rows.get_mut(first) {
+        row.separated = true;
+    }
+    rows
+}
+
+/// Id строк переключателя.
+const SWITCHER_NOW: &str = "now";
+const SWITCHER_RESTORE: &str = "restore";
+const SWITCHER_PROJECT: &str = "p:";
+const SWITCHER_WORKBENCH: &str = "w:";
+
+/// Действие `workbench.switcher` (`S.switcher` прототипа): переключатель «Проект и рабочая
+/// область» у кнопки воркспейса. Повтор при открытом переключателе закрывает его. Скрытое окно,
+/// галерея, открытое модальное наложение и окно без воркспейса — показывать нечего.
+fn on_workbench_switcher(source: Option<ReceiptSource>) {
+    let tag = source.map(|source| Sent::action(UiCommand::WorkbenchSwitcher.keymap_name(), source));
+    let open =
+        with_window(|owner| matches!(owner.popover.owner(), Some(PopoverOwner::Switcher(_))));
+    if open == Some(true) {
+        with_window(|owner| {
+            owner.close_popover();
+            owner.bump();
+        });
+        return note_receipt(tag, Ending::Done);
+    }
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    let opened = with_mirror_state(|state| {
+        let state = state?;
+        let switcher = Switcher::open(state)?;
+        let rows = switcher_rows(state, &switcher);
+        Some((switcher, rows))
+    });
+    let Some((switcher, rows)) = opened else {
+        return note_receipt(tag, Ending::NotApplicable);
+    };
+    if modal || shown != Some(true) {
+        return note_receipt(tag, Ending::NotApplicable);
+    }
+    let workspace = switcher.workspace();
+    with_window(|owner| {
+        let open = PopoverOpen {
+            owner: PopoverOwner::Switcher(workspace),
+            content: PopoverContent {
+                ck: switcher::CK.to_owned(),
+                title: Some(switcher::TITLE.to_owned()),
+                width: Some(switcher::WIDTH),
+                body: 0.0,
+                hint: None,
+            },
+            keys: Vec::new(),
+            rows,
+            anchor: owner.window.chrome().workspace_anchor(),
+        };
+        owner.open_popover(open);
+        SWITCHER.with(|slot| *slot.borrow_mut() = Some(switcher));
+        owner.bump();
+    });
+    note_receipt(tag, Ending::Done);
+}
+
+/// Строка `row` переключателя, открытого в `opened`. Проект выбирается и показывает свои области,
+/// переключатель остаётся открытым; область открывается `workbench.open`, «Вернуть» —
+/// `project.restore` убранного текущего. Отказ — сообщение строки статуса без команды.
+fn run_switcher_row(app: &App, opened: WorkspaceId, row: &str, source: ReceiptSource) {
+    let name = UiCommand::WorkbenchSwitcher.keymap_name();
+    let picked = with_mirror_state(|state| {
+        let state = state?;
+        if state.window.active_workspace != Some(opened) {
+            return Some(Err(switcher::Refused::Stale));
+        }
+        SWITCHER.with(|slot| {
+            let mut slot = slot.try_borrow_mut().ok()?;
+            let switcher = slot.as_mut()?;
+            if let Some(id) = row.strip_prefix(SWITCHER_PROJECT) {
+                let project = id.parse().ok()?;
+                switcher.select_project(state, project);
+                return Some(Ok(None));
+            }
+            if let Some(id) = row.strip_prefix(SWITCHER_WORKBENCH) {
+                let workbench = id.parse().ok()?;
+                return Some(switcher.open_workbench(state, workbench).map(Some));
+            }
+            match row {
+                SWITCHER_RESTORE => Some(switcher.restore(state).map(Some)),
+                _ => None,
+            }
+        })
+    });
+    match picked {
+        Some(Ok(None)) => {
+            with_window(|owner| owner.bump());
+            note_receipt(Some(Sent::action(name, source)), Ending::Done);
+        }
+        Some(Ok(Some(command))) => {
+            with_window(|owner| {
+                owner.close_popover();
+                owner.bump();
+            });
+            let sent = Sent::command(name, &command, source);
+            send_ui(app, command, Some(sent));
+        }
+        Some(Err(refused)) => {
+            with_window(|owner| {
+                owner.close_popover();
+                owner.show_status(Some(refused.message()));
+                owner.bump();
+            });
+            note_receipt(Some(Sent::action(name, source)), Ending::NotApplicable);
+        }
+        None => note_receipt(Some(Sent::action(name, source)), Ending::NotApplicable),
+    }
+}
+
+/// Состав sheet формы новой рабочей области с именем `name` в поле.
+fn workbench_content(view: &workbench_form::View, name: &str) -> SheetContent {
+    SheetContent {
+        ck: workbench_form::CK.to_owned(),
+        icon: Some(workbench_form::ICON.to_owned()),
+        title: workbench_form::TITLE.to_owned(),
+        sub: Some(view.sub.clone()),
+        note: None,
+        width: Some(workbench_form::WIDTH),
+        body: SheetBodyContent::Form(SheetForm {
+            label: workbench_form::NAME_LABEL.to_owned(),
+            value: name.to_owned(),
+            placeholder: workbench_form::PLACEHOLDER.to_owned(),
+            order: None,
+            note: None,
+        }),
+        buttons: form_buttons(&view.actions),
+    }
+}
+
+/// Действие `workbench.new` (`S.newWorkbench` прототипа): форма новой рабочей области в проекте с
+/// фокусом с полем в фокусе и признаком sheet в акторе. Без открытого проекта — сообщение строки
+/// статуса. Скрытое окно, галерея и модальное наложение — открывать нечего.
+fn on_workbench_new(source: Option<ReceiptSource>) {
+    let tag = source.map(|source| Sent::action(UiCommand::WorkbenchNew.keymap_name(), source));
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(false);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    if modal || shown != Some(true) {
+        return note_receipt(tag, Ending::NotApplicable);
+    }
+    let opened = with_mirror_state(|state| {
+        let state = state?;
+        let project = workbench_form::project_in_focus(state)?;
+        Some((project, workbench_form::view(state, project, "")?))
+    });
+    let Some((project, view)) = opened else {
+        with_window(|owner| {
+            owner.show_status(Some(workbench_form::NO_PROJECT));
+            owner.bump();
+        });
+        return note_receipt(tag, Ending::NotApplicable);
+    };
+    with_window(|owner| {
+        owner.sheet.set_form_name(String::new());
+        owner.open_sheet(SheetOpen {
+            owner: SheetOwner::Workbench(project),
+            content: workbench_content(&view, ""),
+        });
+        owner.bump();
+    });
+    note_receipt(tag, Ending::Done);
+}
+
+/// Действие номер `index` формы новой рабочей области проекта `project` с именем `name`,
+/// проверенное по зеркалу в момент нажатия. Занятое имя — сообщение, форма остаётся открытой.
+/// `workbench.create` идёт после закрытия формы, за ответом — `workbench.open` новой области.
+fn run_workbench_action(project: ProjectId, name: &str, index: usize) {
+    let run = with_mirror_state(|state| Some(workbench_form::run(state?, project, name, index)));
+    let command = match run {
+        Some(Ok(workbench_form::Run::Create(command))) => command,
+        Some(Ok(workbench_form::Run::Cancel)) => {
+            with_window(|owner| {
+                owner.close_sheet();
+                owner.bump();
+            });
+            return;
+        }
+        Some(Err(refused)) => {
+            with_window(|owner| {
+                if refused == workbench_form::Refused::Gone {
+                    owner.close_sheet();
+                }
+                owner.show_status(Some(&refused.message()));
+                owner.bump();
+            });
+            return;
+        }
+        None => return,
+    };
+    with_window(|owner| {
+        owner.finish_sheet(Closing::Action(index));
+        owner.bump();
+    });
+    let tag = Some(Sent::command(
+        UiCommand::WorkbenchNew.keymap_name(),
+        &command,
+        ReceiptSource::Button,
+    ));
+    let sent = command.clone();
+    request_jump(command, move |app, outcome| match outcome {
+        Ok(reply) => {
+            note_receipt(tag, Ending::Reply(&reply));
+            if let ReplyValue::Command(CommandValue::Workbench { workbench }) = reply.value {
+                let open = Command::WorkbenchOpen { workbench };
+                let sent = Sent::command(open.name(), &open, ReceiptSource::Button);
+                send_ui(app, open, Some(sent));
+            }
+        }
+        Err(Failure::Core(error)) => {
+            if !on_refused(app, &sent, &error) {
+                note_receipt(tag, Ending::Refused(&error));
+            }
+        }
+        Err(Failure::NoReply | Failure::NoCore) => {
+            note_receipt(tag, Ending::NoReply);
+            with_window(|owner| owner.show_status(Some("Ядро не ответило")));
+        }
+    });
 }
 
 /// Действие `project.add_form` (`S.projAdd` прототипа): форма добавления каталога активного
@@ -5247,6 +5622,7 @@ fn run_workspace_row(app: &App, opened: WorkspaceId, row: &str, source: ReceiptS
         }
         Some(Ok(Pick::Current)) => note_receipt(Some(Sent::action(name, source)), Ending::Done),
         Some(Ok(Pick::Manage)) => handle(app, UiCommand::ProjectsManage, Some(source)),
+        Some(Ok(Pick::Switcher)) => handle(app, UiCommand::WorkbenchSwitcher, Some(source)),
         Some(Ok(Pick::New)) => open_workspace_form(Form::New, source),
         Some(Ok(Pick::Edit(workspace))) => open_workspace_form(Form::Edit(workspace), source),
         Some(Err(refused)) => {
@@ -5626,7 +6002,7 @@ fn run_popover_pick(row: impl FnOnce(&PopoverUi) -> Option<String>, source: Rece
         let row = row(&owner.popover);
         // Строка закрывает поповер до своего действия, как строка уведомления прототипа; галочка
         // выбора проектов поповер оставляет открытым (`flip` прототипа).
-        if kind != PopoverOwner::Picker {
+        if !matches!(kind, PopoverOwner::Picker | PopoverOwner::Switcher(_)) {
             owner.close_popover();
             owner.bump();
         }
@@ -5646,6 +6022,9 @@ fn run_popover_pick(row: impl FnOnce(&PopoverUi) -> Option<String>, source: Rece
         }
         Some((PopoverOwner::Workspace(opened), row)) => {
             defer(move |app| run_workspace_row(app, opened, &row, source));
+        }
+        Some((PopoverOwner::Switcher(opened), row)) => {
+            defer(move |app| run_switcher_row(app, opened, &row, source));
         }
     }
 }
@@ -5680,6 +6059,7 @@ fn run_sheet_action(app: &App, index: usize) {
         Catalog(u64),
         Move(u64),
         Restore(RestorePrompt),
+        Workbench(ProjectId, String),
     }
     let form = with_window(|owner| {
         let kind = owner.sheet.owner()?;
@@ -5696,6 +6076,12 @@ fn run_sheet_action(app: &App, index: usize) {
             SheetOwner::Catalog(generation) => return Some(Window::Catalog(generation)),
             SheetOwner::Move(generation) => return Some(Window::Move(generation)),
             SheetOwner::Restore(prompt) => return Some(Window::Restore(prompt)),
+            SheetOwner::Workbench(project) => {
+                return Some(Window::Workbench(
+                    project,
+                    owner.sheet.form_name().to_owned(),
+                ));
+            }
         }
         owner.bump();
         None
@@ -5706,6 +6092,7 @@ fn run_sheet_action(app: &App, index: usize) {
         Some(Window::Catalog(generation)) => run_catalog_action(app, generation, index),
         Some(Window::Move(generation)) => run_move_action(generation, index),
         Some(Window::Restore(prompt)) => run_restore_action(prompt, index),
+        Some(Window::Workbench(project, name)) => run_workbench_action(project, &name, index),
         None => {}
     }
 }
@@ -5752,21 +6139,25 @@ fn form_content(view: &workspace_form::View, name: &str) -> SheetContent {
             }),
             note: view.note.clone(),
         }),
-        buttons: view
-            .actions
-            .iter()
-            .map(|action| SheetButton {
-                title: action.title.to_owned(),
-                kind: match action.kind {
-                    workspace_form::Kind::Plain => ButtonKind::Plain,
-                    workspace_form::Kind::Primary => ButtonKind::Primary,
-                    workspace_form::Kind::Danger => ButtonKind::Danger,
-                },
-                enabled: action.enabled,
-                key: action.key.map(str::to_owned),
-            })
-            .collect(),
+        buttons: form_buttons(&view.actions),
     }
+}
+
+/// Кнопки подвала формы окна.
+fn form_buttons(actions: &[workspace_form::Action]) -> Vec<SheetButton> {
+    actions
+        .iter()
+        .map(|action| SheetButton {
+            title: action.title.to_owned(),
+            kind: match action.kind {
+                workspace_form::Kind::Plain => ButtonKind::Plain,
+                workspace_form::Kind::Primary => ButtonKind::Primary,
+                workspace_form::Kind::Danger => ButtonKind::Danger,
+            },
+            enabled: action.enabled,
+            key: action.key.map(str::to_owned),
+        })
+        .collect()
 }
 
 /// Форма воркспейса из строки поповера (`S.wsNew`, `S.wsEdit`): открывается с полем в фокусе и
@@ -5808,6 +6199,15 @@ fn on_form_intent(app: &App, intent: SheetFormIntent) {
     let owner = with_window(|owner| owner.sheet.owner()).flatten();
     let form = match owner {
         Some(SheetOwner::Workspace(form)) => form,
+        Some(SheetOwner::Workbench(_)) => {
+            if let SheetFormIntent::Changed(name) = intent {
+                with_window(|owner| {
+                    owner.sheet.set_form_name(name);
+                    owner.bump();
+                });
+            }
+            return;
+        }
         Some(SheetOwner::Catalog(generation)) => return on_catalog_intent(app, generation, intent),
         Some(SheetOwner::Move(generation)) => return on_move_intent(generation, intent),
         Some(
@@ -7243,6 +7643,24 @@ fn overlay_view() -> Option<OverlayView> {
                 query: picker.query().to_owned(),
                 shown: totals.shown,
                 found: totals.found,
+            })
+        });
+    }
+    if let Some(view) = popover
+        .as_mut()
+        .filter(|view| view.owner == PopoverOwnerView::Switcher)
+    {
+        view.switcher = SWITCHER.with(|slot| {
+            let slot = slot.borrow();
+            let switcher = slot.as_ref()?;
+            Some(SwitcherView {
+                query: switcher.query().to_owned(),
+                column: match switcher.column() {
+                    Column::Projects => SwitcherColumnView::Projects,
+                    Column::Workbenches => SwitcherColumnView::Workbenches,
+                },
+                project: switcher.project(),
+                workbench: switcher.workbench(),
             })
         });
     }

@@ -9,8 +9,8 @@ use shellio_plugin_api::{Intent, Projections};
 use shellio_plugin_view::{ListMove, ViewIntent};
 
 use crate::ask::{
-    Ask, Rename, RowAction, RowKeyAction, catalog, empty_name, key_ask, pick, rename,
-    restore_current, row_ask,
+    Ask, Rename, RowAction, RowKeyAction, catalog, empty_name, key_ask, new_workbench, pick,
+    rename, restore_current, row_ask,
 };
 use crate::face::{Face, cut, face};
 use crate::lists::Lists;
@@ -20,7 +20,7 @@ use crate::outline::{
     node_id, node_key, outline_with,
 };
 use crate::tree::{Hits, ListState, Mark, Row, RowKey, Tally};
-use crate::zones::{ACTION_RESTORE, Pane, Sight, bar, overview, panorama, strip};
+use crate::zones::{ACTION_NEW, ACTION_RESTORE, Pane, Sight, bar, overview, panorama, strip};
 
 /// Выдача фильтра, которой экрану не хватает: запрос и ревизия каталога, не старее которой она
 /// должна быть.
@@ -295,6 +295,9 @@ impl Screen {
     pub fn bar_press(&mut self, lists: &mut Lists, id: &str) -> Option<Ask> {
         if id == ACTION_ADD {
             return self.sent(lists, Some(pick()));
+        }
+        if id == ACTION_NEW {
+            return self.sent(lists, Some(new_workbench()));
         }
         if id == ACTION_RESTORE {
             self.refresh(lists);
@@ -1555,7 +1558,13 @@ mod tests {
             Some((Intent::WorkbenchOpen, json!({"workbench": "b1"})))
         );
         assert_eq!(screen.bar().unwrap().selected.as_deref(), Some("w:b1"));
-        assert_eq!(screen.bar_press(&mut lists, crate::zones::ACTION_NEW), None);
+        // «+» — форма новой рабочей области.
+        assert_eq!(
+            screen
+                .bar_press(&mut lists, crate::zones::ACTION_NEW)
+                .map(|ask| (ask.intent, ask.args)),
+            Some((Intent::WorkbenchNew, json!({})))
+        );
         // «Выбрать проекты» — выбор проектов.
         assert_eq!(
             screen

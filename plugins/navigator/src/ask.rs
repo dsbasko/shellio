@@ -227,6 +227,12 @@ pub fn pick() -> Ask {
     Ask::new(Intent::ProjectPicker, json!({}))
 }
 
+/// «+» нижней зоны: форма новой рабочей области (`workbench.new`) в проекте с фокусом.
+#[must_use]
+pub fn new_workbench() -> Ask {
+    Ask::new(Intent::WorkbenchNew, json!({}))
+}
+
 /// «Открыть каталог» строки предела фильтра и «Убранные в каталоге»: каталог проектов
 /// (`projects.manage`) с запросом фильтра `query` в разделе «Все», без запроса — раздел
 /// «Убранные» (`catalog` прототипа).

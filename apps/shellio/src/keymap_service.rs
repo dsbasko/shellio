@@ -107,7 +107,7 @@ enum HostArgs {
 
 /// Действия хоста с именем keymap (ADR-0007 и ADR-0010, «Уточнено в P1.6 (планирование)» и
 /// «Уточнено в P1.7 (планирование)»). Имена `panel.open.<plugin>` строятся по реестру.
-const HOST_ACTIONS: [(&str, HostArgs); 80] = [
+const HOST_ACTIONS: [(&str, HostArgs); 82] = [
     ("app.quit", HostArgs::None),
     ("cmdline.open", HostArgs::None),
     ("folder.open", HostArgs::Command),
@@ -179,8 +179,10 @@ const HOST_ACTIONS: [(&str, HostArgs); 80] = [
     ("window.close", HostArgs::None),
     ("window.focus_workspace", HostArgs::Command),
     ("workbench.create", HostArgs::Command),
+    ("workbench.new", HostArgs::None),
     ("workbench.open", HostArgs::Command),
     ("workbench.rename", HostArgs::Command),
+    ("workbench.switcher", HostArgs::None),
     ("workspace.create", HostArgs::Command),
     ("workspace.delete", HostArgs::Command),
     ("workspace.focus.index", HostArgs::WorkspaceIndex),
