@@ -1245,6 +1245,9 @@ pub enum SheetOwnerView {
     Workspace,
     /// Sheet тела вида Home: у Home нет панели, ключа `panel` нет.
     Home,
+    /// Форма каталога окна: добавление папок, итоги поиска в папке или предложение для занятого
+    /// корня.
+    Catalog,
 }
 
 impl SheetOwnerView {
@@ -1254,6 +1257,7 @@ impl SheetOwnerView {
             Self::Panel => "panel",
             Self::Workspace => "workspace",
             Self::Home => "home",
+            Self::Catalog => "catalog",
         }
     }
 }
@@ -3603,6 +3607,19 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<UiReply>(json).unwrap(),
             UiReply::Overlay(Box::new(home))
+        );
+        // Форма каталога окна: владелец `catalog` без ключа `panel`.
+        let mut catalog = sheet.clone();
+        if let Some(open) = catalog.sheet.as_mut() {
+            open.owner = SheetOwnerView::Catalog;
+        }
+        let json = serde_json::to_value(UiReply::Overlay(Box::new(catalog.clone()))).unwrap();
+        assert_eq!(json["overlay"]["sheet"]["owner"], "catalog");
+        assert!(json["overlay"]["sheet"].get("panel").is_none());
+        assert_eq!(SheetOwnerView::Catalog.as_str(), "catalog");
+        assert_eq!(
+            serde_json::from_value::<UiReply>(json).unwrap(),
+            UiReply::Overlay(Box::new(catalog))
         );
         let panel: PanelId =
             serde_json::from_value(json!("00000000-0000-0000-0000-000000000003")).unwrap();

@@ -1665,6 +1665,15 @@ mod tests {
             "{}",
             overlay_text(&owned)
         );
+        // Форма каталога окна тоже без панели.
+        if let Some(open) = owned.sheet.as_mut() {
+            open.owner = shellio_control::SheetOwnerView::Catalog;
+        }
+        assert!(
+            overlay_text(&owned).contains("sheet gallery.sheet (catalog) Перенести проект\n"),
+            "{}",
+            overlay_text(&owned)
+        );
     }
 
     fn sample_tree(workspace: WorkspaceId, workbench: WorkbenchId) -> TreeView {

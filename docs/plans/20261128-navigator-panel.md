@@ -2008,14 +2008,42 @@
 - [x] тесты обработчиков форм; вид окна не меняется (12 тестов `catalog_form::tests`, `folder_missing_offers_remove_of_the_live_project`; окно модель и `FolderPanel` ещё не вызывает)
 - [x] рубеж `make check-fast PKGS="shellio shellio-appkit"` (код 0, `check-fast-2.log`; первый прогон — отказ `clippy` `unnecessary_lazy_evaluations` в `results_run`, исправлен)
 
-### Task 34.1: ➕ Формы каталога (этап 9): формы в sheet окна и вход из выбора
+### Task 34.1: ➕ Формы каталога (этап 9): владелец sheet на проводе и раскладка тела формы
 
 Передача задачи 34: модель `catalog_form` и `FolderPanel` окном не вызываются; ответы открытия (навигатор, каталог, Home, запуск) окно пока не разбирает — общий разбор через `open_reply`: `Next::Missing` → `Notifications::folder_missing`, `Next::Taken` → форма предложений. Полная подпись главной кнопки — `view.primary`, не `actions[PRIMARY].title`. `add_reply` при добавленных или занятых папках отказы другого кода не показывает — показать их строками формы.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `crates/shellio-control/src/`, `apps/shellioctl/src/output.rs`
 
-- [ ] владелец sheet `SheetOwner::Catalog` (провод `SheetOwnerView`, вывод CLI), тело sheet: вкладки-сегменты, поле папок, строки путей с подписью и малыми кнопками справа, галочки «Показать слева»; доступность «Клонировать» с AX-help; `FolderPanel` по «Выбрать папки…»; команды форм после `finish_sheet`, отмена `project.scan` при закрытии формы
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 34.1».
+
+⚠️ Решение исполнителя: задача поделена на три по прецеденту 34 → 34.1. Тела sheet с многострочным полем, вкладками, кнопками строк и галочками в `shellio-appkit` нет, а вместе с проводкой окна и входом из выбора оно в одну итерацию не помещается. Здесь — провод владельца и чистая часть тела, вид тела — ➕ 34.2, окно и вход из выбора — ➕ 34.3; там же, «Деление».
+
+- [x] провод владельца `SheetOwnerView::Catalog` (`catalog`) и вывод CLI `sheet <ck> (catalog) …`; чистая часть тела формы каталога: состав `SheetFolders` (вкладки-сегменты с подсказкой недоступной, поле с подписью, числом строк и кнопкой справа, кнопка выбора папок, примечание, строки путей с подписью, малыми кнопками и галочкой справа) и раскладка `sheet_folders_layout` по CSS `S.projAdd` (тесты раскладки, провода и вывода CLI; вид окна не меняется)
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio-control shellioctl"` (код 0, `check-fast-2.log`; первый прогон — отказ `cargo fmt --check`, исправлен; `shellio` не менялся)
+
+### Task 34.2: ➕ Формы каталога (этап 9): вид тела формы каталога
+
+Передача задачи 34.1: состав `SheetFolders` и раскладка `sheet_folders_layout` есть (`crates/shellio-appkit/src/sheet_folders.rs`), вида нет; верхнее поле первой части — `SheetFolders::lead`. Многострочного поля в `shellio-appkit` нет: `SheetFocus::Field { multiline }` выводится из `isFieldEditor` ответчика (`sheet_view.rs`), поэтому поле папок — `NSTextView`, а не `NSTextField`. Кнопка «Выбрать папки…» — добавление продукта без эталона, текст и место сверяет правка прототипа задачи 35.
+Раскладка не даёт кадров названия и подписи строки — вид выводит их из кадра строки и её кнопок; размер галочки уже есть (`check_box::CHECK_SIDE`), параллельный `SHEET_CHECK_SIZE` свести к нему. Новые варианты `SheetFormIntent` ломают исчерпывающий `match` в `on_form_intent` (`apps/shellio/src/window_ui.rs`): окно получает ветви без действия, поэтому в рубеже `shellio`.
+
+**Files:**
+- Modify: `crates/shellio-appkit/src/`, `apps/shellio/src/window_ui.rs`
+
+- [ ] вариант тела `SheetBodyContent::Folders` и его вид в содержимом тела sheet: сегменты вкладок (недоступная с подсказкой и AX-help), подпись и поле (многострочное — `Enter` переводит строку, `Cmd-Enter` — главное действие), кнопка справа от поля, малая кнопка выбора папок, примечание, строки путей моноширинным с подписью и малыми кнопками, галочка с подписью справа; ветви `SheetBodyContent` в `sheet_rows.rs` и `sheet_view.rs`; контролы в круге `Tab` и `Press`; токены темы
+- [ ] намерения формы `SheetFormIntent` (вкладка, текст поля, кнопка поля, выбор папок, кнопка строки по id, галочка строки по id); узлы `ui.inspect` с ключами `<ck>.body.content.folders.*`; тесты раскладки и намерений; вид окна не меняется
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
+
+### Task 34.3: ➕ Формы каталога (этап 9): формы в sheet окна и вход из выбора
+
+Передача задачи 34: модель `catalog_form` и `FolderPanel` окном не вызываются; ответы открытия (навигатор, каталог, Home, запуск) окно пока не разбирает — общий разбор через `open_reply`: `Next::Missing` → `Notifications::folder_missing`, `Next::Taken` → форма предложений. Полная подпись главной кнопки — `view.primary`, не `actions[PRIMARY].title`. `add_reply` при добавленных или занятых папках отказы другого кода не показывает — показать их строками формы.
+
+Передача задачи 34.1: провод `SheetOwnerView::Catalog` готов, `SheetOwner` окна варианта ещё не имеет. Состояние формы (`Add`, `Taken`, `Results`) не `Copy`: держать его в ячейке окна с номером поколения, как выбор (`PICKER`), а владельцем sheet — только номер; отмена `project.scan` — на каждом пути закрытия (`finish_sheet`, `sync_sheet_view` после `Esc`, замена в `open_sheet`, синхронизация владельца), поздний ответ отбрасывается по поколению. Признак sheet в акторе (`mark_sheet`) не должен отказывать `project.scan` и `workspace.restore` открытой формы — проверить. Тесты задачи 33 с `NoAction` строк подвала и `not_applicable` пустого воркспейса обновляются, а не удаляются.
+
+**Files:**
+- Modify: `apps/shellio/src/`
+
+- [ ] владелец sheet `SheetOwner::Catalog`, тело sheet из `catalog_form` (`add_view`, `taken_view`, `results_view` → `SheetFolders`); `FolderPanel` по «Выбрать папки…»; команды форм после `finish_sheet`, отмена `project.scan` при закрытии формы
 - [ ] строки `add.folders` и `add.scan` выбора открывают форму, пустой воркспейс — сразу добавление; одна добавленная папка открывается, несколько — уведомление; исходы `folder_missing`, `choice_required` и `workspace_deleted` из ответов открытия — `open_reply`; дымовой прогон бандла
 - [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"`
 
