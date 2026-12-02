@@ -18,8 +18,8 @@ mod registry;
 mod search;
 
 pub use catalog::{
-    CatalogLine, CatalogPage, PAGE_LIMIT, PageMatch, PageOrder, PageRequest, PageSection,
-    PageTotals,
+    CatalogContext, CatalogLine, CatalogPage, PAGE_LIMIT, PageMatch, PageOrder, PageRequest,
+    PageSection, PageTotals,
 };
 pub use contract::{SizeVariants, VariantTable};
 pub use id::{PluginId, PluginIdError};

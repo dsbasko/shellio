@@ -3282,3 +3282,46 @@
 
 - `make check-fast PKGS="shellio plugin-navigator shellio-plugin-api"` (`check-fast.log`) — код 0 со второго прогона, первый остановил `cargo fmt --check`.
 - Закрытый список `Intent` и манифест навигатора видят все зависимые пакеты: `make check-fast PKGS="shellio shellioctl shellio-core shellio-store shellio-plugin-api shellio-plugin-view plugin-demo-list plugin-projects plugin-terminal plugin-navigator plugin-demo-native"` (`check-fast-deps.log`) — код 0. Сцены `conformance/scenes/` и сценарии `scripts/e2e/` действий и клавиш навигатора не перечисляют (поиск `navigator.`, `panel.navigator`): правки 35.2 и 36 из-за `navigator.pick` не нужны.
+
+## Task 35.1
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-35.1/`.
+
+### Деление
+
+- ⚠️ В итерацию вошёл переход в каталог с разделом и запросом от провода до тела. Вид поповера выбора — шапка с подсказкой, поле запроса, список со своей прокруткой, подвал кнопками вне прокрутки, якорь у `+` навигатора и клавиши при вводе — новый компонент `shellio-appkit` вместе с проводкой окна; с переходом в каталог он в одну итерацию не помещается. Он и его тесты — задача ➕ 35.1.1 до правки прототипа 35.2 (прецедент 34 → 34.1).
+
+### Контекст каталога
+
+- ⚠️ `CatalogContext {section, query}` (`crates/shellio-plugin-api/src/catalog.rs`) — общий тип навигатора, хоста и плагина `projects`: плагины друг от друга не зависят, оба зависят от `shellio-plugin-api`. `PageSection` получил проводную форму `snake_case`, как `CatalogSection` ядра. `from_args`: пустой объект — контекста нет (прежний `projects.manage`), запрос без раздела — «Все», чужое поле — отказ `invalid_args` пути хоста.
+- ⚠️ До тела контекст доносит `PluginView::reopen(&Value)` (`crates/shellio-plugin-view/src/lib.rs`), пустой по умолчанию: остальные виды его не определяют, `ViewIntent::declared` и контракт намерений не меняются. Отвергнутые пути: `Args` модели в данных панели — `()` стал бы сохраняемым состоянием с `state_version`, миграцией и эталонами, повтор того же контекста не менял бы данных, а построение тела после перезапуска применяло бы старый запрос; новый вариант `ViewIntent` — узкое намерение одного плагина в общем закрытом списке хоста.
+- Каталог: `Catalog::reopen` ставит раздел и фильтр одним `rebrowse` и снимает выбор (`c.state.sel = {}` прототипа); тот же контекст второй раз ничего не перечитывает. Просмотр уходит в общее хранилище фабрики `show()`, как при собственном вводе.
+- ⚠️ Детали сбоку (`l`) уступают списку и при прежнем разделе: `rebrowse` возвращает список только со сменой раздела, а переход ведёт к отфильтрованной выборке; к тому же в деталях `filterable()` ложно и строка фильтра не открылась бы.
+- Хост, Home: `focus_home_catalog(app, context)` после фокуса тела отдаёт контекст `HomeHost::reopen_catalog`. Рабочая область: `hold_context` перед `panel.open` ставит `LayoutUi::reopen {plugin, workspace, args}` и зовёт `render_layout`; `deliver_reopen` на каждом `render` отдаёт его телу панели плагина в показанной рабочей области того же воркспейса — построенному сразу, новому в том обороте, где `Bodies::sync` его построил. Показ другого воркспейса и отказ `panel.open` (`on_refused`) контекст снимают, новый заменяет прежний. Строка фильтра панели и Home следует за фильтром вида (`FilterRow::follow`): контекст задаёт фильтр не через строку.
+- Провод: `projects.manage {section?, query?}` — без полей прежний `UiRequest::Command(ProjectsManage)`, с полями `UiRequest::Manage {section, query}` (раздел по умолчанию «Все»). CLI `ui projects manage [--section all|listed|removed] [--query <текст>]`. Эталон `request.ui.projects_manage` (один файл на имя) — вариант с разделом и запросом, как `project.picker` задачи 33. Протокол не поднимался: поля необязательные, прежний кадр `{}` разбирается как раньше.
+- `docs/ux.md` и «Уточнено в P1.7» ADR-0007, ADR-0008 не менялись: документы поведения — задача 55, ADR — задача 58.
+
+### Ссылки навигатора
+
+- ⚠️ Передача задачи 35 предлагала различать ссылки по id узла (`n:cap`, `n:empty`). Прототип решает по фильтру панели (`catalog` в `prototype/js/plugins/navigator.js:228`: `tab = filter ? 'all' : 'removed'`, `filter = filter.trim()`), строка предела бывает только с фильтром, «Убранные в каталоге» — в пустом списке без выдачи фильтра. `ask::catalog(query)` повторяет правило прототипа.
+- Проверено, что правила не расходятся: `Row::Empty` строит только `ListState::plain` при пустом запросе (`plugins/navigator/src/tree.rs:233`), `NoteAction::Catalog` есть только у `Row::Empty` и `Row::Cap` (`face.rs`), обзор центра и крошки низа ссылок каталога не несут, нажатия ссылок приходят только из дерева.
+- Выбор: `Pick::Catalog(CatalogContext)` — раздел «Все» с запросом выбора без пробелов по краям (`c.filter = st.q.trim()`); окно закрывает поповер и зовёт `on_projects_manage` с контекстом — тот же обработчик, что клавиша и CLI.
+
+### Дымовой прогон
+
+- `make bundle` (`bundle.log`, код 0), `cargo build -p shellioctl`; `smoke.sh` (`smoke-steps.log`, профиль `/tmp/shellio-task351.*`), сводка по `ui.inspect` — `look.py`: сегмент раздела с `selected`, имена проектов в видимых узлах по панели.
+- 105 проектов, Home: `ui projects manage --query proj05` — сегмент «Все», в каталоге Home 20 строк `proj005`, `proj015`, … (отбор баллом).
+- Открыт `proj001`, `ui projects manage --query proj07` — новая панель `projects`, «Все», строки `proj007`, `proj017`, … (контекст дождался построения тела). `--section removed` в открытой панели — «Убранные», строк нет; затем `ui projects manage` без контекста — «Убранные» остались (прежний просмотр).
+- 104 проекта скрыты, фокус на навигаторе, `ui filter proj`, AXPress «Открыть каталог» — каталог в «Все» со строками `proj001…`.
+- `smoke-2.sh` (`smoke-2-steps.log`, профиль `/tmp/shellio-task351b.*`): `ui picker open --query proj` — «показано 100 из 105», AXPress по заголовку строки «Показано 100 из 105» — поповер закрыт, панель `projects` в «Все», квитанция `panel.open (button)`. Различить запрос `proj` и пустой по строкам нельзя: совпадают все 105, сам запрос закреплён тестом выбора.
+- Первые два прогона запрос не различали: `proj` совпадает со всеми 105, и строка фильтра на каталоге не открывалась. `smoke-3.sh` (`smoke-3-steps.log`, профиль `/tmp/shellio-task351c.*`, сводка `look3.py`) — семейства `alpha` и `beta` по 105 и три убранных `gamma`:
+  - Home, пустой список: AXPress «Убранные в каталоге · 3» — каталог Home в «Убранные», строки `gamma`.
+  - Открыт `alpha001`, остальные вне списка, фильтр навигатора `alpha` («Показано 100 из 104»), AXPress «Открыть каталог» — новая панель каталога в «Все», строки только `alpha`.
+  - `ui filter` без текста на каталоге — строка фильтра открылась с `alpha`: так читается запрос каталога.
+  - `ui projects manage --query beta` при открытой строке — строки только `beta`, строка фильтра каталога `beta` (`FilterRow::follow`).
+  - `ui picker open --query alpha` («показано 100 из 105»), AXPress строки «Показано 100 из 105» — каталог снова `alpha`, строка фильтра `alpha`, квитанция `panel.open (button) … в фокусе`.
+- После правки деталей бандл собран заново (`bundle-2.log`, код 0), `smoke-3` шёл на нём.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl plugin-navigator plugin-projects shellio-plugin-api shellio-plugin-view"` — код 0 с третьего прогона (`check-fast-3.log`): первый остановил `cargo fmt --check`, второй — повторный импорт `CatalogSection` в `crates/shellio-control/tests/wire.rs`. После правки деталей — тот же рубеж ещё раз (`check-fast-4.log`) и `cargo test --locked -p shellio-conformance` после правок плана (`conformance.log`).

@@ -295,6 +295,16 @@ fn cause(cause: &Cause) -> CauseView {
     }
 }
 
+/// Раздел каталога ядра в разделе страницы вида.
+#[must_use]
+pub const fn page_section(section: CatalogSection) -> PageSection {
+    match section {
+        CatalogSection::All => PageSection::All,
+        CatalogSection::Listed => PageSection::Listed,
+        CatalogSection::Removed => PageSection::Removed,
+    }
+}
+
 /// Чтение страницы каталога воркспейса `workspace`: тот же `query.catalog`, что шлёт CLI, в области
 /// этого воркспейса. Снимок порядка выбора вид не называет: его держит поповер выбора хоста.
 pub fn page_query(workspace: WorkspaceId, request: &PageRequest) -> Query {

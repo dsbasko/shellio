@@ -17,8 +17,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 use shellio_core::{
-    AppearanceChoice, HistoryStep, ListAction, ModeAction, OpenOutcome, OverlayKind, PanelId,
-    PanelStatus, ProjectId, Revision, ToggleTarget, UiCommand, WorkbenchId, WorkspaceId,
+    AppearanceChoice, CatalogSection, HistoryStep, ListAction, ModeAction, OpenOutcome,
+    OverlayKind, PanelId, PanelStatus, ProjectId, Revision, ToggleTarget, UiCommand, WorkbenchId,
+    WorkspaceId,
 };
 use shellio_layout::{SizeClass, Zone};
 
@@ -56,6 +57,13 @@ pub enum UiRequest {
     /// получает запрос вместо прежнего. Тот же запрос без `query` — действие
     /// [`UiCommand::ProjectPicker`].
     Picker { query: String },
+    /// `projects.manage` с полями `section` и `query`: каталог проектов в этом разделе с этим
+    /// фильтром, пустой снимает фильтр; без раздела — «Все». Тот же запрос без полей — действие
+    /// [`UiCommand::ProjectsManage`] с прежним просмотром каталога.
+    Manage {
+        section: CatalogSection,
+        query: String,
+    },
     /// Служебная команда галереи.
     Gallery(GalleryCommand),
     /// `ui.cell`: переопределение контраста и движения в окне владельца с явным
@@ -360,6 +368,7 @@ impl UiRequest {
             Self::Command(command) => command.name(),
             Self::Filter { .. } => UiCommand::PanelFilter.name(),
             Self::Picker { .. } => UiCommand::ProjectPicker.name(),
+            Self::Manage { .. } => UiCommand::ProjectsManage.name(),
             Self::Gallery(command) => command.name(),
             Self::Cell { .. } => "ui.cell",
             Self::WindowSize { .. } => "ui.window.size",
@@ -393,6 +402,7 @@ impl UiRequest {
             Self::Command(_)
             | Self::Filter { .. }
             | Self::Picker { .. }
+            | Self::Manage { .. }
             | Self::Gallery(_)
             | Self::Cell { .. }
             | Self::WindowSize { .. }
@@ -426,6 +436,7 @@ impl UiRequest {
                     Self::Command(_)
                         | Self::Filter { .. }
                         | Self::Picker { .. }
+                        | Self::Manage { .. }
                         | Self::Gallery(_)
                         | Self::WindowSize { .. }
                         | Self::Latency { .. }
@@ -464,6 +475,15 @@ struct AppearanceArgs {
 struct FilterArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManageArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    section: Option<CatalogSection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    query: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -672,7 +692,7 @@ enum WireUiRequest {
     #[serde(rename = "notification.run")]
     NotificationRun(NotificationRunArgs),
     #[serde(rename = "projects.manage")]
-    ProjectsManage(NoArgs),
+    ProjectsManage(ManageArgs),
     #[serde(rename = "workspace.popover")]
     WorkspacePopover(NoArgs),
     #[serde(rename = "project.picker")]
@@ -816,7 +836,14 @@ impl From<WireUiRequest> for UiRequest {
             WireUiRequest::NotificationsOpen(NoArgs {}) => {
                 Self::Command(UiCommand::NotificationsOpen)
             }
-            WireUiRequest::ProjectsManage(NoArgs {}) => Self::Command(UiCommand::ProjectsManage),
+            WireUiRequest::ProjectsManage(ManageArgs {
+                section: None,
+                query: None,
+            }) => Self::Command(UiCommand::ProjectsManage),
+            WireUiRequest::ProjectsManage(ManageArgs { section, query }) => Self::Manage {
+                section: section.unwrap_or(CatalogSection::All),
+                query: query.unwrap_or_default(),
+            },
             WireUiRequest::WorkspacePopover(NoArgs {}) => {
                 Self::Command(UiCommand::WorkspacePopover)
             }
@@ -957,7 +984,14 @@ impl From<UiRequest> for WireUiRequest {
             UiRequest::Notifications => Self::Notifications(NoArgs {}),
             UiRequest::Command(UiCommand::NotificationsOpen) => Self::NotificationsOpen(NoArgs {}),
             UiRequest::NotificationRun { id } => Self::NotificationRun(NotificationRunArgs { id }),
-            UiRequest::Command(UiCommand::ProjectsManage) => Self::ProjectsManage(NoArgs {}),
+            UiRequest::Command(UiCommand::ProjectsManage) => Self::ProjectsManage(ManageArgs {
+                section: None,
+                query: None,
+            }),
+            UiRequest::Manage { section, query } => Self::ProjectsManage(ManageArgs {
+                section: Some(section),
+                query: Some(query),
+            }),
             UiRequest::Command(UiCommand::WorkspacePopover) => Self::WorkspacePopover(NoArgs {}),
             UiRequest::Command(UiCommand::ProjectPicker) => {
                 Self::ProjectPicker(PickerArgs { query: None })
@@ -2787,6 +2821,14 @@ mod tests {
                 true,
             ),
             (
+                UiRequest::Manage {
+                    section: CatalogSection::All,
+                    query: "pay".into(),
+                },
+                "projects.manage",
+                true,
+            ),
+            (
                 UiRequest::Command(UiCommand::WorkspacePopover),
                 "workspace.popover",
                 true,
@@ -3732,11 +3774,33 @@ mod tests {
         assert!(
             serde_json::from_value::<UiRequest>(json!({"projects.manage": {"panel": 1}})).is_err()
         );
-        assert!(request.answered_by(&UiReply::Accepted(Accepted {
-            command: "projects.manage".into(),
-            pid: 42,
-            generation: 1,
-        })));
+        // С разделом и запросом — каталог с ними; запрос без раздела — раздел «Все».
+        let manage = UiRequest::Manage {
+            section: CatalogSection::Removed,
+            query: String::new(),
+        };
+        let frame = json!({"projects.manage": {"section": "removed", "query": ""}});
+        assert_eq!(serde_json::to_value(&manage).unwrap(), frame);
+        assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), manage);
+        assert_eq!(
+            serde_json::from_value::<UiRequest>(json!({"projects.manage": {"query": "pay"}}))
+                .unwrap(),
+            UiRequest::Manage {
+                section: CatalogSection::All,
+                query: "pay".into(),
+            }
+        );
+        assert!(
+            serde_json::from_value::<UiRequest>(json!({"projects.manage": {"section": "trash"}}))
+                .is_err()
+        );
+        for request in [request, manage] {
+            assert!(request.answered_by(&UiReply::Accepted(Accepted {
+                command: "projects.manage".into(),
+                pid: 42,
+                generation: 1,
+            })));
+        }
     }
 
     #[test]

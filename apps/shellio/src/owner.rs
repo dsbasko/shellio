@@ -613,6 +613,7 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         | UiRequest::Command(_)
         | UiRequest::Filter { .. }
         | UiRequest::Picker { .. }
+        | UiRequest::Manage { .. }
         | UiRequest::Gallery(_)
         | UiRequest::Overlay
         | UiRequest::PaletteOpen { .. }
@@ -908,8 +909,8 @@ mod tests {
         FakeRootResolver, ManualClock as CoreClock, MemoryPersist, SequentialIds, registry,
     };
     use shellio_core::{
-        Command, CommandValue, Mirror, ProjectOpenOutcome, ReplyValue, Revision, Snapshot,
-        UnixMillis, workspace_name,
+        CatalogSection, Command, CommandValue, Mirror, ProjectOpenOutcome, ReplyValue, Revision,
+        Snapshot, UnixMillis, workspace_name,
     };
 
     use super::*;
@@ -1001,6 +1002,10 @@ mod tests {
             UiRequest::Command(UiCommand::WorkspacePopover),
             UiRequest::Command(UiCommand::ProjectPicker),
             UiRequest::Picker {
+                query: "api".into(),
+            },
+            UiRequest::Manage {
+                section: CatalogSection::All,
                 query: "api".into(),
             },
             UiRequest::Notifications,

@@ -294,9 +294,9 @@ fn request_golden_static(request: &Request) -> &'static str {
             "request.ui.notifications_open"
         }
         RequestBody::Ui(UiRequest::NotificationRun { .. }) => "request.ui.notification_run",
-        RequestBody::Ui(UiRequest::Command(UiCommand::ProjectsManage)) => {
-            "request.ui.projects_manage"
-        }
+        RequestBody::Ui(
+            UiRequest::Command(UiCommand::ProjectsManage) | UiRequest::Manage { .. },
+        ) => "request.ui.projects_manage",
         RequestBody::Ui(UiRequest::Command(UiCommand::WorkspacePopover)) => {
             "request.ui.workspace_popover"
         }
@@ -502,9 +502,13 @@ fn requests() -> Vec<Request> {
         ),
         request(70, RequestBody::Ui(UiRequest::NotificationRun { id: 3 })),
         // `navigator-panel`, задача 27: «Управление проектами…».
+        // `navigator-panel`, задача 35.1: каталог с разделом и запросом.
         request(
             72,
-            RequestBody::Ui(UiRequest::Command(UiCommand::ProjectsManage)),
+            RequestBody::Ui(UiRequest::Manage {
+                section: CatalogSection::All,
+                query: "pay".into(),
+            }),
         ),
         // `navigator-panel`, задача 29: поповер воркспейса.
         request(
@@ -2831,6 +2835,13 @@ fn ui_replies_answer_only_their_request() {
         (UiRequest::NotificationRun { id: 3 }, "notification"),
         (UiRequest::Command(UiCommand::NotificationsOpen), "accepted"),
         (UiRequest::Command(UiCommand::ProjectsManage), "accepted"),
+        (
+            UiRequest::Manage {
+                section: CatalogSection::Removed,
+                query: String::new(),
+            },
+            "accepted",
+        ),
         (UiRequest::Command(UiCommand::WorkspacePopover), "accepted"),
         (UiRequest::Command(UiCommand::ProjectPicker), "accepted"),
         (

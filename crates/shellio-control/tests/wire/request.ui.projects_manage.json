@@ -1,6 +1,9 @@
 {
   "id": 72,
   "ui": {
-    "projects.manage": {}
+    "projects.manage": {
+      "section": "all",
+      "query": "pay"
+    }
   }
 }

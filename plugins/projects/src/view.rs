@@ -19,7 +19,7 @@ use shellio_appkit::{
 };
 use shellio_layout::Geometry;
 use shellio_plugin_api::{
-    CatalogPage, PageRequest, PageSection, Presentation, Projections, Refusal,
+    CatalogContext, CatalogPage, PageRequest, PageSection, Presentation, Projections, Refusal,
 };
 use shellio_plugin_view::{
     Handled, KeyAnswer, PageReader, PanelSink, PluginView, SheetEvent, ViewCtx, ViewFactory,
@@ -1158,6 +1158,15 @@ impl PluginView for CatalogView {
         let acted = self.shared.screen.borrow_mut().intent(intent, rows);
         self.shared.run(acted);
         Handled::Yes
+    }
+
+    /// Каталог с разделом и запросом `projects.manage`; чужие `args` вид не трогают.
+    fn reopen(&mut self, args: &Value) {
+        let Ok(Some(context)) = CatalogContext::from_args(args) else {
+            return;
+        };
+        let acted = self.shared.screen.borrow_mut().reopen(&context);
+        self.shared.run(acted);
     }
 
     /// Фильтр действует на выборку: деталям вглубь фильтровать нечего.

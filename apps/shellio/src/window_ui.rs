@@ -83,8 +83,8 @@ use shellio_control::{
 use shellio_core::{
     AppearanceChoice, Cancel as ScanCancel, CatalogView, Command, CommandValue, CoreError,
     CoreHandle, Delivery, HistoryStep, ListAction, Mirror, MirrorStep, ModeAction, OverlayKind,
-    PanelId, ProjectId, ProjectOpenOutcome, Query, Reply, ReplyValue, SheetMarker, SnapshotId,
-    SnapshotOwner, State, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
+    PanelId, PluginId, ProjectId, ProjectOpenOutcome, Query, Reply, ReplyValue, SheetMarker,
+    SnapshotId, SnapshotOwner, State, ToggleTarget, TreeScope, UiCommand, WorkbenchId, WorkspaceId,
     open_workbench,
 };
 use shellio_keymap::{
@@ -92,7 +92,7 @@ use shellio_keymap::{
     Mode, Mods, Palette, PaletteRow, StatusText, WhichKey, status_hints, which_key,
     which_key_delay,
 };
-use shellio_plugin_api::{CatalogPage, PageRequest, Refusal};
+use shellio_plugin_api::{CatalogContext, CatalogPage, PageRequest, Refusal};
 use shellio_plugin_view::{Answer, Handled, PanelRequest, SheetEvent, ViewIntent};
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
@@ -580,19 +580,24 @@ fn run_host(
             on_project_picker(None, None);
             Ok(())
         }
-        HostIntent::ProjectsManage => match projects_manage(Some(source))? {
-            Manage::Open(command) => {
-                send_ui(app, command, None);
-                Ok(())
-            }
-            Manage::FocusCatalog(_) => {
-                if focus_home_catalog(app) {
+        HostIntent::ProjectsManage => {
+            let context = CatalogContext::from_args(args)
+                .map_err(|error| Refusal::new("args", "invalid_args", error.to_string()))?;
+            match projects_manage(Some(source))? {
+                Manage::Open(command) => {
+                    hold_context(app, &command, context.as_ref());
+                    send_ui(app, command, None);
                     Ok(())
-                } else {
-                    Err(intents::unavailable(intent))
+                }
+                Manage::FocusCatalog(_) => {
+                    if focus_home_catalog(app, context.as_ref()) {
+                        Ok(())
+                    } else {
+                        Err(intents::unavailable(intent))
+                    }
                 }
             }
-        },
+        }
     }
 }
 
@@ -609,15 +614,18 @@ fn projects_manage(source: Option<WorkspaceId>) -> Result<Manage, Refusal> {
 }
 
 /// Действие `projects.manage`: в открытой рабочей области — `panel.open {plugin: "projects"}` тем
-/// же путём, что клавиша открытия панели; на Home — фокус тела каталога.
-fn on_projects_manage(app: &App, source: Option<ReceiptSource>) {
+/// же путём, что клавиша открытия панели; на Home — фокус тела каталога. Контекст `context` —
+/// раздел и запрос, с которыми каталог показывается (`S.open('projects')` прототипа с `tab` и
+/// `filter`); без него каталог показывается с прежним просмотром.
+fn on_projects_manage(app: &App, source: Option<ReceiptSource>, context: Option<&CatalogContext>) {
     let name = UiCommand::ProjectsManage.keymap_name();
     match projects_manage(None) {
         Ok(Manage::Open(command)) => {
+            hold_context(app, &command, context);
             let sent = source.map(|source| Sent::command(name, &command, source));
             send_ui(app, command, sent);
         }
-        Ok(Manage::FocusCatalog(_)) if focus_home_catalog(app) => note_receipt(
+        Ok(Manage::FocusCatalog(_)) if focus_home_catalog(app, context) => note_receipt(
             source.map(|source| Sent::action(name, source)),
             Ending::Done,
         ),
@@ -628,14 +636,43 @@ fn on_projects_manage(app: &App, source: Option<ReceiptSource>) {
     }
 }
 
-/// Фокус тела каталога Home окна. `false` — окно не на Home или тела каталога нет. Получатель
-/// клавиш следует за фокусом той же раскладкой.
-fn focus_home_catalog(app: &App) -> bool {
+/// Контекст `context` ждёт тело каталога, которое покажет открытие `command`: уже построенное
+/// получает его на ближайшем обороте, новое — когда построится.
+fn hold_context(app: &App, command: &Command, context: Option<&CatalogContext>) {
+    let Command::PanelOpen {
+        plugin,
+        workbench: Some(workbench),
+        ..
+    } = command
+    else {
+        return;
+    };
+    let (Some(context), Ok(plugin)) = (context, PluginId::new(plugin)) else {
+        return;
+    };
+    let workspace = with_mirror_state(|state| state?.workbench_workspace(*workbench));
+    let Some(workspace) = workspace else {
+        return;
+    };
     with_window(|owner| {
-        let focused = owner
-            .layout
-            .as_mut()
-            .is_some_and(LayoutUi::focus_home_catalog);
+        if let Some(layout) = owner.layout.as_mut() {
+            layout.reopen(plugin, workspace, context.args());
+            owner.render_layout(app);
+        }
+    });
+}
+
+/// Фокус тела каталога Home окна, с контекстом `context` — и его раздел и запрос. `false` — окно
+/// не на Home или тела каталога нет. Получатель клавиш следует за фокусом той же раскладкой.
+fn focus_home_catalog(app: &App, context: Option<&CatalogContext>) -> bool {
+    with_window(|owner| {
+        let focused = owner.layout.as_mut().is_some_and(|layout| {
+            let focused = layout.focus_home_catalog();
+            if focused && let Some(context) = context {
+                layout.reopen_home_catalog(&context.args());
+            }
+            focused
+        });
         if focused {
             owner.render_layout(app);
         }
@@ -800,6 +837,14 @@ fn deliver_home_request(ticket: HomeRequest, name: &'static str, outcome: Result
 /// исполнит пункт выбора, поэтому записи в кольце квитанций у такого нажатия нет.
 fn on_refused(app: &App, sent: &Command, error: &CoreError) -> bool {
     owner::say_err(format_args!("shellio: {} отклонена: {error}", sent.name()));
+    // Панель не открылась: её контекст показа не достаётся телу, построенному позже.
+    if let Command::PanelOpen { plugin, .. } = sent {
+        with_window(|owner| {
+            if let Some(layout) = owner.layout.as_mut() {
+                layout.drop_reopen(plugin);
+            }
+        });
+    }
     if let Some(panel) = scene::picker_target(sent, error)
         && with_window(|owner| owner.open_picker(panel)) == Some(true)
     {
@@ -4368,6 +4413,17 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
                 with_window(|owner| owner.accepted(UiCommand::ProjectPicker))
             })
         }
+        UiRequest::Manage { section, query } => {
+            let owner = with_window(|_| ());
+            owner.and_then(|()| {
+                let context = CatalogContext {
+                    section: projections::page_section(section),
+                    query,
+                };
+                on_projects_manage(app, None, Some(&context));
+                with_window(|owner| owner.accepted(UiCommand::ProjectsManage))
+            })
+        }
         UiRequest::Cell { contrast, motion } => {
             with_window(|owner| owner.set_cell(contrast, motion))
         }
@@ -4487,7 +4543,7 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
         UiCommand::History(step) => on_history(step, source),
         UiCommand::OverlayOpen(kind) => on_overlay_open(app, kind, source),
         UiCommand::NotificationsOpen => on_notifications_open(source),
-        UiCommand::ProjectsManage => on_projects_manage(app, source),
+        UiCommand::ProjectsManage => on_projects_manage(app, source, None),
         UiCommand::WorkspacePopover => on_workspace_popover(source),
         UiCommand::ProjectPicker => on_project_picker(None, source),
     }
@@ -4869,12 +4925,12 @@ fn run_picker_row(app: &App, row: &str, source: ReceiptSource) {
             };
             note_receipt(Some(Sent::action(name, source)), ending);
         }
-        Some((_, Ok(project_picker::Pick::Catalog))) => {
+        Some((_, Ok(project_picker::Pick::Catalog(context)))) => {
             with_window(|owner| {
                 owner.close_popover();
                 owner.bump();
             });
-            handle(app, UiCommand::ProjectsManage, Some(source));
+            on_projects_manage(app, Some(source), Some(&context));
         }
         Some((_, Err(refused))) => {
             with_window(|owner| owner.show_status(Some(refused.message())));

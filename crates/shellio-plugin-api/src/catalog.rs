@@ -8,11 +8,15 @@
 
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
 /// Наибольший размер страницы: предел `query.catalog`.
 pub const PAGE_LIMIT: u32 = 100;
 
-/// Раздел каталога.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Раздел каталога; проводная форма — как у `query.catalog`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PageSection {
     /// Все зарегистрированные, без убранных.
     All,
@@ -20,6 +24,39 @@ pub enum PageSection {
     Listed,
     /// Убранные.
     Removed,
+}
+
+/// С чем показать каталог `projects.manage` (`S.open('projects')` прототипа с `tab` и `filter`):
+/// раздел и текст фильтра, пустой снимает фильтр. Выбор строк снимается. Без контекста каталог
+/// показывается с прежним просмотром.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogContext {
+    #[serde(default = "all_section")]
+    pub section: PageSection,
+    #[serde(default)]
+    pub query: String,
+}
+
+const fn all_section() -> PageSection {
+    PageSection::All
+}
+
+impl CatalogContext {
+    /// Контекст из `args` намерения `projects.manage`: пустой объект — контекста нет, запрос без
+    /// раздела — раздел «Все». Чужое поле и не объект — ошибка разбора.
+    pub fn from_args(args: &Value) -> Result<Option<Self>, serde_json::Error> {
+        if args.as_object().is_some_and(serde_json::Map::is_empty) {
+            return Ok(None);
+        }
+        Self::deserialize(args).map(Some)
+    }
+
+    /// `args` намерения `projects.manage` с этим контекстом.
+    #[must_use]
+    pub fn args(&self) -> Value {
+        serde_json::json!({ "section": self.section, "query": self.query })
+    }
 }
 
 /// Порядок каталога.
@@ -122,7 +159,36 @@ pub struct PageTotals {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    /// Пустые `args` — без контекста; запрос без раздела — «Все»; раздел без запроса снимает
+    /// фильтр; чужое поле и неизвестный раздел — ошибка; `args` контекста читаются обратно.
+    #[test]
+    fn catalog_context_reads_the_args_of_projects_manage() {
+        assert_eq!(CatalogContext::from_args(&json!({})).unwrap(), None);
+        let all = CatalogContext::from_args(&json!({"query": "pay"})).unwrap();
+        assert_eq!(
+            all,
+            Some(CatalogContext {
+                section: PageSection::All,
+                query: "pay".to_owned(),
+            })
+        );
+        let removed = CatalogContext::from_args(&json!({"section": "removed"}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(removed.section, PageSection::Removed);
+        assert_eq!(removed.query, "");
+        assert!(CatalogContext::from_args(&json!({"tab": "all"})).is_err());
+        assert!(CatalogContext::from_args(&json!({"section": "trash"})).is_err());
+        assert!(CatalogContext::from_args(&json!("all")).is_err());
+        assert_eq!(
+            CatalogContext::from_args(&removed.args()).unwrap(),
+            Some(removed)
+        );
+    }
 
     fn page(revision: u64) -> CatalogPage {
         CatalogPage {

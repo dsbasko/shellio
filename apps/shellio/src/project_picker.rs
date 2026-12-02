@@ -13,6 +13,8 @@ use shellio_core::{
     ProjectId, Query, SnapshotId, State, TreeScope, WorkspaceId,
 };
 
+use shellio_plugin_api::{CatalogContext, PageSection};
+
 use crate::catalog_form::Tab;
 
 /// Ключ сверки выбора.
@@ -276,14 +278,15 @@ pub fn catalog_request(
 }
 
 /// Что делает выбранная строка.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
     /// Галочка ставится: `project.show`.
     Show(ProjectId),
     /// Галочка снимается: `project.hide`.
     Hide(ProjectId),
-    /// «Показано 100 из N»: каталог проектов, `projects.manage`.
-    Catalog,
+    /// «Показано 100 из N»: каталог проектов `projects.manage` в разделе «Все» с запросом выбора
+    /// (`catalog` прототипа).
+    Catalog(CatalogContext),
     /// «Добавить папку…» и «Найти в папке…»: форма добавления на своей вкладке.
     Add(Tab),
 }
@@ -342,7 +345,10 @@ pub fn pick(state: &State, picker: &Picker, row: &str) -> Result<Pick, Refused> 
         return Ok(Pick::Add(tab));
     }
     match row {
-        MORE_ROW => Ok(Pick::Catalog),
+        MORE_ROW => Ok(Pick::Catalog(CatalogContext {
+            section: PageSection::All,
+            query: picker.query.trim().to_owned(),
+        })),
         _ => Err(Refused::NoAction),
     }
 }
@@ -596,7 +602,16 @@ mod tests {
             ),
             ("more", "Показано 100 из 151", true, true)
         );
-        assert_eq!(pick(&state, &picker, "more"), Ok(Pick::Catalog));
+        // Переход в каталог — раздел «Все» с запросом выбора без пробелов по краям.
+        let all = |query: &str| {
+            Ok(Pick::Catalog(CatalogContext {
+                section: PageSection::All,
+                query: query.to_owned(),
+            }))
+        };
+        assert_eq!(pick(&state, &picker, "more"), all(""));
+        let asked = Picker::new(ws(1), Some("  p0 ".to_owned()));
+        assert_eq!(pick(&state, &asked, "more"), all("p0"));
     }
 
     #[test]

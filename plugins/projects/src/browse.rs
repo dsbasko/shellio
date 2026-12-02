@@ -448,6 +448,19 @@ impl Catalog {
         self.rebrowse(browse)
     }
 
+    /// Показ с контекстом `projects.manage`: раздел и текст фильтра, выбор снимается
+    /// (`c.state.sel = {}` прототипа), детали сбоку уступают списку выборки.
+    pub fn reopen(&mut self, section: PageSection, filter: &str) -> Option<PageRequest> {
+        self.clear_selection();
+        self.area = Area::List;
+        let browse = Browse {
+            section,
+            filter: filter.to_owned(),
+            ..self.browse.clone()
+        };
+        self.rebrowse(browse)
+    }
+
     /// Следующий раздел (`t`).
     pub fn next_section(&mut self) -> Option<PageRequest> {
         self.set_section(next(&SECTIONS, self.browse.section))
@@ -1137,6 +1150,17 @@ mod tests {
         assert_eq!(catalog.cursor_row().unwrap().id, "p003");
         catalog.top();
         assert_eq!(catalog.cursor_row().unwrap().id, "p001");
+    }
+
+    /// Контекст `projects.manage` в том же разделе возвращает детали сбоку к списку.
+    #[test]
+    fn reopen_brings_the_details_back_to_the_list() {
+        let core = Core::many(2, 0);
+        let mut catalog = opened(&core);
+        assert!(catalog.deeper());
+        let read = catalog.reopen(PageSection::All, "p00");
+        assert_eq!(catalog.area(), Area::List);
+        assert!(read.is_some(), "новый фильтр перечитывает выборку");
     }
 
     #[test]

@@ -42,7 +42,9 @@ use shellio_control::{
     ComponentState, ComponentView, HomePartView, HomeReceiver, ModeReceiver, PanelNodeView,
     PartNodeView,
 };
-use shellio_core::{CausesView, Command, PanelId, PluginId, Revision, State, layout_metrics};
+use shellio_core::{
+    CausesView, Command, PanelId, PluginId, Revision, State, WorkspaceId, layout_metrics,
+};
 use shellio_layout::{Point, Rect, Viewport, Zone, ZoneMap};
 use shellio_plugin_api::{PageRequest, Registry};
 use shellio_plugin_view::{
@@ -133,6 +135,25 @@ pub(crate) struct FilterRow {
     pub(crate) field: TextField,
     /// Строка открыта; показана она, пока показано тело её панели.
     pub(crate) open: bool,
+}
+
+impl FilterRow {
+    /// Текст строки за фильтром вида, который вид сменил сам: контекст показа
+    /// ([`PluginView::reopen`]) задаёт фильтр не через строку.
+    pub(crate) fn follow(&self, view: &dyn PluginView) {
+        if let Some(text) = view.filter_text()
+            && text != self.field.state().value
+        {
+            self.field.set_state(filter_state(&text));
+        }
+    }
+}
+
+/// Контекст показа тела панели плагина `plugin` в воркспейсе `workspace`.
+struct Reopen {
+    plugin: PluginId,
+    workspace: WorkspaceId,
+    args: Value,
 }
 
 /// Шаг открытой строки фильтра по намерению её поля.
@@ -295,6 +316,8 @@ pub struct LayoutUi {
     on_filter: OnFilter,
     /// Реестр плагинов процесса: `min_size` панелей сцены, модели и значки плагинов.
     registry: Arc<Registry>,
+    /// Контекст показа, который ждёт тело панели плагина: [`LayoutUi::reopen`].
+    reopen: Option<Reopen>,
     /// Фабрики тел по plugin id; `None` — список регистраций неверен, тела не строятся.
     factories: Option<Factories>,
     /// Окно было видимо при последней доставке.
@@ -397,6 +420,7 @@ impl LayoutUi {
             links,
             on_filter: Rc::new(on_filter),
             registry,
+            reopen: None,
             factories,
             visible: false,
             input: BTreeSet::new(),
@@ -509,12 +533,74 @@ impl LayoutUi {
         self.bodies.intent(panel, intent)
     }
 
+    /// Контекст показа `args` телу панели плагина `plugin` в воркспейсе `workspace`
+    /// ([`PluginView::reopen`]): построенное тело показанной рабочей области получает его на
+    /// ближайшем `render`, ещё не построенное — когда построится. Новый контекст заменяет
+    /// прежний; показ другого воркспейса его снимает.
+    pub fn reopen(&mut self, plugin: PluginId, workspace: WorkspaceId, args: Value) {
+        self.reopen = Some(Reopen {
+            plugin,
+            workspace,
+            args,
+        });
+    }
+
+    /// Снимает контекст показа панели плагина `plugin`: её открытие отклонено.
+    pub fn drop_reopen(&mut self, plugin: &str) {
+        if self
+            .reopen
+            .as_ref()
+            .is_some_and(|reopen| reopen.plugin.as_str() == plugin)
+        {
+            self.reopen = None;
+        }
+    }
+
+    /// Отдаёт ждущий контекст показа телу его панели в показанной рабочей области `bench`
+    /// состояния `state`; строка фильтра панели следует за фильтром вида.
+    fn deliver_reopen(&mut self, state: &State, bench: Option<&Bench>) {
+        let Some(reopen) = &self.reopen else {
+            return;
+        };
+        let Some(bench) = bench else {
+            return;
+        };
+        if state.workbench_workspace(bench.workbench) != Some(reopen.workspace) {
+            self.reopen = None;
+            return;
+        }
+        let panel = bench.views.keys().copied().find(|panel| {
+            state
+                .panels
+                .get(panel)
+                .is_some_and(|record| record.plugin == reopen.plugin)
+        });
+        let Some(panel) = panel else {
+            return;
+        };
+        if !self.bodies.reopen(panel, &reopen.args) {
+            return;
+        }
+        self.reopen = None;
+        if let (Some(row), Some(view)) = (self.filters.get(&panel), self.bodies.view(panel)) {
+            row.follow(view);
+        }
+    }
+
     /// Фокус тела каталога Home: «Управление проектами…» на Home. `false` — окно не на Home.
     pub fn focus_home_catalog(&mut self) -> bool {
         self.scene
             .as_ref()
             .is_some_and(|scene| scene.home.is_some())
             && self.home.focus_catalog(&self.registry)
+    }
+
+    /// Контекст показа `args` телу каталога Home. `false` — окно не на Home или тела нет.
+    pub fn reopen_home_catalog(&mut self, args: &Value) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.home.is_some())
+            && self.home.reopen_catalog(args)
     }
 
     /// Фокус части Home после щелчка в её тело или по вкладке. `false` — окно не на Home.
@@ -1131,6 +1217,7 @@ impl LayoutUi {
                 filter_size(&self.theme),
             );
         }
+        self.deliver_reopen(state, next.bench.as_ref());
         for op in ops {
             if let Op::RemovePlate(key) = op {
                 self.stubs.remove(&Host::Part(key));

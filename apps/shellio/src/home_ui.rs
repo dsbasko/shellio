@@ -801,6 +801,23 @@ impl HomeHost {
             .find(|body| body.part == part)
     }
 
+    /// Контекст показа `args` телу каталога Home ([`PluginView::reopen`]): строка фильтра над ним
+    /// следует за фильтром вида. `false` — вида Home или тела каталога нет.
+    pub fn reopen_catalog(&mut self, args: &Value) -> bool {
+        let Some(part) = self.view.as_mut().and_then(|view| {
+            view.parts
+                .iter_mut()
+                .find(|part| part.part == HomePart::Catalog)
+        }) else {
+            return false;
+        };
+        part.body.view_mut().reopen(args);
+        if let Some(row) = &part.filter {
+            row.follow(part.body.view());
+        }
+        true
+    }
+
     /// Фокус тела каталога Home: «Управление проектами…» на Home. `false` — вида Home или тела
     /// каталога нет.
     pub fn focus_catalog(&mut self, registry: &Registry) -> bool {

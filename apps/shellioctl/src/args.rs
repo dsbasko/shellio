@@ -104,7 +104,7 @@ pub const USAGE: &str = "\
   ui notifications <list|open>
   ui notifications run <id>
   ui notifications hold <on|off>
-  ui projects manage
+  ui projects manage [--section <all|listed|removed>] [--query <текст>]
   ui workspace popover
   ui picker open [--query <текст>]
   window close
@@ -1760,10 +1760,32 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
             }
         }
         "ui projects" => {
-            given.only(call, &[])?;
+            given.only(call, &[Flag::Section, Flag::Query])?;
             match rest {
                 [verb] if verb == "manage" => {
-                    Ok(Action::Ui(UiRequest::Command(UiCommand::ProjectsManage)))
+                    let section = given
+                        .value(Flag::Section)
+                        .map(|section| {
+                            name_of(
+                                Flag::Section.name(),
+                                section,
+                                &[
+                                    ("all", CatalogSection::All),
+                                    ("listed", CatalogSection::Listed),
+                                    ("removed", CatalogSection::Removed),
+                                ],
+                            )
+                        })
+                        .transpose()?;
+                    let query = given.value(Flag::Query);
+                    Ok(Action::Ui(if section.is_none() && query.is_none() {
+                        UiRequest::Command(UiCommand::ProjectsManage)
+                    } else {
+                        UiRequest::Manage {
+                            section: section.unwrap_or(CatalogSection::All),
+                            query: query.unwrap_or_default().to_owned(),
+                        }
+                    }))
                 }
                 _ => Err(usage(format!("{call}: ожидается manage"))),
             }
@@ -3936,6 +3958,20 @@ mod tests {
             Action::Ui(UiRequest::Command(UiCommand::ProjectsManage))
         );
         assert_eq!(
+            action_of(&["ui", "projects", "manage", "--query", "pay"]),
+            Action::Ui(UiRequest::Manage {
+                section: CatalogSection::All,
+                query: "pay".into(),
+            })
+        );
+        assert_eq!(
+            action_of(&["ui", "projects", "manage", "--section", "removed"]),
+            Action::Ui(UiRequest::Manage {
+                section: CatalogSection::Removed,
+                query: String::new(),
+            })
+        );
+        assert_eq!(
             action_of(&["ui", "workspace", "popover"]),
             Action::Ui(UiRequest::Command(UiCommand::WorkspacePopover))
         );
@@ -4008,6 +4044,10 @@ mod tests {
             (&["ui", "projects", "open"], "ожидается manage"),
             (&["ui", "projects", "manage", "now"], "ожидается manage"),
             (&["ui", "projects", "manage", "--all"], "не применим"),
+            (
+                &["ui", "projects", "manage", "--section", "trash"],
+                "--section",
+            ),
             (&["ui", "workspace"], "ожидается popover"),
             (&["ui", "workspace", "open"], "ожидается popover"),
             (&["ui", "workspace", "popover", "now"], "ожидается popover"),

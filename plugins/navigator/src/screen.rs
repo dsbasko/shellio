@@ -477,7 +477,8 @@ impl Screen {
                 return self.sent(lists, Some(pick()));
             }
             TreeListIntent::Action { action, .. } if action == ACTION_CATALOG => {
-                return self.sent(lists, Some(catalog()));
+                let query = self.query(lists);
+                return self.sent(lists, Some(catalog(&query)));
             }
             TreeListIntent::Action { .. } => return None,
             // Поле имени: `Enter` шлёт новое имя, пустое имя оставляет поле открытым.
@@ -1173,11 +1174,23 @@ mod tests {
             ask(screen.press(&mut lists, &action("s:projects", ACTION_ADD))),
             Some((Intent::ProjectPicker, json!({})))
         );
+        // Без фильтра ссылка ведёт в раздел «Убранные», с фильтром — в «Все» с его запросом.
         assert_eq!(
-            ask(screen.press(&mut lists, &action("n:cap", ACTION_CATALOG))),
-            Some((Intent::ProjectsManage, json!({})))
+            ask(screen.press(&mut lists, &action("n:empty", ACTION_CATALOG))),
+            Some((
+                Intent::ProjectsManage,
+                json!({"section": "removed", "query": ""})
+            ))
         );
         assert_eq!(screen.tree().selected.as_deref(), Some("p:a"));
+        screen.intent(&mut lists, &filter(" pay "), 3);
+        assert_eq!(
+            ask(screen.press(&mut lists, &action("n:cap", ACTION_CATALOG))),
+            Some((
+                Intent::ProjectsManage,
+                json!({"section": "all", "query": "pay"})
+            ))
+        );
     }
 
     /// `a` открывает выбор проектов в любой зоне, где бы ни стоял курсор, и в пустом списке.

@@ -2,7 +2,7 @@
 //! становится намерением закрытого списка с полями его команды ядра. Область и цель проверяет хост.
 
 use serde_json::{Value, json};
-use shellio_plugin_api::{Intent, Projections, Refusal};
+use shellio_plugin_api::{CatalogContext, Intent, PageSection, Projections, Refusal};
 use shellio_plugin_view::PanelRequest;
 
 use crate::tree::{ListState, Mark, Row};
@@ -220,10 +220,21 @@ pub fn pick() -> Ask {
 }
 
 /// «Открыть каталог» строки предела фильтра и «Убранные в каталоге»: каталог проектов
-/// (`projects.manage`).
+/// (`projects.manage`) с запросом фильтра `query` в разделе «Все», без запроса — раздел
+/// «Убранные» (`catalog` прототипа).
 #[must_use]
-pub fn catalog() -> Ask {
-    Ask::new(Intent::ProjectsManage, json!({}))
+pub fn catalog(query: &str) -> Ask {
+    let query = query.trim();
+    let section = if query.is_empty() {
+        PageSection::Removed
+    } else {
+        PageSection::All
+    };
+    let context = CatalogContext {
+        section,
+        query: query.to_owned(),
+    };
+    Ask::new(Intent::ProjectsManage, context.args())
 }
 
 /// `u` там, где строк нет (центр и низ): возврат относится к убранному проекту маршрута.

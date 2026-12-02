@@ -4,7 +4,7 @@
 
 use serde_json::json;
 use shellio_appkit::SheetContent;
-use shellio_plugin_api::{CatalogPage, Intent, PageRequest, PageSection, Refusal};
+use shellio_plugin_api::{CatalogContext, CatalogPage, Intent, PageRequest, PageSection, Refusal};
 use shellio_plugin_view::{Answer, ListMove, SheetEvent, ViewIntent};
 
 use crate::browse::{Browse, Catalog, Step};
@@ -203,6 +203,12 @@ impl Screen {
     /// Щелчок сегмента раздела.
     pub fn set_section(&mut self, section: PageSection) -> Acted {
         Acted::read(self.catalog.set_section(section))
+    }
+
+    /// Показ с контекстом `projects.manage` (`S.open('projects')` прототипа с `tab`, `sel` и
+    /// `filter`).
+    pub fn reopen(&mut self, context: &CatalogContext) -> Acted {
+        Acted::read(self.catalog.reopen(context.section, &context.query))
     }
 
     /// «Снять выбор».
@@ -457,6 +463,39 @@ mod tests {
             assert!(screen.act(name).is_some(), "{name}");
         }
         assert_eq!(screen(PageSection::All).act("navigator.open"), None);
+    }
+
+    /// Контекст `projects.manage`: раздел и фильтр с новым чтением, выбор снят; тот же контекст
+    /// второй раз ничего не перечитывает, но снова снимает выбор.
+    #[test]
+    fn reopen_sets_the_section_and_the_filter_and_drops_the_selection() {
+        let mut screen = screen(PageSection::Listed);
+        screen.check_row("a");
+        assert!(screen.catalog().is_selected("a"));
+        let context = CatalogContext {
+            section: PageSection::All,
+            query: "pay".to_owned(),
+        };
+        let Acted::Read(request) = screen.reopen(&context) else {
+            panic!("контекст меняет выборку");
+        };
+        assert_eq!(request.section, PageSection::All);
+        assert_eq!(request.query.as_deref(), Some("pay"));
+        assert_eq!(screen.catalog().browse().filter, "pay");
+        assert!(!screen.catalog().is_selected("a"));
+        assert_eq!(screen.reopen(&context), Acted::Local);
+        let removed = CatalogContext {
+            section: PageSection::Removed,
+            query: String::new(),
+        };
+        let Acted::Read(request) = screen.reopen(&removed) else {
+            panic!("раздел «Убранные» без фильтра");
+        };
+        assert_eq!(
+            (request.section, request.query),
+            (PageSection::Removed, None)
+        );
+        assert_eq!(screen.catalog().browse().filter, "");
     }
 
     #[test]

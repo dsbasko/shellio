@@ -68,6 +68,10 @@ pub trait PluginView {
     fn intent(&mut self, _intent: &ViewIntent) -> Handled {
         Handled::No
     }
+    /// Действие хоста показало это тело заново с контекстом `args` (каталог — `projects.manage`
+    /// с разделом и запросом, [`shellio_plugin_api::CatalogContext`]). Вид берёт из контекста своё
+    /// и отвечает на него, как на собственный ввод. Вид без контекста показа метод не определяет.
+    fn reopen(&mut self, _args: &Value) {}
     /// Строка фильтра хоста над телом открылась или закрылась: пока она открыта, текст фильтра
     /// показывает она. Вид плагина без признака `filter` метод не определяет.
     fn set_filter_open(&mut self, _open: bool) {}

@@ -867,6 +867,20 @@ impl Bodies {
         live.active.then(|| live.body.view_mut().intent(intent))
     }
 
+    /// Контекст показа `args` построенному телу панели ([`PluginView::reopen`]). `false` — тела
+    /// нет.
+    pub fn reopen(&mut self, panel: PanelId, args: &Value) -> bool {
+        let Some(live) = self
+            .panels
+            .get_mut(&panel)
+            .and_then(|hosted| hosted.live.as_mut())
+        else {
+            return false;
+        };
+        live.body.view_mut().reopen(args);
+        true
+    }
+
     /// Строка фильтра хоста над телом панели открыта или закрыта. Вид узнаёт о смене один раз;
     /// тело, построенное при открытой строке, узнаёт о ней первым же вызовом.
     pub fn set_filter_open(&mut self, panel: PanelId, open: bool) {
@@ -1055,6 +1069,9 @@ mod tests {
         fn intent(&mut self, intent: &ViewIntent) -> Handled {
             self.say(format!("intent {intent:?}"));
             Handled::Yes
+        }
+        fn reopen(&mut self, args: &Value) {
+            self.say(format!("reopen {args}"));
         }
         fn set_filter_open(&mut self, open: bool) {
             self.say(format!("filter_open {open}"));
@@ -1519,6 +1536,26 @@ mod tests {
 
         let missing = id(250);
         assert_eq!(host.bodies.intent(missing, &down), None);
+    }
+
+    /// Контекст показа доходит до построенного тела; панели без тела его некому отдать.
+    #[test]
+    fn reopen_reaches_a_built_body() {
+        let mut host = Host::new();
+        let panel = host.open_list(list("a", false));
+        let context = json!({"section": "all", "query": "pay"});
+        assert!(
+            !host.bodies.reopen(panel, &context),
+            "тело ещё не построено"
+        );
+        host.sync();
+        host.of(panel);
+        assert!(host.bodies.reopen(panel, &context));
+        assert_eq!(
+            host.of(panel),
+            [r#"reopen {"query":"pay","section":"all"}"#]
+        );
+        assert!(!host.bodies.reopen(id(250), &context));
     }
 
     #[test]
