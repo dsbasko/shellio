@@ -2894,8 +2894,12 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
 
-- [ ] пункты `attention-quiet`, `attention`: появление и исчезновение числа со снятием причины на живом владельце; прогон `navigator.sh`: пункты задачи `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 53: Внимание (этап 13): пункты».
+
+⚠️ Решение исполнителя: тишина `attention-quiet` судится после доказанного прихода причины в кэш окна (включение настройки дало число 1, выключение сняло), а не сразу после `causes set`: кэш причин окна читается асинхронно, и отсутствие числа до его прихода было бы пустым `pass`; журнал, «Task 53».
+
+- [x] пункты `attention-quiet`, `attention`: появление и исчезновение числа со снятием причины на живом владельце; прогон `navigator.sh`: пункты задачи `pass` (`DONE_STAGE=13`; проект `attn` во втором воркспейсе, причина `agent_waiting` через `causes set`, снятие — `causes clear`; полный прогон на бандле после задач 51–52 — код 0, 35 обязательных пунктов `pass`, `nav-collapse` — необязательный `not_run`; `target/e2e/navigator/20261203-022100-61416/`, `task-53/navigator.log`)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2: `fmt` и `clippy` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, `status.hint.*` коммита `412016b7`; добор `--no-fail-fast` — 170 прошли, тот же отказ; `task-53/check-fast-1.log`, `test-e2e-nff.log`)
 
 ### Task 54: Рубеж этапа 13
 

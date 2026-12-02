@@ -4792,3 +4792,24 @@
 ### Рубеж
 
 `make check-fast PKGS="shellio shellio-appkit shellio-conformance"`: первый прогон остановил `cargo fmt --check` на `library.rs` (`check-fast-1.log`), после `cargo fmt` — код 0, 1030 тестов (`check-fast-2.log`). `shellio-appkit` добавлен к пакетам плана: задача правит `popover_rows.rs`.
+
+## Task 53: Внимание (этап 13): пункты
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-53/`.
+
+### Пункты
+
+- `attention-quiet`: фокус на воркспейсе пунктов, открыта `a-main`; проект `attn` заводится во втором воркспейсе (`new_project … "$ws2"`), чтобы число считалось по проекту зеркала, а не по остаткам прошлых пунктов. До причины судится настройка по умолчанию — в `ui.window` нет ключа `cross_attention` — и кнопка без числа. Часы уведомлений останавливаются (`ui notifications hold on`), подпись потока активного воркспейса (число, показанное, id) снимается до причины и сравнивается после.
+- Причина `agent_waiting` (`e2e-attention-wait`) ставится `causes set`. Окно перечитывает причины асинхронно (`read_causes` → `defer`), поэтому отсутствие числа сразу после команды могло бы прочитать кэш до прихода причины. Синхронизация: `ui prefs cross-attention on` и ожидание числа 1, затем `off` и ожидание его исчезновения (обработчик `ui.prefs` вызывает `show_attention` синхронно). Только после этого судятся тишина: кнопка без узла `chrome.workspace.count` и без `state.chrome.attention`, строки поповера без `count`, поток уведомлений прежний.
+- Отсутствие судится по прочитанному кадру: проверка требует узел `chrome.workspace`, иначе отказ чтения выглядел бы как «числа нет».
+- `attention`: `ui prefs cross-attention on` (ожидание `cross_attention: true` в `ui.window`), число 1 на кнопке (подпись узла и `attention` состояния заголовка), поповер из `ui workspace popover` — `count` 1 только у строки второго воркспейса, у активного числа нет. `causes clear e2e-attention-wait` — число уходит с кнопки и из поповера; `hello` того же профиля возвращает PID основного владельца. В конце настройка выключается, набор причин очищается.
+
+### Прогоны
+
+- Отладка — копия сценария только с двумя пунктами (`debug-1.log`, `target/e2e/navigator/20261203-022029-59306/`): оба `pass`; в сырых чтениях подпись `chrome.workspace.count` «1», `state.chrome.attention` 1, у строки `ws.<второй>` `count` 1, у активной ключа нет. Копия удалена.
+- Бандл пересобран `make bundle` (`bundle.log`): прежний был собран до задач 51–52 и не знал `ui.prefs`.
+- Полный `scripts/e2e/with-latin-input.sh scripts/e2e/navigator.sh` (`navigator.log`, `target/e2e/navigator/20261203-022100-61416/`): код 0, 35 обязательных пунктов `pass`, `nav-collapse` — необязательный `not_run`.
+
+### Рубеж
+
+`make check-fast PKGS="shellio-e2e"` — код 2: `fmt` и `clippy` прошли, тесты остановил унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`check-fast-1.log`); `cargo test -p shellio-e2e --no-fail-fast` — 170 прошли, отказ тот же (`test-e2e-nff.log`).

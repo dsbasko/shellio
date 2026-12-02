@@ -14,7 +14,9 @@
 # forget-bulk заводит свой воркспейс, search-scope — воркспейс мира ws-300 (345 проектов) и пустой воркспейс Home,
 # search-history — проект во втором воркспейсе, cmdline-go — свой воркспейс с проектами a и a/b. Палитра
 # открывается Cmd-k, запрос ставит ui palette open --query, строка выбирается стрелками и Enter. Препятствия
-# переноса и «Забыть» ставит служебная causes set фикстуры, пункт снимает их сам.
+# переноса и «Забыть» ставит служебная causes set фикстуры, пункт снимает их сам. attention-quiet заводит проект во
+# втором воркспейсе и ставит ему причину agent_waiting, показ внимания других воркспейсов включает и выключает
+# служебная ui prefs cross-attention; attention снимает причину causes clear.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -128,7 +130,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=12
+DONE_STAGE=13
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -4997,6 +4999,147 @@ go_run() {
   wait_tree "$dir/$name.route" "маршрут $route" route_at "$route" || failures+=("$text: $WHY")
 }
 
+# --- внимание других воркспейсов ---
+
+# Причина внимания пунктов: agent_waiting проекта во втором воркспейсе.
+ATTN_CAUSE="e2e-attention-wait"
+# Проект причины во втором воркспейсе, его заводит attention-quiet.
+P_ATTN=""
+
+# Проверки ui.inspect для wait_ui: число внимания на кнопке воркспейса. Нуль — узел кнопки есть, узла числа нет и
+# поле attention состояния заголовка не больше нуля: отсутствие судится по прочитанному кадру, а не по отказу чтения.
+btn_count() {
+  local want="$1" file="$2" got
+  comp "$file" chrome.workspace class >/dev/null 2>&1 || return 1
+  got="$(comp "$file" chrome state.chrome.attention 2>/dev/null || echo 0)"
+  if [[ "$want" == 0 ]]; then
+    [[ "$got" == 0 ]] && ! comp "$file" chrome.workspace.count class >/dev/null 2>&1
+  else
+    [[ "$got" == "$want" && "$(comp "$file" chrome.workspace.count label 2>/dev/null || echo нет)" == "$want" ]]
+  fi
+}
+# Проверки ui.window для wait_window: настройка показа внимания включена (true) или выключена (ключа нет).
+prefs_is() {
+  local got
+  jv "$2" ok.ui.window.generation >/dev/null 2>&1 || return 1
+  got="$(jv "$2" ok.ui.window.cross_attention 2>/dev/null || echo нет)"
+  [[ "$1" == on && "$got" == true || "$1" == off && "$got" == нет ]]
+}
+# Опрос ui.window до истинности проверки: wait_window <prefix> <что ждём> <проверка> [аргумент…]. Иначе WHY.
+wait_window() {
+  local prefix="$1" what="$2" deadline
+  shift 2
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ui_read "$profile" "$prefix" window && "$@" "$prefix.stdout"; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс ui.window не показал: $what"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+# Числа строк поповера воркспейса через пробел: «<id строки>=<число>» у строк с числом, «-» — чисел нет.
+pop_counts() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    my $p = $v->{ok}{ui}{overlay}{popover} or exit 1;
+    my @c = map { "$_->{id}=$_->{count}" } grep { $_->{count} } @{ $p->{rows} // [] };
+    print @c ? join(" ", @c) : "-", "\n"' <"$1"
+}
+# Подпись потока уведомлений активного воркспейса: число, показанное и id по порядку.
+notes_sig() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    my $n = $v->{ok}{ui}{notifications} or exit 1;
+    my @i = map { $_->{id} } @{ $n->{items} // [] };
+    print scalar(@i), " shown=", $n->{shown} // "null", " ", join(",", @i), "\n"' <"$1"
+}
+# Настройка показа внимания: prefs_set <каталог> <имя> on|off с ожиданием её в ui.window. Отказ команды — ошибка
+# исполнения: без настройки пункт судил бы не то.
+prefs_set() {
+  ui_cmd "$profile" "$1/$2" ui prefs cross-attention "$3" || fatal "$item: $WHY"
+  wait_window "$1/$2-window" "настройка внимания $3" prefs_is "$3" || fatal "$item: $WHY"
+}
+# Поповер воркспейса из CLI; числа его строк — в POP_COUNTS, иначе WHY. Поповер закрывается.
+POP_COUNTS=""
+pop_counts_read() {
+  local dir="$1" name="$2"
+  POP_COUNTS=""
+  ui_cmd "$profile" "$dir/$name-pop" ui workspace popover || return 1
+  wait_overlay "$dir/$name-popover" "поповер воркспейса" pop_is owner workspace || return 1
+  POP_COUNTS="$(pop_counts "$dir/$name-popover.stdout")" || {
+    WHY="строки поповера не прочитаны: $(oneline "$dir/$name-popover.stdout" | cut -c 1-300)"
+    return 1
+  }
+  overlay_clear "$dir"
+}
+
+# Причина agent_waiting проекта attn во втором воркспейсе при выключенной настройке: активный воркспейс тихий — нет
+# числа на кнопке, чисел в поповере и нового уведомления. Причина доходит до кэша окна асинхронно, поэтому до
+# суждения её приход доказан: включённая настройка показала число 1, выключение его сняло; затем судится тишина.
+item_attention_quiet() {
+  local item=attention-quiet dir="$run/attention-quiet" before after
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/focus" workspace focus --target "$ws" --all || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  new_project "$dir" attn "$ws2"
+  P_ATTN="$NEW_ID"
+  wait_window "$dir/default" "настройка внимания выключена по умолчанию" prefs_is off ||
+    failures+=("по умолчанию: $WHY")
+  wait_ui "$dir/before" "кнопка воркспейса без числа до причины" btn_count 0 || fatal "условие пункта: $WHY"
+  notify_hold "$dir" on
+  notes_read "$dir/notes-before" || fatal "условие пункта: $WHY"
+  before="$(notes_sig "$dir/notes-before.stdout")" || fatal "условие пункта: поток уведомлений не разобран"
+  causes_put "$dir" causes "[{\"id\":\"$ATTN_CAUSE\",\"kind\":\"agent_waiting\",\"project\":\"$P_ATTN\",\"title\":\"Агент attn ждёт ответа\"}]"
+  prefs_set "$dir" on-sync on
+  wait_ui "$dir/sync" "причина в кэше окна: число 1 при включённой настройке" btn_count 1 ||
+    fatal "условие пункта: $WHY"
+  prefs_set "$dir" off off
+  wait_ui "$dir/quiet" "кнопка без числа при выключенной настройке" btn_count 0 || failures+=("кнопка: $WHY")
+  if pop_counts_read "$dir" quiet; then
+    [[ "$POP_COUNTS" == - ]] || failures+=("поповер: числа строк «${POP_COUNTS}», ожидалось без чисел")
+  else
+    failures+=("поповер: $WHY")
+  fi
+  notes_read "$dir/notes-after" || fatal "$item: $WHY"
+  after="$(notes_sig "$dir/notes-after.stdout")" || fatal "$item: поток уведомлений не разобран"
+  [[ "$after" == "$before" ]] || failures+=("уведомления: поток «${after}», до причины «${before}»")
+  notify_hold "$dir" off
+  conclude "$item" "agent_waiting проекта attn второго воркспейса при выключенной настройке (ui.window без cross_attention): причина в кэше окна (включение дало число 1, выключение сняло), кнопка воркспейса без числа и attention, строки поповера без чисел, поток уведомлений активного воркспейса прежний ($before)"
+}
+
+# ui prefs cross-attention on при той же причине: число 1 на кнопке, в поповере число 1 у второго воркспейса и нет у
+# активного; causes clear снимает причину — число уходит с кнопки и из поповера на том же владельце.
+item_attention() {
+  local item=attention dir="$run/attention"
+  failures=()
+  log "== $item"
+  [[ -n "$P_ATTN" ]] || fatal "условие пункта: нет проекта причины attention-quiet"
+  prefs_set "$dir" on on
+  wait_ui "$dir/shown" "число 1 на кнопке воркспейса" btn_count 1 || failures+=("кнопка: $WHY")
+  if pop_counts_read "$dir" shown; then
+    [[ "$POP_COUNTS" == "ws.$ws2=1" ]] ||
+      failures+=("поповер: числа строк «${POP_COUNTS}», ожидалось ws.$ws2=1 и ничего у активного")
+  else
+    failures+=("поповер: $WHY")
+  fi
+  core_cmd "$profile" "$dir/clear" causes clear "$ATTN_CAUSE" || fatal "$item: causes clear: $WHY"
+  wait_ui "$dir/cleared" "число ушло с кнопки после causes clear" btn_count 0 || failures+=("после снятия: $WHY")
+  if pop_counts_read "$dir" cleared; then
+    [[ "$POP_COUNTS" == - ]] || failures+=("поповер после снятия: числа строк «${POP_COUNTS}»")
+  else
+    failures+=("поповер после снятия: $WHY")
+  fi
+  verified_hello "$profile" "$dir/hello" || fatal "$item: $WHY"
+  [[ "$HELLO_PID" == "$owner_pid" ]] || failures+=("владелец: pid $HELLO_PID, а не $owner_pid")
+  prefs_set "$dir" off off
+  causes_put "$dir" reset "[]"
+  conclude "$item" "ui prefs cross-attention on (ui.window cross_attention true): кнопка воркспейса — число 1 (chrome.workspace.count, attention 1), поповер — 1 у второго воркспейса, у активного числа нет; causes clear $ATTN_CAUSE — число ушло с кнопки и из поповера на том же владельце pid $owner_pid"
+}
+
 prepare
 preconditions
 setup_main
@@ -5034,6 +5177,8 @@ item_search_stale
 item_search_history
 item_search_provider_public
 item_cmdline_go
+item_attention_quiet
+item_attention
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"
