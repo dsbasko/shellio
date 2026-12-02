@@ -1172,6 +1172,47 @@ fn scene_rejects_bad_capabilities_and_absent_commands() {
     assert!(reason.contains("commands_absent"), "{reason}");
 }
 
+#[test]
+fn scene_names_the_search_rows_of_a_plugin() {
+    let scene = Scene::parse("p15.json", P15).unwrap();
+    let rows = |id: &str| {
+        scene
+            .catalog
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.search.clone())
+            .unwrap()
+    };
+    let demo = rows("demo-list");
+    assert_eq!(demo.len(), 8);
+    assert_eq!(
+        (demo[0].id.as_str(), demo[0].title.as_str()),
+        ("a", "Альфа")
+    );
+    assert_eq!((demo[7].id.as_str(), demo[7].title.as_str()), ("h", "Тета"));
+    assert!(rows("terminal").is_empty());
+    let back = serde_json::to_value(&scene).unwrap();
+    assert!(back["catalog"][0].get("search").is_none());
+
+    let with = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value: serde_json::Value = serde_json::from_str(P15).unwrap();
+        edit(&mut value);
+        Scene::parse("s", &value.to_string()).unwrap_err().reason
+    };
+    let row = serde_json::json!({"id": "a", "title": "Альфа"});
+    let reason = with(&|v| v["catalog"][0]["search"] = serde_json::json!([row, row]));
+    assert!(reason.contains("повторяется"), "{reason}");
+    let reason = with(&|v| {
+        v["catalog"][0]["search"] = serde_json::json!([{"id": " ", "title": "Альфа"}]);
+    });
+    assert!(reason.contains("без id"), "{reason}");
+    let reason = with(&|v| {
+        v["catalog"][0]["search"] =
+            serde_json::json!([{"id": "a", "title": "Альфа", "icon": "list"}]);
+    });
+    assert!(reason.contains("icon"), "{reason}");
+}
+
 const P17: &str = include_str!("../../../conformance/scenes/p17.json");
 
 const WORLD_SCENE: &str = r#"{

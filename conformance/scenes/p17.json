@@ -313,7 +313,41 @@
       "capabilities": {
         "list_keys": true,
         "filter": true
-      }
+      },
+      "search": [
+        {
+          "id": "a",
+          "title": "Альфа"
+        },
+        {
+          "id": "b",
+          "title": "Бета"
+        },
+        {
+          "id": "c",
+          "title": "Гамма"
+        },
+        {
+          "id": "d",
+          "title": "Дельта"
+        },
+        {
+          "id": "e",
+          "title": "Эпсилон"
+        },
+        {
+          "id": "f",
+          "title": "Дзета"
+        },
+        {
+          "id": "g",
+          "title": "Эта"
+        },
+        {
+          "id": "h",
+          "title": "Тета"
+        }
+      ]
     },
     {
       "id": "demo-native",

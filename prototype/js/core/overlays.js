@@ -226,8 +226,14 @@
     return [...projects, ...benches, ...spaces];
   }
 
+  // Строки провайдера «Демо» называет каталог сцены: подпись и значок — плагина, выбор открывает
+  // его панель на этой строке. Группа тихая, как новые группы провайдеров продукта.
+  function sceneSearchItems() {
+    return St.scene.catalog.flatMap((c) => (c.search || []).map((r) => ({ cat: 'demo', icon: c.icon, title: r.title, sub: c.title, run: () => S.open(c.id, { key: r.id }) })));
+  }
+
   function paletteItems() {
-    if (St.scene) return [...sceneItems(), ...commandItems(), ...panelItems(), ...St.scene.catalog.map((c) => ({ cat: 'panel', icon: c.icon, title: `Открыть: ${c.title}`, sub: '', run: () => S.open(c.id, {}) }))];
+    if (St.scene) return [...sceneItems(), ...commandItems(), ...panelItems(), ...St.scene.catalog.map((c) => ({ cat: 'panel', icon: c.icon, title: `Открыть: ${c.title}`, sub: '', run: () => S.open(c.id, {}) })), ...sceneSearchItems()];
     const out = [...sessionItems(), ...commandItems()];
     const g = S.projectGroups(St.route.ws);
     const shown = [...g.listed, ...g.outside];

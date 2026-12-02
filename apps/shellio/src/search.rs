@@ -1043,6 +1043,61 @@ mod tests {
         assert_eq!(demo[8], "alpha:a");
     }
 
+    /// Строки «Демо» сцен сверки — строки провайдера продукта: id, название и порядок, подпись и
+    /// значок — название и значок плагина в каталоге сцены.
+    #[test]
+    fn scene_search_rows_are_the_rows_of_the_product_providers() {
+        use shellio_conformance::scene::Scene;
+
+        let entries = crate::plugins::registrations()
+            .into_iter()
+            .map(|registration| registration.entry)
+            .collect();
+        let registry = crate::plugins::product_registry(entries).unwrap();
+        let results = search(&registry, &Projections::default());
+        for (place, text) in [
+            (
+                "p15.json",
+                include_str!("../../../conformance/scenes/p15.json"),
+            ),
+            (
+                "p17.json",
+                include_str!("../../../conformance/scenes/p17.json"),
+            ),
+        ] {
+            let scene = Scene::parse(place, text).unwrap();
+            let mut named = Vec::new();
+            for plugin in &scene.catalog {
+                for row in &plugin.search {
+                    named.push((
+                        format!("{}:{}", plugin.id, row.id),
+                        row.title.clone(),
+                        plugin.title.clone(),
+                        plugin.icon.clone(),
+                    ));
+                }
+            }
+            let product: Vec<_> = results
+                .section("demo")
+                .map(|section| {
+                    section
+                        .rows
+                        .iter()
+                        .map(|row| {
+                            (
+                                row.id.clone(),
+                                row.title.clone(),
+                                row.detail.clone(),
+                                row.icon.clone(),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(named, product, "{place}");
+        }
+    }
+
     /// Команды хоста — закреплённые и действия с названием палитры без повторов, каждая — UI-команда
     /// закрытого списка; панели окна без навигатора и без панелей с сессией.
     #[test]

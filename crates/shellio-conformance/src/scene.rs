@@ -47,6 +47,19 @@ pub struct Plugin {
     /// Возможности поставленного плагина.
     #[serde(default, skip_serializing_if = "Capabilities::is_none")]
     pub capabilities: Capabilities,
+    /// Строки провайдера поиска плагина в новой группе «Демо» палитры, в порядке провайдера:
+    /// прототип строит из них тихую группу после известных (ADR-0008, «Провайдер поиска»).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub search: Vec<SearchRow>,
+}
+
+/// Строка провайдера поиска: местный id строки (`<плагин>:<id>` в выдаче продукта) и название.
+/// Подпись и значок строки — название и значок плагина.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchRow {
+    pub id: String,
+    pub title: String,
 }
 
 /// Возможности плагина в поставленном продукте: от них зависят режим клавиатуры и подсказки
@@ -503,6 +516,21 @@ impl Scene {
             }
             if plugin.capabilities.hints.len() > 3 {
                 return Err(format!("плагин «{}»: больше трёх подсказок", plugin.id));
+            }
+            let mut rows = BTreeSet::new();
+            for row in &plugin.search {
+                if row.id.trim().is_empty() || row.title.trim().is_empty() {
+                    return Err(format!(
+                        "плагин «{}»: строка поиска без id или названия",
+                        plugin.id
+                    ));
+                }
+                if !rows.insert(row.id.as_str()) {
+                    return Err(format!(
+                        "плагин «{}»: строка поиска «{}» повторяется",
+                        plugin.id, row.id
+                    ));
+                }
             }
         }
         let mut absent = BTreeSet::new();
