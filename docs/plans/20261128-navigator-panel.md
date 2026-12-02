@@ -1998,9 +1998,26 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`
 
-- [ ] формы фабрикой sheet по правилу «Формы каталога»: добавление одной и нескольких папок (`NSOpenPanel`), итоги поиска в папке с галочками, предложение для занятого корня (без «Перенести сюда»), `workspace_deleted`, `folder_missing`; ввод-вывод вне главного потока
-- [ ] тесты обработчиков форм; вид окна не меняется
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 34».
+
+⚠️ Решение исполнителя: задача поделена по прецеденту 29 → 29.1. Здесь — модель форм, обработчики ответов ядра, уведомление `folder_missing` и обёртка `NSOpenPanel`. Сборка форм в sheet окна (вкладки, строки путей с кнопками справа, галочки) и вход из выбора — задача ➕ 34.1: тело sheet `SheetBodyContent` таких частей не имеет; там же, «Деление».
+
+⚠️ Решение исполнителя: строка пути до добавления сверяет путь с путями корней зеркала (`classify` прототипа), решение о корне остаётся за `project.add`; занятый корень, который форма не распознала, приходит отказом `root_taken`, и предложение строится по владельцу из зеркала, а не по признакам отказа; там же, «Сверка путей».
+
+- [x] формы фабрикой sheet по правилу «Формы каталога»: добавление одной и нескольких папок (`NSOpenPanel`), итоги поиска в папке с галочками, предложение для занятого корня (без «Перенести сюда»), `workspace_deleted`, `folder_missing`; ввод-вывод вне главного потока (модель `apps/shellio/src/catalog_form.rs`: вкладки, «Клонировать» недоступна с объяснением, строки путей с состоянием и предложениями «Открыть», «Открыть там», «Вернуть там», «Вернуть воркспейс», `project.add` и `project.scan` в области всех воркспейсов, ответы — `add_reply`, `scan_reply` и `open_reply` (`choice_required` и `workspace_deleted` открытия — та же форма предложений), итоги с «Показать слева» → `project.show`; `folder_missing` — уведомление `Notifications::folder_missing` с «Убрать из каталога», как `projects.js:168`; `FolderPanel` в `shellio-appkit` — `NSOpenPanel` sheet окна с обработчиком завершения; ввод-вывод — в ядре; сборка в окне — ➕ 34.1)
+- [x] тесты обработчиков форм; вид окна не меняется (12 тестов `catalog_form::tests`, `folder_missing_offers_remove_of_the_live_project`; окно модель и `FolderPanel` ещё не вызывает)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit"` (код 0, `check-fast-2.log`; первый прогон — отказ `clippy` `unnecessary_lazy_evaluations` в `results_run`, исправлен)
+
+### Task 34.1: ➕ Формы каталога (этап 9): формы в sheet окна и вход из выбора
+
+Передача задачи 34: модель `catalog_form` и `FolderPanel` окном не вызываются; ответы открытия (навигатор, каталог, Home, запуск) окно пока не разбирает — общий разбор через `open_reply`: `Next::Missing` → `Notifications::folder_missing`, `Next::Taken` → форма предложений. Полная подпись главной кнопки — `view.primary`, не `actions[PRIMARY].title`. `add_reply` при добавленных или занятых папках отказы другого кода не показывает — показать их строками формы.
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-appkit/src/`, `crates/shellio-control/src/`, `apps/shellioctl/src/output.rs`
+
+- [ ] владелец sheet `SheetOwner::Catalog` (провод `SheetOwnerView`, вывод CLI), тело sheet: вкладки-сегменты, поле папок, строки путей с подписью и малыми кнопками справа, галочки «Показать слева»; доступность «Клонировать» с AX-help; `FolderPanel` по «Выбрать папки…»; команды форм после `finish_sheet`, отмена `project.scan` при закрытии формы
+- [ ] строки `add.folders` и `add.scan` выбора открывают форму, пустой воркспейс — сразу добавление; одна добавленная папка открывается, несколько — уведомление; исходы `folder_missing`, `choice_required` и `workspace_deleted` из ответов открытия — `open_reply`; дымовой прогон бандла
+- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"`
 
 ### Task 35: Выбор и формы (этап 9): видимый срез
 

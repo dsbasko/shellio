@@ -69,6 +69,8 @@ pub enum Action {
     Unhide { slots: Vec<ListSlot> },
     /// «Отменить» массового показа: явное скрытие.
     Unshow { projects: Vec<ProjectId> },
+    /// «Убрать из каталога»: проект воркспейса уведомления, чьей папки нет (`folder_missing`).
+    Remove { project: ProjectId },
     /// «Перейти» к проекту, перенесённому из CLI в воркспейс `workspace`.
     Go {
         project: ProjectId,
@@ -80,7 +82,7 @@ impl Action {
     /// Проекты, за которыми уведомление идёт при переносе и которых лишается при «Забыть».
     fn targets(&self) -> Vec<ProjectId> {
         match self {
-            Action::Restore { project } => vec![*project],
+            Action::Restore { project } | Action::Remove { project } => vec![*project],
             Action::Unhide { slots } => slots.iter().map(|slot| slot.project).collect(),
             Action::Unshow { projects } => projects.clone(),
             Action::Go { .. } => Vec::new(),
@@ -91,16 +93,19 @@ impl Action {
     fn needs(&self) -> Vec<ProjectId> {
         match self {
             Action::Go { project, .. } => vec![*project],
-            Action::Restore { .. } | Action::Unhide { .. } | Action::Unshow { .. } => {
-                self.targets()
-            }
+            Action::Restore { .. }
+            | Action::Remove { .. }
+            | Action::Unhide { .. }
+            | Action::Unshow { .. } => self.targets(),
         }
     }
 
     /// Действие без проектов `gone`. `None` — целей не осталось.
     fn without(&self, gone: &BTreeSet<ProjectId>) -> Option<Self> {
         let action = match self {
-            Action::Restore { project } | Action::Go { project, .. } => {
+            Action::Restore { project }
+            | Action::Remove { project }
+            | Action::Go { project, .. } => {
                 return (!gone.contains(project)).then(|| self.clone());
             }
             Action::Unhide { slots } => Action::Unhide {
@@ -495,6 +500,19 @@ impl Notifications {
                     echo: Some(echo),
                 }))
             }
+            Action::Remove { project } => {
+                if own(project).is_none() {
+                    return Err(stale("Проект уже убран из каталога"));
+                }
+                Ok(Some(Run {
+                    command: Command::ProjectRemove {
+                        projects: vec![project],
+                        preview: false,
+                    },
+                    scope: TreeScope::Workspace(workspace),
+                    echo: None,
+                }))
+            }
             Action::Go {
                 project,
                 workspace: target,
@@ -512,6 +530,25 @@ impl Notifications {
                 }))
             }
         }
+    }
+
+    /// Исход `folder_missing` открытия проекта (`projects.js:168` прототипа): уведомление в
+    /// воркспейсе проекта с путём его первого корня и действием «Убрать из каталога». `None` —
+    /// проекта уже нет.
+    pub fn folder_missing(&mut self, state: &State, project: ProjectId) -> Option<NotificationId> {
+        let record = state.live_project(project)?;
+        let root = state
+            .roots
+            .values()
+            .filter(|root| root.project == project)
+            .min_by_key(|root| root.id)?;
+        let draft = Draft::new(
+            Tone::Wait,
+            format!("Папка не найдена: {}", root.path.display()),
+        )
+        .text("Наличие папки проверяется при открытии.")
+        .act("Убрать из каталога", Action::Remove { project });
+        Some(self.post(record.workspace, draft))
     }
 
     /// Скрытие проектов галочкой выбора «Проекты в списке»: его отклик уведомления не даёт, как
@@ -1314,6 +1351,56 @@ mod tests {
         );
         assert_eq!(stream.run(id, &state).unwrap_err().reason, "stale");
         assert_eq!(titles(&stream, ws(1)), ["Проект «orbit» возвращён"]);
+        assert_eq!(stream.run(id, &state).unwrap_err().reason, "stale");
+    }
+
+    /// Исход `folder_missing`: уведомление с путём первого корня и «Убрать из каталога», которое
+    /// убирает только живой проект своего воркспейса.
+    #[test]
+    fn folder_missing_offers_remove_of_the_live_project() {
+        let (mut stream, mut state) = (Notifications::default(), world());
+        let root = |n: u32, path: &str| shellio_core::ProjectRoot {
+            id: format!("00000000-0000-0000-0002-{n:012}").parse().unwrap(),
+            project: pr(2),
+            path: path.into(),
+            kind: shellio_core::RootKind::Git,
+            key: shellio_core::RootKey::new(format!("{path}/.git")),
+        };
+        for (n, path) in [(2, "/src/billing-2"), (1, "/src/billing")] {
+            let root = root(n, path);
+            state.roots.insert(root.id, root);
+        }
+        assert_eq!(stream.folder_missing(&state, pr(9)), None, "проекта нет");
+        let id = stream.folder_missing(&state, pr(2)).unwrap();
+        let item = stream.get(id).unwrap();
+        assert_eq!(
+            (
+                item.workspace,
+                item.tone,
+                item.title.as_str(),
+                item.text.as_str()
+            ),
+            (
+                ws(1),
+                Tone::Wait,
+                "Папка не найдена: /src/billing",
+                "Наличие папки проверяется при открытии."
+            )
+        );
+        assert_eq!(item.action_label(), Some("Убрать из каталога"));
+        let run = stream.clone().run(id, &state).unwrap().unwrap();
+        assert_eq!(
+            (run.command, run.scope),
+            (
+                Command::ProjectRemove {
+                    projects: vec![pr(2)],
+                    preview: false,
+                },
+                TreeScope::Workspace(ws(1))
+            )
+        );
+        // Убран до нажатия: действие устарело.
+        state.projects.get_mut(&pr(2)).unwrap().removed_at = Some(shellio_core::UnixMillis(1));
         assert_eq!(stream.run(id, &state).unwrap_err().reason, "stale");
     }
 

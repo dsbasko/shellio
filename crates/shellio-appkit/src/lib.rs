@@ -47,6 +47,7 @@ mod crumb_bar;
 mod display_ticks;
 mod empty_state;
 mod fact_sheet;
+mod folder_panel;
 mod font;
 mod hint_overlay;
 mod icon;
@@ -170,6 +171,7 @@ pub use empty_state::{
 pub use fact_sheet::{
     FACT_PAD, Fact, FactSheet, FactSheetFrames, FactSheetIntent, FactSheetState, fact_sheet_layout,
 };
+pub use folder_panel::FolderPanel;
 pub use hint_overlay::{HintItem, HintOverlay, HintOverlayState};
 pub use inspect::{
     InspectNode, Inspection, MaterialFact, NodeState, OwnedWindowFacts, ScreenFacts, Transition,
