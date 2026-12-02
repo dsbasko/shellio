@@ -1220,6 +1220,9 @@ fn window_text(window: &WindowView) -> String {
             ids_text(&sheet.projects)
         );
     }
+    if window.cross_attention {
+        out.push_str("внимание других воркспейсов: показывается\n");
+    }
     let revision = window
         .mirror_revision
         .map_or_else(|| "нет".to_owned(), |revision| revision.to_string());
@@ -1569,6 +1572,7 @@ mod tests {
                         title: "Проект скрыт".to_owned(),
                         sub: None,
                         trail: Some("Показать".to_owned()),
+                        count: 0,
                         action: true,
                         current: true,
                         key: Some("⌘1".to_owned()),
@@ -1578,6 +1582,7 @@ mod tests {
                         title: "Проект забыт".to_owned(),
                         sub: Some("Папки на диске не затронуты.".to_owned()),
                         trail: None,
+                        count: 0,
                         action: false,
                         current: false,
                         key: None,
@@ -2340,6 +2345,7 @@ mod tests {
             sheet: Some(shellio_control::SheetView {
                 projects: Vec::new(),
             }),
+            cross_attention: true,
             windows: vec![
                 OwnedWindowView {
                     role: OwnedWindowRole::Main,
@@ -2363,6 +2369,10 @@ mod tests {
         };
         let shown = ui_text(&UiReply::Window(Box::new(window)));
         assert!(shown.contains("открыт sheet, под замком: нет"), "{shown}");
+        assert!(
+            shown.contains("внимание других воркспейсов: показывается"),
+            "{shown}"
+        );
         assert!(
             shown.contains(
                 "окно главное 7: кадр 1180×720 в (370, 240), масштаб 2, экран 0, видимо — да, key — нет"

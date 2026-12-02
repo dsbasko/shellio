@@ -19,6 +19,7 @@ use shellio_theme::AppTheme;
 use crate::app::App;
 use crate::check_box::{CHECK_SIDE, CheckBox, CheckState};
 use crate::chrome_bar::Frame;
+use crate::count_badge::{COUNT_MARGIN, COUNT_SIZE, CountBadge};
 use crate::counters::{Live, counter};
 use crate::crumb_bar::{centered, single};
 use crate::icon;
@@ -68,6 +69,8 @@ pub struct PopoverRow {
     pub sub: Option<String>,
     /// Текст справа (`.row-r`).
     pub trail: Option<String>,
+    /// Число внимания справа (`.ws-n` в `.row-r`) вместо текста справа; `0` — числа нет.
+    pub count: u32,
     /// У строки есть действие: её ведёт курсор и нажимает щелчок.
     pub action: bool,
     /// Знак слева.
@@ -252,6 +255,7 @@ struct RowViews {
     title: Retained<NSTextField>,
     sub: Retained<NSTextField>,
     trail: Retained<NSTextField>,
+    count: CountBadge,
     key: KeyBadge,
 }
 
@@ -410,7 +414,12 @@ impl RowsView {
                 .enumerate()
             {
                 views.fill.setFrame(ns_rect(*frame));
-                let trail = row.trail.as_ref().map(|_| typeset(&views.trail));
+                // Число встаёт на место текста справа с отступом `.ws-n` слева.
+                let count = views.count.width();
+                let trail = match count {
+                    Some(count) => Some(COUNT_MARGIN + count),
+                    None => row.trail.as_ref().map(|_| typeset(&views.trail)),
+                };
                 let key = row.key.as_ref().map(|_| views.key.width());
                 let slots = row_slots(
                     (frame.width, frame.height),
@@ -443,8 +452,18 @@ impl RowsView {
                 if let Some(sub) = slots.sub {
                     put_in(&views.sub, &views.fill, sub, frame.height);
                 }
-                if let Some(trail) = slots.trail {
-                    put_in(&views.trail, &views.fill, trail, frame.height);
+                match (slots.trail, count) {
+                    (Some(trail), Some(count)) => views.count.place(flip(
+                        Frame::new(
+                            trail.x + COUNT_MARGIN,
+                            (frame.height - COUNT_SIZE) / 2.0,
+                            count,
+                            COUNT_SIZE,
+                        ),
+                        frame.height,
+                    )),
+                    (Some(trail), None) => put_in(&views.trail, &views.fill, trail, frame.height),
+                    (None, _) => {}
                 }
                 if let Some(key) = slots.key {
                     let flipped = flip(key, frame.height);
@@ -645,8 +664,10 @@ impl PopoverRows {
                     None => node,
                 });
             }
+            // Ключ числа появится вместе с ключом прототипа (`ws-other-wait-on`).
+            nodes.extend(views.count.node(&format!("{row_id}.count"), &row_id));
             // Пустой текст справа ключа не несёт: у прототипа ключ `.trail` — только у непустого.
-            if row.trail.as_deref().is_some_and(|trail| !trail.is_empty()) {
+            if row.count == 0 && row.trail.as_deref().is_some_and(|trail| !trail.is_empty()) {
                 nodes.push(keyed(
                     inspect::typeset_node(
                         &format!("{row_id}.trail"),
@@ -695,6 +716,7 @@ impl PopoverRows {
                 title: single(mtm),
                 sub: single(mtm),
                 trail: single(mtm),
+                count: CountBadge::new(mtm),
                 key: KeyBadge::new(mtm, ""),
             };
             views.fill.addSubview(&views.lead);
@@ -706,6 +728,7 @@ impl PopoverRows {
                 views.fill.addSubview(label);
                 label.setAccessibilityElement(false);
             }
+            views.fill.addSubview(views.count.view());
             views.fill.addSubview(views.key.view());
             views.key.view().setAccessibilityElement(false);
             root.addSubview(&views.fill);
@@ -748,7 +771,8 @@ impl PopoverRows {
             views
                 .sub
                 .setStringValue(&NSString::from_str(row.sub.as_deref().unwrap_or("")));
-            views.trail.setHidden(row.trail.is_none());
+            views.trail.setHidden(row.trail.is_none() || row.count > 0);
+            views.count.set_count(row.count);
             views
                 .trail
                 .setStringValue(&NSString::from_str(row.trail.as_deref().unwrap_or("")));
@@ -784,6 +808,7 @@ impl PopoverRows {
             set(&views.title, &body, colors.text);
             set(&views.sub, &caption, colors.text_3);
             set(&views.trail, &small, colors.text_3);
+            views.count.apply_theme(&theme);
             views.key.apply_theme(colors);
             let lead = state.rows.get(index).and_then(|row| row.lead.as_ref());
             let image = match lead {

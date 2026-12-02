@@ -42,6 +42,7 @@ mod command_line;
 mod command_palette;
 mod components;
 mod context_bar;
+mod count_badge;
 mod counters;
 mod crumb_bar;
 mod display_ticks;

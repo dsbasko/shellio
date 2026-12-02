@@ -105,6 +105,7 @@ pub const USAGE: &str = "\
   ui notifications <list|open>
   ui notifications run <id>
   ui notifications hold <on|off>
+  ui prefs cross-attention <on|off>
   ui projects manage [--section <all|listed|removed>] [--query <текст>]
   ui projects add [--tab <folders|scan>]
   ui workspace popover
@@ -185,6 +186,9 @@ ui drop — служебный вход тестов у владельца с я
 ui notifications hold — служебный вход тестов у владельца с явным SHELLIO_STATE_DIR: on
 останавливает часы потока уведомлений, и уведомления не уходят, off снова их пускает; поток
 читает ui notifications list.
+ui prefs cross-attention — служебный вход тестов у владельца с явным SHELLIO_STATE_DIR: on
+показывает внимание других воркспейсов (число на кнопке воркспейса и разбор в его поповере), off
+снова делает активный воркспейс тихим; настройка живёт в памяти владельца, итог читает ui window.
 folder open открывает папку проектом: с --workspace — в этом воркспейсе, с --all — в активном.
 --json печатает кадры ответа построчно, --timeout задаёт срок вызова (по умолчанию 5000 мс).
 Вызовы gallery — служебные входы тестов, только у владельца в режиме --gallery; auto у gallery cell
@@ -1733,6 +1737,26 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 _ => Err(usage(format!(
                     "{call}: ожидается open, close или run <текст>"
                 ))),
+            }
+        }
+        "ui prefs" => {
+            given.only(call, &[])?;
+            match rest {
+                [name, state] if name == "cross-attention" => match state.as_str() {
+                    "on" => Ok(Action::Ui(UiRequest::Prefs {
+                        cross_attention: true,
+                    })),
+                    "off" => Ok(Action::Ui(UiRequest::Prefs {
+                        cross_attention: false,
+                    })),
+                    _ => Err(usage(format!(
+                        "{call} cross-attention: ожидается on или off, получено «{state}»"
+                    ))),
+                },
+                [name, ..] if name == "cross-attention" => Err(usage(format!(
+                    "{call} cross-attention: ожидается on или off"
+                ))),
+                _ => Err(usage(format!("{call}: ожидается cross-attention <on|off>"))),
             }
         }
         "ui notifications" => {
@@ -3994,6 +4018,18 @@ mod tests {
             Action::Ui(UiRequest::NotificationsHold { on: false })
         );
         assert_eq!(
+            action_of(&["ui", "prefs", "cross-attention", "on"]),
+            Action::Ui(UiRequest::Prefs {
+                cross_attention: true
+            })
+        );
+        assert_eq!(
+            action_of(&["ui", "prefs", "cross-attention", "off"]),
+            Action::Ui(UiRequest::Prefs {
+                cross_attention: false
+            })
+        );
+        assert_eq!(
             action_of(&["ui", "projects", "manage"]),
             Action::Ui(UiRequest::Command(UiCommand::ProjectsManage))
         );
@@ -4104,6 +4140,18 @@ mod tests {
             (&["ui", "notifications", "run", "1", "2"], "один id"),
             (&["ui", "notifications", "run", "toast1"], "число"),
             (&["ui", "notifications", "list", "--all"], "не применим"),
+            (&["ui", "prefs"], "cross-attention <on|off>"),
+            (&["ui", "prefs", "theme", "on"], "cross-attention <on|off>"),
+            (&["ui", "prefs", "cross-attention"], "on или off"),
+            (&["ui", "prefs", "cross-attention", "yes"], "on или off"),
+            (
+                &["ui", "prefs", "cross-attention", "on", "off"],
+                "on или off",
+            ),
+            (
+                &["ui", "prefs", "cross-attention", "on", "--all"],
+                "не применим",
+            ),
             (&["ui", "projects"], "ожидается manage"),
             (&["ui", "projects", "open"], "ожидается manage"),
             (&["ui", "projects", "manage", "now"], "ожидается manage"),

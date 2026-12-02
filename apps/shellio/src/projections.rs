@@ -124,17 +124,7 @@ pub fn build(
         .map(|(project, _)| project)
         .filter(|project| project.is_removed())
         .map(|project| removed_node(state, project));
-    // Число внимания считается по причинам и состоянию зеркала, а не берётся из агрегата ответа:
-    // перенос проекта дельты `causes_changed` не даёт, и агрегат прежнего ответа отстал бы.
-    let attention = |id: WorkspaceId| {
-        count(causes.causes.iter().filter(|cause| {
-            cause.kind.is_attention()
-                && state
-                    .projects
-                    .get(&cause.project)
-                    .is_some_and(|project| project.workspace == id)
-        }))
-    };
+    let attention = |id: WorkspaceId| attention_of(state, causes, id);
     let workspaces = state
         .workspaces_in_order()
         .into_iter()
@@ -171,6 +161,19 @@ pub fn build(
         causes: causes.causes.iter().filter(own).map(cause).collect(),
         catalog: catalog.0,
     })
+}
+
+/// Число причин внимания (`agent_waiting`, `run_failed`) проектов воркспейса `workspace`. Число
+/// считается по причинам и состоянию зеркала, а не берётся из агрегата ответа `query.causes`:
+/// перенос проекта дельты `causes_changed` не даёт, и агрегат прежнего ответа отстал бы.
+pub fn attention_of(state: &State, causes: &CausesView, workspace: WorkspaceId) -> u32 {
+    count(causes.causes.iter().filter(|cause| {
+        cause.kind.is_attention()
+            && state
+                .projects
+                .get(&cause.project)
+                .is_some_and(|project| project.workspace == workspace)
+    }))
 }
 
 fn count<T>(items: impl Iterator<Item = T>) -> u32 {

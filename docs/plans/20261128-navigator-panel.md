@@ -2861,11 +2861,17 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 **Files:**
 - Modify: `crates/shellio-appkit/src/` (кнопка воркспейса), `apps/shellio/src/`, `crates/shellio-control/src/wire.rs`, `apps/shellioctl/src/`
 
-- [ ] число на кнопке и разбор в поповере из агрегата `query.causes` (`agent_waiting`, `run_failed`), служебная `ui prefs cross-attention on|off` (только явный `SHELLIO_STATE_DIR`), тихий активный воркспейс при выключенной настройке
-- [ ] тесты агрегата и настройки; вид окна при выключенной настройке не меняется
-- [ ] рубеж `make check-fast PKGS="shellio shellio-appkit shellioctl shellio-control"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 51: Внимание (этап 13): число и разбор».
+
+⚠️ Решение исполнителя: число и разбор считаются по причинам кэша окна (`agent_waiting`, `run_failed`) и проектам зеркала (`attention::by_workspace`, `projections::attention_of`), а не по полю `attention` ответа `query.causes`: перенос проекта дельты `causes_changed` не даёт, и прежний агрегат держал бы число в прежнем воркспейсе — то же основание, что у проекций задачи 3; набор видов тот же; журнал, «Task 51».
+
+- [x] число на кнопке и разбор в поповере из агрегата `query.causes` (`agent_waiting`, `run_failed`), служебная `ui prefs cross-attention on|off` (только явный `SHELLIO_STATE_DIR`), тихий активный воркспейс при выключенной настройке (`CountBadge` — `.ws-n` прототипа на кнопке между названием и шевроном и справа у строки другого воркспейса в поповере; `ui.prefs {cross_attention}` с допуском только при явном профиле, чтение `ui.window.cross_attention`, число — `ui.inspect` `chrome.workspace.count`, разбор — `count` строк `ui.overlay`; активный воркспейс в число не входит, при выключенной настройке разбор пуст; протокол не растёт — версия 8 называет запросы плана)
+- [x] тесты агрегата и настройки; вид окна при выключенной настройке не меняется (`attention::tests`, разбор строк поповера, тихий поток уведомлений при пересчёте причин, место числа в кнопке и прежние кадры без числа, CLI и провод `ui.prefs`; ключи `cross_attention`, `attention`, `count` в кадрах только при значении — эталоны провода не изменились)
+- [x] рубеж `make check-fast PKGS="shellio shellio-appkit shellioctl shellio-control"` (код 0; `task-51/check-fast-3.log`)
 
 ### Task 52: Внимание (этап 13): видимый срез
+
+Передача задачи 51: число на кнопке несёт узел `chrome.workspace.count` с ключом (шаблон уже в `keys.rs`); число строки поповера — узел `chrome.workspace.popover.row.<n>.count` без ключа: шаблон и `data-ck` разбора (`.ws-n` в `o.trail`, `projects.js:658`) заводит эта задача, ключ в `PopoverRows::inspect` ставится вместе с ними. Включение — `ui prefs cross-attention on` до шагов рецепта; на живом окне число ещё не наблюдалось. Журнал, «Task 51».
 
 **Files:**
 - Modify: `prototype/js/scenarios.js`, `prototype/js/core/shell.js`, `prototype/js/core/projects.js`, `conformance/registry.toml`
@@ -2874,6 +2880,8 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 - [ ] рубеж `make check-fast PKGS="shellio shellio-conformance"`
 
 ### Task 53: Внимание (этап 13): пункты
+
+Передача задачи 51: чтения пунктов — настройка `ui.window.cross_attention` (ключ только при включённой), число кнопки — `ui.inspect`: узел `chrome.workspace.count` и `chrome.state.chrome.attention` (ключ только при числе), разбор — поле `count` строк поповера `ui.overlay` (ключ только при числе); число считается по причинам кэша окна и проектам зеркала, активный воркспейс в него не входит. Журнал, «Task 51».
 
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`
@@ -2913,6 +2921,8 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: все обязательные пункты всех семи сценариев `pass`, код цели 0
 
 ### Task 58: [Final] Документы и дорожная карта (этап 16)
+
+Передача задачи 51: в «Уточнено в P1.7» ADR-0026 (строка 69 «считаются из агрегата `query.causes`») и ADR-0025 — число и разбор считаются по причинам `query.causes` и проектам зеркала окна, а не по полю `attention` ответа (⚠️ задачи 51); ADR-0007 — чтения `ui.window.cross_attention`, `attention` состояния заголовка в `ui.inspect`, `count` строки `ui.overlay`.
 
 Передача задачи 36.1: в «Уточнено в P1.7» ADR-0007 (таблица оконных действий и строка «есть команда, обработчик, CLI…») и ADR-0008 (новые имена хоста) — `project.add_form {tab?}`, `ui projects add [--tab <folders|scan>]`, намерение `project.add_form` закрытого списка.
 

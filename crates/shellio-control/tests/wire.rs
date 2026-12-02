@@ -311,6 +311,7 @@ fn request_golden_static(request: &Request) -> &'static str {
             UiRequest::Command(UiCommand::ProjectAddForm) | UiRequest::AddForm { .. },
         ) => "request.ui.project_add_form",
         RequestBody::Ui(UiRequest::NotificationsHold { .. }) => "request.ui.notifications_hold",
+        RequestBody::Ui(UiRequest::Prefs { .. }) => "request.ui.prefs",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
             GalleryCommand::Motion(_) => "request.ui.gallery_motion",
@@ -549,6 +550,13 @@ fn requests() -> Vec<Request> {
         request(
             71,
             RequestBody::Ui(UiRequest::NotificationsHold { on: true }),
+        ),
+        // `navigator-panel`, задача 51: внимание других воркспейсов до хранения настройки.
+        request(
+            78,
+            RequestBody::Ui(UiRequest::Prefs {
+                cross_attention: true,
+            }),
         ),
         // `prototype-conformance`, задача 7: ячейка обычного окна.
         request(
@@ -1483,6 +1491,7 @@ fn window_view() -> WindowView {
         generation: 7,
         windows: Vec::new(),
         sheet: None,
+        cross_attention: false,
     }
 }
 
@@ -1550,6 +1559,7 @@ fn inspect_view() -> InspectView {
                     appearance_choice: AppearanceChoice::System,
                     workspace_menu: false,
                     zones: false,
+                    attention: 0,
                 })),
             },
             ComponentView {
@@ -1702,6 +1712,7 @@ fn overlay_popover_view() -> OverlayView {
                     title: "Проект «api» скрыт из списка".into(),
                     sub: None,
                     trail: Some("Показать".into()),
+                    count: 0,
                     action: true,
                     current: false,
                     key: None,
@@ -1711,6 +1722,7 @@ fn overlay_popover_view() -> OverlayView {
                     title: "Проект забыт".into(),
                     sub: Some("Папки на диске не затронуты.".into()),
                     trail: None,
+                    count: 0,
                     action: false,
                     current: false,
                     key: None,

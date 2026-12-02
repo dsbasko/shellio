@@ -115,6 +115,10 @@ pub enum UiRequest {
     /// владельца с явным `SHELLIO_STATE_DIR`. Остановленные часы держат уведомления живыми, пока
     /// сверка снимает ячейки. Поток читает `ui.notifications`.
     NotificationsHold { on: bool },
+    /// `ui.prefs`: настройка «Показывать внимание других воркспейсов» в памяти владельца с явным
+    /// `SHELLIO_STATE_DIR` до её хранения (P1.8). Выключено по умолчанию: активный воркспейс тихий.
+    /// Значение читает `ui.window`, число на кнопке — `ui.inspect`.
+    Prefs { cross_attention: bool },
 }
 
 /// Категория выдачи палитры на проводе и в CLI: `all` или id группы выдачи. Группы открыты:
@@ -416,6 +420,7 @@ impl UiRequest {
             Self::Notifications => "ui.notifications",
             Self::NotificationRun { .. } => "notification.run",
             Self::NotificationsHold { .. } => "ui.notifications.hold",
+            Self::Prefs { .. } => "ui.prefs",
         }
     }
 
@@ -446,7 +451,8 @@ impl UiRequest {
             | Self::MoveLock { .. }
             | Self::Drop { .. }
             | Self::NotificationRun { .. }
-            | Self::NotificationsHold { .. } => true,
+            | Self::NotificationsHold { .. }
+            | Self::Prefs { .. } => true,
         }
     }
 
@@ -478,7 +484,8 @@ impl UiRequest {
                         | Self::OverlayClose(_)
                         | Self::MoveLock { .. }
                         | Self::Drop { .. }
-                        | Self::NotificationsHold { .. },
+                        | Self::NotificationsHold { .. }
+                        | Self::Prefs { .. },
                     UiReply::Accepted(_)
                 )
                 | (Self::Cell { .. }, UiReply::Cell(_))
@@ -603,6 +610,12 @@ struct NotificationRunArgs {
 #[serde(deny_unknown_fields)]
 struct NotificationsHoldArgs {
     on: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrefsArgs {
+    cross_attention: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -746,6 +759,8 @@ enum WireUiRequest {
     WorkbenchNew(NoArgs),
     #[serde(rename = "ui.notifications.hold")]
     NotificationsHold(NotificationsHoldArgs),
+    #[serde(rename = "ui.prefs")]
+    Prefs(PrefsArgs),
     #[serde(rename = "ui.overlay")]
     Overlay(NoArgs),
     #[serde(rename = "palette.open")]
@@ -914,6 +929,7 @@ impl From<WireUiRequest> for UiRequest {
             WireUiRequest::NotificationsHold(NotificationsHoldArgs { on }) => {
                 Self::NotificationsHold { on }
             }
+            WireUiRequest::Prefs(PrefsArgs { cross_attention }) => Self::Prefs { cross_attention },
             WireUiRequest::Overlay(NoArgs {}) => Self::Overlay,
             WireUiRequest::PaletteOpen(PaletteOpenArgs {
                 query: None,
@@ -1061,6 +1077,7 @@ impl From<UiRequest> for WireUiRequest {
             UiRequest::NotificationsHold { on } => {
                 Self::NotificationsHold(NotificationsHoldArgs { on })
             }
+            UiRequest::Prefs { cross_attention } => Self::Prefs(PrefsArgs { cross_attention }),
             UiRequest::Overlay => Self::Overlay(NoArgs {}),
             UiRequest::Command(UiCommand::OverlayOpen(kind)) => match kind {
                 OverlayKind::Palette => Self::PaletteOpen(PaletteOpenArgs {
@@ -1292,6 +1309,10 @@ pub struct PopoverRowView {
     pub sub: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trail: Option<String>,
+    /// Число внимания справа: разбор числа кнопки воркспейса по воркспейсам. Числа нет — ключа в
+    /// кадре нет.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub count: u32,
     /// У строки есть действие: её ведёт курсор и нажимает щелчок.
     pub action: bool,
     /// Строка отмечена галочкой: активный воркспейс поповера воркспейса, проект в списке у
@@ -1972,6 +1993,10 @@ pub struct WindowView {
     /// Открытый sheet окна и проекты под его замком. Нет sheet — ключа в кадре нет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<SheetView>,
+    /// Настройка `ui.prefs` «Показывать внимание других воркспейсов». Выключена — ключа в кадре
+    /// нет.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cross_attention: bool,
 }
 
 /// Открытый sheet окна в [`WindowView::sheet`]: проекты под замком, пустой набор — sheet без
@@ -2455,6 +2480,12 @@ pub struct TreeRowView {
     pub expanded: bool,
 }
 
+// Ссылка нужна сигнатуре `skip_serializing_if`.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 /// Состояние `ChromeBar`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2466,6 +2497,9 @@ pub struct ChromeView {
     pub appearance_choice: AppearanceChoice,
     pub workspace_menu: bool,
     pub zones: bool,
+    /// Число внимания других воркспейсов на кнопке воркспейса. Числа нет — ключа в кадре нет.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attention: u32,
 }
 
 /// Состояние `TextField`.
@@ -3656,6 +3690,7 @@ mod tests {
                     title: "Проект скрыт".into(),
                     sub: None,
                     trail: Some("Показать".into()),
+                    count: 0,
                     action: true,
                     current: false,
                     key: None,

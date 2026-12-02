@@ -193,6 +193,7 @@ fn window_view(mode: WindowMode) -> WindowView {
         generation: 0,
         windows: Vec::new(),
         sheet: None,
+        cross_attention: false,
     }
 }
 

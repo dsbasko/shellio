@@ -2,10 +2,14 @@
 //! `prototype/js/core/projects.js`): строки воркспейсов по `(position, id)` с отметкой активного,
 //! числом проектов и номером `⌘<n>`, затем за разделителем действия воркспейса со значком и
 //! буквой. Клавиши поповера — номер воркспейса `1`–`9` и буквы действий (`onKey` прототипа). Модель без интерфейса: строки
-//! строятся из зеркала, выбор строки проверяется по зеркалу в момент нажатия.
+//! строятся из зеркала, выбор строки проверяется по зеркалу в момент нажатия. При включённой
+//! настройке внимания строка другого воркспейса несёт его число внимания — разбор числа кнопки
+//! (`marks` прототипа, [`crate::attention`]).
 //!
 //! Поповер привязан к воркспейсу, в котором открыт: строка поповера, открытого в другом
 //! воркспейсе, ничего не меняет (действие из устаревшего поповера).
+
+use std::collections::BTreeMap;
 
 use shellio_core::{State, WorkspaceId};
 
@@ -36,6 +40,8 @@ pub struct Line {
     pub sub: Option<String>,
     /// Плашка клавиши справа: `⌘<n>` воркспейса, буква действия.
     pub key: Option<String>,
+    /// Число внимания воркспейса строки; `0` — числа нет.
+    pub attention: u32,
     /// Клавиша открытого поповера, которая нажимает строку.
     pub press: Option<String>,
     /// Значок строки действия; у строки воркспейса — место отметки.
@@ -48,12 +54,13 @@ pub struct Line {
     pub action: bool,
 }
 
-/// Строки поповера, открытого в воркспейсе `opened`. Пусто — воркспейса `opened` нет.
+/// Строки поповера, открытого в воркспейсе `opened`, с разбором внимания `marks`. Пусто —
+/// воркспейса `opened` нет.
 ///
 /// «Проект и рабочая область…» ждёт переключателя (`workbench.switcher`, этап 11): до него строка
 /// видна без действия.
 #[must_use]
-pub fn lines(state: &State, opened: WorkspaceId) -> Vec<Line> {
+pub fn lines(state: &State, opened: WorkspaceId, marks: &BTreeMap<WorkspaceId, u32>) -> Vec<Line> {
     let workspaces = state.workspaces_in_order();
     let Some(current) = workspaces.iter().find(|workspace| workspace.id == opened) else {
         return Vec::new();
@@ -67,6 +74,7 @@ pub fn lines(state: &State, opened: WorkspaceId) -> Vec<Line> {
             title: workspace.title.as_str().to_owned(),
             sub: Some(projects_word(live_projects(state, workspace.id))),
             key: (at < NUMBERED).then(|| format!("⌘{}", at + 1)),
+            attention: marks.get(&workspace.id).copied().unwrap_or(0),
             press: (at < NUMBERED).then(|| (at + 1).to_string()),
             icon: None,
             current: workspace.id == opened,
@@ -94,6 +102,7 @@ pub fn lines(state: &State, opened: WorkspaceId) -> Vec<Line> {
             title: title.to_owned(),
             sub: None,
             key: Some(key.to_owned()),
+            attention: 0,
             press: Some(key.to_owned()),
             icon: Some(icon),
             current: false,
@@ -245,7 +254,7 @@ mod tests {
     #[test]
     fn rows_list_workspaces_in_order_then_the_actions() {
         let state = world();
-        let lines = lines(&state, ws(1));
+        let lines = lines(&state, ws(1), &BTreeMap::new());
         let view: Vec<_> = lines
             .iter()
             .map(|line| {
@@ -288,7 +297,7 @@ mod tests {
         );
         assert_eq!(lines[1].id, format!("ws.{}", ws(1)));
         assert!(
-            super::lines(&state, ws(4)).is_empty(),
+            super::lines(&state, ws(4), &BTreeMap::new()).is_empty(),
             "удалённый воркспейс"
         );
     }
@@ -301,7 +310,7 @@ mod tests {
                 .workspaces
                 .insert(ws(n), workspace(n, &format!("w{n}"), n));
         }
-        let lines = lines(&state, ws(1));
+        let lines = lines(&state, ws(1), &BTreeMap::new());
         assert_eq!(lines[8].key.as_deref(), Some("⌘9"));
         assert_eq!(lines[8].press.as_deref(), Some("9"));
         assert_eq!(lines[9].title, "w10");
@@ -338,5 +347,32 @@ mod tests {
             assert_eq!(pick(&state, ws(1), &stale), Err(Refused::Stale), "{stale}");
         }
         assert_eq!(pick(&state, ws(2), &row(3)), Ok(Pick::Focus(ws(3))));
+    }
+
+    #[test]
+    fn rows_of_other_workspaces_carry_their_attention() {
+        let state = world();
+        let quiet = lines(&state, ws(1), &BTreeMap::new());
+        assert!(
+            quiet.iter().all(|line| line.attention == 0),
+            "выключено — чисел нет"
+        );
+        let marks = BTreeMap::from([(ws(2), 2), (ws(3), 1)]);
+        let counts: Vec<_> = lines(&state, ws(1), &marks)
+            .iter()
+            .map(|line| (line.title.clone(), line.attention))
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                ("Личное".to_owned(), 2),
+                ("Работа".to_owned(), 0),
+                ("Песочница".to_owned(), 1),
+                ("Проект и рабочая область…".to_owned(), 0),
+                ("Новый воркспейс".to_owned(), 0),
+                ("Изменить «Работа»…".to_owned(), 0),
+                ("Управление проектами…".to_owned(), 0),
+            ]
+        );
     }
 }

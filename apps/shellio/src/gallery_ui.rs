@@ -784,6 +784,7 @@ pub fn popover_open() -> PopoverOpen {
         title: title.to_owned(),
         sub: sub.map(str::to_owned),
         trail: trail.map(str::to_owned),
+        count: 0,
         action: trail.is_some(),
         ..PopoverRow::default()
     };

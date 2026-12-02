@@ -347,6 +347,7 @@ pub fn rows(lines: &[Line]) -> Vec<PopoverRow> {
             title: line.title.clone(),
             sub: line.sub.clone(),
             trail: None,
+            count: 0,
             action: line.action,
             lead: line.checked.map(PopoverLead::Box),
             key: None,
@@ -368,6 +369,7 @@ pub fn body(lines: &[Line], query: &str, cursor: Option<usize>) -> PickerBodySta
         .filter(|row| row.id.starts_with(PROJECT_ROW))
         .map(|row| PopoverRow {
             trail: Some(row.trail.unwrap_or_default()),
+            count: 0,
             ..row
         })
         .collect();

@@ -17,13 +17,14 @@
 //! состояние изнутри вызова AppKit нет.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use shellio::attention;
 use shellio::bodies::{
     self, Failure, Holder, KeyOutcome, KeyRefusal, PageTicket, SheetBody, Ticket,
 };
@@ -144,6 +145,9 @@ thread_local! {
     /// Последний ввод окна — клавиатура (`St.kbNav` прототипа): ставит нажатие клавиши, снимает
     /// щелчок мыши. Ячейка своя: обработчик монитора окно не заимствует.
     static KEYBOARD: Cell<bool> = const { Cell::new(false) };
+    /// Настройка «Показывать внимание других воркспейсов» в памяти владельца: служебная
+    /// `ui.prefs` до её хранения в P1.8. Выключена по умолчанию: активный воркспейс тихий.
+    static CROSS_ATTENTION: Cell<bool> = const { Cell::new(false) };
     /// Панель с фокусом видимого окна для решения о клавише. Пишет её отрисовка раскладки:
     /// обработчик монитора работает внутри AppKit и окно не заимствует.
     static KEY_PANEL: RefCell<Option<PanelFocus<ModeReceiver>>> = const { RefCell::new(None) };
@@ -1254,7 +1258,7 @@ impl OwnerWindow {
             let mirror = mirror.try_borrow().ok()?;
             let state = mirror.as_ref()?.state();
             Some(if state.window.active_workspace == Some(opened) {
-                workspace_popover::lines(state, opened)
+                workspace_popover::lines(state, opened, &attention_marks(state)?)
             } else {
                 Vec::new()
             })
@@ -1816,6 +1820,7 @@ impl OwnerWindow {
         }
         self.sync_sheet_owner();
         self.show_hints();
+        self.show_attention();
         let Some(layout) = self.layout.as_ref() else {
             return;
         };
@@ -1838,6 +1843,24 @@ impl OwnerWindow {
         });
         self.window.chrome().set_zones(zones);
         self.menu.set_zones(zones);
+    }
+
+    /// Число внимания других воркспейсов на кнопке воркспейса: из причин окна и зеркала при
+    /// включённой настройке, без зеркала числа нет. Занятое зеркало или кэш причин число не
+    /// меняют.
+    fn show_attention(&self) {
+        let total = MIRROR.with(|mirror| {
+            let mirror = mirror.try_borrow().ok()?;
+            match mirror.as_ref() {
+                Some(mirror) => {
+                    attention_marks(mirror.state()).map(|marks| attention::total(&marks))
+                }
+                None => Some(0),
+            }
+        });
+        if let Some(total) = total {
+            self.window.chrome().set_attention(total);
+        }
     }
 
     /// Переопределения окна: выбор оформления и оси галереи.
@@ -2178,6 +2201,7 @@ impl OwnerWindow {
             generation: self.generation.get(),
             windows: std::iter::once(main).chain(palette).collect(),
             sheet: sheet_view(),
+            cross_attention: CROSS_ATTENTION.with(Cell::get),
         }
     }
 
@@ -2374,6 +2398,7 @@ fn chrome_view(state: ChromeState) -> ChromeView {
         appearance_choice: core_choice(state.choice),
         workspace_menu: state.workspace_menu,
         zones: state.zones,
+        attention: state.attention,
     }
 }
 
@@ -3841,6 +3866,16 @@ pub fn deliver(app: &App, delivery: Delivery) -> MirrorStep {
     step
 }
 
+/// Разбор внимания других воркспейсов по причинам окна и настройке `ui.prefs`. `None` — кэш
+/// причин занят.
+fn attention_marks(state: &State) -> Option<BTreeMap<WorkspaceId, u32>> {
+    let shown = CROSS_ATTENTION.with(Cell::get);
+    CAUSES.with(|causes| {
+        let causes = causes.try_borrow().ok()?;
+        Some(attention::by_workspace(state, causes.view(), shown))
+    })
+}
+
 /// Читает `query.causes` области всех воркспейсов вне главного потока. Ответ новее кэша окна
 /// показывает раскладку заново: проекции тел получают причины. Без ядра ничего не делается: первое
 /// чтение начинает [`attach_core`].
@@ -3864,7 +3899,11 @@ fn read_causes() {
             }) => defer(move |app| {
                 let changed = CAUSES.with(|causes| causes.borrow_mut().accept(revision, view));
                 if changed {
-                    with_window(|owner| owner.render_layout(app));
+                    // Число кнопки и разбор поповера следуют за причинами.
+                    with_window(|owner| {
+                        owner.render_layout(app);
+                        owner.bump();
+                    });
                     refresh_move();
                 }
             }),
@@ -4751,6 +4790,12 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
             NOTIFICATIONS.with(|stream| stream.borrow_mut().hold(on));
             owner.accepted_named(name)
         }),
+        UiRequest::Prefs { cross_attention } => with_window(|owner| {
+            CROSS_ATTENTION.with(|shown| shown.set(cross_attention));
+            owner.show_attention();
+            owner.bump();
+            owner.accepted_named(name)
+        }),
         UiRequest::Drop { path } => {
             let delivered = with_window(|owner| owner.window.drop_path(&path));
             match delivered {
@@ -4838,6 +4883,7 @@ fn switcher_body(state: &State, switcher: &Switcher) -> SwitcherBodyState {
                     title: line.title,
                     sub: line.sub,
                     trail: None,
+                    count: 0,
                     action: true,
                     lead: Some(PopoverLead::Icon(icon.to_owned())),
                     key: None,
@@ -4889,6 +4935,7 @@ fn switcher_rows(state: &State, switcher: &Switcher) -> Vec<PopoverRow> {
         title,
         sub,
         trail: None,
+        count: 0,
         action: true,
         lead: Some(PopoverLead::Check(on)),
         key: None,
@@ -4908,6 +4955,7 @@ fn switcher_rows(state: &State, switcher: &Switcher) -> Vec<PopoverRow> {
         },
         sub: None,
         trail: None,
+        count: 0,
         action: false,
         lead: None,
         key: None,
@@ -5384,7 +5432,11 @@ fn on_workspace_popover(source: Option<ReceiptSource>) {
         let mirror = mirror.borrow();
         let state = mirror.as_ref()?.state();
         let workspace = state.window.active_workspace?;
-        Some((workspace, workspace_popover::lines(state, workspace)))
+        let marks = attention_marks(state)?;
+        Some((
+            workspace,
+            workspace_popover::lines(state, workspace, &marks),
+        ))
     });
     let Some((workspace, lines)) = lines.filter(|(_, lines)| !lines.is_empty()) else {
         return note_receipt(tag, Ending::NotApplicable);
@@ -5834,6 +5886,7 @@ fn workspace_rows(lines: Vec<workspace_popover::Line>) -> Vec<PopoverRow> {
             title: line.title,
             sub: line.sub,
             trail: None,
+            count: line.attention,
             action: line.action,
             lead: Some(match line.icon {
                 Some(icon) => PopoverLead::Icon(icon.to_owned()),
@@ -5942,6 +5995,7 @@ fn notification_rows(rows: Vec<notifications::ListRow>) -> Vec<PopoverRow> {
             sub: row.text,
             action: row.action.is_some(),
             trail: row.action,
+            count: 0,
             ..PopoverRow::default()
         })
         .collect()

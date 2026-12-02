@@ -512,6 +512,7 @@ impl PopoverUi {
                     title: row.title,
                     sub: row.sub,
                     trail: row.trail,
+                    count: row.count,
                     action: row.action,
                     current: matches!(
                         row.lead,

@@ -2042,4 +2042,24 @@ mod tests {
             Some("no_core")
         );
     }
+
+    /// Сигнал другого воркспейса — не уведомление (ADR-0025, «Сигналы между воркспейсами»):
+    /// пересчёт причин ни в активном, ни в другом воркспейсе ничего не пишет.
+    #[test]
+    fn a_cause_in_another_workspace_leaves_the_stream_quiet() {
+        let mut stream = Notifications::default();
+        let mut state = world();
+        for origin in [Some(Origin::Socket), None] {
+            feed(
+                &mut stream,
+                &mut state,
+                1,
+                origin,
+                vec![Change::CausesChanged {}],
+            );
+        }
+        assert!(stream.is_empty());
+        assert!(stream.rows(ws(1)).is_empty());
+        assert!(stream.rows(ws(2)).is_empty());
+    }
 }

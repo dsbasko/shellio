@@ -4731,3 +4731,35 @@
 ### Рубеж
 
 `make check-fast PKGS="shellio-e2e"` — код 2 (`check-fast-1.log`): `fmt` и `clippy` workspace прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`status.hint.*` коммита `412016b7`). Добор `cargo test --locked -p shellio-e2e --no-fail-fast` — 170 прошли, тот же единственный отказ (`test-e2e-nff.log`).
+
+## Task 51: Внимание (этап 13): число и разбор
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-51/`.
+
+### Счёт
+
+- Модуль `apps/shellio/src/attention.rs` (без интерфейса): `by_workspace(state, causes, shown)` — разбор по воркспейсам в порядке `(position, id)` без активного и удалённых, только воркспейсы с числом больше нуля; выключенная настройка — пустой разбор. `total` — сумма разбора (`S.crossTotal` прототипа). Подсчёт одного воркспейса — `projections::attention_of`, вынесенный из `projections::build`: им же считается поле `attention` сводки воркспейсов `ViewCtx`.
+- Решение: число и разбор считаются по причинам кэша окна (`agent_waiting`, `run_failed`) и проектам зеркала, а не по полю `attention` ответа `query.causes`. То же основание, что у проекций (запись задачи 3, «Решение исполнителя: число внимания строки сводки»): перенос проекта дельты `causes_changed` не даёт, и агрегат прежнего ответа показывал бы число в прежнем воркспейсе до следующего пересчёта причин. Набор видов тот же, что у агрегата ядра (`CauseKind::is_attention`), поэтому при свежем ответе числа совпадают. Тест `the_count_follows_the_project_and_the_active_workspace`.
+- «Тёплые» проекты прототипа (`S.crossAttention` берёт проекты с сессиями или препятствиями) продукту не нужны: в P1.7 причины даёт только фикстура, и каждая её причина относится к проекту, который она называет; прогрева нет.
+
+### Настройка
+
+- Служебная `ui.prefs {cross_attention}` (`UiRequest::Prefs`): провод `crates/shellio-control/src/ui.rs`, эталон `tests/wire/request.ui.prefs.json` (id 78), допуск только с явным `SHELLIO_STATE_DIR` (`owner::admit_ui`, тест `cell_is_admitted_only_on_an_explicit_profile`), CLI `ui prefs cross-attention on|off` с разбором и отказами использования (`args.rs`). Значение — ячейка `CROSS_ATTENTION` окна, выключена при запуске. Протокол не растёт: версия 8 уже называет запросы плана `navigator-panel`.
+- Чтение: `ui.window.cross_attention` (ключ есть только при включённой настройке; `WindowView` оракула `shellio-e2e/src/expect.rs` неизвестные ключи пропускает), текст `shellioctl ui window` — строка «внимание других воркспейсов: показывается». Число кнопки — `ui.inspect`: состояние `chrome.state.chrome.attention` (ключ только при числе) и узел `chrome.workspace.count`. Разбор — `ui.overlay`: поле `count` строки поповера (ключ только при числе).
+
+### Вид
+
+- `CountBadge` (`crates/shellio-appkit/src/count_badge.rs`) — `.ws-n` прототипа: высота и наименьшая ширина 15, поля 4, отступ слева 3, скругление `radius.pill` не больше половины высоты, заливка `status_warn`, набор `surface` кеглем `font.meta` весом 600 с цифрами одной ширины. Скрыт при нуле.
+- Кнопка воркспейса: число между названием и шевроном (`ChromeBar::set_attention`, `workspace_parts(width, text_height, count)`, место `count_room` = промежуток 3 + отступ 3 + число), мерка сокращения имени учитывает число. Без числа кадры прежние (тесты `workspace_button_wraps_the_name_and_the_chevron_with_prototype_padding`, `narrow_workspace_button_shrinks_the_name_and_keeps_the_chevron` с `None`), узла `chrome.workspace.count` нет. Ключ `chrome.workspace.count` уже есть в таблице шаблонов сверки, узел его несёт.
+- Поповер воркспейса: `Line::attention` → `PopoverRow::count`; число встаёт на место текста справа с отступом 3 перед плашкой `⌘<n>` (`o.trail` прототипа). Узел `<строка>.count` без ключа сверки: шаблона ключа числа строки нет, его заводит правка прототипа задачи 52 (`data-ck` разбора).
+- Обновление: число кнопки ставит `show_attention` — из `render_layout` до его выходов без раскладки и сцены (Home тоже), то есть после доставки зеркала и принятого ответа `query.causes`, и прямо из обработчика `ui.prefs`; занятое зеркало или кэш причин число не меняют. Строки открытого поповера — `sync_workspace_popover` в `bump`, который теперь зовут и принятый ответ причин, и `ui.prefs`.
+- Вид окна при выключенной настройке не меняется: ключей `cross_attention`, `attention`, `count` в кадрах нет (эталоны провода не изменились), узлов числа нет, кадры кнопки прежние. На живом окне число не наблюдалось: видимый срез и паспорт `ws-other-wait-on` — задача 52, пункты `attention-quiet` и `attention` — задача 53.
+
+### Тесты
+
+- `attention::tests` — четыре теста: выключено по умолчанию, только причины внимания других воркспейсов, сумма разбора, перенос проекта и смена активного воркспейса.
+- `workspace_popover::tests::rows_of_other_workspaces_carry_their_attention`, `notifications::tests::a_cause_in_another_workspace_leaves_the_stream_quiet` (пересчёт причин уведомлений не даёт ни в одном воркспейсе), `chrome_bar::tests::attention_count_sits_between_the_name_and_the_chevron`, `attention_count_is_off_by_default`, `count_badge::tests` (две), разбор CLI и отказы `ui prefs`, текст `ui window`.
+
+### Рубеж
+
+`make check-fast PKGS="shellio shellio-appkit shellioctl shellio-control"` — код 0 (`check-fast-1.log`, после теста уведомлений — `check-fast-2.log`, после переноса `show_attention` до выходов `render_layout` — `check-fast-3.log`).

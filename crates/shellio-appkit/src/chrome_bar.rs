@@ -25,6 +25,7 @@ use objc2_quartz_core::CALayer;
 use shellio_theme::{AppTheme, AppearanceChoice};
 
 use crate::app::App;
+use crate::count_badge::{COUNT_MARGIN, COUNT_SIZE, CountBadge};
 use crate::counters::{Live, counter};
 use crate::icon;
 use crate::inspect::{self, InspectNode, NodeState};
@@ -208,19 +209,27 @@ pub fn workspace_width(text_width: f64) -> f64 {
     WORKSPACE_PAD_LEFT + text_width.max(0.0) + WORKSPACE_GAP + CHEVRON_ICON + WORKSPACE_PAD_RIGHT
 }
 
+/// Место числа внимания шириной `count` в кнопке воркспейса: промежуток, отступ числа и само число
+/// (`.ws-n` между названием и шевроном). Числа нет — места нет.
+pub fn count_room(count: Option<f64>) -> f64 {
+    count.map_or(0.0, |count| WORKSPACE_GAP + COUNT_MARGIN + count)
+}
+
 /// Части кнопки воркспейса в её точках, начало сверху слева.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorkspaceParts {
     /// Место набора названия.
     pub label: Frame,
+    /// Число внимания других воркспейсов; `None` — числа нет.
+    pub count: Option<Frame>,
     pub chevron: Frame,
 }
 
-/// Части кнопки воркспейса шириной `width` с названием высотой `text_height`: название от левого
-/// поля, шеврон сразу за ним через промежуток, оба по середине высоты. В кнопке уже своей ширины
-/// сжимается название, шеврон остаётся целым.
-pub fn workspace_parts(width: f64, text_height: f64) -> WorkspaceParts {
-    let fixed = workspace_width(0.0);
+/// Части кнопки воркспейса шириной `width` с названием высотой `text_height` и числом шириной
+/// `count`: название от левого поля, за ним число, затем шеврон, все по середине высоты. В кнопке
+/// уже своей ширины сжимается название, число и шеврон остаются целыми.
+pub fn workspace_parts(width: f64, text_height: f64, count: Option<f64>) -> WorkspaceParts {
+    let fixed = workspace_width(0.0) + count_room(count);
     let label_width = (width - fixed).max(0.0);
     let label = Frame::new(
         WORKSPACE_PAD_LEFT,
@@ -228,13 +237,25 @@ pub fn workspace_parts(width: f64, text_height: f64) -> WorkspaceParts {
         label_width,
         text_height,
     );
+    let count = count.map(|count| {
+        Frame::new(
+            label.right() + WORKSPACE_GAP + COUNT_MARGIN,
+            (WORKSPACE_HEIGHT - COUNT_SIZE) / 2.0,
+            count,
+            COUNT_SIZE,
+        )
+    });
     let chevron = Frame::new(
-        label.right() + WORKSPACE_GAP,
+        count.map_or(label.right(), |count| count.right()) + WORKSPACE_GAP,
         (WORKSPACE_HEIGHT - CHEVRON_ICON) / 2.0,
         CHEVRON_ICON,
         CHEVRON_ICON,
     );
-    WorkspaceParts { label, chevron }
+    WorkspaceParts {
+        label,
+        count,
+        chevron,
+    }
 }
 
 /// Имя, которое помещается в `max_width` по мерке `measure`. Длинное имя сокращается с конца до
@@ -299,6 +320,8 @@ pub struct ChromeState {
     pub side_plate: bool,
     /// Видны ли цели кнопок: колонка навигатора, нижняя зона, третья цель.
     pub shown: [bool; ZONE_COUNT],
+    /// Число внимания других воркспейсов на кнопке воркспейса; `0` — числа нет.
+    pub attention: u32,
 }
 
 impl Default for ChromeState {
@@ -310,6 +333,7 @@ impl Default for ChromeState {
             zones: false,
             side_plate: false,
             shown: [false; ZONE_COUNT],
+            attention: 0,
         }
     }
 }
@@ -437,6 +461,12 @@ impl ChromeBar {
         });
     }
 
+    /// Число внимания других воркспейсов на кнопке воркспейса (ADR-0025, «Сигналы между
+    /// воркспейсами»); `0` убирает число.
+    pub fn set_attention(&self, count: u32) {
+        self.update(|state| state.attention = count);
+    }
+
     /// Кадр кнопки воркспейса в координатах содержимого окна: источник поповера воркспейса.
     /// `None` — кнопка скрыта или вне окна.
     /// Лежит ли точка окна `location` (начало внизу слева) на видимой кнопке воркспейса.
@@ -555,6 +585,12 @@ impl ChromeBar {
                 .with_ck(inspect::ck::WORKSPACE_LABEL),
             );
         }
+        nodes.extend(
+            parts
+                .workspace_count
+                .node("chrome.workspace.count", "chrome.workspace")
+                .map(|node| node.with_ck(inspect::ck::WORKSPACE_COUNT)),
+        );
         let chevron: &NSView = &parts.workspace_chevron;
         nodes.push(
             inspect::node(
@@ -706,6 +742,7 @@ impl ChromeBar {
         parts.workspace.setAccessibilityLabel(Some(&label));
         parts.workspace.setToolTip(Some(&label));
         parts.workspace.ivars().focusable.set(state.workspace_menu);
+        parts.workspace_count.set_count(state.attention);
         for (button, kind) in parts.zone_buttons.iter().zip(ZoneButton::ALL) {
             button.setEnabled(state.zones);
             let (symbol, label) = zone_button(kind, state.side_plate);
@@ -780,6 +817,7 @@ impl ChromeBar {
             &NSString::from_str("Выбрать воркспейс"),
         );
         parts.workspace_chevron.setImage(Some(&chevron));
+        parts.workspace_count.apply_theme(&theme);
         parts
             .workspace_label
             .setFont(Some(&font(theme.metrics.font.body, Weight::Medium)));
@@ -833,6 +871,8 @@ struct ChromeIvars {
     /// раскладывает.
     workspace_label: Retained<NSTextField>,
     workspace_chevron: Retained<NSImageView>,
+    /// Число внимания других воркспейсов между названием и шевроном (`.ws-n`).
+    workspace_count: CountBadge,
     search: Retained<SearchView>,
     zones: Retained<NSView>,
     separators: Vec<Retained<CALayer>>,
@@ -924,7 +964,9 @@ impl ChromeBarView {
         workspace_label.setAccessibilityElement(false);
         let workspace_chevron = NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO);
         workspace_chevron.setAccessibilityElement(false);
+        let workspace_count = CountBadge::new(mtm);
         workspace.addSubview(&workspace_label);
+        workspace.addSubview(workspace_count.view());
         workspace.addSubview(&workspace_chevron);
 
         let zones = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
@@ -973,6 +1015,7 @@ impl ChromeBarView {
             workspace,
             workspace_label,
             workspace_chevron,
+            workspace_count,
             search,
             zones,
             separators,
@@ -1008,11 +1051,12 @@ impl ChromeBarView {
         let bounds = self.bounds();
         let lights = self.center_window_buttons();
         let font = parts.workspace_label.font();
+        let count = parts.workspace_count.width();
         let measure = |title: &str| {
             workspace_width(
                 font.as_deref()
                     .map_or(0.0, |font| style::typeset_width(title, font)),
-            )
+            ) + count_room(count)
         };
         let full = measure(&text);
         let layout = ChromeLayout::compute(bounds.size.width, bounds.size.height, lights, full);
@@ -1026,7 +1070,11 @@ impl ChromeBarView {
             width,
             ..layout.workspace
         };
-        let inside = workspace_parts(width, parts.workspace_label.intrinsicContentSize().height);
+        let inside = workspace_parts(
+            width,
+            parts.workspace_label.intrinsicContentSize().height,
+            count,
+        );
         // Набор названия начинается от левого поля кнопки: поле шире его на поля ячейки.
         let label = style::label_field_rect(&parts.workspace, inside.label);
         // Значок встаёт на пиксели экрана: дробное начало размывает его штрихи.
@@ -1038,6 +1086,9 @@ impl ChromeBarView {
             parts.workspace.setFrame(workspace.rect());
             parts.workspace_label.setFrame(label);
             parts.workspace_chevron.setFrame(chevron);
+            if let Some(count) = inside.count {
+                parts.workspace_count.place(count);
+            }
             parts.search.setFrame(layout.search.rect());
             parts.zones.setFrame(layout.zones.rect());
             for (button, frame) in parts.zone_buttons.iter().zip(layout.zone_buttons) {
@@ -1439,8 +1490,9 @@ mod tests {
         let text = 45.03125;
         let width = workspace_width(text);
         assert_eq!(width, 68.03125, "поля 6 и 3, промежуток 3, шеврон 11");
-        let parts = workspace_parts(width, 16.0);
+        let parts = workspace_parts(width, 16.0, None);
         assert_eq!(parts.label, Frame::new(6.0, 3.0, text, 16.0));
+        assert_eq!(parts.count, None, "без числа места под него нет");
         assert_eq!(parts.chevron, Frame::new(54.03125, 5.5, 11.0, 11.0));
         assert_eq!(parts.chevron.right() + WORKSPACE_PAD_RIGHT, width);
         assert_eq!(
@@ -1452,14 +1504,42 @@ mod tests {
 
     #[test]
     fn narrow_workspace_button_shrinks_the_name_and_keeps_the_chevron() {
-        let narrow = workspace_parts(40.0, 16.0);
+        let narrow = workspace_parts(40.0, 16.0, None);
         assert_eq!(narrow.label.width, 17.0);
         assert_eq!(narrow.chevron.x, 26.0, "шеврон сразу за названием");
         assert_eq!(narrow.chevron.right() + WORKSPACE_PAD_RIGHT, 40.0);
-        let tiny = workspace_parts(10.0, 16.0);
+        let tiny = workspace_parts(10.0, 16.0, None);
         assert_eq!(tiny.label.width, 0.0);
         assert_eq!(tiny.chevron.width, CHEVRON_ICON);
         assert_eq!(workspace_width(-5.0), workspace_width(0.0));
+    }
+
+    #[test]
+    fn attention_count_sits_between_the_name_and_the_chevron() {
+        // `.ws-n`: промежуток кнопки 3, отступ числа 3, число 15, промежуток 3, шеврон.
+        let text = 45.03125;
+        let count = 15.0;
+        assert_eq!(count_room(None), 0.0);
+        assert_eq!(count_room(Some(count)), 21.0);
+        let width = workspace_width(text) + count_room(Some(count));
+        let parts = workspace_parts(width, 16.0, Some(count));
+        assert_eq!(parts.label, Frame::new(6.0, 3.0, text, 16.0));
+        assert_eq!(
+            parts.count,
+            Some(Frame::new(57.03125, 3.5, count, COUNT_SIZE))
+        );
+        assert_eq!(parts.chevron, Frame::new(75.03125, 5.5, 11.0, 11.0));
+        assert_eq!(parts.chevron.right() + WORKSPACE_PAD_RIGHT, width);
+        // Узкая кнопка сжимает название, число и шеврон остаются целыми.
+        let narrow = workspace_parts(50.0, 16.0, Some(count));
+        assert_eq!(narrow.label.width, 6.0);
+        assert_eq!(narrow.count.map(|count| count.width), Some(count));
+        assert_eq!(narrow.chevron.right() + WORKSPACE_PAD_RIGHT, 50.0);
+    }
+
+    #[test]
+    fn attention_count_is_off_by_default() {
+        assert_eq!(ChromeState::default().attention, 0);
     }
 
     #[test]

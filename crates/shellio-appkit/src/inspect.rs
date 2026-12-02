@@ -43,6 +43,8 @@ pub mod ck {
     pub const APPEARANCE: &str = "chrome.appearance";
     pub const WORKSPACE_LABEL: &str = "chrome.workspace.label";
     pub const WORKSPACE_CHEVRON: &str = "chrome.workspace.chevron";
+    /// Число внимания других воркспейсов на кнопке воркспейса: узел есть только при числе.
+    pub const WORKSPACE_COUNT: &str = "chrome.workspace.count";
     /// Значки кнопок зон в порядке [`ZONE_BUTTONS`].
     pub const ZONE_ICONS: [&str; 3] = [
         "chrome.zones.left.icon",
@@ -59,7 +61,7 @@ pub mod ck {
     pub const STATUS_TOAST: &str = "status.toast";
 
     /// Все ключи, которые назначают заголовок и строка статуса.
-    pub const ALL: [&str; 23] = [
+    pub const ALL: [&str; 24] = [
         CHROME,
         WORKSPACE,
         SEARCH,
@@ -79,6 +81,7 @@ pub mod ck {
         WINDOW_BUTTONS[2],
         WORKSPACE_LABEL,
         WORKSPACE_CHEVRON,
+        WORKSPACE_COUNT,
         ZONE_ICONS[0],
         ZONE_ICONS[1],
         ZONE_ICONS[2],
