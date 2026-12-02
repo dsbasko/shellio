@@ -81,15 +81,16 @@ SIDE_W=240
 
 # Пункты матрицы по порядку плана и срез задачи 10, который делает пункт обязательным (12 — план command-overlays,
 # 13 — план project-catalog); 0 — необязательный.
-ITEMS=(focus-hjkl list-owns-keys move-and-split wrong-axis resize-zoom tabs zones-toggle appearance-cycle
-  window-quit field-input exit-chord exit-chord-cancel history filter hot-reload hot-reload-menu key-and-menu-once
-  relative-resize-cli bad-line bad-file cyrillic-physical exit-chord-hid palette-latency palette-open palette-no-results
-  palette-space-text palette-return overlay-keys-blocked palette-filter-tab palette-run palette-open-panel
-  palette-split-axis palette-args palette-run-focus palette-shadow-click whichkey-continuation whichkey-show-hide
-  whichkey-remap cmdline-run cmdline-unknown hints-activate hints-f-label hints-cancel hints-hidden folder-drop
-  folder-drop-hid workspace-digit workspace-return remove-current-view cli-move-current move-lock)
-STAGE=(1 2 2 3 5 2 4 1 6 8 11 11 8 7 9 9 6 5 10 10 10 0 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12
-  13 0 13 13 13 13 13)
+ITEMS=(focus-hjkl list-owns-keys move-and-split wrong-axis resize-zoom tabs zones-toggle appearance-cycle window-quit
+  field-input exit-chord exit-chord-cancel history filter hot-reload hot-reload-menu key-and-menu-once
+  relative-resize-cli bad-line bad-file cyrillic-physical exit-chord-hid palette-latency palette-latency-345
+  palette-open palette-no-results palette-space-text palette-return overlay-keys-blocked palette-filter-tab
+  palette-run palette-open-panel palette-split-axis palette-args palette-run-focus palette-shadow-click
+  whichkey-continuation whichkey-show-hide whichkey-remap cmdline-run cmdline-unknown hints-activate hints-f-label
+  hints-cancel hints-hidden folder-drop folder-drop-hid workspace-digit workspace-return remove-current-view
+  cli-move-current move-lock)
+STAGE=(1 2 2 3 5 2 4 1 6 8 11 11 8 7 9 9 6 5 10 10 10 0 12 0 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12
+  12 12 13 0 13 13 13 13 13)
 # Срез, до которого сценарий доведён: пункты более поздних срезов не судятся. Срез 12 — пункты наложений плана
 # command-overlays, срез 13 — пункты каталога проектов и воркспейсов плана project-catalog.
 DONE_STAGE=13
@@ -3492,10 +3493,10 @@ pal_series() {
   fi
 }
 
-# Строка блока для причины пункта.
+# Строка блока для причины пункта: pal_line <блок> <такты> [<каталог пункта>].
 pal_line() {
   local name="$1" mode="$2" ch line=""
-  pal_file="$run/palette-latency/$name/latency.txt"
+  pal_file="${3:-$run/palette-latency}/$name/latency.txt"
   line="$name (такты $mode):"
   for ch in open close; do
     [[ "$ch" == open ]] && line="$line открытие" || line="$line; закрытие"
@@ -3546,6 +3547,71 @@ item_palette_latency() {
   ui_cmd "$profile" "$dir/stop" ui latency reset || failures+=("сброс серии после замера: $WHY")
   ((${#b_fail[@]} == 0)) || failures+=("больше бюджета 16 мс (правило «Бюджет палитры»): ${b_fail[*]}; $(printf '%s; ' "${lines[@]}" | sed 's/; $//')")
   conclude "$item" "экран окна «${name}», maximumFramesPerSecond $fps; четыре p95 блоков B не больше 16 мс; $(printf '%s; ' "${lines[@]}" | sed 's/; $//')"
+}
+
+# Та же серия palette-latency на мире ws-300 (план navigator-panel, «Бюджет палитры»): свой воркспейс с 345
+# проектами — s001…s004 в списке, 341 вне списка, область в s001 открыта; блоки A B B A, числа записываются без
+# вердикта бюджета. Без встроенного экрана 120 Гц — not_run. Необязательный; после серии — прежний воркспейс и
+# область пункта.
+item_palette_latency_345() {
+  local item=palette-latency-345 dir="$run/palette-latency-345" screen fps name block mode lines=() n paths=() ids
+  local wsl first hide=() bench back="$wb_a" ws_root
+  log "== $item"
+  failures=()
+  mkdir -p "$dir"
+  to_front "$dir" "$item"
+  screen="$(jv "$dir/front-window.stdout" ok.ui.window.screen || echo ?)"
+  fps="$(jv "$dir/front-window.stdout" "ok.ui.window.screens[index=$screen].maximum_frames_per_second" || echo ?)"
+  name="$(jv "$dir/front-window.stdout" "ok.ui.window.screens[index=$screen].name" || echo ?)"
+  if [[ "$fps" != 120 ]] || ! [[ "$name" =~ Built-in|Встроен ]]; then
+    record "$item" not_run "нет встроенного экрана 120 Гц: окно на экране $screen «${name}», maximumFramesPerSecond $fps"
+    return 0
+  fi
+  core_cmd "$profile" "$dir/ws" workspace new "e2e-keyboard-l-$$" --all || fatal "$item: $WHY"
+  wsl="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "$item: нет id воркспейса"
+  ws_root="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)" || fatal "$item: каталог проектов не создан"
+  profiles+=("$ws_root")
+  for n in $(seq -w 1 344); do
+    mkdir -p "$ws_root/s$n"
+    paths+=("$ws_root/s$n")
+  done
+  mkdir -p "$ws_root/omega345"
+  paths+=("$ws_root/omega345")
+  ctl "$profile" "$dir/add" --json --timeout 60000 project add "${paths[@]}" --workspace "$wsl" ||
+    fatal "$item: project add 345 папок: $(oneline "$dir/add.stdout" | cut -c 1-300)"
+  ids="$(/usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    my @a = @{ $v->{ok}{value}{added} }; exit 1 unless @a == 345;
+    print join(" ", map { $_->{project} } grep { $_->{path} !~ m{/s00[1-4]$} } @a), "\n";
+    print map { "$_->{project}\n" } grep { $_->{path} =~ m{/s001$} } @a' <"$dir/add.stdout")" ||
+    fatal "$item: добавлено не 345 проектов: $(oneline "$dir/add.stdout" | cut -c 1-300)"
+  first="$(tail -n 1 <<<"$ids")"
+  read -r -a hide <<<"$(head -n 1 <<<"$ids")"
+  ((${#hide[@]} == 341)) || fatal "$item: вне списка ${#hide[@]} проектов, ожидался 341"
+  core_cmd "$profile" "$dir/hide" project hide "${hide[@]}" --workspace "$wsl" || fatal "$item: $WHY"
+  core_cmd "$profile" "$dir/bench" workbench new --target "$first" l-main --workspace "$wsl" || fatal "$item: $WHY"
+  bench="$(jv "$dir/bench.stdout" ok.value.workbench)" || fatal "$item: нет id области"
+  core_cmd "$profile" "$dir/focus" workspace focus --target "$wsl" --all || fatal "$item: $WHY"
+  core_cmd "$profile" "$dir/open" workbench open --target "$bench" --workspace "$wsl" || fatal "$item: $WHY"
+  settle_layout "$profile" "$dir/settle" "$bench" "$REV" || fatal "$item: $WHY"
+  for block in a1:on b1:off b2:off a2:on; do
+    mode="${block#*:}"
+    block="${block%%:*}"
+    log "$item: блок $block, такты $mode"
+    if ! pal_block "$dir/$block" "$mode"; then
+      ui_cmd "$profile" "$dir/stop" ui latency reset || true
+      add_error "$item: сбой измерителя в блоке $block: ${WHY:-причина не записана}"
+      record "$item" fail "сбой измерителя в блоке $block: ${WHY:-причина не записана}"
+      break
+    fi
+    lines+=("$(pal_line "$block" "$mode" "$dir")")
+  done
+  ui_cmd "$profile" "$dir/stop" ui latency reset || failures+=("сброс серии после замера: $WHY")
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  if [[ -n "$back" ]]; then
+    core_cmd "$profile" "$dir/reopen" workbench open --target "$back" --workspace "$ws" || fatal "$item: $WHY"
+  fi
+  ((${#lines[@]} == 4)) || return 0
+  conclude "$item" "мир ws-300 (345 проектов, 4 в списке), экран «${name}», maximumFramesPerSecond $fps; без вердикта бюджета: $(printf '%s; ' "${lines[@]}" | sed 's/; $//')"
 }
 
 # Поле ui.overlay по пути от ok.ui.overlay; «нет» — пути нет.
@@ -5452,6 +5518,7 @@ item_hints_activate
 item_hints_f_label
 item_hints_cancel
 item_hints_hidden
+item_palette_latency_345
 # Пункты среза 13 (план project-catalog) идут последними у основного владельца: перенос и удаление проектов меняют
 # каталог, удаление текущего проекта — последним.
 if ((DONE_STAGE >= 13)); then

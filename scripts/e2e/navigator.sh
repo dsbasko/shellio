@@ -11,8 +11,10 @@
 # перезапускают владельца на том же профиле ради пустого потока уведомлений, workspace-popover останавливает его
 # ради нового профиля с одним воркспейсом и поднимает снова; picker-limit заводит свой воркспейс с 300 проектами,
 # root-taken-offer запускает бандл второй раз с папкой, cli-move-notify перезапускает владельца ради пустого потока,
-# forget-bulk заводит свой воркспейс. Препятствия переноса и «Забыть» ставит служебная causes set фикстуры, пункт
-# снимает их сам.
+# forget-bulk заводит свой воркспейс, search-scope — воркспейс мира ws-300 (345 проектов) и пустой воркспейс Home,
+# search-history — проект во втором воркспейсе, cmdline-go — свой воркспейс с проектами a и a/b. Палитра
+# открывается Cmd-k, запрос ставит ui palette open --query, строка выбирается стрелками и Enter. Препятствия
+# переноса и «Забыть» ставит служебная causes set фикстуры, пункт снимает их сам.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -72,6 +74,8 @@ K_ENTER=36
 K_ESC=53
 K_SLASH=44
 K_DOWN=125
+K_UP=126
+K_O=31
 K_V=9
 K_T=17
 K_L=37
@@ -124,7 +128,7 @@ ITEMS=(nav-open nav-show-hide nav-order nav-rename nav-remove-current nav-filter
   search-provider-public cmdline-go list-restore)
 STAGE=(4 9 4 4 6 4 4 5 0 4 9 9 9 9 9 10 10 10 10 10 7 8 9 7 7 11 11 6 13 13 12 12 12 12 12 8)
 # Этап, до которого сценарий доведён: пункты более поздних этапов без своей части не судятся.
-DONE_STAGE=11
+DONE_STAGE=12
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -4495,6 +4499,504 @@ bench_new_steps() {
   [[ "$got" == "$count" ]] || failures+=("после занятого имени у alpha областей $got, ожидалось $count")
 }
 
+# --- поиск (этап 12) ---
+
+# Поле палитры ui.overlay: pal <файл> <путь от palette>; «нет» — палитры или поля нет.
+pal() {
+  jv "$1" "ok.ui.overlay.palette.$2" 2>/dev/null || echo нет
+}
+# Проверки палитры для wait_overlay: последний аргумент — файл чтения.
+pal_is() {
+  [[ "$(pal "$3" "$1")" == "$2" ]]
+}
+overlay_kind() {
+  [[ "$(jv "$2" ok.ui.overlay.kind 2>/dev/null || echo нет)" == "$1" ]]
+}
+# Запрос палитры и строка id в выдаче.
+pal_shows() {
+  pal_is query "$1" "$3" && pal_has "$2" "$3"
+}
+# id строк открытой палитры по порядку всех групп через пробел.
+pal_ids() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $p = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{overlay}{palette} or exit 1;
+    print join(" ", map { $_->{id} } map { @{ $_->{rows} } } @{ $p->{groups} }), "\n"' <"$1"
+}
+pal_has() {
+  [[ " $(pal_ids "$2" 2>/dev/null || true) " == *" $1 "* ]]
+}
+# Поле строки id в любой группе палитры: pal_row <файл> <id> <поле>; «нет» — строки нет.
+pal_row() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $p = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{overlay}{palette} or exit 1;
+    binmode STDOUT, ":utf8"; my ($r) = grep { $_->{id} eq $ARGV[0] } map { @{ $_->{rows} } } @{ $p->{groups} };
+    print defined $r && defined $r->{$ARGV[1]} ? $r->{$ARGV[1]} : "нет", "\n"' "$2" "$3" <"$1" 2>/dev/null || echo нет
+}
+# Группы палитры «заголовок:число строк:префиксы id строк» через «+».
+pal_groups() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $p = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{overlay}{palette} or exit 1;
+    binmode STDOUT, ":utf8";
+    print join("+", map { my %s = map { (/^([^:]+):/ ? $1 : "-") => 1 } map { $_->{id} } @{ $_->{rows} };
+      "$_->{title}:" . scalar(@{ $_->{rows} }) . ":" . join(",", sort keys %s) } @{ $p->{groups} }), "\n"' <"$1"
+}
+# Номер строки id в выдаче с нуля; пусто — строки нет.
+pal_pos() {
+  local i=0 x
+  for x in $(pal_ids "$1" 2>/dev/null || true); do
+    if [[ "$x" == "$2" ]]; then
+      echo "$i"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  echo ""
+}
+
+# Палитра клавишей Cmd-k (palette.open от key без отказа) и запрос командой ui palette open --query: pal_find
+# <каталог> <имя> <запрос> <id строки>; ждёт строку id в выдаче. Иначе WHY.
+pal_find() {
+  local dir="$1" name="$2" query="$3" id="$4"
+  WHY=""
+  overlay_read "$dir/$name.was" || {
+    WHY="ui.overlay не прочитан"
+    return 1
+  }
+  if ! overlay_kind palette "$dir/$name.was.stdout"; then
+    press "$dir" "$name.open" palette.open "$K_K" command || return 1
+    [[ "$OUTCOME" == ok ]] || {
+      WHY="palette.open отказало: $OUTCOME"
+      return 1
+    }
+    wait_overlay "$dir/$name.opened" "палитра открыта" overlay_kind palette || return 1
+  fi
+  ui_cmd "$profile" "$dir/$name.query" ui palette open --query "$query" || return 1
+  wait_overlay "$dir/$name" "запрос «${query}» и строка $id" pal_shows "$query" "$id"
+}
+
+# Выбор строки id стрелками по разнице номеров с выбранной строкой; иначе WHY.
+pal_select() {
+  local dir="$1" name="$2" id="$3" want at k code=$K_DOWN
+  WHY=""
+  overlay_read "$dir/$name.rows" || {
+    WHY="ui.overlay не прочитан"
+    return 1
+  }
+  want="$(pal_pos "$dir/$name.rows.stdout" "$id")"
+  [[ -n "$want" ]] || {
+    WHY="строки $id нет в палитре: $(pal_ids "$dir/$name.rows.stdout" 2>/dev/null | cut -c 1-300)"
+    return 1
+  }
+  at="$(pal_pos "$dir/$name.rows.stdout" "$(pal "$dir/$name.rows.stdout" selected)")"
+  [[ -n "$at" ]] || at=0
+  ((want >= at)) || code=$K_UP
+  to_front "$dir" || return 1
+  for ((k = 0; k < (want > at ? want - at : at - want); k++)); do
+    key "$dir/keys.log" "$code" || {
+      WHY="стрелка не отправлена: $(tail -n 1 "$dir/keys.log")"
+      return 1
+    }
+  done
+  wait_overlay "$dir/$name.selected" "выбрана строка $id" pal_is selected "$id"
+}
+
+# Enter на строке id палитры: выбор, номер последней квитанции — в BEFORE, затем Enter. Иначе WHY.
+pal_enter() {
+  local dir="$1" name="$2" id="$3"
+  pal_select "$dir" "$name" "$id" || return 1
+  receipts_last "$dir/$name.before" || return 1
+  BEFORE="$LAST"
+  to_front "$dir" || return 1
+  key "$dir/keys.log" "$K_ENTER" || {
+    WHY="Enter не отправлен"
+    return 1
+  }
+}
+
+# Строка палитры с квитанцией: pal_run <каталог> <имя> <id> <действие>; первая квитанция после Enter — действие от
+# key без отказа, палитра закрыта. Расхождения — в failures с подписью имени, код 1 — шаг не дошёл до Enter.
+pal_run() {
+  local dir="$1" name="$2" id="$3" action="$4"
+  pal_enter "$dir" "$name" "$id" || {
+    failures+=("$name: $WHY")
+    return 1
+  }
+  if receipts_seq "$dir/$name.after" 1; then
+    [[ "$RECEIPTS" == "$action key нет" ]] ||
+      failures+=("$name: квитанция «${RECEIPTS}», ожидалась «$action key нет»")
+  else
+    failures+=("$name: $WHY")
+  fi
+  wait_overlay "$dir/$name.closed" "палитра закрыта" overlay_none || failures+=("$name: $WHY")
+}
+
+# Мир ws-300 в своём воркспейсе: 345 папок s001…s344 и omega345, s001…s004 в списке, остальные 341 вне списка;
+# id воркспейса — в WS_S, id проектов по названию — в <каталог>/scope-add.stdout.
+WS_S=""
+scope_world() {
+  local dir="$1" n paths=() ids hide=() i=0 id
+  core_cmd "$profile" "$dir/ws-s" workspace new "e2e-navigator-s-$$" --all || fatal "условие пункта: $WHY"
+  WS_S="$(jv "$dir/ws-s.stdout" ok.value.workspace)" || fatal "условие пункта: нет id воркспейса"
+  for n in $(seq -w 1 344); do
+    mkdir -p "$roots/scope/s$n"
+    paths+=("$roots/scope/s$n")
+  done
+  mkdir -p "$roots/scope/omega345"
+  paths+=("$roots/scope/omega345")
+  ctl "$profile" "$dir/scope-add" --json --timeout 60000 project add "${paths[@]}" --workspace "$WS_S" ||
+    fatal "условие пункта: project add 345 папок: $(oneline "$dir/scope-add.stdout" | cut -c 1-300)"
+  ids="$(/usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    print join(" ", map { $_->{project} } @{ $v->{ok}{value}{added} }), "\n"' <"$dir/scope-add.stdout")" ||
+    fatal "условие пункта: нет id добавленных"
+  for id in $ids; do
+    i=$((i + 1))
+  done
+  ((i == 345)) || fatal "условие пункта: добавлено $i проектов, ожидалось 345"
+  for id in $(/usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    print join(" ", map { $_->{project} } grep { $_->{path} !~ m{/s00[1-4]$} } @{ $v->{ok}{value}{added} }), "\n"' \
+    <"$dir/scope-add.stdout"); do
+    hide+=("$id")
+  done
+  ((${#hide[@]} == 341)) || fatal "условие пункта: вне списка ${#hide[@]} проектов, ожидался 341"
+  core_cmd "$profile" "$dir/scope-hide" project hide "${hide[@]}" --workspace "$WS_S" || fatal "условие пункта: $WHY"
+}
+# id добавленного проекта scope_world по имени папки.
+scope_id() {
+  /usr/bin/perl -MJSON::PP -e 'my ($p) = @ARGV; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    for (@{ $v->{ok}{value}{added} }) { if ($_->{path} =~ m{/\Q$p\E$}) { print "$_->{project}\n"; exit 0 } } exit 1' \
+    "$2" <"$1/scope-add.stdout"
+}
+
+# Палитра в области a-main воркспейса пунктов: область b-feat находится (workbench:<id>); проект omega345 другого
+# воркспейса не находится, а строка этого воркспейса — только название с подписью «перейти в воркспейс», её Enter —
+# window.focus_workspace от key и активный воркспейс мира ws-300. Там — 345-й проект omega345 и проект s100 вне списка
+# с пометкой «вне списка». Палитра на Home пустого воркспейса находит воркспейс пунктов, Enter переключает в него.
+item_search_scope() {
+  local item=search-scope dir="$run/search-scope" omega s001 wsh got
+  failures=()
+  log "== $item"
+  scope_world "$dir"
+  omega="$(scope_id "$dir" omega345)" || fatal "условие пункта: нет id omega345"
+  s001="$(scope_id "$dir" s100)" || fatal "условие пункта: нет id s100"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_tree "$dir/at-a1" "маршрут a-main" route_at "$A1" || fatal "условие пункта: $WHY"
+  scope_steps "$dir" "$omega" "$s001"
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/ws-h" workspace new "e2e-navigator-e-$$" --all || fatal "условие пункта: $WHY"
+  wsh="$(jv "$dir/ws-h.stdout" ok.value.workspace)" || fatal "условие пункта: нет id воркспейса"
+  core_cmd "$profile" "$dir/focus-h" workspace focus --target "$wsh" --all || fatal "условие пункта: $WHY"
+  wait_tree "$dir/home" "Home пустого воркспейса" route_home || fatal "условие пункта: $WHY"
+  if pal_find "$dir" home-ws "e2e-navigator-w-$$" "workspace:$ws"; then
+    got="$(pal_row "$dir/home-ws.stdout" "workspace:$ws" detail)"
+    [[ "$got" == "перейти в воркспейс" ]] || failures+=("Home: подпись строки воркспейса «${got}»")
+    if pal_run "$dir" home-run "workspace:$ws" window.focus_workspace; then
+      wait_tree "$dir/home-back" "активный воркспейс пунктов" active_is "$ws" || failures+=("Home: $WHY")
+    fi
+  else
+    failures+=("Home: $WHY")
+  fi
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  core_cmd "$profile" "$dir/reopen" workbench open --target "$A1" --workspace "$ws" || fatal "$item: $WHY"
+  conclude "$item" "a-main: «b-feat» — строка workbench:<b-feat>; «omega345» — строки проекта другого воркспейса нет; «e2e-navigator-s» — строка воркспейса мира ws-300 с подписью «перейти в воркспейс», Enter — window.focus_workspace от key, воркспейс активен; там «omega345» — 345-й проект, «s100» — проект вне списка с подписью «…, вне списка»; Home пустого воркспейса: строка воркспейса пунктов, Enter переключает в него"
+}
+
+scope_steps() {
+  local dir="$1" omega="$2" s001="$3" got
+  pal_find "$dir" bench "b-feat" "workbench:$B2" || failures+=("область b-feat: $WHY")
+  if pal_find "$dir" other "e2e-navigator-s-$$" "workspace:$WS_S"; then
+    got="$(pal_row "$dir/other.stdout" "workspace:$WS_S" detail)"
+    [[ "$got" == "перейти в воркспейс" ]] || failures+=("строка другого воркспейса: подпись «${got}»")
+  else
+    failures+=("строка другого воркспейса: $WHY")
+    return 0
+  fi
+  ui_cmd "$profile" "$dir/foreign.query" ui palette open --query omega345 || fatal "$item: $WHY"
+  wait_overlay "$dir/foreign" "запрос «omega345»" pal_is query omega345 || failures+=("omega345: $WHY")
+  ! pal_has "project:$omega" "$dir/foreign.stdout" ||
+    failures+=("проект omega345 другого воркспейса найден из воркспейса пунктов")
+  pal_find "$dir" other-again "e2e-navigator-s-$$" "workspace:$WS_S" || {
+    failures+=("строка другого воркспейса: $WHY")
+    return 0
+  }
+  pal_run "$dir" switch "workspace:$WS_S" window.focus_workspace || return 0
+  wait_tree "$dir/switched" "активный воркспейс мира ws-300" active_is "$WS_S" || {
+    failures+=("переключение: $WHY")
+    return 0
+  }
+  pal_find "$dir" last "omega345" "project:$omega" || failures+=("345-й проект: $WHY")
+  if pal_find "$dir" outside "s100" "project:$s001"; then
+    got="$(pal_row "$dir/outside.stdout" "project:$s001" detail)"
+    [[ "$got" == *"вне списка" ]] || failures+=("проект s100 вне списка: подпись «${got}»")
+  else
+    failures+=("проект вне списка: $WHY")
+  fi
+}
+# Устаревшая строка: проект zstale в списке воркспейса пунктов найден палитрой и выбран, затем убран из CLI;
+# Enter — сообщение строки статуса ««zstale» больше нет: строка поиска устарела», палитра закрыта, квитанций нет,
+# маршрут прежний.
+item_search_stale() {
+  local item=search-stale dir="$run/search-stale" id want="«zstale» больше нет: строка поиска устарела"
+  failures=()
+  log "== $item"
+  mkdir -p "$roots/zstale"
+  core_cmd "$profile" "$dir/add" project add "$roots/zstale" --title zstale --workspace "$ws" ||
+    fatal "условие пункта: $WHY"
+  id="$(jv "$dir/add.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_tree "$dir/at-a1" "маршрут a-main" route_at "$A1" || fatal "условие пункта: $WHY"
+  if pal_find "$dir" find zstale "project:$id" && pal_select "$dir" pick "project:$id"; then
+    core_cmd "$profile" "$dir/remove" project remove "$id" --workspace "$ws" || fatal "$item: $WHY"
+    receipts_last "$dir/run.before" || fatal "$item: $WHY"
+    BEFORE="$LAST"
+    to_front "$dir" || fatal "$item: $WHY"
+    key "$dir/keys.log" "$K_ENTER" || fatal "$item: Enter не отправлен"
+    wait_ui "$dir/note" "в строке статуса «${want}»" status_is "$want" || failures+=("Enter: $WHY")
+    wait_overlay "$dir/closed" "палитра закрыта" overlay_none || failures+=("Enter: $WHY")
+    receipts_count "$dir" run 0 || failures+=("Enter: $WHY")
+    [[ "$(route_of "$dir/route")" == "$A1" ]] || failures+=("после Enter маршрут не a-main")
+  else
+    failures+=("zstale: $WHY")
+  fi
+  overlay_clear "$dir"
+  conclude "$item" "zstale найден и выбран, project remove из CLI; Enter — «${want}» в строке статуса, палитра закрыта, квитанций ui.receipts нет, маршрут a-main"
+}
+
+# Точка истории под курсором и размер: «точек|курсор|область панель под курсором» по ui.history; иначе «?».
+hist_of() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" ui history get || {
+    echo "?"
+    return 0
+  }
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $h = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{history} or exit 1;
+    my @p = @{ $h->{points} }; my $c = $h->{cursor};
+    exit 1 unless defined $c; print scalar(@p), "|$c|$p[$c]{workbench} $p[$c]{panel}\n"' <"$1.stdout" 2>/dev/null ||
+    echo "?"
+}
+# Опрос ui.history до want; иначе WHY.
+hist_wait() {
+  local prefix="$1" want="$2" deadline got="?"
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    got="$(hist_of "$prefix")"
+    [[ "$got" != "$want" ]] || return 0
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс ui.history «${got}», ожидалось «${want}» (точек|курсор|точка под курсором)"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+# Опрос ui.history до точки «область панель» под курсором; чтение «точек|курсор|точка» — в HIST, иначе WHY.
+HIST=""
+hist_at() {
+  local prefix="$1" want="$2" deadline
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    HIST="$(hist_of "$prefix")"
+    [[ "${HIST##*|}" != "$want" ]] || return 0
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс под курсором ui.history не точка «${want}»: «${HIST}»"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+# Панель с фокусом раскладки открытой области; пусто — не прочитана.
+focused_panel() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || return 0
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    my $f = $v->{ok}{value}{layout}{focus} or exit 1; print "$f->[-1]\n"' <"$1.stdout" 2>/dev/null || true
+}
+
+# История переходов и палитра: истории воркспейса пунктов и второго воркспейса заполнены заранее (в каждом фокус
+# навигатора, затем терминала). Переход из палитры в a-feat того же воркспейса — workbench.open от key, точка
+# a-feat в конце истории; Ctrl-o возвращает к a-main и прежней панели. Переход из палитры во второй воркспейс —
+# window.focus_workspace от key: его история прежняя (число точек, курсор, точка), после возврата CLI прежняя и история
+# воркспейса пунктов.
+item_search_history() {
+  local item=search-history dir="$run/search-history" p2 h2 nav2 term2 h1 n1 c1 at1 cap mid got
+  failures=()
+  log "== $item"
+  mkdir -p "$roots/hist"
+  core_cmd "$profile" "$dir/add" project add "$roots/hist" --title "hist-$$" --workspace "$ws2" ||
+    fatal "условие пункта: $WHY"
+  p2="$(jv "$dir/add.stdout" ok.value.project)" || fatal "условие пункта: нет id проекта"
+  ctl "$profile" "$dir/bench" --json --timeout "$CTL_TIMEOUT_MS" workbench new --target "$p2" h-main \
+    --workspace "$ws2" || fatal "условие пункта: workbench new h-main: $(oneline "$dir/bench.stdout")"
+  h2="$(jv "$dir/bench.stdout" ok.value.workbench)" || fatal "условие пункта: нет id области"
+  core_cmd "$profile" "$dir/focus-2" workspace focus --target "$ws2" --all || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/open-2" workbench open --target "$h2" --workspace "$ws2" || fatal "условие пункта: $WHY"
+  wait_tree "$dir/at-h2" "маршрут h-main" route_at "$h2" || fatal "условие пункта: $WHY"
+  ctl "$profile" "$dir/layout-2" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || fatal "условие пункта: query.layout"
+  nav2="$(jv "$dir/layout-2.stdout" ok.value.layout.navigator)" || fatal "условие пункта: нет навигатора h-main"
+  term2="$(jv "$dir/layout-2.stdout" "ok.value.panels[plugin=terminal].id")" || fatal "условие пункта: нет терминала h-main"
+  core_cmd "$profile" "$dir/nav-2" panel focus "$nav2" --workspace "$ws2" || fatal "условие пункта: $WHY"
+  hist_at "$dir/h2-nav" "$h2 $nav2" || fatal "условие пункта: история второго воркспейса: $WHY"
+  core_cmd "$profile" "$dir/term-2" panel focus "$term2" --workspace "$ws2" || fatal "условие пункта: $WHY"
+  hist_at "$dir/h2-term" "$h2 $term2" || fatal "условие пункта: история второго воркспейса: $WHY"
+  h2="$HIST"
+  core_cmd "$profile" "$dir/focus-1" workspace focus --target "$ws" --all || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/open-1" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_tree "$dir/at-a1" "маршрут a-main" route_at "$A1" || fatal "условие пункта: $WHY"
+  nav_focus "$dir" "$item"
+  hist_at "$dir/h1-nav" "$A1 $NAV" || fatal "условие пункта: история воркспейса пунктов: $WHY"
+  ctl "$profile" "$dir/layout-1" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || fatal "условие пункта: query.layout"
+  got="$(jv "$dir/layout-1.stdout" "ok.value.panels[plugin=terminal].id")" || fatal "условие пункта: нет терминала a-main"
+  core_cmd "$profile" "$dir/term-1" panel focus "$got" --workspace "$ws" || fatal "условие пункта: $WHY"
+  at1="$A1 $got"
+  hist_at "$dir/h1-term" "$at1" || fatal "условие пункта: история воркспейса пунктов: $WHY"
+  h1="$HIST"
+  n1="${h1%%|*}"
+  c1="$(cut -d '|' -f 2 <<<"$h1")"
+  [[ "$n1" =~ ^[0-9]+$ && "$c1" == $((n1 - 1)) && "${h2%%|*}" -ge 2 ]] ||
+    fatal "условие пункта: истории не заполнены или курсор не в конце: «${h1}», «${h2}»"
+  log "$item: история пунктов «${h1}», второго воркспейса «${h2}»"
+  cap=$((n1 + 1))
+  ((cap <= 100)) || cap=100
+  if pal_find "$dir" bench a-feat "workbench:$A2" && pal_run "$dir" jump "workbench:$A2" workbench.open; then
+    wait_tree "$dir/at-a2" "маршрут a-feat" route_at "$A2" || failures+=("переход в a-feat: $WHY")
+    got="$(focused_panel "$dir/a2-focus")"
+    hist_wait "$dir/h1-jump" "$cap|$((cap - 1))|$A2 $got" || failures+=("переход в a-feat: $WHY")
+    if press "$dir" back history.back "$K_O" control; then
+      [[ "$OUTCOME" == ok ]] || failures+=("Ctrl-o: отказ $OUTCOME")
+      wait_tree "$dir/at-back" "маршрут a-main" route_at "$A1" || failures+=("Ctrl-o: $WHY")
+      hist_wait "$dir/h1-back" "$cap|$((cap - 2))|$at1" || failures+=("Ctrl-o: $WHY")
+    else
+      failures+=("Ctrl-o: $WHY")
+    fi
+  fi
+  mid="$(hist_of "$dir/h1-mid")"
+  if pal_find "$dir" other "e2e-navigator-v-$$" "workspace:$ws2" && pal_run "$dir" switch "workspace:$ws2" window.focus_workspace; then
+    wait_tree "$dir/at-2" "активный второй воркспейс" active_is "$ws2" || failures+=("переход во второй воркспейс: $WHY")
+    hist_wait "$dir/h2-after" "$h2" || failures+=("история второго воркспейса после перехода: $WHY")
+  fi
+  overlay_clear "$dir"
+  core_cmd "$profile" "$dir/back-1" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  wait_tree "$dir/at-1" "активный воркспейс пунктов" active_is "$ws" || failures+=("возврат CLI: $WHY")
+  hist_wait "$dir/h1-after" "$mid" || failures+=("история воркспейса пунктов после смены воркспейса: $WHY")
+  core_cmd "$profile" "$dir/reopen" workbench open --target "$A1" --workspace "$ws" || fatal "$item: $WHY"
+  conclude "$item" "истории заполнены заранее (пунктов «${h1}», второго «${h2}»); палитра → a-feat: workbench.open от key, точка a-feat под курсором в конце; Ctrl-o — history.back от key, a-main с прежней панелью; палитра → второй воркспейс: window.focus_workspace от key, его история «${h2}» без изменений; после возврата история воркспейса пунктов «${mid}» без изменений"
+}
+
+# Строка провайдера демо-плагина: выдача палитры по группам провайдеров хоста и плагина — заголовок группы, число
+# строк и пространство id строк каждой категории (prj — project, cmd — command и действия панели, proj — workbench,
+# ws — workspace, panel — panel, demo — demo-list); «Демо» — восемь строк «Демо: список». Enter на строке «Бета»
+# — panel.open от key, открыта панель demo-list с data.key b.
+item_search_provider_public() {
+  local item=search-provider-public dir="$run/search-provider-public" cat want got demo key
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open" workbench open --target "$A1" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_tree "$dir/at-a1" "маршрут a-main" route_at "$A1" || fatal "условие пункта: $WHY"
+  pal_find "$dir" all "" "workbench:$A1" || {
+    record "$item" fail "палитра: $WHY"
+    overlay_clear "$dir"
+    return 0
+  }
+  for cat in prj:Проекты:project cmd:Команды:command proj:Рабочие\ области:workbench ws:Воркспейсы:workspace \
+    panel:Панели:panel demo:Демо:demo-list; do
+    want="${cat#*:}"
+    ui_cmd "$profile" "$dir/cat-${cat%%:*}" ui palette open --query "" --category "${cat%%:*}" ||
+      { failures+=("категория ${cat%%:*}: $WHY"); continue; }
+    if wait_overlay "$dir/at-${cat%%:*}" "категория ${cat%%:*}" pal_is category "${cat%%:*}"; then
+      got="$(pal_groups "$dir/at-${cat%%:*}.stdout" 2>/dev/null || echo "?")"
+      case "${cat%%:*}" in
+        cmd) [[ "$got" =~ ^Команды:[0-9]+:(-,)?command$ ]] || failures+=("категория cmd: «${got}»") ;;
+        demo) [[ "$got" == "Демо:8:demo-list" ]] || failures+=("категория demo: «${got}», ожидалось «Демо:8:demo-list»") ;;
+        *) [[ "$got" =~ ^${want%%:*}:[0-9]+:${want#*:}$ && "$got" != *":0:"* ]] ||
+          failures+=("категория ${cat%%:*}: «${got}», ожидалась одна группа «${want%%:*}» со строками ${want#*:}:…") ;;
+      esac
+    else
+      failures+=("категория ${cat%%:*}: $WHY")
+    fi
+  done
+  got="$(pal_row "$dir/at-demo.stdout" demo-list:b detail)|$(pal_row "$dir/at-demo.stdout" demo-list:b title)"
+  [[ "$got" == "Демо: список|Бета" ]] || failures+=("строка demo-list:b: «${got}», ожидалось «Демо: список|Бета»")
+  if pal_run "$dir" run demo-list:b panel.open; then
+    if demo="$(wait_panel "$dir" demo-list)"; then
+      ctl "$profile" "$dir/demo" --json --timeout "$CTL_TIMEOUT_MS" panel get "$demo" --all || true
+      key="$(jv "$dir/demo.stdout" ok.value.data.key 2>/dev/null || echo нет)"
+      [[ "$key" == b ]] || failures+=("панель demo-list $demo: data.key «${key}», ожидалось b ($(oneline "$dir/demo.stdout" | cut -c 1-300))")
+      core_cmd "$profile" "$dir/close-demo" panel close "$demo" --workspace "$ws" || failures+=("закрытие demo-list: $WHY")
+    else
+      failures+=("Enter на «Бета»: $WHY")
+    fi
+  fi
+  overlay_clear "$dir"
+  conclude "$item" "категории палитры по группам провайдеров: Проекты — project:, Команды — command: и действия панели, Рабочие области — workbench:, Воркспейсы — workspace:, Панели — panel:, Демо — восемь строк demo-list: с подписью «Демо: список»; Enter на «Бета» — panel.open от key, панель demo-list с data.key b"
+}
+
+# :go командной строки (ui cmdline run) в своём воркспейсе: проекты orbit, a и a/b; области deploy-x и feature/sso
+# у orbit, b/c у a, c у a/b. go deploy-x, go feature/sso, go orbit/deploy-x — исход run, маршрут — область;
+# go a/b/c — ambiguous с двумя id в сообщении, маршрут прежний; go <id> каждого варианта открывает его; go zz-none —
+# missing.
+item_cmdline_go() {
+  local item=cmdline-go dir="$run/cmdline-go" wsg po pa pab dx fs bc c ids x
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/ws" workspace new "e2e-navigator-g-$$" --all || fatal "условие пункта: $WHY"
+  wsg="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "условие пункта: нет id воркспейса"
+  mkdir -p "$roots/go/orbit" "$roots/go/a" "$roots/go/ab"
+  po="$(go_project "$dir" "$wsg" orbit orbit)" || fatal "условие пункта: $WHY"
+  pa="$(go_project "$dir" "$wsg" a a)" || fatal "условие пункта: $WHY"
+  pab="$(go_project "$dir" "$wsg" ab a/b)" || fatal "условие пункта: $WHY"
+  dx="$(go_bench "$dir" "$wsg" "$po" deploy-x)" || fatal "условие пункта: $WHY"
+  fs="$(go_bench "$dir" "$wsg" "$po" feature/sso)" || fatal "условие пункта: $WHY"
+  bc="$(go_bench "$dir" "$wsg" "$pa" b/c)" || fatal "условие пункта: $WHY"
+  c="$(go_bench "$dir" "$wsg" "$pab" c)" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/focus" workspace focus --target "$wsg" --all || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/open" workbench open --target "$c" --workspace "$wsg" || fatal "условие пункта: $WHY"
+  wait_tree "$dir/at-c" "маршрут c" route_at "$c" || fatal "условие пункта: $WHY"
+  go_run "$dir" name "go deploy-x" run "$dx"
+  go_run "$dir" branch "go feature/sso" run "$fs"
+  go_run "$dir" pair "go orbit/deploy-x" run "$dx"
+  go_run "$dir" clash "go a/b/c" ambiguous "$dx"
+  ids="$(grep -oE '— [0-9a-f-]{36}' <<<"$GO_MSG" | sed 's/^— //' | tr '\n' ' ')" || true
+  [[ " $ids " == *" $bc "* && " $ids " == *" $c "* && "$(wc -w <<<"$ids" | tr -d ' ')" == 2 ]] ||
+    failures+=("go a/b/c: в сообщении id «${ids}», ожидались b/c $bc и c $c")
+  for x in $ids; do
+    go_run "$dir" "id-$x" "go $x" run "$x"
+  done
+  go_run "$dir" missing "go zz-none" missing "${x:-$c}"
+  [[ "$GO_MSG" == "Нет рабочей области «zz-none»" ]] || failures+=("go zz-none: сообщение «${GO_MSG}»")
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  core_cmd "$profile" "$dir/reopen" workbench open --target "$A1" --workspace "$ws" || fatal "$item: $WHY"
+  conclude "$item" "ui cmdline run: go deploy-x, go feature/sso (область с именем ветки), go orbit/deploy-x — run, маршрут — область; go a/b/c (a + b/c и a/b + c) — ambiguous с id обеих в сообщении, маршрут прежний; go <id> каждого — run, маршрут — выбранная; go zz-none — missing «Нет рабочей области «zz-none»»"
+}
+
+# Проект :go: go_project <каталог> <воркспейс> <папка> <название>, id печатается; иначе WHY.
+go_project() {
+  ctl "$profile" "$1/project-$3" --json --timeout "$CTL_TIMEOUT_MS" project add "$roots/go/$3" --title "$4" \
+    --workspace "$2" || {
+    WHY="project add $4: $(oneline "$1/project-$3.stdout") $(oneline "$1/project-$3.stderr")"
+    return 1
+  }
+  jv "$1/project-$3.stdout" ok.value.project
+}
+# Область :go: go_bench <каталог> <воркспейс> <проект> <имя>, id печатается; иначе WHY.
+go_bench() {
+  local file="$1/bench-${4//\//_}"
+  ctl "$profile" "$file" --json --timeout "$CTL_TIMEOUT_MS" workbench new --target "$3" "$4" --workspace "$2" || {
+    WHY="workbench new $4: $(oneline "$file.stdout") $(oneline "$file.stderr")"
+    return 1
+  }
+  jv "$file.stdout" ok.value.workbench
+}
+# Шаг :go: go_run <каталог> <имя> <текст> <исход> <маршрут после>; сообщение — в GO_MSG. Расхождения — в failures.
+GO_MSG=""
+go_run() {
+  local dir="$1" name="$2" text="$3" want="$4" route="$5" got
+  GO_MSG=""
+  if ! ctl "$profile" "$dir/$name" --json --timeout "$CTL_TIMEOUT_MS" ui cmdline run "$text"; then
+    failures+=("$text: ui cmdline run: $(oneline "$dir/$name.stdout") $(oneline "$dir/$name.stderr")")
+    return 0
+  fi
+  got="$(jv "$dir/$name.stdout" ok.ui.cmdline.outcome || echo нет)"
+  GO_MSG="$(jv "$dir/$name.stdout" ok.ui.cmdline.message 2>/dev/null || echo нет)"
+  [[ "$got" == "$want" ]] || failures+=("$text: исход «${got}», ожидался $want ($(oneline "$dir/$name.stdout" | cut -c 1-300))")
+  wait_tree "$dir/$name.route" "маршрут $route" route_at "$route" || failures+=("$text: $WHY")
+}
+
 prepare
 preconditions
 setup_main
@@ -4527,6 +5029,11 @@ item_cli_move_notify
 item_forget_bulk
 item_switcher
 item_workbench_new
+item_search_scope
+item_search_stale
+item_search_history
+item_search_provider_public
+item_cmdline_go
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
   quit_owner "$profile" "$run/cleanup" "$owner_pid"

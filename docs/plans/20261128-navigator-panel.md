@@ -2819,11 +2819,16 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`, `scripts/e2e/keyboard.sh`
 
-- [ ] пункты `search-scope`, `search-stale`, `search-history`, `search-provider-public`, `cmdline-go`, `palette-latency-345`; прогон `navigator.sh` и `keyboard.sh`: пункты задачи `pass`, `palette-latency-345` записан без вердикта
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 49».
+
+⚠️ Решение исполнителя: `palette-latency-345` — `pass` с числами без вердикта бюджета, мир `ws-300` строится в своём воркспейсе (345 проектов, 4 в списке) после пунктов меток и до пунктов среза 13; переключение воркспейса строкой палитры судится квитанцией `window.focus_workspace`; журнал, «Task 49».
+
+- [x] пункты `search-scope`, `search-stale`, `search-history`, `search-provider-public`, `cmdline-go`, `palette-latency-345`; прогон `navigator.sh` и `keyboard.sh`: пункты задачи `pass`, `palette-latency-345` записан без вердикта (`DONE_STAGE=12`; `navigator.sh` — код 0, 33 `pass`, `target/e2e/navigator/20261202-235147-58487/`; `keyboard.sh` — 49 `pass`, `palette-latency-345` записан: блоки B открытие p95 22,76 и 22,44 мс, закрытие 30,38 и 31,79; единственный `fail` — перенятый `palette-latency`, рубеж задачи 50; `target/e2e/keyboard/20261202-235453-72569/`)
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` (код 2: `fmt` и `clippy` прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`, `status.hint.*` коммита `412016b7`; добор `--no-fail-fast` — 170 прошли, тот же отказ; `task-49/check-fast-1.log`, `test-e2e-nff.log`)
 
 ### Task 50: Рубеж этапа 12
 
+Передача задачи 49: полный `keyboard.sh` с `palette-latency-345` идёт около 11 минут вместо около 7 — `make e2e` длиннее примерно на 4 минуты; `palette-latency-345` на мире `ws-300` в полном прогоне — блоки B открытие p95 22,76 и 22,44 мс, закрытие 30,38 и 31,79 (без вердикта). Журнал, «Task 49».
 Передача задачи 45: `palette-latency` на встроенном экране 120 Гц до провайдеров уже `fail` — закрытие p95 блоков B 22,99 и 22,43 мс, открытие 17,31 и 14,98 мс (`target/e2e/keyboard/20261202-211557-8135/`); это перенятый отказ бэклога `palette-close-latency-over-budget` с решением владельца 2026-11-29, сравнивать с этой базой. `make check` может остановить перемежающийся `leftover_sockets_are_replaced_by_new_owner_only` (бэклог `instance-leftover-socket-test-accepts-connect`) — добирать `--no-fail-fast`. База ключей сверки вне `status.*` — `target/runs/20261128-navigator-panel/task-45/cur.keys` (встроенный экран).
 
 - [ ] `make check`

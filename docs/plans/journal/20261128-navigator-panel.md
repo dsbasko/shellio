@@ -4599,3 +4599,47 @@
   - Прогон 1 (`target/e2e/keyboard/20261202-232930-92606/`, `task-48.4/kb-1.log`): `palette-open`, `palette-no-results`, `palette-space-text`, `palette-return`, `overlay-keys-blocked`, `palette-run`, `palette-open-panel`, `palette-split-axis`, `palette-args`, `palette-run-focus`, `palette-shadow-click`, `cmdline-run`, `cmdline-unknown` — `pass`; `palette-filter-tab` — `fail` от `pal_ring` без `-Mutf8`.
   - Прогон 2 после правки (`target/e2e/keyboard/20261202-233111-1648/`, `task-48.4/kb-2.log`): `palette-filter-tab` — `pass` (группы `all` «Команды+Демо+Панели+Воркспейсы+Проекты», круг `prj, cmd, ws, panel, demo`, `matched` 24 = 24), `palette-run` — `pass`.
 - `make check-fast PKGS="shellio-e2e"` — код 2 (`check-fast-1.log`): `fmt` и `clippy` workspace прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (14 ключей `status.hint.*`, коммит `412016b7`, бэклог `status-line-v2-breaks-recorded-window-coverage`). Добор `cargo test --locked -p shellio-e2e --no-fail-fast` — 170 прошли, тот же единственный отказ (`test-e2e-nff.log`).
+
+## Task 49
+
+Итерация 2026-12-02, с 23:33: пункты поиска `navigator.sh` и `palette-latency-345` `keyboard.sh`. Сырые выводы — `target/runs/20261128-navigator-panel/task-49/`. AeroSpace не запущен, источник ввода ABC, встроенный экран 120 Гц.
+
+### Пункты `navigator.sh`
+
+- `DONE_STAGE=12`: пункты этапа 12 обязательны. Они идут после `workbench-new` на основном профиле, каждый ставит свою сцену CLI и возвращает воркспейс пунктов с `a-main`.
+- Палитра открывается `Cmd-k` (`palette.open` от key), запрос ставит `ui palette open --query`, строка выбирается стрелками по разнице номеров строки и выбранной в `ui.overlay`, затем `Enter`. Строки судятся по id пространства провайдера.
+- Переключение воркспейса строкой палитры пишет квитанцию `window.focus_workspace` от key: это имя действия `Core { WorkspaceFocus }`, а не `workspace.focus`. Проект — `project.open`, область — `workbench.open`.
+- `search-scope`: свой воркспейс мира `ws-300` — 345 папок `s001`…`s344` и `omega345` одним `project add`, в списке `s001`…`s004`, 341 скрыты. Из `a-main` воркспейса пунктов «b-feat» даёт `workbench:<b-feat>`; «omega345» строки проекта другого воркспейса не даёт; строка воркспейса мира — только название с подписью «перейти в воркспейс», `Enter` переключает. Там «omega345» находит 345-й проект, «s100» — проект вне списка с подписью «1 репозиторий, вне списка». Затем новый пустой воркспейс `e2e-navigator-e-<pid>` (Home, `route: workspace_home`): палитра находит воркспейс пунктов, `Enter` переключает в него.
+  - Первый прогон оставлял в списке первые четыре проекта ответа `added` и судил «вне списка» по `s001` — проекту, который сам оставил в списке (подпись «1 репозиторий»). Теперь в списке `s001`…`s004` по пути, вне списка судится `s100`.
+- `search-stale`: проект `zstale` добавлен в список, найден и выбран; `project remove` из CLI, затем `Enter` — сообщение строки статуса ««zstale» больше нет: строка поиска устарела», палитра закрыта, квитанций после `Enter` нет (`run_palette_row` выходит до `run_action_with`, передача задачи 48.2), маршрут `a-main`.
+- `search-history`: во втором воркспейсе проект `hist-<pid>` с областью `h-main`, фокус навигатора, затем терминала; в воркспейсе пунктов — навигатор, затем терминал `a-main`. Условие — курсор каждой истории в конце. Палитра → `a-feat`: `workbench.open` от key, точек на одну больше (не больше 100), под курсором `a-feat` с её панелью. `Ctrl-o` — `history.back` от key, `a-main` и точка терминала. Палитра → второй воркспейс: `window.focus_workspace` от key, его история («точек|курсор|точка») та же, что до перехода. После возврата CLI история воркспейса пунктов та же, что после `Ctrl-o`.
+- `search-provider-public`: категории `ui palette open --query "" --category <id>` по очереди — одна группа и пространство id её строк: «Проекты» — `project:`, «Команды» — `command:` и действия панели без пространства, «Рабочие области» — `workbench:`, «Воркспейсы» — `workspace:`, «Панели» — `panel:`, «Демо» — восемь строк `demo-list:` с подписью «Демо: список». `Enter` на `demo-list:b` — `panel.open` от key, панель `demo-list` с `data.key` `b` (`panel get`); панель закрывается.
+- `cmdline-go`: свой воркспейс, проекты `orbit`, `a` и `a/b` (название с `/` CLI принимает), области `deploy-x` и `feature/sso` у `orbit`, `b/c` у `a`, `c` у `a/b`. `go deploy-x`, `go feature/sso`, `go orbit/deploy-x` — исход `run`, маршрут — область. `go a/b/c` — `ambiguous`, в сообщении id обеих (после `— `), маршрут прежний; `go <id>` каждой — `run` и её маршрут. `go zz-none` — `missing` «Нет рабочей области «zz-none»».
+  - Первый прогон резал id из сообщения `cut -c 5-`: `cut` считал знаки, «— » — два знака, и `5-` снимал ещё «01» с начала id. Теперь `sed 's/^— //'`.
+
+### `palette-latency-345`
+
+- Необязательный пункт `keyboard.sh` (срез 0), вызывается после пунктов меток, до пунктов среза 13: свой воркспейс с тем же миром (345 проектов, 4 в списке), область `l-main` в `s001` открыта; та же серия A B B A, что `palette-latency`, вердикта бюджета нет, `pass` — числа записаны. Затем прежний воркспейс и область пункта. Без встроенного экрана 120 Гц — `not_run`. `pal_line` получил необязательный каталог пункта.
+
+### Прогоны
+
+- Бандл — `make bundle` на `271e00bf` (код 0, продукт задачей не менялся).
+- Пункты отлаживались временными копиями сценариев с урезанным списком пунктов после `setup_main` (запуск из `scripts/e2e/`, удалены после прогонов), через `scripts/e2e/with-latin-input.sh`; код копий 3 — обязательные пункты вне выборки `not_run`.
+  - `navigator.sh`, прогон 1 (`target/e2e/navigator/20261202-234202-18643/`, `nav-t-1.log`): `search-stale`, `search-provider-public` — `pass`; `search-scope`, `search-history` — `fail` от имени квитанции (`window.focus_workspace`), `search-scope` ещё от скрытия по порядку `added`; `cmdline-go` — `fail` от разбора id.
+  - Прогон 2 (`20261202-234251-22846/`, `nav-t-2.log`): четыре `pass`, `cmdline-go` — `fail`: маршрут после `go zz-none` ждался по пустому id (хвостовой пробел списка).
+  - Прогон 3 (`20261202-234314-26302/`, `nav-t-3.log`): все пять — `pass`.
+  - `keyboard.sh` (`target/e2e/keyboard/20261202-234413-30012/`, `kb-t-1.log`): `palette-latency-345` — `pass`, числа записаны. Блоки B: открытие p95 16,92 и 17,09 мс, закрытие p95 23,26 и 24,54 мс; блоки A: открытие 19,27 и 17,98, закрытие 23,32 и 20,50. База `palette-latency` задачи 45 на прежней сцене — открытие 17,31 и 14,98, закрытие 22,99 и 22,43: на мире `ws-300` открытие и закрытие в пределах того же класса, бюджет судит `palette-latency` (бэклог `palette-close-latency-over-budget`).
+- Полный `navigator.sh`, прогон 1 (`target/e2e/navigator/20261202-234822-44951/`, `navigator-1.log`) — код 1, ошибка исполнения условия `search-scope`: имя пустого воркспейса `e2e-navigator-h-<pid>` уже занято воркспейсом пункта `home`. Пустой воркспейс пункта переименован в `e2e-navigator-e-<pid>`.
+- Полный `navigator.sh`, прогон 2 (`target/e2e/navigator/20261202-235147-58487/`, `navigator-2.log`) — код 0: 33 `pass`, все обязательные пункты этапов 4–12; `not_run` — `nav-collapse` и пункты этапа 13.
+- Полный `keyboard.sh` (`target/e2e/keyboard/20261202-235453-72569/`, `keyboard-1.log`) — код 3: 49 `pass`, `palette-latency-345` — `pass` (числа записаны); единственный `fail` — перенятый `palette-latency` (блоки B: открытие p95 16,95 и 17,14 мс, закрытие 23,35 и 23,19), класс бэклога `palette-close-latency-over-budget`, его судит рубеж задачи 50; `not_run` — `exit-chord-hid`, `folder-drop-hid` (наблюдает человек). Пункты среза 13 после `palette-latency-345` прошли.
+- `palette-latency-345` в полном прогоне: блоки A — открытие p95 27,87 и 27,90 мс, закрытие 28,70 и 29,58. Блоки B (p95, мс):
+
+  | Прогон | Открытие | Закрытие |
+  | --- | --- | --- |
+  | `palette-latency`, полный прогон | 16,95 / 17,14 | 23,35 / 23,19 |
+  | `palette-latency-345`, тот же владелец и профиль | 22,76 / 22,44 | 30,38 / 31,79 |
+  | `palette-latency-345`, свежий профиль (`kb-t-1.log`) | 16,92 / 17,09 | 23,26 / 24,54 |
+
+  Причина роста в полном прогоне не проверена: кандидат — состояние профиля прежних пунктов вместе с миром `ws-300`. Вердикта у пункта нет, бюджет судит `palette-latency` на прежней сцене. Наблюдение дописано в бэклог `palette-close-latency-over-budget`.
+- Полный `keyboard.sh` с `palette-latency-345` идёт около 11 минут вместо около 7.
+- `make check-fast PKGS="shellio-e2e"` — код 2 (`check-fast-1.log`): `fmt` и `clippy` workspace прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (`status.hint.*` коммита `412016b7`, бэклог `status-line-v2-breaks-recorded-window-coverage`). Добор `cargo test --locked -p shellio-e2e --no-fail-fast` — 170 прошли, тот же единственный отказ (`test-e2e-nff.log`).
