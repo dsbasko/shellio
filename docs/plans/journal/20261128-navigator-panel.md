@@ -3218,3 +3218,33 @@
 - `cargo test -p shellio` (`test-shellio.log`) — код 0.
 - `make check-fast PKGS="shellio shellio-appkit shellio-control shellioctl"` (`check-fast.log`) — код 0 с первого прогона.
 - Поправка комментариев `on_project_picker`, `run_picker_row`, `on_form_intent` после рубежа: `cargo fmt --check`, `cargo clippy -p shellio --all-targets` (`clippy-amend.log`) — код 0.
+
+## Task 34.4
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-34.4/`.
+
+### Порт
+
+- `Ui::unresolved_folders(launch::Unresolved)` — новый вызов порта; `AppUi` ставит `window_ui::unresolved_folders` в очередь главного потока и ждёт его. `NoUi` (`bin/shellio-owner-fixture.rs`) и `RaceUi` (`tests/mode_race.rs`) — пустые реализации, вне списка файлов задачи: `clippy --all-targets` собирает все реализации порта.
+- `launch::open_folder_replies` отдаёт `FolderReplies` — целевой воркспейс группы и ответы по порядку; `open_folders` заменён на `folder_outcomes(replies)`, папки открываются один раз, квитанция строится из тех же ответов. `on_drop` берёт `.replies`, поведение перетаскивания не меняется.
+- `launch::unresolved` выбирает ответы `choice_required`, `workspace_deleted`, `folder_missing`; без них или без целевого воркспейса вызова порта нет.
+- `Launcher::launch`: открытие → `activate` → `unresolved_folders` → квитанция. Порт зовётся после активации: `open_catalog` отказывает скрытому окну, а при собственном запуске окно до `activate` не показано.
+- ⚠️ Воркспейс формы — цель группы, а не активный зеркала: в группе `notes`, `old`, `fresh` первого прогона (`run-1/`) папка `old` дала `other_workspace` и сменила активный на «Третий», `fresh` вернула его; при другом порядке форма назвала бы чужой воркспейс.
+- ⚠️ Несколько папок без пути вперёд — одна форма предложений (`catalog_form::open_replies` складывает пути в один `Taken`), уведомление — на каждую `folder_missing`: второй `open_catalog` упёрся бы в модальность первого и пропал.
+
+### Тесты
+
+- `owner::tests::launch_hands_folders_without_a_route_to_the_window_after_activation`: ядро в памяти, «Первый» с убранным `/src/notes`, активный «Второй»; запуск `/src/notes`, `/src/fresh` — порядок вызовов `activate`, `unresolved`, в порт — цель «Второй» и `choice_required` пути, квитанция `choice_required`, `created` без отказов; запуск одной новой папки — только `activate`.
+- `catalog_form::tests::a_group_of_folders_gives_one_offer_and_a_notification_per_missing_folder`.
+
+### Дымовой прогон
+
+- `make bundle` (`bundle.log`, код 0), `cargo build -p shellioctl`, `smoke.sh` под `scripts/e2e/with-latin-input.sh` (`smoke-steps.log`, снимки `second.inspect.json`, `first.inspect.json`). Профиль временный: «Основной» с `alpha`, «Второй» с убранным `notes`, «Третий» с убранным `old` удалён, активный «Основной».
+- Второй запуск `shellio notes old fresh`: квитанция прежняя (`choice_required`, `workspace_deleted`, `created`), код 0. `ui overlay` — `sheet (catalog) Добавить проект в «Основной», ввод у него`; строки `folders.row.1` «Убран из каталога в «Второй»» с «Вернуть там», `folders.row.2` «Принадлежит удалённому воркспейсу «Третий»» с «Вернуть воркспейс».
+- Первый запуск владельца с аргументом `notes` на том же профиле: та же форма с одной строкой — порт после показа окна работает и при собственном запуске.
+- `not_run`: `folder_missing` из запуска — путь, которого нет, ядро отказывает на разрешении корня (`FsRootResolver::resolve` → `NotFound`) до исхода; исход достижим только гонкой между разрешением и пробой. Разбор покрыт `open_replies` и тестом `open_outcome` задачи 34.
+- Замечено: перетаскивание (`on_drop`, `ui.drop`) те же исходы не разбирает — бэклог `drop-folder-outcomes-skip-the-offer-form`.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio"` (`check-fast.log`) — код 0 с первого прогона.

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
-use shellio::launch::WindowMode;
+use shellio::launch::{Unresolved, WindowMode};
 use shellio::owner::{self, Handoff, MirrorSink, Reopen, Ui};
 use shellio_appkit::{App, Delegate, MainThread, Reopened, Transfer};
 use shellio_control::{Activation, UiGate, UiRefusal, UiReply, UiRequest};
@@ -163,6 +163,11 @@ impl Ui for AppUi {
             // Главный поток не выполнил вызов: UI уже нет.
             None => Activation::NoUi,
         }
+    }
+
+    async fn unresolved_folders(&self, folders: Unresolved) {
+        self.on_main(move |_| window_ui::unresolved_folders(&folders))
+            .await;
     }
 
     async fn ui_request(&self, request: UiRequest, gate: UiGate) -> Result<UiReply, UiRefusal> {

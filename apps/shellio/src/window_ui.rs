@@ -3448,7 +3448,7 @@ fn on_drop(paths: Vec<std::path::PathBuf>) -> bool {
         .map(|path| path.display().to_string())
         .collect();
     runtime.spawn(async move {
-        let replies = launch::open_folder_replies(&core, paths).await;
+        let replies = launch::open_folder_replies(&core, paths).await.replies;
         defer(move |_| {
             let mut file = false;
             for (_, reply) in &replies {
@@ -6040,15 +6040,32 @@ fn open_outcome(sent: &Command, reply: &Reply) {
         Some(Next::Taken(taken)) => {
             open_catalog(Stage::Taken(taken));
         }
-        Some(Next::Missing(project)) => {
-            let posted = with_mirror_state(|state| {
-                NOTIFICATIONS.with(|stream| stream.borrow_mut().folder_missing(state?, project))
-            });
-            if posted.is_some() {
-                with_window(OwnerWindow::bump);
-            }
-        }
+        Some(Next::Missing(project)) => folder_missing(project),
         _ => {}
+    }
+}
+
+/// Уведомление «Папка не найдена» проекта `project` с «Убрать из каталога».
+fn folder_missing(project: ProjectId) {
+    let posted = with_mirror_state(|state| {
+        NOTIFICATIONS.with(|stream| stream.borrow_mut().folder_missing(state?, project))
+    });
+    if posted.is_some() {
+        with_window(OwnerWindow::bump);
+    }
+}
+
+/// Папки запуска без пути вперёд, после показа окна: занятые пути группы — одна форма предложений
+/// целевого воркспейса группы, папка, которой нет, — уведомление. Разбор тот же, что у
+/// [`open_outcome`]; воркспейс берётся из группы, а не из зеркала: более ранняя папка группы,
+/// открытая в своём воркспейсе, уже сменила активный.
+pub fn unresolved_folders(folders: &launch::Unresolved) {
+    let (taken, missing) = catalog_form::open_replies(folders.workspace, &folders.folders);
+    for project in missing {
+        folder_missing(project);
+    }
+    if let Some(taken) = taken {
+        open_catalog(Stage::Taken(taken));
     }
 }
 

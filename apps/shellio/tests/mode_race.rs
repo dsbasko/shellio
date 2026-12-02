@@ -102,6 +102,10 @@ impl Ui for RaceUi {
         }
     }
 
+    fn unresolved_folders(&self, _folders: launch::Unresolved) -> impl Future<Output = ()> + Send {
+        ready(())
+    }
+
     fn ui_request(
         &self,
         request: UiRequest,

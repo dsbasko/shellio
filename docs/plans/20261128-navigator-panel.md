@@ -2072,8 +2072,14 @@
 **Files:**
 - Modify: `apps/shellio/src/owner.rs`, `apps/shellio/src/app_ui.rs`, `apps/shellio/src/window_ui.rs`
 
-- [ ] исходы `choice_required`, `workspace_deleted` и `folder_missing` папок запуска доходят до окна через порт `Ui` и разбираются `open_outcome`: форма предложений по пути аргумента, уведомление; квитанция запуска не меняется; тесты порта; дымовой прогон бандла с аргументом-папкой убранного проекта другого воркспейса
-- [ ] рубеж `make check-fast PKGS="shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 34.4».
+
+⚠️ Решение исполнителя: воркспейс формы — цель группы запуска (`launch::Unresolved::workspace`), а не активный зеркала: более ранняя папка группы с `other_workspace` меняет активный; там же, «Порт».
+
+⚠️ Решение исполнителя: несколько папок без пути вперёд — одна форма предложений (`catalog_form::open_replies`), `folder_missing` — уведомление на каждую: второй `open_catalog` упёрся бы в модальность первого; там же, «Порт».
+
+- [x] исходы `choice_required`, `workspace_deleted` и `folder_missing` папок запуска доходят до окна через порт `Ui` и разбираются `open_outcome`: форма предложений по пути аргумента, уведомление; квитанция запуска не меняется; тесты порта; дымовой прогон бандла с аргументом-папкой убранного проекта другого воркспейса (`Ui::unresolved_folders` после `activate`, разбор — `window_ui::unresolved_folders` с тем же `catalog_form::open_reply`; `NoUi` и `RaceUi` вне списка файлов; тесты `launch_hands_folders_without_a_route_to_the_window_after_activation`, `a_group_of_folders_gives_one_offer_and_a_notification_per_missing_folder`; дымовой прогон — второй запуск и первый запуск владельца с аргументом: форма «Вернуть там» и «Вернуть воркспейс», квитанция прежняя; `folder_missing` запуска — `not_run`: путь, которого нет, ядро отказывает на разрешении корня до исхода, журнал, «Дымовой прогон»)
+- [x] рубеж `make check-fast PKGS="shellio"` (код 0, `check-fast.log`)
 
 ### Task 35: Выбор и формы (этап 9): видимый срез
 
@@ -2093,6 +2099,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio plugin-navigator shellio-conformance"`
 
 ### Task 36: Выбор и формы (этап 9): пункты
+
+Передача задачи 34.4: `choice_required` и `workspace_deleted` папок запуска открывают форму предложений после активации (второй и первый запуск с аргументом наблюдались); перетаскивание их не разбирает — бэклог `drop-folder-outcomes-skip-the-offer-form`.
 
 Передача задачи 34.3: `choice_required` и `workspace_deleted` из ответов открытия окна живьём не наблюдались (`not_run`), `folder_missing` из «Открыть» строки и `NSOpenPanel` с `Esc` — наблюдались. Под изолированным профилем папка поиска по умолчанию `~/src` — настоящий домашний каталог: пункт `scan-folder` вводит свою папку. Текст в поля набирается `keystroke`: `Cmd-V` не вставляет (бэклог `text-fields-have-no-paste`).
 

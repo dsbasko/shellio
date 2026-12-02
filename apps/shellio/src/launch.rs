@@ -13,7 +13,7 @@ use serde_json::json;
 use shellio_control::{Activation, Launch, LaunchReceipt, OpenedArg, RefuseReason, RefusedArg};
 use shellio_core::{
     Command, CommandValue, CoreError, CoreHandle, ProjectOpenOutcome, Query, Reply, ReplyValue,
-    TreeScope,
+    TreeScope, WorkspaceId,
 };
 use shellio_store::{Profile, ProfileError};
 
@@ -226,16 +226,24 @@ pub fn classify(launch: &Launch) -> Vec<Arg> {
         .collect()
 }
 
+/// Ответы папок одной группы: воркспейс, активный на приёме группы, и ответ ядра каждой папки по
+/// порядку аргументов.
+#[derive(Debug)]
+pub struct FolderReplies {
+    /// Целевой воркспейс группы. `None` — активного воркспейса не было.
+    pub workspace: Option<WorkspaceId>,
+    pub replies: Vec<(String, Result<Reply, CoreError>)>,
+}
+
 /// Открыть папки `paths` по одной действием `folder.open` в области всех воркспейсов. Целевой
 /// воркспейс — активный на приёме всей группы: папка, открытая в другом воркспейсе, цель следующих
-/// не меняет. Окно остаётся на последней открытой папке. Ответ ядра каждой папки — по порядку
-/// `paths`.
-pub async fn open_folder_replies(
-    core: &CoreHandle,
-    paths: Vec<String>,
-) -> Vec<(String, Result<Reply, CoreError>)> {
+/// не меняет. Окно остаётся на последней открытой папке.
+pub async fn open_folder_replies(core: &CoreHandle, paths: Vec<String>) -> FolderReplies {
     if paths.is_empty() {
-        return Vec::new();
+        return FolderReplies {
+            workspace: None,
+            replies: Vec::new(),
+        };
     }
     let workspace = match core
         .query(Query::Tree {
@@ -258,16 +266,47 @@ pub async fn open_folder_replies(
         let reply = core.request(command).await;
         replies.push((arg, reply));
     }
-    replies
+    FolderReplies { workspace, replies }
 }
 
-/// [`open_folder_replies`] с исходом каждой папки для квитанции запуска.
-pub async fn open_folders(
-    core: &CoreHandle,
-    paths: Vec<String>,
+/// Папки группы, которые открытие не довело до рабочей области и которые разбирает окно: убранный
+/// проект другого воркспейса (`choice_required`), проект удалённого воркспейса
+/// (`workspace_deleted`) и папка, которой нет (`folder_missing`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unresolved {
+    /// Целевой воркспейс группы: форма предложений строится для него.
+    pub workspace: WorkspaceId,
+    /// Путь аргумента и ответ `folder.open` по порядку аргументов.
+    pub folders: Vec<(PathBuf, CommandValue)>,
+}
+
+/// Неразрешённые папки группы. `None` — таких нет или у группы нет целевого воркспейса.
+pub fn unresolved(replies: &FolderReplies) -> Option<Unresolved> {
+    let workspace = replies.workspace?;
+    let folders: Vec<_> = replies
+        .replies
+        .iter()
+        .filter_map(|(arg, reply)| match &reply.as_ref().ok()?.value {
+            ReplyValue::Command(
+                value @ CommandValue::ProjectOpened {
+                    outcome:
+                        ProjectOpenOutcome::ChoiceRequired
+                        | ProjectOpenOutcome::WorkspaceDeleted
+                        | ProjectOpenOutcome::FolderMissing,
+                    ..
+                },
+            ) => Some((PathBuf::from(arg), value.clone())),
+            _ => None,
+        })
+        .collect();
+    (!folders.is_empty()).then_some(Unresolved { workspace, folders })
+}
+
+/// Исход каждой папки группы для квитанции запуска по порядку аргументов.
+pub fn folder_outcomes(
+    replies: Vec<(String, Result<Reply, CoreError>)>,
 ) -> Vec<Result<OpenedArg, RefusedArg>> {
-    open_folder_replies(core, paths)
-        .await
+    replies
         .into_iter()
         .map(|(arg, reply)| match reply {
             Ok(reply) => Ok(opened(arg, reply.value)),

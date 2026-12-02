@@ -77,6 +77,10 @@ impl Ui for NoUi {
         ready(Activation::NoUi)
     }
 
+    fn unresolved_folders(&self, _folders: launch::Unresolved) -> impl Future<Output = ()> + Send {
+        ready(())
+    }
+
     fn ui_request(
         &self,
         _request: UiRequest,

@@ -709,6 +709,32 @@ pub fn open_reply(
     }
 }
 
+/// Ответы `folder.open` группы папок воркспейса `workspace` без пути вперёд: занятые пути всех
+/// папок — одна форма предложений, иначе вторая форма потерялась бы за первой; проекты без папки —
+/// по уведомлению на каждый.
+#[must_use]
+pub fn open_replies(
+    workspace: WorkspaceId,
+    folders: &[(PathBuf, CommandValue)],
+) -> (Option<Taken>, Vec<ProjectId>) {
+    let mut paths = Vec::new();
+    let mut missing = Vec::new();
+    for (path, value) in folders {
+        match open_reply(workspace, path, Ok(value)) {
+            Next::Taken(taken) => paths.extend(taken.paths),
+            Next::Missing(project) => missing.push(project),
+            _ => {}
+        }
+    }
+    let taken = (!paths.is_empty()).then(|| Taken {
+        workspace,
+        paths,
+        failed: Vec::new(),
+        added: 0,
+    });
+    (taken, missing)
+}
+
 /// Состав формы предложений: строки занятых путей по зеркалу. `None` — воркспейса формы нет.
 #[must_use]
 pub fn taken_view(state: &State, taken: &Taken) -> Option<TakenView> {
@@ -1856,6 +1882,48 @@ mod tests {
             open_reply(ws(1), path, Ok(&opened(ProjectOpenOutcome::OtherWorkspace))),
             Next::Opened
         );
+    }
+
+    #[test]
+    fn a_group_of_folders_gives_one_offer_and_a_notification_per_missing_folder() {
+        let opened = |project, outcome| CommandValue::ProjectOpened {
+            project,
+            workbench: None,
+            outcome,
+        };
+        let folders = [
+            (
+                PathBuf::from("/src/notes"),
+                opened(pr(5), ProjectOpenOutcome::ChoiceRequired),
+            ),
+            (
+                PathBuf::from("/src/gone"),
+                opened(pr(6), ProjectOpenOutcome::FolderMissing),
+            ),
+            (
+                PathBuf::from("/src/old"),
+                opened(pr(7), ProjectOpenOutcome::WorkspaceDeleted),
+            ),
+            (
+                PathBuf::from("/src/open"),
+                opened(pr(8), ProjectOpenOutcome::Opened),
+            ),
+        ];
+        let (taken, missing) = open_replies(ws(1), &folders);
+        assert_eq!(
+            taken,
+            Some(Taken {
+                workspace: ws(1),
+                paths: vec![
+                    (PathBuf::from("/src/notes"), pr(5)),
+                    (PathBuf::from("/src/old"), pr(7)),
+                ],
+                failed: Vec::new(),
+                added: 0,
+            })
+        );
+        assert_eq!(missing, [pr(6)]);
+        assert_eq!(open_replies(ws(1), &folders[3..]), (None, Vec::new()));
     }
 
     #[test]

@@ -88,6 +88,10 @@ pub trait Ui: MirrorSink {
     /// Выполняет активацию на главном потоке и возвращается после вызова.
     fn activate(&self) -> impl Future<Output = Activation> + Send;
 
+    /// Папки запуска, которые открытие не довело до рабочей области, после активации: окно
+    /// показывает форму предложений или уведомление. Возвращается после вызова.
+    fn unresolved_folders(&self, folders: launch::Unresolved) -> impl Future<Output = ()> + Send;
+
     /// Запрос `ui` управляющего API на главном потоке. Работа начинается только после
     /// [`UiGate::begin`] с ответом `true`; срок накладывает сервер.
     fn ui_request(
@@ -508,6 +512,7 @@ where
 
 /// Обработчик запуска владельца: и пересланные аргументы, и собственные. Папки открываются
 /// действием `folder.open` до активации: окно выходит вперёд уже на последней открытой папке.
+/// Неразрешённые папки окно разбирает после активации, квитанция от них не меняется.
 struct Launcher<U> {
     ui: Arc<U>,
     core: CoreHandle,
@@ -535,8 +540,14 @@ impl<U: Ui> LaunchHandler for Launcher<U> {
                     launch::Arg::Refused(_) => None,
                 })
                 .collect();
-            let folders = launch::open_folders(&core, paths).await;
+            let replies = launch::open_folder_replies(&core, paths).await;
+            let unresolved = launch::unresolved(&replies);
+            let folders = launch::folder_outcomes(replies.replies);
             let activation = ui.activate().await;
+            // Форма и уведомление — после показа окна: скрытое окно sheet не открывает.
+            if let Some(unresolved) = unresolved {
+                ui.unresolved_folders(unresolved).await;
+            }
             let receipt = launch::receipt(activation, args, folders);
             // Строка пишется до квитанции: второй запуск выходит позже неё.
             say(launch::handled_line(&launch, &receipt));
@@ -896,7 +907,10 @@ mod tests {
     use shellio_core::test_support::{
         FakeRootResolver, ManualClock as CoreClock, MemoryPersist, SequentialIds, registry,
     };
-    use shellio_core::{Command, Mirror, Revision, Snapshot, UnixMillis, workspace_name};
+    use shellio_core::{
+        Command, CommandValue, Mirror, ProjectOpenOutcome, ReplyValue, Revision, Snapshot,
+        UnixMillis, workspace_name,
+    };
 
     use super::*;
 
@@ -1181,5 +1195,186 @@ mod tests {
             handoff_line(42, HandoffOutcome::Expired),
             "shellio: передача активации pid 42: срок передачи истёк"
         );
+    }
+
+    /// UI, который пишет порядок вызовов запуска и неразрешённые папки.
+    #[derive(Default)]
+    struct LaunchUi {
+        calls: Mutex<Vec<&'static str>>,
+        unresolved: Mutex<Vec<launch::Unresolved>>,
+    }
+
+    impl MirrorSink for LaunchUi {
+        fn deliver(&self, _delivery: Delivery) -> impl Future<Output = Option<MirrorStep>> + Send {
+            std::future::ready(None)
+        }
+    }
+
+    impl Ui for LaunchUi {
+        fn ready(&self) -> impl Future<Output = ()> + Send {
+            std::future::ready(())
+        }
+
+        fn become_owner(&self, _window: WindowMode) -> impl Future<Output = Option<i64>> + Send {
+            std::future::ready(None)
+        }
+
+        fn attach_core(&self, _core: CoreHandle) -> impl Future<Output = ()> + Send {
+            std::future::ready(())
+        }
+
+        fn keymap(&self, _snapshot: Arc<KeymapSnapshot>) -> impl Future<Output = ()> + Send {
+            std::future::ready(())
+        }
+
+        fn keymap_port(&self, _port: KeymapPort) -> impl Future<Output = ()> + Send {
+            std::future::ready(())
+        }
+
+        fn activate(&self) -> impl Future<Output = Activation> + Send {
+            self.calls.lock().unwrap().push("activate");
+            std::future::ready(Activation::Requested)
+        }
+
+        fn unresolved_folders(
+            &self,
+            folders: launch::Unresolved,
+        ) -> impl Future<Output = ()> + Send {
+            self.calls.lock().unwrap().push("unresolved");
+            self.unresolved.lock().unwrap().push(folders);
+            std::future::ready(())
+        }
+
+        fn ui_request(
+            &self,
+            _request: UiRequest,
+            _gate: UiGate,
+        ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send {
+            std::future::ready(Err(UiRefusal::NoUi))
+        }
+
+        fn hand_off_activation(&self, _pid: u32) -> impl Future<Output = Handoff> + Send {
+            pending()
+        }
+
+        fn terminate_requested(&self) -> impl Future<Output = ()> + Send {
+            pending()
+        }
+
+        fn finish_terminate(&self) {}
+
+        fn exit(&self, _code: u8) {}
+    }
+
+    fn workspace_of(reply: shellio_core::Reply) -> shellio_core::WorkspaceId {
+        match reply.value {
+            ReplyValue::Command(CommandValue::Workspace { workspace }) => workspace,
+            other => panic!("ответ workspace.create: {other:?}"),
+        }
+    }
+
+    /// Папка убранного проекта другого воркспейса доходит до окна после активации вместе с целевым
+    /// воркспейсом группы; открытая папка до окна не доходит, а квитанция прежняя.
+    #[tokio::test]
+    async fn launch_hands_folders_without_a_route_to_the_window_after_activation() {
+        let core = Core::start(
+            &Handle::current(),
+            Box::new(MemoryPersist::new()),
+            Box::new(CoreClock::new(UnixMillis(1_700_000_000_000))),
+            Box::new(SequentialIds::new()),
+            Arc::new(FakeRootResolver::new()),
+            registry(),
+        )
+        .unwrap();
+        let request = |command| {
+            let core = core.clone();
+            async move { core.request(command).await.unwrap() }
+        };
+        let first = workspace_of(
+            request(Command::WorkspaceCreate {
+                title: "Первый".to_owned(),
+            })
+            .await,
+        );
+        let second = workspace_of(
+            request(Command::WorkspaceCreate {
+                title: "Второй".to_owned(),
+            })
+            .await,
+        );
+        let ReplyValue::Command(CommandValue::Project { project, .. }) =
+            request(Command::ProjectAdd {
+                workspace: first,
+                roots: vec!["/src/notes".into()],
+                title: None,
+            })
+            .await
+            .value
+        else {
+            panic!("ответ project.add");
+        };
+        request(Command::ProjectRemove {
+            projects: vec![project],
+            preview: false,
+        })
+        .await;
+        request(Command::WindowFocusWorkspace { workspace: second }).await;
+
+        let ui = Arc::new(LaunchUi::default());
+        let launcher = Launcher {
+            ui: Arc::clone(&ui),
+            core: core.clone(),
+        };
+        let receipt = launcher
+            .launch(Launch {
+                args: vec!["/src/notes".to_owned(), "/src/fresh".to_owned()],
+                cwd: "/".into(),
+            })
+            .await;
+
+        assert_eq!(*ui.calls.lock().unwrap(), ["activate", "unresolved"]);
+        assert_eq!(
+            *ui.unresolved.lock().unwrap(),
+            [launch::Unresolved {
+                workspace: second,
+                folders: vec![(
+                    "/src/notes".into(),
+                    CommandValue::ProjectOpened {
+                        project,
+                        workbench: None,
+                        outcome: ProjectOpenOutcome::ChoiceRequired,
+                    },
+                )],
+            }]
+        );
+        assert_eq!(receipt.activation, Activation::Requested);
+        assert!(receipt.refused.is_empty());
+        let opened: Vec<_> = receipt
+            .opened
+            .iter()
+            .map(|opened| (opened.arg.as_str(), opened.outcome))
+            .collect();
+        assert_eq!(
+            opened,
+            [
+                ("/src/notes", ProjectOpenOutcome::ChoiceRequired),
+                ("/src/fresh", ProjectOpenOutcome::Created),
+            ]
+        );
+
+        ui.calls.lock().unwrap().clear();
+        launcher
+            .launch(Launch {
+                args: vec!["/src/other".to_owned()],
+                cwd: "/".into(),
+            })
+            .await;
+        assert_eq!(
+            *ui.calls.lock().unwrap(),
+            ["activate"],
+            "открытая папка окну не передаётся"
+        );
+
+        core.shutdown().await;
     }
 }
