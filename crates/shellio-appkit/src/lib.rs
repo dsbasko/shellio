@@ -83,6 +83,7 @@ mod split_view;
 mod status_line;
 mod style;
 mod surface;
+mod switcher_body;
 mod table_model;
 mod table_view;
 mod theme_cell;
@@ -252,6 +253,10 @@ pub use style::{
 pub use surface::{
     DROP_LINE_WIDTH, DropPaint, FocusLayer, LINE_WIDTH, Surface, SurfaceFill, SurfacePaint,
     SurfaceRadius, SurfaceSpec,
+};
+pub use switcher_body::{
+    SwitcherBodyLayout, SwitcherBodySpec, SwitcherColumn, SwitcherColumnLayout, SwitcherIntent,
+    SwitcherNowLayout, SwitcherNowSpec, switcher_body_layout, switcher_key_intent,
 };
 pub use table_model::{
     CellPart, ColumnSpan, TABLE_ACTION, TABLE_ACTION_ICON, TABLE_CELL_PAD, TABLE_HEAD_HEIGHT,
