@@ -2532,11 +2532,13 @@
 
 Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 41.1».
 
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–10 `pass`
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–10 `pass` (код цели 2, итог сценариев 3, ошибки исполнения нет, все семь сценариев запущены: `navigator.sh` — код 0, все обязательные пункты этапов 4–10 `pass`; `keyboard.sh` — 48 `pass`, `fail` нет; `single-instance.sh` — код 0; `layout.sh` 19 и `plugins.sh` 25 `pass`, `fail` только тёмные снимки; `appkit.sh` — исход задачи 37 на этом мониторе. `conform-*` — `fail` по классам: `status.*` коммита `412016b7`, переданные задачами 34, 35.2.2, 35.2.3 и 40, три состояния этапа 10 — задача ➕ 41.2; вне них нового нет. Тёмные снимки, пиксельные поля сверки, `key-latency-120` и `palette-latency` — `not_run` «нет встроенного экрана», а не `pass`, обязательство — задаче 45; `task-41.1/e2e-1.log`)
 
 ### Task 41.2: ➕ Сверка (этап 10): sheet переноса и «Забыть» по паспорту
 
 Передача задачи 41: копия `conformance.sh` трёх состояний (`target/e2e/conformance/20261202-154901-99828/`, журнал задачи 41, «Сверка трёх состояний»). `ws-move-block`: шаг 7 (`press_control` «Перенести» массовой панели при стоящих причинах `payments-gateway`) — `ui.inspect` до срока не изменился, AXPress к сроку не вернулся, `-1728` пришёл позже; sheet на продукте ни разу не снят, состояние не судилось. Кандидаты, не проверенные: стоящие причины и медленный обход AX этого монитора (бэклог `tabstrip-regimes-menu-deadline-includes-ax-walk`). `project-forget`: «только что» паспорта против «3 ч назад» продукта у `table.row.N.opened.label`, `folder.label` без обрезки против обрезки, `status.mode` «НАВИ» против «НАВИГАЦИЯ» и сдвиг `status.toast.*`, `sheet.sub` 478×40 против 442×32 и `sheet.body.content` — причины не установлены.
+
+Передача задачи 41.1: формальный прогон (`target/e2e/conformance/20261202-161433-59277/`) повторил шаг 7 `ws-move-block` в `light-normal` и те же 62 ключа `project-forget`, что сверка задачи 41: второй раз подряд — довод против случайного сбоя; база ключей вне `status.*` — `task-41.1/cur.keys`.
 
 **Files:**
 - Modify: `apps/shellio/src/`, `plugins/projects/src/`, `scripts/e2e/conformance.sh`
@@ -2576,6 +2578,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 45: Рубеж этапа 11
+
+Передача задачи 41.1: встроенного экрана не было в задачах 37, 41 и 41.1 — тёмные снимки `appkit.sh`, `layout.sh`, `plugins.sh`, пиксельные поля сверки, `key-latency-120` и `palette-latency` судит этот рубеж на встроенном дисплее 120 Гц; без него — снова `not_run` «нет встроенного экрана» с передачей. База ключей сверки вне `status.*` — `target/runs/20261128-navigator-panel/task-41.1/cur.keys`.
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 4–11 `pass`

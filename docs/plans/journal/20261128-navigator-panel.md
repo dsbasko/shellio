@@ -4011,3 +4011,33 @@
 - `ws-cli-move` — постусловие рецепта не выполнено: «Home: вкладки части 1 зоны center — projects, постусловие — terminal». Это ожидаемое расхождение передачи задачи 40: ядро ведёт окно на Home (`workspace_route`), прототип — в последнюю открытую область.
 - `project-forget`, `light-normal` — рецепт и sheet дошли до снимка, 20 расхождений, паспорт против продукта: `table.row.N.opened.label` «только что» против «3 ч назад» / «5 ч назад» (причина не проверялась; предположение — шаги `D`/`Enter` по-разному трогают время открытия у прототипа и продукта), `table.row.N.folder.label` 410×15,5 без обрезки против 377×16 с обрезкой; `status.mode` «НАВИ» 56 против «НАВИГАЦИЯ» 112 и сдвиг `status.toast.*` на 56; `sheet.sub` 478×40 против 442×32 и `sheet.body.content` на 3 выше и короче; заливка `::after` центра (пиксель, внешний экран).
 - `ck-coverage` — `fail` от унаследованных `status.hint.*` (коммит `412016b7`), `cell-override`, `fonts-bundled` — `pass`.
+
+## Task 41.1
+
+Итерация 2026-12-02, 16:00–16:45 — формальный `make e2e` этапа 10. Сырые данные — `target/runs/20261128-navigator-panel/task-41.1/`: `e2e-1.log`, `e2e-1.code`, `e2e-1.times`, копии `result.json` сценариев, ключи сверки (`keys.sh`, `base37.*`, `cur.*`, `new.keys`, `gone.keys`, `changed.keys`). AeroSpace не запущен. Экран — снова только внешний «Redmi 27 NU» 60 Гц, встроенного нет.
+
+### Прогон
+
+`scripts/e2e/with-latin-input.sh make e2e` фоном из процесса-потомка agterm, 16:01:12–16:37:47, код цели 2: «single-instance.sh — код 0, appkit.sh — код 3, layout.sh — код 3, plugins.sh — код 3, conformance.sh — код 3, keyboard.sh — код 3, navigator.sh — код 0, итог 3». Ошибки исполнения нет ни в одном сценарии, все семь запущены.
+
+- `single-instance.sh` (`target/e2e/single-instance/20261202-160114-17519/`) — код 0.
+- `appkit.sh` (`target/e2e/appkit/20261202-160149-21737/`) — код 3, исход задач 37 и 41 на этом мониторе: `snapshot-dark`, `contrast-cells`, `appearance-live` — тон тёмной темы (`surface.focus.background` #111415 против #101011, расхождение 4); `tabstrip-regimes` — меню «…» полосы half за 3000 мс (бэклог `tabstrip-regimes-menu-deadline-includes-ax-walk`); `key-latency-60` — p95 блоков B 20,29 и 19,42 мс (правило «Исход провала 16 мс»); `key-latency-120` — `not_run` (экран 60 Гц).
+- `layout.sh` (`target/e2e/layout/20261202-160534-37408/`) — код 3: 19 `pass`, `split-single-picker` и `only-bottom` прошли; `fail` только `layout-snapshot` тёмной ячейкой (`part.focus.body` #111415 против #101011).
+- `plugins.sh` (`target/e2e/plugins/20261202-161014-47575/`) — код 3: 25 `pass`, `fail` только `demo-snapshot` тёмной ячейкой (`tile.fill` #111415 против #101011).
+- `conformance.sh` (`target/e2e/conformance/20261202-161433-59277/`) — код 3: `pass` 6 (`cell-override`, `fonts-bundled`, `conform-chrome-titlebar`, три `palette-*`), `voiceover-speech` — `not_run`, `fail` 53 — классы ниже.
+- `keyboard.sh` (`target/e2e/keyboard/20261202-163048-36988/`) — код 3: 48 `pass`, `fail` нет; `palette-latency` — обязательный `not_run` «нет встроенного экрана 120 Гц», `exit-chord-hid` и `folder-drop-hid` — `not_run` (наблюдает человек).
+- `navigator.sh` (`target/e2e/navigator/20261202-163402-55399/`) — код 0: 26 `pass`, все обязательные пункты этапов 4–10; `not_run` — 10 необязательных: `nav-collapse` и пункты этапов 11–13.
+
+### Сверка
+
+База — копия задачи 37 (`target/e2e/conformance/20261202-120254-69307/`), ключи «состояние, ячейка, поле, узел» вне `status.*` (`keys.sh`). Отчёт есть у каждой ячейки каждого `conform-*`, кроме `ws-move-block` и `ws-cli-move` (рецепт не дошёл до снимка); `unjudged` пуст везде.
+
+- `status.*` (`status.mode` «НАВИ» 56 против «НАВИГАЦИЯ» 112, узлы `status.hint.*`, сдвиг `status.toast*` и `status.message` на 56) — унаследованное расхождение коммита владельца `412016b7`, у 42 состояний, как в задаче 37; `ck-coverage` — `fail` от тех же `status.hint.*`.
+- Ключи: в базе 1001, сейчас 984. Ушли 87: `add-scan-results` 59 (флажки, «Найти», `row.N.show`, подписи — правки задач 37.1 и следующих), `root-taken` 28 (поле `folders.field`, нет `button.2`). Новые 70: `project-forget` 62 — первое суждение состояния этапа 10, те же 62 ключа, что в сверке трёх состояний задачи 41 (`target/e2e/conformance/20261202-154901-99828/`); `root-taken` 8 — кадр и подпись появившейся «Перенести сюда» (`button.2`) с переданным задачей 35.2.2 сдвигом 27 под «Выбрать папки…».
+- Значения у общих ключей (`changed.keys`, без пиксельных полей): изменились только в сторону паспорта. `add-scan-results` в ячейках 2–4 теперь равен ячейке 1 («Добавлен как» вместо «Уже есть в этом воркспейсе, вне списка», сброс мира задачи 37.1); `root-taken` — `row.1.label` и `sub` 314,5 вместо 437, `button.1` на месте паспорта по `x` (643,5): остался только переданный сдвиг 27.
+- Пиксельные поля (`fill`, `icon_mask`, `color`, `underline`) на внешнем экране не судятся: `not_run` «нет встроенного экрана» (передача задачи 26.1, бэклог `conformance-screen-color-profile-not-checked`).
+- Этап 10: `ws-move-block` — снова шаг 7 в `light-normal` («после нажатия `zone.center.part.1.body.bulk.button.4` чтение ui.inspect не изменилось»), второй раз подряд — довод против случайного сбоя; `ws-cli-move` — постусловие Home (передача задачи 40); `project-forget` — 62 ключа задачи 41. Это объём задачи ➕ 41.2, здесь не разбирался.
+
+### Итог
+
+Вне трёх состояний этапа 10 и известных классов (`status.*` коммита `412016b7`, передачи задач 34, 35.2.2, 35.2.3, внешний экран) нового нет, задача ➕ не нужна. Обязательство встроенного экрана (тёмные снимки, пиксельные поля сверки, `key-latency-120`, `palette-latency`), переданное задачами 37 → 41 → 41.1, снова не выполнено: экрана нет. Получатель — задача 45, следующий `make e2e`.
