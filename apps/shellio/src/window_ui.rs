@@ -51,6 +51,7 @@ use shellio::projections;
 use shellio::receipts::{Ending, Ring, Sent};
 use shellio::restore_sheet::{self, RestorePrompt};
 use shellio::scene::{self, SplitId, ViewportGate};
+use shellio::search;
 use shellio::switcher::{self, Column, Switcher};
 use shellio::which_titles;
 use shellio::workbench_form;
@@ -8222,6 +8223,39 @@ fn cmdline_run(app: &App, text: String) -> Option<CmdlineRunView> {
             view.args.clone_from(&action.args);
             run_action_with(app, action, None, false, source.0);
         }
+        shellio_keymap::Cmdline::Go(target) => {
+            let candidates = go_candidates();
+            let message = match shellio_keymap::resolve_go(&target, &candidates) {
+                shellio_keymap::Go::Open(candidate) => {
+                    let (name, args) = search::go_action(candidate);
+                    let action = Action {
+                        name: name.to_owned(),
+                        args: Some(args),
+                    };
+                    view.outcome = CmdlineOutcome::Run;
+                    view.action = Some(action.name.clone());
+                    view.args.clone_from(&action.args);
+                    run_action(app, action, None);
+                    None
+                }
+                shellio_keymap::Go::Ambiguous(found) => {
+                    view.outcome = CmdlineOutcome::Ambiguous;
+                    Some(shellio_keymap::go_ambiguous_message(&target, &found))
+                }
+                shellio_keymap::Go::Missing => {
+                    view.outcome = CmdlineOutcome::Missing;
+                    Some(shellio_keymap::go_missing_message(&target))
+                }
+            };
+            if let Some(message) = message {
+                with_window(|owner| {
+                    owner.show_status(Some(&message));
+                    owner.bump();
+                });
+                mark_status();
+                view.message = Some(message);
+            }
+        }
         shellio_keymap::Cmdline::Unknown(unknown) => {
             let key = KEYMAP.with(|slot| {
                 let slot = slot.borrow();
@@ -8238,6 +8272,26 @@ fn cmdline_run(app: &App, text: String) -> Option<CmdlineRunView> {
         }
     }
     Some(view)
+}
+
+/// Кандидаты `:go`: области провайдера по проекциям активного воркспейса зеркала. Без зеркала,
+/// активного воркспейса или реестра кандидатов нет.
+fn go_candidates() -> Vec<shellio_keymap::GoCandidate> {
+    let Ok(registry) = plugins::shared_registry() else {
+        return Vec::new();
+    };
+    let built = MIRROR.with(|mirror| {
+        let mirror = mirror.try_borrow().ok()?;
+        let mirror = mirror.as_ref()?;
+        let state = mirror.state();
+        let workspace = state.window.active_workspace?;
+        let revision = mirror.revision();
+        CAUSES.with(|causes| {
+            let causes = causes.try_borrow().ok()?;
+            projections::build(state, revision, causes.view(), workspace, revision)
+        })
+    });
+    built.map_or_else(Vec::new, |built| search::go_candidates(&registry, &built))
 }
 
 /// Клавиша палитры для сообщения о неизвестной команде по правилу `S.keyFor('palette', 'Cmd-k')`

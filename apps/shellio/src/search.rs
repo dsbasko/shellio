@@ -5,10 +5,11 @@
 //! Область: активный воркспейс отдаёт все свои проекты, включая вне списка, их рабочие области и
 //! панели окна; другие воркспейсы — только названия для перехода.
 
-use serde_json::json;
+use serde_json::{Value, json};
+use shellio_keymap::GoCandidate;
 use shellio_plugin_api::{
-    HostSearch, Intent, KnownGroup, Manifest, Registry, SearchAction, SearchCtx, SearchGroup,
-    SearchItem, SearchProvider, SearchResults, SearchRow, UiCommand,
+    HostSearch, Intent, KnownGroup, Manifest, Projections, Registry, SearchAction, SearchCtx,
+    SearchGroup, SearchItem, SearchProvider, SearchResults, SearchRow, UiCommand,
 };
 
 use crate::palette_source::{self, Facts, SESSION_PLUGINS};
@@ -199,6 +200,40 @@ pub fn results(
         panels: &panels,
         commands: &commands,
     })
+}
+
+/// Рабочие области, в которые ведёт `:go`: строки группы «Рабочие области» с действием
+/// `workbench.open` в выдаче провайдеров по проекциям активного воркспейса `projections`, в её
+/// порядке. Подпись строки области — имя её проекта. Id кандидата — id области проводной формы,
+/// тот, что принимает `:go <id>`.
+pub fn go_candidates(registry: &Registry, projections: &Projections) -> Vec<GoCandidate> {
+    let results = registry.search(&SearchCtx::new(projections));
+    let Some(section) = results.section(KnownGroup::Workbenches.id()) else {
+        return Vec::new();
+    };
+    section
+        .rows
+        .iter()
+        .filter_map(|row| match &row.action {
+            SearchAction::Core {
+                intent: Intent::WorkbenchOpen,
+                args,
+            } => Some(GoCandidate {
+                id: args.get("workbench")?.as_str()?.to_owned(),
+                title: row.title.clone(),
+                project: row.detail.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Действие keymap и его аргументы, которыми `:go` открывает область `candidate`.
+pub fn go_action(candidate: &GoCandidate) -> (&'static str, Value) {
+    (
+        Intent::WorkbenchOpen.name(),
+        json!({ "workbench": candidate.id }),
+    )
 }
 
 /// Строка устарела: её нет в выдаче по свежему снимку.
@@ -477,6 +512,78 @@ mod tests {
                 Intent::WorkspaceFocus
             ]
         );
+    }
+
+    /// `:go` выбирает среди областей провайдера активного воркспейса: убранного проекта и чужого
+    /// воркспейса нет. Неоднозначное имя называет варианты с id, и каждый id из сообщения
+    /// открывает свою область тем же действием `workbench.open`, что клавиша и CLI.
+    #[test]
+    fn go_opens_a_workbench_of_the_provider_and_lists_an_ambiguous_name() {
+        use shellio_keymap::{Go, go_ambiguous_message, resolve_go};
+
+        use crate::key_actions::{KeyAction, recognize};
+
+        let registry = crate::plugins::registry().unwrap();
+        let mut state = world();
+        for project in [
+            project(5, 1, "feature", Some(1)),
+            project(6, 1, "a", Some(2)),
+            project(7, 1, "a/b", Some(3)),
+        ] {
+            state.projects.insert(project.id, project);
+        }
+        add_workbench(&mut state, 2, 2, "main");
+        add_workbench(&mut state, 5, 1, "feature/sso");
+        add_workbench(&mut state, 6, 5, "sso");
+        add_workbench(&mut state, 7, 6, "b/c");
+        add_workbench(&mut state, 8, 7, "c");
+        let candidates = go_candidates(&registry, &projections(&state, 5));
+        let named: Vec<(&str, &str)> = candidates
+            .iter()
+            .map(|c| (c.project.as_str(), c.title.as_str()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("shellio", "main"),
+                ("shellio", "feature/sso"),
+                ("feature", "sso"),
+                ("a", "b/c"),
+                ("a/b", "c"),
+                ("notes", "main"),
+            ]
+        );
+
+        let opened = |text: &str| match resolve_go(text, &candidates) {
+            Go::Open(candidate) => {
+                let (name, args) = go_action(candidate);
+                match recognize(&registry, name, Some(&args)) {
+                    Some(Ok(KeyAction::Catalog(Some(command)))) => Some(command),
+                    other => panic!("{text}: {other:?}"),
+                }
+            }
+            Go::Ambiguous(_) | Go::Missing => None,
+        };
+        let open = |n| Some(shellio_core::Command::WorkbenchOpen { workbench: wb(n) });
+        assert_eq!(opened("feature/sso"), open(5));
+        assert_eq!(opened("shellio/main"), open(1));
+        assert_eq!(opened(&wire(wb(2))), open(2));
+        for gone in ["old-main", "home-main", "old/old-main"] {
+            assert_eq!(resolve_go(gone, &candidates), Go::Missing, "{gone}");
+        }
+
+        for (text, want) in [("main", [1, 2]), ("a/b/c", [7, 8])] {
+            let Go::Ambiguous(found) = resolve_go(text, &candidates) else {
+                panic!("{text}");
+            };
+            let ids: Vec<String> = found.iter().map(|c| c.id.clone()).collect();
+            assert_eq!(ids, want.map(|n| wire(wb(n))), "{text}");
+            let message = go_ambiguous_message(text, &found);
+            for (id, n) in ids.iter().zip(want) {
+                assert!(message.contains(id.as_str()), "{message}");
+                assert_eq!(opened(id), open(n), "{id}");
+            }
+        }
     }
 
     /// Строка, которой нет в свежей выдаче или у которой другое действие, даёт сообщение без

@@ -1429,6 +1429,10 @@ pub enum CmdlineOutcome {
     Run,
     /// Ни грамматика, ни откат: сообщение в строке статуса.
     Unknown,
+    /// `go`: несколько рабочих областей, сообщение называет варианты и их id, действия нет.
+    Ambiguous,
+    /// `go`: рабочей области нет, сообщение в строке статуса.
+    Missing,
 }
 
 impl CmdlineOutcome {
@@ -1437,6 +1441,8 @@ impl CmdlineOutcome {
             Self::Empty => "empty",
             Self::Run => "run",
             Self::Unknown => "unknown",
+            Self::Ambiguous => "ambiguous",
+            Self::Missing => "missing",
         }
     }
 }
@@ -1454,7 +1460,7 @@ pub struct CmdlineRunView {
     pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<serde_json::Value>,
-    /// Сообщение строки статуса при исходе `unknown`.
+    /// Сообщение строки статуса при исходах `unknown`, `ambiguous` и `missing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -3844,6 +3850,19 @@ mod tests {
             serde_json::to_value(UiReply::Cmdline(Box::new(run))).unwrap()["cmdline"]["outcome"],
             "unknown"
         );
+        for outcome in [
+            CmdlineOutcome::Empty,
+            CmdlineOutcome::Run,
+            CmdlineOutcome::Unknown,
+            CmdlineOutcome::Ambiguous,
+            CmdlineOutcome::Missing,
+        ] {
+            assert_eq!(
+                serde_json::to_value(outcome).unwrap(),
+                outcome.as_str(),
+                "{outcome:?}"
+            );
+        }
     }
 
     #[test]

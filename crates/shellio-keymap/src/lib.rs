@@ -23,7 +23,8 @@ mod which_key;
 
 pub use chord::{Chord, ChordError, KeyCode, Mods};
 pub use cmdline::{
-    Cmdline, CmdlineCommand, Theme, parse as parse_cmdline, resolve as resolve_cmdline,
+    Cmdline, CmdlineCommand, GO_SHOWN, Go, GoCandidate, Theme, go as resolve_go,
+    go_ambiguous_message, go_missing_message, parse as parse_cmdline, resolve as resolve_cmdline,
     unknown_message,
 };
 pub use defaults::{DefaultsError, KeyDefault, LIST_KEYS, PanelKeys, reserved};

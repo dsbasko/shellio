@@ -2705,13 +2705,20 @@
 **Files:**
 - Modify: `crates/shellio-keymap/src/cmdline.rs`, `apps/shellio/src/`
 
-- [ ] `:go` по правилу плана: id, точное полное имя, уточнение «проект/область» по существующим парам, нечёткое совпадение провайдера, неоднозначность — сообщение со списком и id без действия
-- [ ] тесты `:go`, включая неоднозначное имя
-- [ ] рубеж `make check-fast PKGS="shellio-keymap shellio"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 47».
+
+⚠️ Решение исполнителя: на нечётком шаге неоднозначность — больше одной области с оценкой выше нуля (буква правила «несколько совпадений на любом шаге»), варианты идут лучшими первыми; сообщение называет первые пять с id и остаток числом «и ещё N», чтобы строка статуса оставалась читаемой. Точное имя различает регистр, нечёткий шаг — нет. Журнал, «Правило».
+
+⚠️ Правка вне списка файлов: исходы `ambiguous` и `missing` ответа `cmdline.run` (`crates/shellio-control/src/ui.rs`) — неоднозначность и отсутствие области не «неизвестная команда»; `shellioctl` печатает исход общим путём, тесты `shellio-control` и `shellioctl` прогнаны.
+
+- [x] `:go` по правилу плана: id, точное полное имя, уточнение «проект/область» по существующим парам, нечёткое совпадение провайдера, неоднозначность — сообщение со списком и id без действия (`Cmdline::Go` и чистый `resolve_go` в `cmdline.rs`; пара сверяется целиком `<проект>/<область>` со всеми парами, текст по `/` не делится; кандидаты — строки группы «Рабочие области» выдачи реестра по проекциям активного воркспейса, `search::go_candidates`; открытие — `workbench.open {workbench}` обработчиком клавиши; исходы `run`, `ambiguous`, `missing` с сообщением строки статуса)
+- [x] тесты `:go`, включая неоднозначное имя (`go_takes_the_id_then_the_name_then_the_pair`, `go_with_an_ambiguous_name_lists_the_choices_without_an_action`, `go_messages_name_the_choices_and_their_ids`, переработанный `resolve_runs_grammar_then_the_fuzzy_fallback`; хост — `go_opens_a_workbench_of_the_provider_and_lists_an_ambiguous_name`: убранный проект и чужой воркспейс вне выбора, `a` + `b/c` и `a/b` + `c`, каждый id из сообщения открывает свою область через `recognize`; провод — исходы `cmdline.run`)
+- [x] рубеж `make check-fast PKGS="shellio-keymap shellio"` (код 0, `task-47/check-fast-2.log`; первый прогон — `clippy::unnecessary_sort_by`, `check-fast-1.log`; `cargo test -p shellioctl -p shellio-control` — код 0, `shellioctl-control.log`)
 
 ### Task 48: Поиск (этап 12): видимый срез палитры
 
 Передача задачи 46: выдача — `search::results(registry, projections, facts)`, проекции брать из кэша `Bodies::projections_of(frame, <активный воркспейс>)`; перед исполнением — `search::recheck`; действия панели с фокусом (`palette_source::panel_rows`) ставить в «Команды» после закреплённых. Id строк получают префикс провайдера (`command:mode.toggle`, `panel:open.<плагин>`), а `keyboard.sh` читает старые; подписи клавиш закреплённых строк (`key_action`, `usual`) контракт не несёт; отбора `near` и `projScore` у `SearchItem` нет — журнал, «Для задачи 48».
+Передача задачи 47: продуктовый `:go` берёт целью весь остаток после `go`, шаги — id, точное имя, пара `<проект>/<область>` целиком, нечёткое по «<область> <проект>»; сообщения «Несколько рабочих областей «<текст>»: <область> (<проект>) — <id>; … Выберите: :go <id>» (до пяти, затем «и ещё N») и «Нет рабочей области «<текст>»» — правка `overlays.js:521` прототипа повторяет их дословно. Журнал, «Task 47».
 
 **Files:**
 - Modify: `crates/shellio-keymap/src/palette.rs`, `apps/shellio/src/palette_source.rs`, `scripts/e2e/keyboard.sh`, `prototype/js/core/overlays.js`, `conformance/registry.toml`
@@ -2722,6 +2729,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-keymap shellio shellio-conformance"`
 
 ### Task 49: Поиск (этап 12): пункты
+
+Передача задачи 47: ответ `ui cmdline run "go …"` — исход `run` (действие `workbench.open`), `ambiguous` или `missing` с сообщением; id вариантов есть только в тексте сообщения (`— <id>`, до пяти), открытую область показывает `query.tree`. Журнал, «Для задачи 49».
 
 **Files:**
 - Modify: `scripts/e2e/navigator.sh`, `scripts/e2e/keyboard.sh`
