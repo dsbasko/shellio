@@ -2895,10 +2895,11 @@ sort_not() {
 
 # Home пустого воркспейса: маршрут workspace_home без рабочей области, колонка навигатора и пустой каталог.
 # «Добавить проект» пустого навигатора нажатием AX — форма каталога; две папки и Cmd-Enter — один project.add без
-# открытия, окно на Home. Кнопки каталога Home («Добавить», «Найти в папке», «Добавить папку») формы не открывают —
-# задача 36.1. Щелчок в колонку навигатора снимает фокус с каталога, «Управление проектами…» поповера (c)
-# возвращает его телу каталога. t, s и / «one» на Home — раздел «В списке», следующая сортировка и запрос; первая
-# панель projects первой области воркспейса начинает с них.
+# открытия, окно на Home. Кнопки каталога Home щелчком: «Добавить папку» пустого каталога и «Добавить» строки
+# действий — форма каталога на «Папках», «Найти в папке» пустого каталога и строки действий — на «Найти в папке»; a
+# в теле каталога — квитанция projects.add от key и форма на «Папках». Щелчок в колонку навигатора снимает фокус с
+# каталога, «Управление проектами…» поповера (c) возвращает его телу каталога. t, s и / «one» на Home — раздел
+# «В списке», следующая сортировка и запрос; первая панель projects первой области воркспейса начинает с них.
 item_home() {
   local item=home dir="$run/home" ws3 name h1="" h2="" code sort bench pj2
   failures=()
@@ -2913,6 +2914,8 @@ item_home() {
   [[ $code -ne 0 && "$(jv "$dir/layout.stdout" core_error.details.reason || echo нет)" == no_open_workbench ]] ||
     failures+=("на Home есть открытая рабочая область: $(oneline "$dir/layout.stdout" | cut -c 1-200)")
   wait_ui "$dir/empty" "Home: колонка навигатора и пустой каталог" home_empty || failures+=("пустой воркспейс: $WHY")
+  catalog_press "$dir" empty-add home.catalog.empty.block.action.1 1
+  catalog_press "$dir" empty-scan home.catalog.empty.block.action.3 3
   mkdir -p "$roots/hone" "$roots/htwo"
   home_add "$dir" || {
     record "$item" fail "добавление папок с Home: $WHY"
@@ -2932,7 +2935,10 @@ item_home() {
   sort="$SORT"
   if [[ -n "$sort" ]]; then
     home_query "$dir" "$h1" "$h2"
+    home_add_key "$dir"
   fi
+  catalog_press "$dir" bar-add home.catalog.bar.button.add 1
+  catalog_press "$dir" bar-scan home.catalog.bar.button.scan 3
   core_cmd "$profile" "$dir/bench" workbench new --target "$h1" h-main --workspace "$ws3" || fatal "условие пункта: $WHY"
   bench="$(jv "$dir/bench.stdout" ok.value.workbench)" || fatal "условие пункта: нет id области h-main"
   core_cmd "$profile" "$dir/bench-open" workbench open --target "$bench" --workspace "$ws3" ||
@@ -2950,7 +2956,7 @@ item_home() {
   fi
   overlay_clear "$dir"
   core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
-  conclude "$item" "пустой воркспейс — маршрут workspace_home, layout get — no_open_workbench, колонка навигатора и пустой каталог; «Добавить проект» навигатора Home — форма, hone и htwo — project.add без открытия, окно на Home; щелчок в колонку снял фокус каталога, Space ⇧W и c — projects.manage от key, фокус в теле каталога; t, s и / «one» на Home — «В списке», «${sort}» и только hone; ui projects manage в первой области — панель $pj2 с тем же разделом, сортировкой и запросом"
+  conclude "$item" "пустой воркспейс — маршрут workspace_home, layout get — no_open_workbench, колонка навигатора и пустой каталог; «Добавить папку» и «Найти в папке» пустого каталога, «Добавить» и «Найти в папке» строки действий — форма каталога своей вкладки; «Добавить проект» навигатора Home — форма, hone и htwo — project.add без открытия, окно на Home; щелчок в колонку снял фокус каталога, Space ⇧W и c — projects.manage от key, фокус в теле каталога; t, s и / «one» на Home — «В списке», «${sort}» и только hone, a — projects.add от key и форма на «Папках»; ui projects manage в первой области — панель $pj2 с тем же разделом, сортировкой и запросом"
 }
 
 # Две папки кнопкой «Добавить проект» пустого навигатора Home: форма, набор путей, Cmd-Enter — один project.add от
@@ -2992,6 +2998,51 @@ home_query() {
 }
 home_no_row() {
   [[ "$(comp "$2" "home.catalog.list.row.$1" visible 2>/dev/null || echo нет)" != true ]]
+}
+# Выбранная вкладка формы каталога: 1 — «Папки», 3 — «Найти в папке»; последний аргумент — файл ui.inspect.
+form_tab_is() {
+  [[ "$(comp "$2" "sheet.body.content.folders.tabs.$1" selected 2>/dev/null || echo нет)" == true ]]
+}
+# Форма каталога на вкладке tab открыта, затем закрыта Esc: form_on_tab <каталог> <имя> <вкладка>. Расхождения — в
+# failures.
+form_on_tab() {
+  local dir="$1" name="$2" tab="$3"
+  if wait_overlay "$dir/$name-form" "форма каталога" catalog_open; then
+    wait_ui "$dir/$name-tab" "форма каталога на вкладке $tab" form_tab_is "$tab" || failures+=("$name: $WHY")
+  else
+    failures+=("$name: $WHY")
+  fi
+  overlay_clear "$dir"
+  wait_overlay "$dir/$name-closed" "форма закрыта" overlay_none || failures+=("$name: $WHY")
+}
+# Кнопка каталога Home щелчком по узлу ui.inspect: catalog_press <каталог> <имя> <узел> <вкладка формы>. Нажатие
+# идёт путём окна, квитанции не судятся. Расхождения — в failures.
+catalog_press() {
+  local dir="$1" name="$2" node="$3" tab="$4"
+  click_node "$dir" "$node" || {
+    failures+=("$name: $WHY")
+    return 0
+  }
+  form_on_tab "$dir" "$name" "$tab"
+}
+# a в теле каталога Home в режиме навигации без наложений: квитанция projects.add от key без отказа, форма на
+# «Папках». Расхождения — в failures.
+home_add_key() {
+  local dir="$1"
+  wait_mode "$dir/add-key-mode" navigation || {
+    failures+=("a: $WHY")
+    return 0
+  }
+  wait_overlay "$dir/add-key-none" "наложений нет" overlay_none || {
+    failures+=("a: $WHY")
+    return 0
+  }
+  press "$dir" add-key projects.add "$K_A" || {
+    failures+=("a: $WHY")
+    return 0
+  }
+  [[ "$OUTCOME" == ok ]] || failures+=("a: отказ $OUTCOME")
+  form_on_tab "$dir" add-key 1
 }
 panel_query_is() {
   [[ "$(comp "$3" "layout.panel.$1.filter.input" state.text_field.value 2>/dev/null || echo нет)" == "$2" ]]

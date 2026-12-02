@@ -3651,3 +3651,24 @@
 - `make check-fast PKGS="plugin-projects shellio shellio-core shellio-plugin-api shellio-control shellioctl"` (`check-fast.log`) — код 0 с первого прогона. Пакеты сверх названных задачей добавлены, потому что тесты имён `UiCommand`, провода, намерений и CLI живут в них.
 - Бандл не собирался: нажатия в окне судит пункт `home` задачи ➕ 36.2.
 
+
+## Task 36.2
+
+Итерация 2026-12-02. Сырые выводы — `target/runs/20261128-navigator-panel/task-36.2/`.
+
+### Сценарий
+
+- Ключи узлов по снимку `task-36/home-empty.inspect.json`: пустой блок — `home.catalog.empty.block.action.1` «Добавить папку», `.2` «Клонировать», `.3` «Найти в папке»; строка действий — `home.catalog.bar.button.scan`, `home.catalog.bar.button.add`. Вкладки формы — `selected` у `sheet.body.content.folders.tabs.1` («Папки») и `.tabs.3` («Найти в папке»), как в `task-36/form.inspect.json` и `p2-scan-form.inspect.json`.
+- «Найти в папке» на пустом Home — две кнопки с одной подписью (пустой блок и строка действий), `ax_press` берёт первую найденную: кнопки нажимаются `click_node` по id узла.
+- `item_home`: после пустого Home — `catalog_press` «Добавить папку» (вкладка 1) и «Найти в папке» (вкладка 3) пустого блока; после `home_query` — `home_add_key` (режим навигации, наложений нет, `press … projects.add`, отказа нет, форма на вкладке 1), затем «Добавить» и «Найти в папке» строки действий. Каждая форма проверяется `catalog_open` и выбранной вкладкой, закрывается `overlay_clear`, закрытие проверяется `overlay_none`. Квитанции нажатий кнопок не судятся: они идут путём окна.
+
+### Прогон
+
+- `make bundle` (`bundle.log`, код 0) — первый бандл после продуктовой правки задачи 36.1.
+- Копия без проверки оконного менеджера (AeroSpace запущен), `navigator-nowm.sh`, под `scripts/e2e/with-latin-input.sh`.
+- `navigator-1.log` — код 1 на предусловии: во время сборки `shellioctl` источник ввода вернулся на `RussianWin` (журнал обёртки показывает переключение на ABC в начале); `navigator-2.log` — `nav-rename` набрал «фmффф» и упал, следом ошибка исполнения `nav-remove-current`: источник снова сменился посреди набора. Правка задачи до этих пунктов не доходит.
+- `navigator-3.log` (`target/e2e/navigator/20261202-114846-20755/`, копия `home-run3/`) — код 0: обязательные пункты этапов 4–9 `pass`, `nav-collapse` — `not_run`. В `home`: вкладки `empty-add` 1, `empty-scan` 3, `bar-add` 1, `bar-scan` 3, `add-key` 1; квитанция `a` — `projects.add key` без отказа.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-e2e"` (`check-fast.log`) — код 2: `clippy` прошёл, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window`; `cargo test -p shellio-e2e --no-fail-fast` (`no-fail-fast.log`) других отказов не нашёл.
