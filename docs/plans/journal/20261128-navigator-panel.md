@@ -3976,3 +3976,38 @@
 
 - Полный `scripts/e2e/navigator.sh` на бандле этой задачи (`navigator-1.log`, итог — `navigator-1.result.json`, журнал сценария — `navigator-1.run.log`; каталог прогона `target/e2e/navigator/20261202-152143-31476/`): код 0, около 4 минут, все обязательные пункты этапов 4–10 `pass`, в том числе `root-taken-offer` с «Перенести сюда», `move-sheet`, `move-follow`, `cli-move-notify`, `forget-bulk`; `nav-collapse` и пункты этапов 11–13 — `not_run`. Оконных менеджеров нет, источник ввода ABC, экран и частота не судятся: снимков сценарий не делает.
 - Рубеж `make check-fast PKGS="shellio-e2e"` — код 2 (`check-fast.log`): `fmt` и `clippy` workspace прошли, единственный отказ — унаследованный `coverage_subcommand_passes_the_recorded_p15_window` (ключи `status.hint.*` коммита владельца `412016b7`, как в задачах 8.1–25); `cargo test -p shellio-e2e --no-fail-fast` — тот же единственный отказ (`test-e2e-nff.log`), каркас `navigator_scenario_writes_result_json_without_a_bundle` (36 пунктов `not_run`) проходит.
+
+## Task 41: Рубеж этапа 10
+
+Итерация 2026-12-02, 15:31–15:55 — `make check`, добор тестов, `make e2e`, повтор `layout.sh`, сверка трёх состояний этапа 10 копией. Сырые данные — `target/runs/20261128-navigator-panel/task-41/`. AeroSpace не запущен (`pgrep` пуст). Экран — снова только внешний «Redmi 27 NU» (5120×2880, вид 2560×1440, масштаб 2, 60 Гц), встроенного нет.
+
+### Проверки
+
+- `make check` (`check.log`, 15:33:39–15:34:42) — код 2: `--verify`, `fmt`, `clippy` всего workspace прошли; отказ `coverage_subcommand_passes_the_recorded_p15_window` (`shellio-e2e --test conform`, 45 из 46), расхождения только `status.hint.*` — коммит владельца `412016b7`.
+- Добор (`test-rest.log`) — `cargo test --locked --workspace --no-fail-fast` без семи пакетов `SPIKE_PACKAGES`, код 101 от двух двоичных файлов: `shellio-e2e --test conform` (тот же отказ) и `shellio-theme --test icons` (`every_prototype_icon_has_contours`, `product_icons_equal_prototype_icons`). Ровно база задач 10–37: регрессий этапа 10 в тестах нет.
+- `make e2e` (`e2e-1.log`, с 15:35 под `with-latin-input.sh`, фоном из процесса-потомка agterm — предусловие терминала-предка прошло): сценарии по порядку ниже.
+
+### Сценарии
+
+- `single-instance.sh` (`target/e2e/single-instance/20261202-153630-65932/`) — код 0: 12 `pass`, `gui-quit` — необязательный `not_run`.
+- `appkit.sh` (`target/e2e/appkit/20261202-153705-69607/`, 15:37–15:40) — код 3: 21 `pass`, в том числе `single-instance`, `window-cycle`, `ax`, `tab-underline`. `fail` — ровно исход задачи 37 на этом мониторе: `snapshot-dark`, `contrast-cells`, `appearance-live` (тон тёмной темы, `surface.focus.background` #111415 против #101011, расхождение 4 — внешний экран, `docs/build.md`), `tabstrip-regimes` (меню «…» полосы half за 3000 мс, бэклог `tabstrip-regimes-menu-deadline-includes-ax-walk`), `key-latency-60` (p95 блоков B 21,33 и 21,47 мс, правило «Исход провала 16 мс», передано владельцу планом P1.4); `key-latency-120` — `not_run` (экран 60 Гц). Снимки тёмной темы и задержка — `not_run` «нет встроенного экрана», а не `pass`.
+- `layout.sh` (`target/e2e/layout/20261202-154048-85590/`, 15:40–15:43) — код 1, ошибка исполнения «условие пункта: в нижней зоне частей 1, а не 2» в `only-bottom`. Перед ним `split-single-picker` — `fail` «первое нажатие «Разделить»: за 3000 мс layout.picker open — false»: AXPress «Разделить: части рядом» строки «Вкладки нижней зоны» выполнен (`press-1.stdout`), выбор не открылся и не опоздал — в `only-bottom/before.inspect.stdout` он закрыт, нижняя зона из одной части. Путь отказа `split-single-picker` второй части не создаёт, а `only-bottom` считает две части условием и зовёт `fatal`: сбой одного пункта роняет сценарий. До ошибки — 12 `pass`, `layout-snapshot` — `fail` тёмной ячейкой (внешний экран). `make e2e` дальше не пошёл: «layout.sh — код 1, plugins.sh, conformance.sh, keyboard.sh и navigator.sh не запускаются», итог сценариев 1, код цели 2 (`e2e-1.code`).
+- Пункт перемежающийся, а не стабильный: в прогонах задач 32 и 37 (`20261202-030910-4590`, `20261202-122900-74556`) он `pass`. Причина потери нажатия не установлена. Бэклог `layout-split-picker-press-lost-stops-e2e`.
+
+### Дополнительно, не вместо пункта
+
+- Повтор `layout.sh` на том же бандле (`layout-2.log`, `target/e2e/layout/20261202-154419-91989/`, 15:44–15:48) — код 3: 19 `pass`, в том числе `split-single-picker` и `only-bottom`; `layout-snapshot` — `fail` только тёмной ячейкой (`part.focus.body` #111415 против #101011, внешний экран), `voiceover-speech` и `system-contrast` — `not_run`. Ровно исход задачи 37.
+
+### Почему ➕ 41.1
+
+Полный повтор `make e2e` занял бы около 40 минут (задача 37: `conformance.sh` 15 минут, теперь на три состояния больше) и в итерацию (`session_timeout` 60 минут, начало 15:31) не помещается вместе с разбором и коммитом. Формальный пункт `make e2e` и пункты этапов 4–10 — `not_run` (`navigator.sh` не запускался), обязательство — задаче ➕ 41.1 по правилу деления задачи. Задача 45 его не ждёт: причина — время и перемежающийся пункт, а не неподконтрольное предусловие. Прогон `navigator.sh` задачи 40 на том же HEAD (код 0) — дополнительный, не формальный.
+
+### Сверка трёх состояний
+
+Копия `conformance.sh` (`conformance-three.sh`: отличия от `scripts/e2e/conformance.sh` — абсолютные `here`, `root` и `STATES=(ws-move-block ws-cli-move project-forget)`), 15:49–15:50, `conformance-three.log`, `target/e2e/conformance/20261202-154901-99828/`, код 3 без ошибки исполнения. Это первый прогон состояний этапа 10 на продукте; суждением рубежа не является. Ожидаемые по передаче задачи 40 — только маршрут Home `ws-cli-move` и нет «Отменить» `ws-move-block`; остальное ниже — новое, без установленной причины, задача ➕ 41.2 по прецеденту задачи 37.1.
+
+- Путь фикстуры причин `stamp_world` на живом владельце исполнился: сцена `p17` с причинами собрана и сверена, рецепты дошли до шагов поверхности. Опасение передачи задачи 40 (отказ подготовки всех `conform-*` сцены) не подтвердилось.
+- `ws-move-block`, `light-normal` — шаг 7 рецепта: `press_control` «Перенести» массовой панели (`zone.center.part.1.body.bulk.button.4`, «Выбрано: 1», как в паспорте) — исход ветки срока: `ui.inspect` до срока не изменился (чтения 15:49:14–15:49:37), AXPress к сроку не вернулся, его `Error: Не удается получить объект. (-1728)` пришёл позже, в 15:49:43 (`surface-7.press.stderr`). Открылся ли sheet, не наблюдалось. В задаче 39.2 AXPress той же кнопки в дымовом прогоне открывал sheet; отличия здесь — стоящие причины `payments-gateway` и этот монитор с медленным обходом AX (бэклог `tabstrip-regimes-menu-deadline-includes-ax-walk`) — непроверенные кандидаты. Sheet `ws-move-block` на продукте ещё ни разу не снят: состояние не судилось, «Отменить» препятствия (ожидаемый `fail` передачи 39.4) тоже.
+- `ws-cli-move` — постусловие рецепта не выполнено: «Home: вкладки части 1 зоны center — projects, постусловие — terminal». Это ожидаемое расхождение передачи задачи 40: ядро ведёт окно на Home (`workspace_route`), прототип — в последнюю открытую область.
+- `project-forget`, `light-normal` — рецепт и sheet дошли до снимка, 20 расхождений, паспорт против продукта: `table.row.N.opened.label` «только что» против «3 ч назад» / «5 ч назад» (причина не проверялась; предположение — шаги `D`/`Enter` по-разному трогают время открытия у прототипа и продукта), `table.row.N.folder.label` 410×15,5 без обрезки против 377×16 с обрезкой; `status.mode` «НАВИ» 56 против «НАВИГАЦИЯ» 112 и сдвиг `status.toast.*` на 56; `sheet.sub` 478×40 против 442×32 и `sheet.body.content` на 3 выше и короче; заливка `::after` центра (пиксель, внешний экран).
+- `ck-coverage` — `fail` от унаследованных `status.hint.*` (коммит `412016b7`), `cell-override`, `fonts-bundled` — `pass`.
