@@ -32,6 +32,7 @@ pub const TEMPLATES: &[&str] = &[
     "chrome.workspace.popover.row.{n}.icon",
     "chrome.workspace.popover.row.{n}.label",
     "chrome.workspace.popover.row.{n}.sub",
+    "chrome.workspace.popover.row.{n}.count",
     "chrome.workspace.popover.row.{n}.key",
     // Выбор «Проекты в списке»: подсказка шапки, поле, список строк с флажком и текст пустой
     // выдачи, подпись предела с кнопкой каталога, кнопки добавления по порядку.

@@ -111,10 +111,20 @@
     return out;
   };
 
+  const ATTENTION_KINDS = ['agent_waiting', 'run_failed'];
   // Сигналы других воркспейсов существуют только при включённой настройке и не прогревают холодные проекты.
   S.crossAttention = () => {
     const out = {};
     if (!St.prefs.crossAttention) return out;
+    // Мир сцены сессий и пайплайнов не описывает: внимание дают стоящие причины сцены своих видов.
+    if (St.sceneInputs && St.sceneInputs.sessionsAbsent) {
+      Object.values(St.sceneInputs.causes).forEach((c) => {
+        const pr = W.projects[c.project];
+        if (!c.on || !ATTENTION_KINDS.includes(c.kind) || !pr || pr.ws === St.route.ws || !S.workspaces().some((w) => w.id === pr.ws)) return;
+        out[pr.ws] = (out[pr.ws] || 0) + 1;
+      });
+      return out;
+    }
     S.workspaces().filter((w) => w.id !== St.route.ws).forEach((w) => {
       const warm = S.projectsIn(w.id).filter((p) => S.sessionsOf(p.id).length || S.moveBlockers([p.id]).length);
       const waiting = warm.flatMap((p) => S.sessionsOf(p.id)).filter((s) => s.kind === 'agent' && s.state === 'waiting').length;
@@ -655,7 +665,7 @@
           { k: 'edit', icon: 'gear', title: `Изменить «${esc(S.ws().title)}»…`, key: 'e' },
           { k: 'cat', icon: 'grid', title: 'Управление проектами…', key: 'c' },
         ];
-        const ws = list.map((w, i) => { const rk = `${ck}.row.${i + 1}`; return K.row({ k: w.id, ck: rk, lead: `<span class="ws-check">${w.id === St.route.ws ? icon('check', 13, `${rk}.check`) : ''}</span>`, title: esc(w.title), sub: projWord(S.projectsIn(w.id).filter((p) => !p.removedAt).length), do: 'go', arg: w.id, quiet: true, trail: marks[w.id] ? `<span class="ws-n">${marks[w.id]}</span>` : '', key: i < 9 ? `Cmd-${i + 1}` : null }); });
+        const ws = list.map((w, i) => { const rk = `${ck}.row.${i + 1}`; return K.row({ k: w.id, ck: rk, lead: `<span class="ws-check">${w.id === St.route.ws ? icon('check', 13, `${rk}.check`) : ''}</span>`, title: esc(w.title), sub: projWord(S.projectsIn(w.id).filter((p) => !p.removedAt).length), do: 'go', arg: w.id, quiet: true, trail: marks[w.id] ? `<span class="ws-n" data-ck="${rk}.count">${marks[w.id]}</span>` : '', key: i < 9 ? `Cmd-${i + 1}` : null }); });
         return `${ws.join('')}<div class="pop-sep"></div>${acts.map((a, i) => K.row({ ...a, do: a.k, quiet: true, ck: `${ck}.row.${list.length + i + 1}` })).join('')}`;
       },
       on: { go: (id) => S.goWs(id), sw: (_, x) => { S.ov.pop(x); S.switcher(); }, new: (_, x) => { S.ov.pop(x); S.wsNew(); }, edit: (_, x) => { S.ov.pop(x); S.wsEdit(); }, cat: (_, x) => { S.ov.pop(x); openCatalog(); } },

@@ -231,6 +231,12 @@
         "kind": "external_write",
         "title": "MR !318: отправка ревью",
         "on": true
+      },
+      {
+        "name": "notes-wait",
+        "project": "dotfiles",
+        "kind": "agent_waiting",
+        "title": "claude-notes ждёт подтверждения"
       }
     ]
   },

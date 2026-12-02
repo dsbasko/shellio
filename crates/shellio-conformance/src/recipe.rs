@@ -165,6 +165,11 @@ pub enum Step {
         cause: String,
         on: bool,
     },
+    /// Включить (`on`) или выключить показ внимания других воркспейсов: служебная `ui prefs
+    /// cross-attention` владельца, настройка прототипа `crossAttention`.
+    CrossAttention {
+        on: bool,
+    },
 }
 
 impl Step {
@@ -193,6 +198,7 @@ impl Step {
             Step::RestoreProjectCli { .. } => "restore_project_cli",
             Step::RegisterProjects { .. } => "register_projects",
             Step::SetCause { .. } => "set_cause",
+            Step::CrossAttention { .. } => "cross_attention",
         }
     }
 
@@ -204,6 +210,7 @@ impl Step {
                 | Step::RestoreProjectCli { .. }
                 | Step::RegisterProjects { .. }
                 | Step::SetCause { .. }
+                | Step::CrossAttention { .. }
         )
     }
 

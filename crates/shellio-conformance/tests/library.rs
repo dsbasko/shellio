@@ -952,6 +952,7 @@ fn recipe_surface_and_world_steps_parse() {
             {"op": "restore_project_cli", "project": "cms-admin-old"},
             {"op": "set_cause", "cause": "agent-waiting", "on": true},
             {"op": "set_cause", "cause": "agent-waiting", "on": false},
+            {"op": "cross_attention", "on": true},
             {"op": "press_control", "ck": "chrome.workspace"},
             {"op": "set_field", "ck": "palette.query", "text": "два слова"},
             {"op": "set_field", "ck": "palette.query", "text": ""}],
@@ -979,6 +980,7 @@ fn recipe_surface_and_world_steps_parse() {
                 cause: "agent-waiting".to_owned(),
                 on: false,
             },
+            Step::CrossAttention { on: true },
             Step::PressControl {
                 ck: "chrome.workspace".to_owned(),
             },
@@ -1001,6 +1003,7 @@ fn recipe_surface_and_world_steps_parse() {
             "restore_project_cli",
             "set_cause",
             "set_cause",
+            "cross_attention",
             "press_control",
             "set_field",
             "set_field"
@@ -1008,7 +1011,10 @@ fn recipe_surface_and_world_steps_parse() {
     );
     // Изменения мира идут один раз до ячеек, нажатие и ввод повторяются в каждой ячейке.
     let world: Vec<_> = recipe.steps.iter().map(Step::changes_world).collect();
-    assert_eq!(world, [true, true, true, true, true, false, false, false]);
+    assert_eq!(
+        world,
+        [true, true, true, true, true, true, false, false, false]
+    );
     for step in &recipe.steps {
         let wire = serde_json::to_value(step).unwrap();
         assert_eq!(wire["op"], step.op());
@@ -1076,6 +1082,7 @@ fn recipe_rejects_malformed_surface_and_world_steps() {
             r#"{"op": "set_cause", "cause": "x", "on": "да"}"#,
             "boolean",
         ),
+        (r#"{"op": "cross_attention"}"#, "on"),
     ] {
         let reason = parse(step).unwrap_err().reason;
         assert!(reason.contains(word), "{step}: {reason}");

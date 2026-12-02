@@ -4763,3 +4763,32 @@
 ### Рубеж
 
 `make check-fast PKGS="shellio shellio-appkit shellioctl shellio-control"` — код 0 (`check-fast-1.log`, после теста уведомлений — `check-fast-2.log`, после переноса `show_attention` до выходов `render_layout` — `check-fast-3.log`).
+
+## Task 52: Внимание (этап 13): видимый срез
+
+Сырые выводы — `target/runs/20261128-navigator-panel/task-52/`.
+
+### Прототип
+
+- `scenarios.js:74`: демосценарий `ws-other-wait` больше не шлёт «Сигнал скрыт» в активный воркспейс; остаётся уведомление в поток «Личное» с действием «Перейти».
+- `shell.js:91` уже нёс `data-ck="chrome.workspace.count"` у `.ws-n` кнопки — правка не понадобилась.
+- `projects.js`: у `.ws-n` строки воркспейса в поповере ключ `<строка>.count`. Строка воркспейса передаёт `key` (`Cmd-<n>`), поэтому `K.row` кладёт `trail` в `.row-r` рядом с клавишей и ключа `.trail` не ставит — продукт при числе тоже ключ `.trail` не ставит (`popover_rows.rs`, `row.count == 0`), состав сходится.
+- `S.crossAttention` в мире сцены: сцена сессий и пайплайнов не описывает (`loadWorld` их опустошает, `sessionsAbsent`), поэтому прежний подсчёт по «тёплым» проектам дал бы ноль. В сцене счёт идёт по стоящим причинам `St.sceneInputs.causes` видов `agent_waiting` и `run_failed`, по воркспейсу проекта, без активного и удалённых воркспейсов — как `attention::by_workspace` и `projections::attention_of` продукта. Путь демо-мира не менялся.
+
+### Сцена, шаг и рецепты
+
+- Новая причина сцены `p17` `notes-wait`: проект `dotfiles` («Личное»), вид `agent_waiting`, текст «claude-notes ждёт подтверждения», с начала сцены снята (`on` нет): подготовка её в фикстуру не пишет, другие состояния `p17` не меняются, кроме штампа `scene`.
+- Включить настройку рецептом было нечем: `Recipe` с `deny_unknown_fields`, шага настройки не было. Выбран шаг мира `cross_attention {on}` (`Step::CrossAttention`, `changes_world`): в `conformance.sh` — `!world prefs` → `shellioctl ui prefs cross-attention on|off` один раз до ячеек, в прототипе — `S.setPref('crossAttention', on)`. Поле рецепта отвергнуто: шаг мира уже даёт «один раз до ячеек» и делает сцену нечистой (`scene_clean=0` после любого шага), поэтому память владельца со включённой настройкой не переходит в следующее состояние — `fresh_scene` берёт нового владельца.
+- Рецепты: `ws-other-wait` — `set_cause notes-wait on`, постусловие — состав сцены `p17` со строкой статуса из одного `status.mode` (тихий активный воркспейс); `ws-other-wait-on` — `cross_attention on`, `set_cause notes-wait on`, `press_control chrome.workspace`. Реестр: два `[[state]]` (`layout`, `p17`), назначение `ws-other-wait` получает `recipes = ["ws-other-wait", "ws-other-wait-on"]`, пять списков существующих исключений (кнопки окна, начало кнопки воркспейса, тела демо, значки демо, карточка терминала) дополнены обоими id. Новых исключений нет.
+- Ключи: шаблон `chrome.workspace.popover.row.{n}.count` в `keys.rs`; `PopoverRows::inspect` ставит ключ `<ck>.row.<n>.count` узлу числа.
+- Тесты `library.rs`: разбор шага `cross_attention`, его `op` и `changes_world`, отказ без `on`.
+
+### Паспорта
+
+- Сначала `make passports STATES="ws-other-wait ws-other-wait-on"` (`passports-two.log`, код 2 только от устаревших прочих паспортов): у `ws-other-wait-on` во всех четырёх ячейках есть `chrome.workspace.count` (текст «1», 15×15,6, заливка `status_warn`) и `chrome.workspace.popover.row.2.count` у строки «Личное»; у `ws-other-wait` узлов числа нет, строка статуса — только `status.mode`.
+- Полный `make passports` — код 0 (`passports.log`, выход `target/passports/20261203-015429-29589/`). Сравнение без поля `validity` (`cmp.py`, `cmp.txt`): изменились 236 перенятых паспортов, у всех содержимое прежнее; у 112 (28 состояний `p17`) сменились штампы `prototype` и `scene`, у 124 — только `prototype`. Другого изменения нет.
+- На живом владельце шаг мира `prefs` ещё не шёл: первый прогон `conform-ws-other-wait` и `conform-ws-other-wait-on` — `make e2e` задачи 54.
+
+### Рубеж
+
+`make check-fast PKGS="shellio shellio-appkit shellio-conformance"`: первый прогон остановил `cargo fmt --check` на `library.rs` (`check-fast-1.log`), после `cargo fmt` — код 0, 1030 тестов (`check-fast-2.log`). `shellio-appkit` добавлен к пакетам плана: задача правит `popover_rows.rs`.

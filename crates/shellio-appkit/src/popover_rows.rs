@@ -601,7 +601,7 @@ impl PopoverRows {
 
     /// Узлы строк для `ui.inspect`: `<id>.row.<id строки>` с названием, подписью и текстом справа.
     /// Строка под курсором отмечена `selected`. С ключом сверки поповера `ck` строки несут ключи
-    /// `<ck>.row.<n>` по порядку сверху вниз и части `.label`, `.sub`, `.trail` (`K.row`
+    /// `<ck>.row.<n>` по порядку сверху вниз и части `.label`, `.sub`, `.count`, `.trail` (`K.row`
     /// прототипа).
     pub fn inspect(&self, id: &str, parent: Option<&str>, ck: Option<&str>) -> Vec<InspectNode> {
         let root = self.view.view();
@@ -664,8 +664,9 @@ impl PopoverRows {
                     None => node,
                 });
             }
-            // Ключ числа появится вместе с ключом прототипа (`ws-other-wait-on`).
-            nodes.extend(views.count.node(&format!("{row_id}.count"), &row_id));
+            if let Some(node) = views.count.node(&format!("{row_id}.count"), &row_id) {
+                nodes.push(keyed(node, "count"));
+            }
             // Пустой текст справа ключа не несёт: у прототипа ключ `.trail` — только у непустого.
             if row.count == 0 && row.trail.as_deref().is_some_and(|trail| !trail.is_empty()) {
                 nodes.push(keyed(

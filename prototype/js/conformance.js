@@ -377,6 +377,10 @@
       cause.on = s.on;
       sceneBlockers();
     },
+    // Настройка «Показывать внимание других воркспейсов»: служебная ui prefs продукта.
+    cross_attention: (s) => {
+      S.setPref('crossAttention', s.on);
+    },
     // Текст запроса открытой палитры: выбор возвращается к первой строке.
     query: (s) => {
       const o = S.ov.has('palette'); if (!o) throw new Error('палитра не открыта');

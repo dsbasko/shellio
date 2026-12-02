@@ -1761,11 +1761,13 @@ recipe_plan() {
         }
         exit 0;
       }
-      # Шаги мира идут один раз до ячеек: перенос и возврат проекта из CLI, регистрация проектов фикстуры и причина.
+      # Шаги мира идут один раз до ячеек: перенос и возврат проекта из CLI, регистрация проектов фикстуры, причина и
+      # показ внимания других воркспейсов.
       if ($op eq "move_project_cli") { print "!world move\n"; exit 0 }
       if ($op eq "restore_project_cli") { print "!world restore\n"; exit 0 }
       if ($op eq "register_projects") { print "!world register\n"; exit 0 }
       if ($op eq "set_cause") { print "!world cause\n"; exit 0 }
+      if ($op eq "cross_attention") { print "!world prefs\n"; exit 0 }
       # Нажатие контрола и ввод в поле повторяются в каждой ячейке после её осей.
       if ($op eq "press_control") { print "!surface press\n"; exit 0 }
       if ($op eq "set_field") { print "!surface field\n"; exit 0 }
@@ -3065,7 +3067,9 @@ palette_snapshot() {
 # Шаг мира рецепта штатным CLI: move — перенос проекта шага в воркспейс шага (project move), restore — возврат
 # убранного проекта шага в каталог (project restore), register — поиск в каталоге фикстуры шага (project scan) в
 # воркспейсе маршрута, cause — причина сцены ставится или снимается
-# служебной causes set. Записи названы именами сцены. Отказ — причина в WHY
+# служебной causes set, prefs — показ внимания других воркспейсов служебной ui prefs cross-attention (память
+# владельца: после шага сцена не чиста, следующее состояние берёт нового владельца). Записи названы именами
+# сцены. Отказ — причина в WHY
 # и род в STEP_KIND: fail — продукт отказал в команде, broken — ошибка исполнения.
 world_step() {
   local kind="$1" recipe="$2" n="$3" prefix="$4" name to project target folder
@@ -3161,6 +3165,19 @@ world_step() {
         return 1
       }
       REV="$(jv "$prefix.stdout" ok.revision 2>/dev/null || true)"
+      ;;
+    prefs)
+      to="$(recipe_plan field "$recipe" "$n" on 2>"$prefix.stderr")" || {
+        WHY="поле шага настройки не прочитано: $(oneline "$prefix.stderr")"
+        return 1
+      }
+      # Поле шага Perl печатает числом: true — 1, false — 0.
+      [[ "$to" == 1 ]] && to=on || to=off
+      ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" ui prefs cross-attention "$to" || {
+        [[ "$(jv "$prefix.stdout" err.code 2>/dev/null || true)" == "" ]] || STEP_KIND=fail
+        WHY="ui prefs cross-attention $to: $(oneline "$prefix.stdout") $(oneline "$prefix.stderr")"
+        return 1
+      }
       ;;
     *)
       WHY="шаг мира $kind не разобран"

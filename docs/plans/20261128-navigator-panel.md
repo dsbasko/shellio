@@ -2876,8 +2876,16 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 **Files:**
 - Modify: `prototype/js/scenarios.js`, `prototype/js/core/shell.js`, `prototype/js/core/projects.js`, `conformance/registry.toml`
 
-- [ ] правка прототипа «Демосценарий `ws-other-wait` без "Сигнал скрыт"…», состояния `ws-other-wait`, `ws-other-wait-on`, полный `make passports`
-- [ ] рубеж `make check-fast PKGS="shellio shellio-conformance"`
+Записи исполнителя — [журнал](journal/20261128-navigator-panel.md), раздел «Task 52: Внимание (этап 13): видимый срез».
+
+⚠️ Решение исполнителя: настройку включает новый шаг мира рецепта `cross_attention {on}` (продукт — служебная `ui prefs cross-attention` в `conformance.sh`, прототип — `St.prefs.crossAttention`), а не поле рецепта: шаг идёт один раз до ячеек, как `set_cause`, а изменённая им память владельца уходит вместе со сценой — следующее состояние берёт нового владельца; журнал, «Task 52».
+
+⚠️ Решение исполнителя: мир сцены сессий и пайплайнов не описывает, поэтому `S.crossAttention` прототипа в сцене считает стоящие причины сцены видов `agent_waiting` и `run_failed` по воркспейсу проекта, как `attention::by_workspace` продукта; причина — новая `notes-wait` сцены `p17` (`dotfiles` в «Личное», `agent_waiting`, с начала сцены снята), у перенятых паспортов `p17` меняется и штамп `scene`; журнал, «Task 52».
+
+⚠️ Правка вне списка файлов: `prototype/js/conformance.js` (шаг `cross_attention`), `crates/shellio-conformance/src/recipe.rs`, `keys.rs` (шаблон `chrome.workspace.popover.row.{n}.count`), `tests/library.rs`, `scripts/e2e/conformance.sh` (шаг мира `prefs`), `conformance/scenes/p17.json`, `conformance/recipes/ws-other-wait*.json`, `crates/shellio-appkit/src/popover_rows.rs` (ключ числа строки); рубеж дополнен пакетом `shellio-appkit`.
+
+- [x] правка прототипа «Демосценарий `ws-other-wait` без "Сигнал скрыт"…», состояния `ws-other-wait`, `ws-other-wait-on`, полный `make passports` («Сигнал скрыт» убран, `data-ck` `<строка>.count` у `.ws-n` поповера, у кнопки ключ уже был; внимание сцены по причинам — ⚠️ выше; шаг `cross_attention` — ⚠️ выше; рецепты, реестр, назначение `ws-other-wait` с двумя рецептами, пять списков исключений дополнены; `make passports` — код 0, у 236 перенятых паспортов изменились только штампы `prototype` (и `scene` у 112 паспортов `p17`); `task-52/passports.log`, `cmp.txt`)
+- [x] рубеж `make check-fast PKGS="shellio shellio-conformance"` (с `shellio-appkit`, ⚠️ выше; код 0, 1030 тестов, `task-52/check-fast-2.log`)
 
 ### Task 53: Внимание (этап 13): пункты
 
@@ -2891,6 +2899,7 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 
 ### Task 54: Рубеж этапа 13
 
+Передача задачи 52: шаг мира `cross_attention` в `conformance.sh` (`ui prefs cross-attention on` до `set_cause`) на живом владельце ещё не шёл — первый прогон у `conform-ws-other-wait` и `conform-ws-other-wait-on` здесь. Журнал, «Task 52».
 Передача задачи 50.1: `palette-latency` — перенятый `fail`; закрытие блоков B p95 на одном коде колеблется от 23,2 до 27,5 мс между прогонами, регрессия — рост среднего блоков B против 22,71 мс больше 4 мс в двух прогонах. Журнал, «Task 50.1».
 Передача задачи 50: `palette-latency` — перенятый `fail`, вердикт о регрессии провайдеров — задача ➕ 50.1; питание прогона записывать (`pmset -g log`). Первый `make e2e` задачи 50 остановила ошибка исполнения измерителя `key-latency-120` (бэклог `key-latency-measurer-lost-press`) — при повторе перезапустить цель, около 4 минут до сбоя. Новые `fail` `palette-groups` и `palette-providers` — край списка палитры (бэклог `palette-edge-row-parts-only-when-whole`). База ключей сверки вне `status.*` — `target/runs/20261128-navigator-panel/task-50/cur.keys`.
 
@@ -2901,6 +2910,8 @@ Id строк меняются: `command:mode.toggle`, `command:layout.split.row
 
 **Files:**
 - Modify: `docs/ux.md`, `docs/build.md`, `docs/architecture.md`
+
+Передача задачи 52: `docs/build.md` называет шаг мира рецепта `cross_attention {on}` (служебная `ui prefs cross-attention`) рядом с `set_cause`.
 
 Передача задачи 10.1: `docs/ux.md` называет, что линия курсора строки списков видна только после клавиши и снимается щелчком мыши; «Уточнено в P1.7» ADR-0008 (задача 58) называет метод `PluginView::set_keyboard`.
 
