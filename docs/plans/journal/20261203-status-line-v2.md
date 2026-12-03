@@ -33,3 +33,34 @@
 - Потребителей с исчерпывающим разбором имён значков нет: имена — строки, неизвестное имя рисуется системным символом или значком по умолчанию. Других файлов задача не меняет.
 - Новые тесты: `icons::tests::set_icons_keep_their_contours_and_paints` (состав и краска контуров пяти значков, дуга шкалы `gauge` кончается в своей цели, восемь лучей `claude`) и `shellio-appkit` `icon::tests::every_set_icon_draws_from_its_contours` (каждое имя набора, в том числе пять новых, даёт шаблонный и цветной `NSImage` своих контуров нужного размера). Отдельного теста отрисовки по всем именам в `shellio-appkit` до задачи не было.
 - Рубеж `make check-fast PKGS="shellio-theme shellio-appkit"` — `target/runs/20261203-status-line-v2/task-2/check-fast.log`: код 0, `fmt` и `clippy` всего workspace прошли, `product_icons_equal_prototype_icons` и `every_prototype_icon_has_contours` проходят, упавших тестов нет.
+
+## Task 3: Строка статуса (этап 2): плашка режима и слот без подсказок
+
+### Код
+
+- `crates/shellio-appkit/src/status_line.rs`: `MODE_WIDTH` 56, `mode_title` — «НАВИ» и «ВВОД», новая `mode_ax_name` — «Режим клавиатуры: навигация» и «Режим клавиатуры: ввод»; AX-имя плашки ставят `StatusView::new` и `set_left`, подпись поля — `apply_theme`. Узел `status.mode` берёт текст поля (`with_text_of`), поэтому сверке уходит «НАВИ», а не AX-имя.
+- `StatusSlot::Hints` заменён на `StatusSlot::Empty`; `shows_text` — только сообщение. Удалены `StatusHint`, `HintFrames`, `hint_frames`, `HintViews`, `rebuild_hints`, `HINT_GAP`, `LABEL_GAP` и реэкспорт `StatusHint` в `lib.rs`. `key_badges`, `key_line` и `chip_badges` остались общими.
+- `set_left(mode, &[String])`: префикс — строки аккордов маршрутизатора, пустой срез — префикса нет. Значки собирает `key_badges` и рисует `KeyBadge` (тот же вид, что у which-key и sheet); значки переиспользуются (`dress_prefix`: прежние получают новые подписи, лишние уходят из иерархии).
+- Раскладка значков — чистая `prefix_frames`: с `left + 12`, через 3, высотой 17 по середине под линией (`.hints`, `.hints .h`, `kbd` прототипа). Значок не сжимается: не помещающийся целиком до правого поля строки 6 и отступа слота 12 не рисуется (`None`). Прототип в этом месте обрезает по `overflow: hidden`; в продукте префикс из двух-трёх значков в окно не меньше минимального всегда помещается, обрезка значка пополам показала бы нечитаемую клавишу.
+- `inspect`: узел сообщения `status.message` — только в слоте «сообщение», значки `status.prefix.{n}` (`prefix_ids`) — только в слоте «префикс», уведомление — только в слоте «уведомление», пустой слот узлов не даёт. Ключей сверки значки префикса пока не несут: шаблоны `status.prefix` и их ключи — задача 7.
+- `apps/shellio/src/window_ui.rs`: `show_hints` переименован в `show_status_left`; сборщик подсказок, `HintQuery`, `StatusText`, `StatusHint` и неиспользуемые `field` и `palette` ушли. Префикс — `status_prefix(&pending)`, строка `Chord::to_string` на аккорд; `sync_which_key(&snapshot.keymap, &pending)` получает прежний срез.
+- Подпись плашки обрезалась на последней букве: снимок дымового прогона показал «НАВ» и «ВВО», та же обрезка видна на снимке до плана (`target/task8/old-mode.png`, «НАВИГАЦИ»). Кадр поля был `intrinsicContentSize` без полей ячейки. Поле подписи теперь ставит `style::label_field_rect` по ширине набора строки с разрядкой, как остальные подписи; повторный снимок — «НАВИ» и «ВВОД» целиком. Без исправления пункт задачи «подписи «НАВИ» и «ВВОД»» не выполнялся.
+
+### Тесты
+
+- `status_line.rs`: ожидания кадров сообщения и уведомления пересчитаны от 56 (`message_slot_wraps_the_text_with_its_padding` — по паспорту v2 `status-split-no-room`, слот с 56); новые `toast_of_the_notification_list_follows_the_mode_plate` (кадры паспорта v2 `notification-list`: группа с 56, заголовок 67, текст 346,75, действие 644,992188, `+N` 716,882812), `prefix_keys_follow_the_mode_plate` (68, 98 через 3, y 5), `narrow_line_drops_the_prefix_keys_that_do_not_fit_whole`, `prefix_nodes_are_numbered_in_order`; `mode_plate_names_the_mode` проверяет ширину, подписи и AX-имена; тесты слота — префикс, сообщение, уведомление, пусто.
+- Четыре уровня важности: префикс > сообщение > уведомление — `StatusSlot::of` (тесты выше); уведомление с действием > без действия — `notifications::tests::action_outranks_newer_plain_and_counts_the_rest` (выбор `Notifications::shown`), он не менялся и проходит.
+- `window_ui.rs`: `status_message_is_keyed_only_with_shown_text` без ключей `status.hint.*`, значки `status.prefix.{n}` ключа сообщения не получают; новый `status_prefix_and_which_key_read_the_same_chords` — на `[Space]`, `[Ctrl-w]` и `[Space, w]` префикс строки (`Space`; `Ctrl-w`; `Space`, `w`), значки (`Space`; `Ctrl`, `w`; `Space`, `w`), id узлов и `which_key(...).prefix` на тех же аккордах совпадают.
+- `StatusLine::inspect` в юнит-тесте не построить: виду нужен `MainThreadMarker`, у потоков `cargo test` его нет, `App::at` закрыт в crate. Живой `inspect` на одном и на нескольких аккордах проверен дымовым прогоном ниже.
+
+### Дымовой прогон
+
+- `make bundle` — `target/runs/20261203-status-line-v2/task-3/bundle.log`, после исправления подписи — `bundle-2.log`, оба код 0. Сценарий `target/runs/20261203-status-line-v2/task-3/smoke.sh`, вывод — `smoke-run.log` и `smoke/`, первый проход (до исправления подписи) — `smoke-1/`. Профиль `/tmp/shellio-e2e.*` удалён после выхода владельца.
+- Плашка: `status.mode` 56×25, подпись «НАВИ»; AX (System Events) — `AXButton`, «Режим клавиатуры: навигация», помощь «Переключить режим». В поле «Демо: поле» после `i` — «ВВОД», AX «Режим клавиатуры: ввод»; Esc — снова «НАВИ». Пустой слот — узлов после плашки нет.
+- `Space`: один узел `status.prefix.1` «Space» (68, 41,5×17); which-key с префиксом `["Space"]`. Esc — узлов префикса нет. `Ctrl-w`: `status.prefix.1` «Ctrl» (68, 35,5×17) и `status.prefix.2` «w» (106,5, 17×17); Esc — узлов нет.
+- Сообщение отказа: терминал в правой зоне, `Ctrl-w v` — `status.message` «Правая зона делится одна над другой: Ctrl-w s» с x 56.
+- Щелчок плашки на терминале даёт `mode.toggle` с отказом `not_applicable` (`smoke-1/rc.stdout`): переключение режима у терминала не применимо, это прежнее поведение, а не правка задачи.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-appkit shellio"` — `target/runs/20261203-status-line-v2/task-3/check-fast.log` (до исправления подписи) и `check-fast-2.log` (итог): оба код 0, `fmt` и `clippy` всего workspace прошли, тесты обоих пакетов — 941 пройден, 0 упавших.

@@ -67,8 +67,8 @@ use shellio_appkit::{
     PaletteRowSpec, PanelRow, PickerBodyIntent, PickerBodyState, PopoverAnchor, PopoverContent,
     PopoverIntent, PopoverLead, PopoverRow, PopoverRowsIntent, Regime, SheetBodyContent,
     SheetButton, SheetContent, SheetForm, SheetFormButton, SheetFormChoices, SheetFormIntent,
-    SheetFormOrder, SheetIntent, SheetOption, SheetPart, SplitAxis, SplitDrag, Startup, StatusHint,
-    StatusLine, StatusToast, SwitcherBodyIntent, SwitcherBodyState, SwitcherColumn as BodyColumn,
+    SheetFormOrder, SheetIntent, SheetOption, SheetPart, SplitAxis, SplitDrag, Startup, StatusLine,
+    StatusToast, SwitcherBodyIntent, SwitcherBodyState, SwitcherColumn as BodyColumn,
     SwitcherColumnState, SwitcherIntent, SwitcherNowState, TabStatus, TabStripFacts,
     TextFieldIntent, TextFieldState, ThemeSelection, ToastTone, Transition, TransitionPath,
     TreeListFacts, Verdict, VirtualListFacts, WhichKey as ShellioWhichKey, WhichKeyItem,
@@ -97,9 +97,8 @@ use shellio_core::{
     WorkspaceId, open_workbench,
 };
 use shellio_keymap::{
-    Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintQuery, HintStep, KeyCode, Keymap,
-    Mode, Mods, Palette, PaletteRow, StatusText, WhichKey, status_hints, which_key,
-    which_key_delay,
+    Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintStep, KeyCode, Keymap, Mode,
+    Mods, Palette, PaletteRow, WhichKey, which_key, which_key_delay,
 };
 use shellio_plugin_api::{AddTab, CatalogContext, CatalogPage, PageRequest, Refusal};
 use shellio_plugin_view::{Answer, Handled, PanelRequest, SheetEvent, ViewIntent};
@@ -1683,10 +1682,10 @@ impl OwnerWindow {
         }
     }
 
-    /// Плашка режима, набранный префикс и подсказки строки статуса по маршрутизатору и действующей
-    /// таблице (правило «Строка статуса»). `true` — строка изменилась; занятый маршрутизатор её
-    /// не трогает.
-    fn show_hints(&self) -> bool {
+    /// Плашка режима и набранный префикс строки статуса по маршрутизатору (ADR-0043), which-key по
+    /// тому же префиксу. `true` — строка или which-key изменились; занятый маршрутизатор их не
+    /// трогает.
+    fn show_status_left(&self) -> bool {
         let Some(status) = &self.status else {
             return false;
         };
@@ -1694,7 +1693,6 @@ impl OwnerWindow {
             return false;
         };
         let panel = KEY_PANEL.with(|slot| slot.borrow().clone());
-        let field = self.layout.as_ref().and_then(LayoutUi::typing).is_some();
         let Some((mode, pending)) = with_router(|router| {
             let mode = panel
                 .as_ref()
@@ -1705,37 +1703,11 @@ impl OwnerWindow {
         };
         // which-key есть у окна с раскладкой: галерея её не показывает.
         let which = self.layout.is_some() && sync_which_key(&snapshot.keymap, &pending);
-        let text = status_hints(
-            &snapshot.keymap,
-            &HintQuery {
-                mode,
-                field,
-                pending: &pending,
-                message: None,
-                plugin: panel.as_ref().map(|panel| panel.plugin.as_str()),
-                panel_hints: &[],
-                input_receiver: panel.as_ref().is_some_and(|panel| panel.input),
-                // Палитра есть у обычного окна: галерея её не открывает.
-                palette: self.palette.is_some(),
-            },
-        );
-        let (prefix, hints) = match text {
-            StatusText::Prefix(prefix) => (Some(prefix), Vec::new()),
-            StatusText::Hints(hints) => (None, hints),
-            StatusText::Message(_) => (None, Vec::new()),
-        };
-        let hints: Vec<StatusHint> = hints
-            .into_iter()
-            .map(|hint| StatusHint {
-                keys: hint.keys,
-                label: hint.label,
-            })
-            .collect();
         let mode = match mode {
             Mode::Navigation => KeyMode::Navigation,
             Mode::Input => KeyMode::Input,
         };
-        status.set_left(mode, prefix.as_deref(), &hints) || which
+        status.set_left(mode, &status_prefix(&pending)) || which
     }
 
     /// Выбор «Открыть в новой части» для панели `panel` по состоянию зеркала; `false` — выбора
@@ -1819,7 +1791,7 @@ impl OwnerWindow {
             self.close_popover();
         }
         self.sync_sheet_owner();
-        self.show_hints();
+        self.show_status_left();
         self.show_attention();
         let Some(layout) = self.layout.as_ref() else {
             return;
@@ -2591,7 +2563,7 @@ fn status_keyed(node: InspectNode) -> InspectNode {
     if node.id == STATUS_ID {
         return node.with_root_ck(shellio_appkit::ck::STATUS);
     }
-    // Плашка режима и подсказки приходят с ключами; набранный префикс ключа не получает.
+    // Плашка режима приходит с ключом; значки набранного префикса ключа пока не получают.
     if node.ck.is_some() || node.id != STATUS_MESSAGE_ID {
         return node;
     }
@@ -3094,8 +3066,8 @@ fn show_modes() {
             let panels = layout.set_input_panels(panels);
             layout.set_home_inputs(&homes) || panels
         });
-        let hints = owner.show_hints();
-        if changed || hints {
+        let left = owner.show_status_left();
+        if changed || left {
             owner.bump();
         }
     });
@@ -6222,7 +6194,7 @@ fn on_overlay_open(app: &App, kind: OverlayKind, source: Option<ReceiptSource>) 
     }
     show_palette();
     with_window(|owner| {
-        owner.show_hints();
+        owner.show_status_left();
         owner.bump();
     });
     // Цели собираются после снятия подсказки which-key: показанная подсказка не перекрывает их.
@@ -8045,6 +8017,12 @@ fn which_view() -> Option<WhichKeyView> {
     })
 }
 
+/// Набранный префикс для строки статуса: по строке на аккорд маршрутизатора, как их пишет keymap и
+/// which-key («Space», «Ctrl-w»).
+fn status_prefix(pending: &[Chord]) -> Vec<String> {
+    pending.iter().map(Chord::to_string).collect()
+}
+
 /// Сверяет подсказку which-key с набранным префиксом `pending` (правило «which-key не
 /// модальный»): пустой префикс её снимает, показанная подсказка сразу следует за новым префиксом,
 /// иначе появление ждёт задержки `which_key_delay`. `true` — показанный состав изменился.
@@ -8804,25 +8782,53 @@ mod tests {
                 None
             );
         }
-        // Плашка режима и подсказки приходят со своими ключами, набранный префикс — без ключа.
-        for (id, ck) in [
-            ("status.mode", "status.mode"),
-            ("status.hint.1", "status.hint.1"),
-            ("status.hint.1.key.1", "status.hint.1.key"),
-            ("status.hint.2.label", "status.hint.2.label"),
-        ] {
-            let keyed = status_keyed(node(id, true, Some("текст")).with_ck(ck));
-            assert_eq!(keyed.ck.as_deref(), Some(ck), "{id}");
-            assert_eq!(keyed.style, None, "{id} — не корень поверхности");
+        // Плашка режима приходит со своим ключом.
+        let keyed = status_keyed(node("status.mode", true, Some("НАВИ")).with_ck("status.mode"));
+        assert_eq!(keyed.ck.as_deref(), Some("status.mode"));
+        assert_eq!(keyed.style, None, "плашка — не корень поверхности");
+        // Значки префикса — узлы `status.prefix.{n}` без ключа сообщения.
+        for id in shellio_appkit::prefix_ids(STATUS_ID, 2) {
+            assert_eq!(status_keyed(node(&id, true, Some("w"))).ck, None, "{id}");
         }
-        assert_eq!(
-            status_keyed(node("status.prefix", true, Some("Ctrl-w"))).ck,
-            None
-        );
         // Подпись в теле панели — тот же компонент под другим именем: ключей окна она не получает.
         for id in ["caption", "caption.message"] {
             assert_eq!(status_keyed(node(id, true, Some("текст"))).ck, None, "{id}");
         }
+    }
+
+    /// Набранный префикс уходит в строку статуса по строке на аккорд и рисуется значками по правилу
+    /// `K.kbd`, узлы значков — по порядку; which-key на тех же аккордах видит тот же префикс.
+    #[test]
+    fn status_prefix_and_which_key_read_the_same_chords() {
+        let keymap = Keymap::defaults(&[]).unwrap();
+        let contexts = Keymap::contexts(Mode::Navigation, None);
+        let title = |binding: &shellio_keymap::Binding| Some(binding.action.clone());
+        let chords = |keys: &[&str]| -> Vec<Chord> {
+            keys.iter().map(|key| Chord::parse(key).unwrap()).collect()
+        };
+        for (pending, typed, badges) in [
+            (chords(&["Space"]), vec!["Space"], vec!["Space"]),
+            (chords(&["Ctrl-w"]), vec!["Ctrl-w"], vec!["Ctrl", "w"]),
+            (
+                chords(&["Space", "w"]),
+                vec!["Space", "w"],
+                vec!["Space", "w"],
+            ),
+        ] {
+            let prefix = status_prefix(&pending);
+            assert_eq!(prefix, typed);
+            let shown = shellio_appkit::key_badges(&prefix);
+            assert_eq!(shown, badges, "{typed:?}");
+            assert_eq!(
+                shellio_appkit::prefix_ids(STATUS_ID, shown.len()).len(),
+                badges.len()
+            );
+            let which = which_key(&keymap, &contexts, &pending, &title)
+                .unwrap_or_else(|| panic!("which-key пуст на {typed:?}"));
+            assert_eq!(which.prefix, prefix, "{typed:?}");
+        }
+        assert!(status_prefix(&[]).is_empty());
+        assert!(which_key(&keymap, &contexts, &[], &title).is_none());
     }
 
     #[test]

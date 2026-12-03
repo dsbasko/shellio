@@ -1,5 +1,5 @@
-//! Строка статуса — нижняя строка окна (ADR-0024): плашка режима, затем набранный префикс,
-//! сообщение, уведомление или подсказки клавиш. Отказ команды раскладки из интерфейса показывается
+//! Строка статуса — нижняя строка окна (ADR-0024, ADR-0043): плашка режима, затем набранный
+//! префикс значками клавиш, сообщение, уведомление или пустой слот. Отказ команды раскладки из интерфейса показывается
 //! в ней текстом ADR-0031, следующее действие пользователя его убирает.
 
 use std::cell::{Cell, RefCell};
@@ -34,22 +34,19 @@ counter!(STATUS_OWNER, Owner, "StatusLine");
 counter!(STATUS_VIEW, Class, "ShellioStatusLine");
 counter!(STATUS_MODE_VIEW, Class, "ShellioStatusMode");
 
-/// Отступ текста от края своего слота (`.sb-msg`, `.hints { padding: 0 12px }` прототипа).
+/// Отступ текста и значков префикса от края своего слота (`.sb-msg`, `.hints { padding: 0 12px }`
+/// прототипа).
 const PAD: f64 = 12.0;
 /// Высота строки текста.
 const LINE: f64 = 16.0;
-/// Межстрочный интервал сообщения и подписи подсказки: высота слота (`line-height` прототипа).
+/// Межстрочный интервал сообщения: высота слота (`line-height` прототипа).
 const MESSAGE_LINE: f64 = 18.0;
-/// Ширина плашки режима (`.mode { width: 112px }` прототипа).
-pub const MODE_WIDTH: f64 = 112.0;
+/// Ширина плашки режима (`.mode { width: 56px }` прототипа).
+pub const MODE_WIDTH: f64 = 56.0;
 /// Межбуквенный интервал подписи плашки режима в долях кегля (`.mode { letter-spacing: .08em }`).
 const MODE_SPACING: f64 = 0.08;
-/// Промежуток между подсказками (`.hints { gap: 14px }`).
-const HINT_GAP: f64 = 14.0;
-/// Промежуток между клавишами подсказки (`.hints .h { gap: 3px }`).
+/// Промежуток между значками префикса (`.hints .h { gap: 3px }`).
 const KEY_GAP: f64 = 3.0;
-/// От последней клавиши до подписи: промежуток подсказки и `em { margin-left: 4px }`.
-const LABEL_GAP: f64 = 7.0;
 
 /// Слот сообщения в строке статуса `width`×`height` с линией `line` сверху, в точках строки с
 /// началом сверху слева (`.sb-msg { padding: 0 12px }` прототипа): от правого края плашки режима
@@ -163,16 +160,16 @@ fn toast_has_dot(tone: ToastTone) -> bool {
     }
 }
 
-/// Что показывает слот после плашки режима (`docs/ux.md`, «Слот сообщения»): набранное начало
+/// Что показывает слот после плашки режима (ADR-0043, «Слот сообщения»): набранное начало
 /// последовательности важнее сообщения, сообщение важнее уведомления. Более важное временно
-/// закрывает уведомление, но не снимает его.
+/// закрывает уведомление, но не снимает его. Подсказок клавиш в слоте нет.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatusSlot {
     Prefix,
     Message,
     Toast,
-    /// Слот пуст: видны подсказки клавиш.
-    Hints,
+    /// Слот пуст: строка ничего не рисует после плашки.
+    Empty,
 }
 
 impl StatusSlot {
@@ -181,17 +178,45 @@ impl StatusSlot {
             (true, _, _) => StatusSlot::Prefix,
             (false, true, _) => StatusSlot::Message,
             (false, false, true) => StatusSlot::Toast,
-            (false, false, false) => StatusSlot::Hints,
+            (false, false, false) => StatusSlot::Empty,
         }
     }
 
-    /// В слоте текстовое поле: набранный префикс или сообщение.
+    /// В слоте текстовое поле сообщения.
     pub fn shows_text(self) -> bool {
         match self {
-            StatusSlot::Prefix | StatusSlot::Message => true,
-            StatusSlot::Toast | StatusSlot::Hints => false,
+            StatusSlot::Message => true,
+            StatusSlot::Prefix | StatusSlot::Toast | StatusSlot::Empty => false,
         }
     }
+}
+
+/// Кадры значков набранного префикса в строке `width`×`height` с линией `line` сверху: от правого
+/// края плашки режима `left` с отступом слота, через [`KEY_GAP`], по середине высоты под линией
+/// (`.hints`, `.hints .h` и `kbd` прототипа). Значок не сжимается: `None` — значок не помещается
+/// целиком до отступа слота у правого поля строки и не рисуется.
+pub fn prefix_frames(
+    left: f64,
+    width: f64,
+    height: f64,
+    line: f64,
+    keys: &[f64],
+) -> Vec<Option<Frame>> {
+    let top = line + (height - line - KEY_SIZE) / 2.0;
+    let end = width - STATUS_END_PAD - PAD;
+    let mut x = left + PAD;
+    keys.iter()
+        .map(|key| {
+            let frame = (x + key <= end).then(|| Frame::new(x, top, *key, KEY_SIZE));
+            x += key + KEY_GAP;
+            frame
+        })
+        .collect()
+}
+
+/// Id узлов `ui.inspect` значков префикса строки `id` по порядку: `<id>.prefix.{n}`.
+pub fn prefix_ids(id: &str, count: usize) -> Vec<String> {
+    (1..=count).map(|n| format!("{id}.prefix.{n}")).collect()
 }
 
 /// Ширины частей уведомления: точки тона, набора заголовка и текста, подписи действия и
@@ -430,62 +455,20 @@ pub fn chip_badges(keys: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Подсказка строки статуса: клавиши по одной и подпись.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StatusHint {
-    pub keys: Vec<String>,
-    pub label: String,
-}
-
-/// Кадры одной подсказки в точках строки с началом сверху слева.
-#[derive(Clone, Debug, PartialEq)]
-pub struct HintFrames {
-    pub group: Frame,
-    pub keys: Vec<Frame>,
-    /// Место набора подписи.
-    pub label: Frame,
-}
-
-/// Кадры подсказок после плашки режима в строке высотой `height` с линией `line` сверху: у каждой
-/// подсказки ширины плашек клавиш и ширина набора подписи.
-pub fn hint_frames(height: f64, line: f64, hints: &[(Vec<f64>, f64)]) -> Vec<HintFrames> {
-    let under = height - line;
-    let top = line + (under - MESSAGE_LINE) / 2.0;
-    let key_top = line + (under - KEY_SIZE) / 2.0;
-    let mut x = MODE_WIDTH + PAD;
-    hints
-        .iter()
-        .map(|(keys, label)| {
-            let start = x;
-            let mut frames = Vec::with_capacity(keys.len());
-            for (index, width) in keys.iter().enumerate() {
-                if index > 0 {
-                    x += KEY_GAP;
-                }
-                frames.push(Frame::new(x, key_top, *width, KEY_SIZE));
-                x += width;
-            }
-            if !keys.is_empty() {
-                x += LABEL_GAP;
-            }
-            let label = Frame::new(x, top, label.max(0.0), MESSAGE_LINE);
-            x += label.width;
-            let group = Frame::new(start, top, x - start, MESSAGE_LINE);
-            x += HINT_GAP;
-            HintFrames {
-                group,
-                keys: frames,
-                label,
-            }
-        })
-        .collect()
-}
-
 /// Подпись плашки режима.
 pub fn mode_title(mode: KeyMode) -> &'static str {
     match mode {
-        KeyMode::Navigation => "НАВИГАЦИЯ",
+        KeyMode::Navigation => "НАВИ",
         KeyMode::Input => "ВВОД",
+    }
+}
+
+/// Имя плашки режима для доступности (`aria-label` прототипа): полное название режима, отдельно
+/// от короткой подписи.
+pub fn mode_ax_name(mode: KeyMode) -> &'static str {
+    match mode {
+        KeyMode::Navigation => "Режим клавиатуры: навигация",
+        KeyMode::Input => "Режим клавиатуры: ввод",
     }
 }
 
@@ -502,9 +485,9 @@ struct StatusModel {
     pressed: Cell<bool>,
     on_mode: RefCell<Option<Rc<dyn Fn()>>>,
     message: RefCell<Option<String>>,
-    /// Набранное начало последовательности: замещает сообщение и подсказки.
-    prefix: RefCell<Option<String>>,
-    hints: RefCell<Vec<StatusHint>>,
+    /// Набранное начало последовательности, по строке на аккорд: замещает сообщение и
+    /// уведомление. Пусто — префикса нет.
+    prefix: RefCell<Vec<String>>,
     /// Уведомление слота: префикс и сообщение его закрывают, но не снимают.
     toast: RefCell<Option<StatusToast>>,
     on_toast_action: RefCell<Option<ToastAction>>,
@@ -514,7 +497,7 @@ struct StatusModel {
 impl StatusModel {
     fn slot(&self) -> StatusSlot {
         StatusSlot::of(
-            self.prefix.borrow().is_some(),
+            !self.prefix.borrow().is_empty(),
             self.message.borrow().is_some(),
             self.toast.borrow().is_some(),
         )
@@ -549,13 +532,6 @@ impl ToastViews {
     }
 }
 
-/// Виды одной подсказки.
-struct HintViews {
-    group: Retained<NSView>,
-    keys: Vec<KeyBadge>,
-    label: Retained<NSTextField>,
-}
-
 /// Строка статуса на главном потоке. Освобождение убирает её из иерархии.
 pub struct StatusLine {
     view: View<StatusView, StatusModel>,
@@ -582,8 +558,7 @@ impl StatusLine {
             pressed: Cell::new(false),
             on_mode: RefCell::new(None),
             message: RefCell::new(None),
-            prefix: RefCell::new(None),
-            hints: RefCell::new(Vec::new()),
+            prefix: RefCell::new(Vec::new()),
             toast: RefCell::new(None),
             on_toast_action: RefCell::new(None),
             on_toast_more: RefCell::new(None),
@@ -611,7 +586,7 @@ impl StatusLine {
             .unwrap_or_default()
     }
 
-    /// Сообщение после плашки режима; `None` убирает его. Сообщение замещает подсказки.
+    /// Сообщение после плашки режима; `None` убирает его. Набранный префикс его закрывает.
     pub fn set_message(&self, message: Option<&str>) {
         let model = self.view.rust();
         if model.message.borrow().as_deref() == message {
@@ -647,7 +622,7 @@ impl StatusLine {
         let model = self.view.rust();
         match model.slot() {
             StatusSlot::Toast => model.toast.borrow().as_ref().map(|toast| toast.id),
-            StatusSlot::Prefix | StatusSlot::Message | StatusSlot::Hints => None,
+            StatusSlot::Prefix | StatusSlot::Message | StatusSlot::Empty => None,
         }
     }
 
@@ -685,24 +660,21 @@ impl StatusLine {
         *self.view.rust().on_mode.borrow_mut() = Some(Rc::new(handler));
     }
 
-    /// Режим на плашке, набранный префикс и подсказки. `true` — что-то изменилось.
-    pub fn set_left(&self, mode: KeyMode, prefix: Option<&str>, hints: &[StatusHint]) -> bool {
+    /// Режим на плашке и набранный префикс — по строке на аккорд, как их пишет keymap («Space»,
+    /// «Ctrl-w»); пустой срез — префикса нет. `true` — что-то изменилось.
+    pub fn set_left(&self, mode: KeyMode, prefix: &[String]) -> bool {
         let model = self.view.rust();
         let view = self.view.view();
         let mut changed = false;
         if model.mode.get() != mode {
             model.mode.set(mode);
-            let title = NSString::from_str(mode_title(mode));
-            view.ivars().mode_box.setAccessibilityLabel(Some(&title));
+            let name = NSString::from_str(mode_ax_name(mode));
+            view.ivars().mode_box.setAccessibilityLabel(Some(&name));
             changed = true;
         }
-        if model.prefix.borrow().as_deref() != prefix {
-            *model.prefix.borrow_mut() = prefix.map(str::to_owned);
-            changed = true;
-        }
-        if model.hints.borrow().as_slice() != hints {
-            *model.hints.borrow_mut() = hints.to_vec();
-            view.rebuild_hints(hints);
+        if model.prefix.borrow().as_slice() != prefix {
+            *model.prefix.borrow_mut() = prefix.to_vec();
+            view.dress_prefix(&key_badges(prefix), &model.theme.get().colors);
             changed = true;
         }
         if changed {
@@ -713,25 +685,17 @@ impl StatusLine {
         changed
     }
 
-    /// Слот по [`StatusSlot`]: набранный префикс либо сообщение в текстовом поле, иначе
-    /// уведомление, иначе подсказки.
+    /// Слот по [`StatusSlot`]: значки набранного префикса, иначе сообщение в текстовом поле,
+    /// иначе уведомление, иначе ничего.
     fn show_text(&self) {
         let model = self.view.rust();
         let view = self.view.view();
         let slot = model.slot();
-        let shown = model
-            .prefix
-            .borrow()
-            .clone()
-            .or_else(|| model.message.borrow().clone());
         let label = &view.ivars().text;
-        let value = NSString::from_str(shown.as_deref().unwrap_or(""));
+        let value = NSString::from_str(model.message.borrow().as_deref().unwrap_or(""));
         label.setStringValue(&value);
         label.setAccessibilityLabel(Some(&value));
         label.setHidden(!slot.shows_text());
-        for hint in view.ivars().hints.borrow().iter() {
-            hint.group.setHidden(slot != StatusSlot::Hints);
-        }
         if let Some(views) = view.ivars().toast.borrow().as_ref() {
             let toast = model.toast.borrow();
             views.show(toast.as_ref().filter(|_| slot == StatusSlot::Toast));
@@ -751,33 +715,15 @@ impl StatusLine {
         self.view.view()
     }
 
-    /// Строка, плашка режима, текстовый слот и подсказки для `ui.inspect`. Слот — `<id>.message`
-    /// либо `<id>.prefix`, когда показан набранный префикс: его подпись — текст, кадр —
-    /// [`message_frame`], а не кадр поля: слот несёт отступы текста. Линию над строкой рисует
-    /// отдельный слой. Плашка и подсказки несут свои ключи сверки.
+    /// Строка, плашка режима и содержимое слота для `ui.inspect`. Сообщение — узел
+    /// `<id>.message` с текстом и кадром [`message_frame`], а не кадром поля: слот несёт отступы
+    /// текста. Набранный префикс — значки `<id>.prefix.{n}` по порядку. Пустой слот узлов не даёт.
+    /// Линию над строкой рисует отдельный слой. Плашка несёт свой ключ сверки.
     pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
         let view = self.view.view();
         let model = self.view.rust();
         let parts = view.ivars();
-        let text = &parts.text;
-        let slot_id = if model.prefix.borrow().is_some() {
-            format!("{id}.prefix")
-        } else {
-            format!("{id}.message")
-        };
-        let mut message = inspect::node(&slot_id, "StatusMessage", Some(id), text, None, None);
-        let bounds = view.bounds().size;
-        let text_width = text.font().map_or(0.0, |font| {
-            style::typeset_width(&text.stringValue().to_string(), &font)
-        });
-        let slot = message_frame(
-            model.left,
-            bounds.width,
-            bounds.height,
-            model.theme.get().metrics.line,
-            text_width,
-        );
-        message.facts.frame = inspect::frame_of(view.convertRect_toView(ns_rect(slot), None));
+        let slot = model.slot();
         let mut nodes = vec![
             inspect::node(id, "StatusLine", parent, view, None, None)
                 .with_line_layer(&parts.line, &[style::Side::Top]),
@@ -796,39 +742,47 @@ impl StatusLine {
                 .with_text_of(&parts.mode),
             );
         }
-        nodes.push(message);
-        for (index, hint) in parts.hints.borrow().iter().enumerate() {
-            let hint_id = format!("{id}.hint.{}", index + 1);
-            let hint_ck = format!("{}.hint.{}", inspect::ck::STATUS, index + 1);
-            nodes.push(
-                inspect::node(&hint_id, "StatusHint", Some(id), &hint.group, None, None)
-                    .with_ck(hint_ck.clone()),
-            );
-            // Ключ одной клавиши — без номера, как `K.kbd` прототипа.
-            let single = hint.keys.len() == 1;
-            for (key, badge) in hint.keys.iter().enumerate() {
-                let key_ck = if single {
-                    format!("{hint_ck}.key")
-                } else {
-                    format!("{hint_ck}.key.{}", key + 1)
-                };
-                nodes.push(
-                    badge
-                        .node(&format!("{hint_id}.key.{}", key + 1), &hint_id)
-                        .with_ck(key_ck),
-                );
+        match slot {
+            StatusSlot::Prefix => {
+                let badges = parts.prefix.borrow();
+                let shown = badges.iter().filter(|badge| !badge.view().isHidden());
+                for (badge, node_id) in shown.zip(prefix_ids(id, badges.len())) {
+                    nodes.push(badge.node(&node_id, id));
+                }
             }
-            nodes.push(
-                inspect::typeset_node(&format!("{hint_id}.label"), "Label", &hint_id, &hint.label)
-                    .with_ck(format!("{hint_ck}.label")),
-            );
-        }
-        let toast = model.toast.borrow();
-        let views = parts.toast.borrow();
-        if model.slot() == StatusSlot::Toast
-            && let (Some(toast), Some(views)) = (toast.as_ref(), views.as_ref())
-        {
-            nodes.extend(toast_nodes(id, toast, views));
+            StatusSlot::Message => {
+                let text = &parts.text;
+                let mut message = inspect::node(
+                    &format!("{id}.message"),
+                    "StatusMessage",
+                    Some(id),
+                    text,
+                    None,
+                    None,
+                );
+                let bounds = view.bounds().size;
+                let text_width = text.font().map_or(0.0, |font| {
+                    style::typeset_width(&text.stringValue().to_string(), &font)
+                });
+                let frame = message_frame(
+                    model.left,
+                    bounds.width,
+                    bounds.height,
+                    model.theme.get().metrics.line,
+                    text_width,
+                );
+                message.facts.frame =
+                    inspect::frame_of(view.convertRect_toView(ns_rect(frame), None));
+                nodes.push(message);
+            }
+            StatusSlot::Toast => {
+                let toast = model.toast.borrow();
+                let views = parts.toast.borrow();
+                if let (Some(toast), Some(views)) = (toast.as_ref(), views.as_ref()) {
+                    nodes.extend(toast_nodes(id, toast, views));
+                }
+            }
+            StatusSlot::Empty => {}
         }
         nodes
     }
@@ -860,13 +814,8 @@ impl StatusLine {
             &ink,
             theme.metrics.font.caption * MODE_SPACING,
         ));
-        for hint in parts.hints.borrow().iter() {
-            hint.label
-                .setTextColor(Some(&layer::ns_color(theme.colors.text_3)));
-            hint.label.setFont(Some(&small));
-            for badge in &hint.keys {
-                badge.apply_theme(&theme.colors);
-            }
+        for badge in parts.prefix.borrow().iter() {
+            badge.apply_theme(&theme.colors);
         }
         if let Some(views) = parts.toast.borrow().as_ref() {
             let tone = self
@@ -1064,7 +1013,8 @@ struct StatusIvars {
     /// Плашка режима (`.mode` прототипа) с подписью внутри.
     mode_box: Retained<NSView>,
     mode: Retained<NSTextField>,
-    hints: RefCell<Vec<HintViews>>,
+    /// Значки набранного префикса: переиспользуются, лишние уходят из иерархии.
+    prefix: RefCell<Vec<KeyBadge>>,
     /// Виды уведомления после первого уведомления.
     toast: RefCell<Option<ToastViews>>,
     /// Линия над строкой (`.status { border-top }` прототипа).
@@ -1206,7 +1156,8 @@ impl StatusView {
         mode_box.setAccessibilityElement(true);
         // SAFETY: роль доступности — неизменяемая константа AppKit.
         mode_box.setAccessibilityRole(Some(unsafe { NSAccessibilityButtonRole }));
-        mode_box.setAccessibilityLabel(Some(&title));
+        mode_box
+            .setAccessibilityLabel(Some(&NSString::from_str(mode_ax_name(KeyMode::Navigation))));
         mode_box.setAccessibilityHelp(Some(&NSString::from_str("Переключить режим")));
         let this = StatusView::alloc(mtm).set_ivars(StatusIvars {
             _live: STATUS_VIEW.live(),
@@ -1214,7 +1165,7 @@ impl StatusView {
             text,
             mode_box,
             mode,
-            hints: RefCell::new(Vec::new()),
+            prefix: RefCell::new(Vec::new()),
             toast: RefCell::new(None),
             line: CALayer::new(),
         });
@@ -1331,67 +1282,60 @@ impl StatusView {
         views
     }
 
-    /// Виды подсказок заново: прежние уходят из иерархии.
-    fn rebuild_hints(&self, hints: &[StatusHint]) {
+    /// Подписи значков префикса `badges`: прежние значки получают новые подписи, недостающие
+    /// заводятся, лишние уходят из иерархии.
+    fn dress_prefix(&self, badges: &[String], colors: &Colors) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let mut views = self.ivars().hints.borrow_mut();
-        for hint in views.drain(..) {
-            hint.group.removeFromSuperview();
+        let mut views = self.ivars().prefix.borrow_mut();
+        let keep = badges.len().min(views.len());
+        for badge in views.drain(keep..) {
+            badge.view().removeFromSuperview();
         }
-        for hint in hints {
-            let group = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
-            let keys = key_badges(&hint.keys)
-                .iter()
-                .map(|key| {
-                    let badge = KeyBadge::new(mtm, key);
-                    group.addSubview(badge.view());
-                    badge
-                })
-                .collect();
-            let label = NSTextField::labelWithString(&NSString::from_str(&hint.label), mtm);
-            group.addSubview(&label);
-            self.addSubview(&group);
-            views.push(HintViews { group, keys, label });
+        for (badge, text) in views.iter().zip(badges) {
+            badge.set_text(text);
+        }
+        for text in &badges[views.len()..] {
+            let badge = KeyBadge::new(mtm, text);
+            badge.apply_theme(colors);
+            self.addSubview(badge.view());
+            views.push(badge);
         }
     }
 
-    /// Плашка режима, текстовый слот и подсказки по размеру строки.
+    /// Плашка режима, текстовый слот и значки префикса по размеру строки.
     fn place(&self) {
         let parts = self.ivars();
         let size = self.bounds().size;
-        let (line, left) = parts
+        let (line, left, slot) = parts
             .owner
-            .call(|model| (model.theme.get().metrics.line, model.left))
-            .unwrap_or((0.0, 0.0));
+            .call(|model| (model.theme.get().metrics.line, model.left, model.slot()))
+            .unwrap_or((0.0, 0.0, StatusSlot::Empty));
         let under = (size.height - line).max(0.0);
-        let hints = parts.hints.borrow();
-        let widths: Vec<(Vec<f64>, f64)> = hints
-            .iter()
-            .map(|hint| {
-                let keys = hint.keys.iter().map(KeyBadge::width).collect();
-                let label = hint.label.font().map_or(0.0, |font| {
-                    style::typeset_width(&hint.label.stringValue().to_string(), &font)
-                });
-                (keys, label)
-            })
-            .collect();
-        let frames = hint_frames(size.height, line, &widths);
+        let badges = parts.prefix.borrow();
+        let widths: Vec<f64> = badges.iter().map(KeyBadge::width).collect();
+        let frames = prefix_frames(left, size.width, size.height, line, &widths);
         without_actions(|| {
             parts
                 .mode_box
                 .setFrame(Frame::new(0.0, line, left, under).rect());
+            // Поле подписи шире набора на поля ячейки: поле в ширину `intrinsicContentSize`
+            // обрезало последнюю букву подписи с разрядкой.
             let mode = parts.mode.intrinsicContentSize();
-            parts.mode.setFrame(
+            let typeset = objc2_app_kit::NSAttributedStringNSStringDrawing::size(
+                &*parts.mode.attributedStringValue(),
+            )
+            .width;
+            parts.mode.setFrame(style::label_field_rect(
+                &parts.mode_box,
                 Frame::new(
-                    ((left - mode.width) / 2.0).round(),
+                    (left - typeset) / 2.0,
                     ((under - mode.height) / 2.0).round(),
-                    mode.width,
+                    typeset,
                     mode.height,
-                )
-                .rect(),
-            );
+                ),
+            ));
             let text = parts.text.intrinsicContentSize();
             parts.text.setFrame(
                 Frame::new(
@@ -1402,19 +1346,13 @@ impl StatusView {
                 )
                 .rect(),
             );
-            for (hint, frame) in hints.iter().zip(&frames) {
-                hint.group.setFrame(frame.group.rect());
-                for (badge, key) in hint.keys.iter().zip(&frame.keys) {
-                    badge.place(key.x - frame.group.x, key.y - frame.group.y);
+            for (badge, frame) in badges.iter().zip(&frames) {
+                if let Some(frame) = frame {
+                    badge.place(frame.x, frame.y);
                 }
-                let typeset = Frame::new(
-                    frame.label.x - frame.group.x,
-                    0.0,
-                    frame.label.width,
-                    frame.label.height,
-                );
-                hint.label
-                    .setFrame(style::label_field_rect(&hint.group, typeset));
+                badge
+                    .view()
+                    .setHidden(slot != StatusSlot::Prefix || frame.is_none());
             }
             let toast = parts
                 .owner
@@ -1481,9 +1419,9 @@ mod tests {
     #[test]
     fn message_slot_wraps_the_text_with_its_padding() {
         // Паспорт `status-split-no-room`: строка (0, 694, 1180×26), слот после плашки режима
-        // (112, 698,5, 802,210938×18).
+        // (56, 698,5, 802,210938×18).
         let slot = message_frame(MODE_WIDTH, 1180.0, 26.0, 1.0, 778.210938);
-        assert_eq!((slot.x, slot.y, slot.height), (112.0, 4.5, 18.0));
+        assert_eq!((slot.x, slot.y, slot.height), (56.0, 4.5, 18.0));
         assert!((slot.width - 802.210938).abs() < 1e-9);
         // Подпись в теле панели — без плашки, от левого края.
         assert_eq!(
@@ -1500,27 +1438,26 @@ mod tests {
     #[test]
     fn slot_shows_the_prefix_then_the_message_then_the_toast() {
         assert_eq!(StatusSlot::of(true, true, true), StatusSlot::Prefix);
+        assert_eq!(StatusSlot::of(true, false, false), StatusSlot::Prefix);
         assert_eq!(StatusSlot::of(false, true, true), StatusSlot::Message);
         assert_eq!(StatusSlot::of(false, false, true), StatusSlot::Toast);
-        assert_eq!(StatusSlot::of(false, false, false), StatusSlot::Hints);
+        assert_eq!(StatusSlot::of(false, false, false), StatusSlot::Empty);
     }
 
     #[test]
-    fn toast_waits_under_the_prefix_and_the_message_and_hides_the_hints() {
+    fn toast_waits_under_the_prefix_and_the_message_and_the_empty_slot_shows_nothing() {
         let slot = |prefix, message, toast| {
             let slot = StatusSlot::of(prefix, message, toast);
-            (
-                slot.shows_text(),
-                slot == StatusSlot::Toast,
-                slot == StatusSlot::Hints,
-            )
+            (slot.shows_text(), slot == StatusSlot::Toast)
         };
-        // Префикс и сообщение занимают текстовое поле, уведомление остаётся за ними.
-        assert_eq!(slot(true, false, true), (true, false, false));
-        assert_eq!(slot(false, true, true), (true, false, false));
-        // Слот свободен: видно уведомление, подсказки скрыты.
-        assert_eq!(slot(false, false, true), (false, true, false));
-        assert_eq!(slot(false, false, false), (false, false, true));
+        // Префикс рисуется значками, текстовое поле занимает только сообщение; уведомление
+        // остаётся за обоими.
+        assert_eq!(slot(true, false, true), (false, false));
+        assert_eq!(slot(true, true, false), (false, false));
+        assert_eq!(slot(false, true, true), (true, false));
+        assert_eq!(slot(false, false, true), (false, true));
+        // Пустой слот: ни текста, ни уведомления.
+        assert_eq!(slot(false, false, false), (false, false));
     }
 
     fn toast(
@@ -1611,12 +1548,12 @@ mod tests {
             13.0,
             &row(Some(80.0), Some(60.0), Some(15.0)),
         );
-        assert_eq!(frames.dot, Some(Frame::new(123.0, 10.0, 7.0, 7.0)));
-        assert_eq!(frames.title, Frame::new(138.0, 4.5, 100.0, 18.0));
-        assert_eq!(frames.text, Some(Frame::new(246.0, 4.5, 80.0, 18.0)));
-        assert_eq!(frames.action, Some(Frame::new(334.0, 2.5, 72.0, 22.0)));
-        assert_eq!(frames.more, Some(Frame::new(414.0, 4.5, 25.0, 18.0)));
-        assert_eq!(frames.group, Frame::new(112.0, 2.5, 337.0, 22.0));
+        assert_eq!(frames.dot, Some(Frame::new(67.0, 10.0, 7.0, 7.0)));
+        assert_eq!(frames.title, Frame::new(82.0, 4.5, 100.0, 18.0));
+        assert_eq!(frames.text, Some(Frame::new(190.0, 4.5, 80.0, 18.0)));
+        assert_eq!(frames.action, Some(Frame::new(278.0, 2.5, 72.0, 22.0)));
+        assert_eq!(frames.more, Some(Frame::new(358.0, 4.5, 25.0, 18.0)));
+        assert_eq!(frames.group, Frame::new(56.0, 2.5, 337.0, 22.0));
         // Без действия, но со счётчиком — тот же ряд высотой строки текста.
         let more_only = toast_frames(
             MODE_WIDTH,
@@ -1626,21 +1563,21 @@ mod tests {
             13.0,
             &row(None, None, Some(15.0)),
         );
-        assert_eq!(more_only.more, Some(Frame::new(246.0, 4.5, 25.0, 18.0)));
-        assert_eq!(more_only.group, Frame::new(112.0, 4.5, 169.0, 18.0));
+        assert_eq!(more_only.more, Some(Frame::new(190.0, 4.5, 25.0, 18.0)));
+        assert_eq!(more_only.group, Frame::new(56.0, 4.5, 169.0, 18.0));
     }
 
     #[test]
     fn narrow_toast_shrinks_the_text_ten_times_faster_than_the_title() {
         let widths = row(Some(80.0), Some(60.0), Some(15.0));
         // Не хватает 33: доли 100 и 800.
-        let frames = toast_frames(MODE_WIDTH, 112.0 + 304.0, 26.0, 1.0, 13.0, &widths);
+        let frames = toast_frames(MODE_WIDTH, 56.0 + 304.0, 26.0, 1.0, 13.0, &widths);
         assert!((frames.title.width - (100.0 - 33.0 / 9.0)).abs() < 1e-9);
         let text = frames.text.map_or(0.0, |text| text.width);
         assert!((text - (80.0 - 33.0 * 8.0 / 9.0)).abs() < 1e-9);
         assert!((frames.group.width - 304.0).abs() < 1e-9);
         // Текст кончился раньше заголовка: остаток недостачи забирает заголовок.
-        let frames = toast_frames(MODE_WIDTH, 112.0 + 187.0, 26.0, 1.0, 13.0, &widths);
+        let frames = toast_frames(MODE_WIDTH, 56.0 + 187.0, 26.0, 1.0, 13.0, &widths);
         assert_eq!(frames.text.map(|text| text.width), Some(0.0));
         assert!((frames.title.width - 30.0).abs() < 1e-9);
         let action = frames.action.unwrap_or(Frame::new(0.0, 0.0, 0.0, 0.0));
@@ -1652,13 +1589,13 @@ mod tests {
         let widths = row(Some(80.0), None, None);
         let frames = toast_frames(MODE_WIDTH, 1174.0, 26.0, 1.0, 13.0, &widths);
         // Точка на базовой линии, поднятая на 1, и 6 до заголовка; пробел перед текстом.
-        assert_eq!(frames.dot, Some(Frame::new(123.0, 9.5, 7.0, 7.0)));
-        assert_eq!(frames.title, Frame::new(136.0, 4.5, 100.0, 18.0));
+        assert_eq!(frames.dot, Some(Frame::new(67.0, 9.5, 7.0, 7.0)));
+        assert_eq!(frames.title, Frame::new(80.0, 4.5, 100.0, 18.0));
         let text = frames.text.unwrap_or(Frame::new(0.0, 0.0, 0.0, 0.0));
-        assert!((text.x - 239.3).abs() < 1e-9 && text.width == 80.0);
+        assert!((text.x - 183.3).abs() < 1e-9 && text.width == 80.0);
         assert!((frames.group.width - 217.3).abs() < 1e-9);
         assert_eq!((frames.action, frames.more), (None, None));
-        let cut = toast_frames(MODE_WIDTH, 200.0, 26.0, 1.0, 13.0, &widths);
+        let cut = toast_frames(MODE_WIDTH, 144.0, 26.0, 1.0, 13.0, &widths);
         assert_eq!(cut.group.width, 88.0);
         assert_eq!(cut.title.width, 54.0);
         assert_eq!(cut.text.map(|text| text.width), Some(0.0));
@@ -1672,30 +1609,69 @@ mod tests {
         assert_eq!(empty.width, 2.0 * PAD);
         assert_eq!(message_frame(0.0, 0.0, 26.0, 1.0, 40.0).width, 0.0);
         let after_mode = message_frame(MODE_WIDTH, 300.0, 26.0, 1.0, 485.59375);
-        assert_eq!((after_mode.x, after_mode.width), (112.0, 188.0));
+        assert_eq!((after_mode.x, after_mode.width), (56.0, 244.0));
     }
 
     #[test]
-    fn hints_follow_the_mode_plate_with_the_passport_frames() {
-        // Паспорт `layout-all-zones`: строка (0, 694, 1180×26), клавиши 17×17 с 124 через 3,
-        // подпись «панели» (208, 698,5, 42,023438×18), вторая подсказка с 264,023438.
-        let keys = vec![17.0; 4];
-        let frames = hint_frames(26.0, 1.0, &[(keys, 42.023438), (vec![17.0; 3], 47.796875)]);
-        let first = &frames[0];
-        assert_eq!(first.group, Frame::new(124.0, 4.5, 126.023438, 18.0));
-        let xs: Vec<f64> = first.keys.iter().map(|key| key.x).collect();
-        assert_eq!(xs, [124.0, 144.0, 164.0, 184.0]);
-        assert!(
-            first
-                .keys
-                .iter()
-                .all(|key| key.y == 5.0 && key.height == 17.0)
+    fn toast_of_the_notification_list_follows_the_mode_plate() {
+        // Паспорт `notification-list`: уведомление (56, 696,5) высотой 22, заголовок с 67.
+        let widths = ToastWidths {
+            tone: false,
+            title: 271.75,
+            text: Some(290.242188),
+            space: 3.3,
+            action: Some(51.890625),
+            more: Some(13.125),
+        };
+        let frames = toast_frames(MODE_WIDTH, 1174.0, 26.0, 1.0, 13.0, &widths);
+        assert_eq!(frames.group.x, 56.0);
+        assert_eq!(frames.group.y, 2.5);
+        assert_eq!(frames.title.x, 67.0);
+        assert!((frames.text.map_or(0.0, |text| text.x) - 346.75).abs() < 1e-5);
+        assert!((frames.action.map_or(0.0, |action| action.x) - 644.992188).abs() < 1e-5);
+        assert!((frames.more.map_or(0.0, |more| more.x) - 716.882812).abs() < 1e-5);
+    }
+
+    #[test]
+    fn prefix_keys_follow_the_mode_plate() {
+        // Значки `kbd` прототипа: с 56 + 12, через 3, высотой 17 по середине под линией 1.
+        let frames = prefix_frames(MODE_WIDTH, 1180.0, 26.0, 1.0, &[41.5]);
+        assert_eq!(frames, [Some(Frame::new(68.0, 5.0, 41.5, 17.0))]);
+        let frames = prefix_frames(MODE_WIDTH, 1180.0, 26.0, 1.0, &[27.0, 17.0]);
+        assert_eq!(
+            frames,
+            [
+                Some(Frame::new(68.0, 5.0, 27.0, 17.0)),
+                Some(Frame::new(98.0, 5.0, 17.0, 17.0)),
+            ]
         );
-        assert_eq!(first.label, Frame::new(208.0, 4.5, 42.023438, 18.0));
-        let second = &frames[1];
-        assert!((second.group.x - 264.023438).abs() < 1e-9);
-        assert!((second.label.x - 328.023438).abs() < 1e-9);
-        assert!((second.group.width - 111.796875).abs() < 1e-9);
+        assert!(prefix_frames(MODE_WIDTH, 1180.0, 26.0, 1.0, &[]).is_empty());
+    }
+
+    #[test]
+    fn narrow_line_drops_the_prefix_keys_that_do_not_fit_whole() {
+        // До правого поля 6 и отступа слота 12: в строке 150 помещается до 132.
+        let frames = prefix_frames(MODE_WIDTH, 150.0, 26.0, 1.0, &[27.0, 17.0, 17.0]);
+        assert_eq!(
+            frames,
+            [
+                Some(Frame::new(68.0, 5.0, 27.0, 17.0)),
+                Some(Frame::new(98.0, 5.0, 17.0, 17.0)),
+                None,
+            ]
+        );
+        // Значок не сжимается: строка уже первого значка не рисует ни одного.
+        assert_eq!(prefix_frames(MODE_WIDTH, 100.0, 26.0, 1.0, &[41.5]), [None]);
+    }
+
+    #[test]
+    fn prefix_nodes_are_numbered_in_order() {
+        assert_eq!(prefix_ids("status", 1), ["status.prefix.1"]);
+        assert_eq!(
+            prefix_ids("status", 2),
+            ["status.prefix.1", "status.prefix.2"]
+        );
+        assert!(prefix_ids("status", 0).is_empty());
     }
 
     #[test]
@@ -1709,9 +1685,17 @@ mod tests {
 
     #[test]
     fn mode_plate_names_the_mode() {
-        assert_eq!(mode_title(KeyMode::Navigation), "НАВИГАЦИЯ");
+        assert_eq!(MODE_WIDTH, 56.0);
+        assert_eq!(mode_title(KeyMode::Navigation), "НАВИ");
         assert_eq!(mode_title(KeyMode::Input), "ВВОД");
+        // Имя для доступности — полное название режима, а не подпись плашки.
+        assert_eq!(
+            mode_ax_name(KeyMode::Navigation),
+            "Режим клавиатуры: навигация"
+        );
+        assert_eq!(mode_ax_name(KeyMode::Input), "Режим клавиатуры: ввод");
     }
+
     #[test]
     fn key_line_follows_the_prototype_rule() {
         let line =
