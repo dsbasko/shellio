@@ -471,3 +471,32 @@
 
 - `make check-fast PKGS="shellio-e2e shellio-conformance"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 276 пройдено, 0 упавших. Паспорта, реестр, допуски и записи окна не менялись.
 - Пункты бэклога `conform-overlay-covers-the-tab-underline.md` и `conform-overlay-shadow-darkens-chrome-ink.md` удалены.
+
+## Task 17: Остаток: мера (этап 4): положение плашки от кнопки
+
+### Правило
+
+- Таблица якорей — строки `[[anchor]]` в `conformance/registry.toml` (`plate`, `anchor`, `adr`): `chrome.workspace.popover` → `chrome.workspace` и `chrome.switcher` → `chrome.workspace`, обе по ADR-0037. Разбор `registry::Anchor`, поиск — `Registry::anchor_of`.
+- `Registry::check`: плашка и якорь — ключи таблицы ключей (`keys::check_key`), плашка не равна своему якорю, `adr` не пуст, плашка в таблице один раз.
+- `validity::check_registry`: в паспорте каждой ячейки каждого состояния плашка таблицы якорей лежит без родителя, иначе паспорт негоден («плашка якоря «…» лежит под «…», а не без родителя»). Реестр в штамп паспорта не входит, правило паспортов не меняет: проверка прошла на всех паспортах репозитория (`registry_passports_are_valid`).
+- Общая функция `conform::x_origin` отдаёт начало `x` на обеих сторонах для обоих мест расчёта: кадра (`Judge::frame`) и чернил подписи кнопки (`snapshot_stage`, `ButtonTitleInk`). Порядок: родитель с исключением `frame_x` — как раньше; иначе цепочка `parent` паспорта до корня, и если корень — плашка таблицы якорей, начало — `x` якоря паспорта и `x` узла якоря продукта. Нет якоря на одной из сторон — от начала окна, как раньше. Обход ограничен числом элементов паспорта.
+
+### Решения исполнителя
+
+- Колонка `adr` у строки якоря обязательна, как у исключения: строка таблицы называет решение, по которому мера меняет начало.
+- Проверка «плашка без родителя» стоит в `check_registry`, а не в `Registry::check`: разбор реестра паспортов не читает.
+- Родитель с исключением `frame_x` побеждает якорь: у частей плашек такого родителя нет, а у кнопки воркспейса и её подписи суждение остаётся прежним.
+- «Плашка без якоря судится как раньше» проверена реестром с очищенной таблицей якорей на тех же деревьях: другой плашки, открытой от сдвинутой кнопки, в паспортах нет.
+
+### Тесты
+
+- `tests/conform.rs`: `plate_moved_with_its_button_follows_the_anchor` — `workspace-popover`, `ws-other-wait-on`, `workbench-switcher` во всех четырёх ячейках: кнопка и плашка с частями на 3 точки левее — расхождений нет; без таблицы якорей — расхождения `frame` только у плашки и её частей; плашка сдвинута от кнопки на 2 — расхождение `frame`, на 1 — в допуске; заголовок плашки сдвинут внутри неё — единственное расхождение.
+- `tests/conform.rs`: `button_title_inside_an_anchored_plate_is_inked_from_the_anchor` — подпись `chrome.workspace.popover.row.4.label` классом `ButtonTitle` на синтетическом снимке: чернила вместе с кнопкой проходят, без якоря — расхождение, чернила сдвинуты внутри плашки на 2 — расхождение и с якорем.
+- `tests/library.rs`: `registry_anchor_names_keys_of_the_key_table_once_per_plate` (ключ вне таблицы у якоря и у плашки, свой же якорь, пустой `adr`, повтор плашки), `anchored_plate_with_a_parent_in_the_passport_is_reported` (плашка без родителя — паспорт годен, с родителем — негоден).
+- Прежние `frame_x_exception_covers_only_x_and_children_follow_the_parent`, `button_title_is_left_to_the_snapshot_stage` и `mirror_of_every_passport_has_no_mismatch` не менялись и проходят.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-e2e shellio-conformance"` — `target/runs/20261203-status-line-v2/task-17/check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 280 пройдено, 0 упавших. Паспорта, допуски и записи окна не менялись.
+- Прогон оракула на настоящих деревьях `ui.inspect` в задаче не делался: неравномерные сдвиги (3,4 точки у `ws-other-wait-on`) судит «Рубеж» 19.
+- Пункт бэклога `workspace-popover-shifted-with-the-workspace-button.md` удалён.

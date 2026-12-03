@@ -504,6 +504,7 @@ impl<'a> Exceptions<'a> {
 struct Judge<'a> {
     product: &'a Product,
     passport: &'a Passport,
+    registry: &'a Registry,
     exceptions: &'a Exceptions<'a>,
     tolerances: Tolerances,
     report: Report,
@@ -577,20 +578,16 @@ impl Judge<'_> {
         self.passport.elements.iter().find(|e| e.ck == ck)
     }
 
-    /// Начало по `x` предка, от которого считается `x` ребёнка: у предка с исключением `frame_x`.
-    fn x_origin(&self, element: &Element) -> Option<(f64, f64)> {
-        let parent = element.parent.as_deref()?;
-        if !self.exceptions.covers(parent, Field::FrameX) {
-            return None;
-        }
-        let want = self.passport_element(parent)?.frame.x;
-        let got = self.product.frame(self.product.keyed(parent)?).x;
-        Some((want, got))
-    }
-
     fn frame(&mut self, element: &Element, node: &Node) {
         let (want, got) = (element.frame, self.product.frame(node));
-        let (want_x, got_x) = match self.x_origin(element) {
+        let origin = x_origin(
+            self.passport,
+            self.product,
+            self.registry,
+            self.exceptions,
+            element,
+        );
+        let (want_x, got_x) = match origin {
             Some((w, g)) => (want.x - w, got.x - g),
             None => (want.x, got.x),
         };
@@ -898,6 +895,7 @@ pub fn judge(
     let mut judge = Judge {
         product,
         passport,
+        registry,
         exceptions: &exceptions,
         tolerances,
         report: Report::default(),
@@ -978,6 +976,39 @@ pub fn judge(
 
 fn judge_parent<'a>(passport: &'a Passport, ck: &str) -> Option<&'a Element> {
     passport.elements.iter().find(|e| e.ck == ck)
+}
+
+/// Начало по `x` на обеих сторонах, от которого считается `x` элемента: у родителя с исключением
+/// `frame_x` — родитель; иначе у плашки таблицы якорей и её потомков — якорь, найденный по цепочке
+/// предков до корня плашки (ADR-0037, правило «Якорь плашки»). `None` — от начала окна.
+fn x_origin(
+    passport: &Passport,
+    product: &Product,
+    registry: &Registry,
+    exceptions: &Exceptions<'_>,
+    element: &Element,
+) -> Option<(f64, f64)> {
+    let origin_of = |ck: &str| {
+        let want = judge_parent(passport, ck)?.frame.x;
+        let got = product.frame(product.keyed(ck)?).x;
+        Some((want, got))
+    };
+    if let Some(parent) = element
+        .parent
+        .as_deref()
+        .filter(|parent| exceptions.covers(parent, Field::FrameX))
+    {
+        return origin_of(parent);
+    }
+    let mut root = element;
+    // Цепочка не длиннее паспорта: петля родителей до корня не доводит.
+    for _ in 0..passport.elements.len() {
+        match root.parent.as_deref() {
+            None => return origin_of(registry.anchor_of(&root.ck)?),
+            Some(parent) => root = judge_parent(passport, parent)?,
+        }
+    }
+    None
 }
 
 /// Состав в пределах поверхности состояния: вне её он не сверяется.
@@ -1264,7 +1295,7 @@ pub fn ink_span(
 
 /// Начало и ширина подписи кнопки: чернила продукта против кадра подписи паспорта. Начало —
 /// допуск кадра, ширина — допуск калибровки ширины текста. Начала передаются уже от общего
-/// начала: окна или предка с исключением `frame_x`. `None` — в допуске.
+/// начала: окна, родителя с исключением `frame_x` или якоря плашки. `None` — в допуске.
 pub fn title_mismatch(
     ck: &str,
     expected: (f64, f64),
@@ -1815,16 +1846,8 @@ pub fn snapshot_stage(
             (SnapshotKind::ButtonTitleInk, _) => match (element, node) {
                 (Some(element), Some(node)) => {
                     ink_span(product, node, snapshot.scale, snapshot.pixel).map(|ink| {
-                        // Начала — от общего начала: у предка с исключением `frame_x`.
-                        let origin = element
-                            .parent
-                            .as_deref()
-                            .filter(|parent| exceptions.covers(parent, Field::FrameX))
-                            .and_then(|parent| {
-                                let want = judge_parent(passport, parent)?.frame.x;
-                                let got = product.frame(product.keyed(parent)?).x;
-                                Some((want, got))
-                            })
+                        // Начала — от общего начала: родителя с исключением `frame_x` или якоря.
+                        let origin = x_origin(passport, product, registry, &exceptions, element)
                             .unwrap_or((0.0, 0.0));
                         title_mismatch(
                             ck,

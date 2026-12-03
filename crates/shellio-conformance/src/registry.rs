@@ -1,6 +1,6 @@
-//! Реестр состояний `conformance/registry.toml` (ADR-0037, «Реестр»): строки трёх видов —
-//! назначение (`[[assignment]]`), состояние (`[[state]]`) и исключение (`[[exception]]`) — и
-//! правило полноты против инвентаря прототипа.
+//! Реестр состояний `conformance/registry.toml` (ADR-0037, «Реестр»): строки четырёх видов —
+//! назначение (`[[assignment]]`), состояние (`[[state]]`), исключение (`[[exception]]`) и якорь
+//! плашки (`[[anchor]]`) — и правило полноты против инвентаря прототипа.
 
 use std::collections::BTreeSet;
 
@@ -158,6 +158,16 @@ pub struct Exception {
     pub owner: Option<String>,
 }
 
+/// Якорь плашки (ADR-0037, правило «Якорь плашки»): кнопка, у которой открыта плашка без
+/// родителя в паспорте. Отсчёт `x` плашки и её потомков берётся от якоря на обеих сторонах.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    pub plate: String,
+    pub anchor: String,
+    pub adr: String,
+}
+
 /// Реестр.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,6 +178,8 @@ pub struct Registry {
     pub states: Vec<State>,
     #[serde(default, rename = "exception")]
     pub exceptions: Vec<Exception>,
+    #[serde(default, rename = "anchor")]
+    pub anchors: Vec<Anchor>,
 }
 
 /// Шаг дорожной карты: `P<фаза>.<номер>`.
@@ -282,11 +294,34 @@ impl Registry {
                 }
             }
         }
+        let mut plates = BTreeSet::new();
+        for (i, a) in self.anchors.iter().enumerate() {
+            let place = format!("якорь {}", i + 1);
+            crate::keys::check_key(&a.plate).map_err(|e| format!("{place}: {e}"))?;
+            crate::keys::check_key(&a.anchor).map_err(|e| format!("{place}: {e}"))?;
+            if a.plate == a.anchor {
+                return Err(format!("{place}: плашка — свой же якорь"));
+            }
+            if a.adr.trim().is_empty() {
+                return Err(format!("{place}: без ADR"));
+            }
+            if !plates.insert(a.plate.as_str()) {
+                return Err(format!("{place}: плашка «{}» повторяется", a.plate));
+            }
+        }
         Ok(())
     }
 
     pub fn state(&self, id: &str) -> Option<&State> {
         self.states.iter().find(|s| s.id == id)
+    }
+
+    /// Якорь плашки с ключом `plate`.
+    pub fn anchor_of(&self, plate: &str) -> Option<&str> {
+        self.anchors
+            .iter()
+            .find(|a| a.plate == plate)
+            .map(|a| a.anchor.as_str())
     }
 }
 

@@ -10,7 +10,7 @@ use shellio_conformance::passport::{Element, Passport};
 use shellio_conformance::registry::Registry;
 use shellio_e2e::conform::{
     BUNDLED_FONTS, Cover, Mismatch, Product, Report, Snapshot, SnapshotKind, Staged, Tolerances,
-    coverage, free_strip, judge, sheet_veil, snapshot_stage,
+    coverage, free_strip, judge, product_backdrop, sheet_veil, snapshot_stage,
 };
 use shellio_e2e::css::Rgb;
 
@@ -845,6 +845,163 @@ fn frame_x_exception_covers_only_x_and_children_follow_the_parent() {
             .iter()
             .any(|m| m.ck == "chrome.workspace" && m.field == Field::Frame)
     );
+}
+
+/// Сдвигает по `x` узлы с ключом `ck` и всем, что под ним.
+fn shift_tree(tree: &mut Value, ck: &str, by: f64) {
+    let prefix = format!("{ck}.");
+    for n in tree["components"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("узлы"))
+    {
+        let key = n["ck"].as_str().unwrap_or_default();
+        if key == ck || key.starts_with(&prefix) {
+            let x = n["frame"]["x"].as_f64().unwrap_or_else(|| panic!("x"));
+            n["frame"]["x"] = json!(x + by);
+        }
+    }
+}
+
+/// Сдвигает по `x` кнопку воркспейса и открытую от неё плашку вместе с частями.
+fn shift_with_button(tree: &mut Value, plate: &str, by: f64) {
+    shift_tree(tree, "chrome.workspace", by);
+    if !plate.starts_with("chrome.workspace.") {
+        shift_tree(tree, plate, by);
+    }
+}
+
+/// Реестр без таблицы якорей: плашки судятся от начала окна.
+fn registry_without_anchors() -> Registry {
+    let mut registry = registry();
+    registry.anchors.clear();
+    registry
+}
+
+#[test]
+fn plate_moved_with_its_button_follows_the_anchor() {
+    for (state, plate) in [
+        ("workspace-popover", "chrome.workspace.popover"),
+        ("ws-other-wait-on", "chrome.workspace.popover"),
+        ("workbench-switcher", "chrome.switcher"),
+    ] {
+        for cell in CELLS {
+            let passport = passport(state, cell);
+            // Кнопка воркспейса и открытая от неё плашка стоят на 3 точки левее паспорта.
+            let mut tree = mirror(&passport);
+            shift_with_button(&mut tree, plate, -3.0);
+            assert_eq!(
+                run(state, &passport, &tree).mismatches,
+                [],
+                "{state} [{cell}]"
+            );
+
+            // Без якоря та же плашка и все её части — расхождения кадра, как раньше.
+            let report = run_by(&registry_without_anchors(), state, &passport, &tree);
+            let prefix = format!("{plate}.");
+            assert!(
+                fields(&report, plate).contains(&Field::Frame),
+                "{state} [{cell}]"
+            );
+            assert!(
+                report.mismatches.iter().all(
+                    |m| m.field == Field::Frame && (m.ck == plate || m.ck.starts_with(&prefix))
+                ),
+                "{state} [{cell}]: {:#?}",
+                report.mismatches
+            );
+
+            // Плашка уехала от своей кнопки: расхождение кадра в обычном допуске.
+            let mut away = mirror(&passport);
+            shift_tree(&mut away, plate, 2.0);
+            assert!(
+                fields(&run(state, &passport, &away), plate).contains(&Field::Frame),
+                "{state} [{cell}]"
+            );
+            let mut near = mirror(&passport);
+            shift_tree(&mut near, plate, 1.0);
+            assert_eq!(
+                run(state, &passport, &near).mismatches,
+                [],
+                "{state} [{cell}]"
+            );
+
+            // Часть плашки сдвинута внутри неё: якорь её не покрывает.
+            let mut inner = mirror(&passport);
+            shift_with_button(&mut inner, plate, -3.0);
+            let title = format!("{plate}.title");
+            shift_tree(&mut inner, &title, 2.0);
+            only(&run(state, &passport, &inner), &title, Field::Frame);
+        }
+    }
+}
+
+#[test]
+fn button_title_inside_an_anchored_plate_is_inked_from_the_anchor() {
+    let state = "workspace-popover";
+    let passport = passport(state, "dark-normal");
+    let label = "chrome.workspace.popover.row.4.label";
+    let ink_run = |tree: &Value, registry: &Registry, ink_shift: f64| {
+        let product =
+            Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("дерево продукта: {e}"));
+        let node = product
+            .keyed(label)
+            .unwrap_or_else(|| panic!("узел подписи"));
+        let background =
+            product_backdrop(&product, node).unwrap_or_else(|e| panic!("фон подписи: {e}"));
+        let frame = product.frame(node);
+        let ink = [255 - background.r, 255 - background.g, 255 - background.b];
+        let back = [background.r, background.g, background.b];
+        let (left, right) = (
+            (frame.x + ink_shift) * 2.0,
+            (frame.x + ink_shift + frame.w) * 2.0,
+        );
+        let (top, bottom) = (frame.y * 2.0, (frame.y + frame.h) * 2.0);
+        let pixel = move |x: u32, y: u32| {
+            let (x, y) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+            Some(if x > left && x < right && y > top && y < bottom {
+                ink
+            } else {
+                back
+            })
+        };
+        let mask = |ck: &str| Err(format!("нет маски {ck}"));
+        let report = run_by(registry, state, &passport, tree);
+        let staged = snapshot_stage(
+            &passport,
+            &product,
+            registry,
+            state,
+            &report,
+            TOLERANCES,
+            &Snapshot {
+                scale: 2.0,
+                pixel: &pixel,
+                mask: &mask,
+                scrim: SCRIM,
+            },
+        );
+        let judged = report
+            .snapshot
+            .iter()
+            .any(|c| c.ck == label && c.kind == SnapshotKind::ButtonTitleInk);
+        assert!(judged, "подпись отдана стадии снимка");
+        assert!(
+            staged.unjudged.iter().all(|u| u.ck != label),
+            "{:#?}",
+            staged.unjudged
+        );
+        staged.mismatches.into_iter().any(|m| m.ck == label)
+    };
+    let mut tree = mirror(&passport);
+    node(&mut tree, label)["class"] = json!("ButtonTitle");
+    shift_tree(&mut tree, "chrome.workspace", -3.0);
+
+    // Подпись сдвинута вместе с плашкой и кнопкой: чернила судятся от якоря.
+    assert!(!ink_run(&tree, &registry(), 0.0));
+    // Без якоря те же чернила стоят на 3 точки левее паспорта.
+    assert!(ink_run(&tree, &registry_without_anchors(), 0.0));
+    // Чернила уехали внутри плашки: расхождение и с якорем.
+    assert!(ink_run(&tree, &registry(), 2.0));
 }
 
 #[test]

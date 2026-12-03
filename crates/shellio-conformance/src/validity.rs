@@ -248,7 +248,7 @@ pub fn check_registry(inputs: &Inputs, registry: &Registry) -> Result<Vec<Findin
             let problem = match fs::read_to_string(&path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Problem::Missing),
                 Err(e) => Some(Problem::Broken(e.to_string())),
-                Ok(text) => judge(&path, &text, &want),
+                Ok(text) => judge(&path, &text, &want, registry),
             };
             if let Some(problem) = problem {
                 findings.push(Finding {
@@ -263,7 +263,7 @@ pub fn check_registry(inputs: &Inputs, registry: &Registry) -> Result<Vec<Findin
     Ok(findings)
 }
 
-fn judge(path: &Path, text: &str, want: &Validity) -> Option<Problem> {
+fn judge(path: &Path, text: &str, want: &Validity, registry: &Registry) -> Option<Problem> {
     let passport = match Passport::parse(&path.display().to_string(), text) {
         Ok(p) => p,
         Err(e) => return Some(Problem::Broken(e.reason)),
@@ -276,8 +276,30 @@ fn judge(path: &Path, text: &str, want: &Validity) -> Option<Problem> {
     if let Err(reason) = check_masks(path, &passport) {
         return Some(Problem::Broken(reason));
     }
+    if let Err(reason) = check_anchored_plates(&passport, registry) {
+        return Some(Problem::Broken(reason));
+    }
     let stale = stale_fields(&passport.validity, want);
     (!stale.is_empty()).then_some(Problem::Stale(stale))
+}
+
+/// Плашка таблицы якорей лежит в паспорте без родителя: правило «Якорь плашки» отсчитывает `x`
+/// от якоря только у корня плашки.
+fn check_anchored_plates(passport: &Passport, registry: &Registry) -> Result<(), String> {
+    for anchor in &registry.anchors {
+        let parent = passport
+            .elements
+            .iter()
+            .find(|e| e.ck == anchor.plate)
+            .and_then(|e| e.parent.as_deref());
+        if let Some(parent) = parent {
+            return Err(format!(
+                "плашка якоря «{}» лежит под «{parent}», а не без родителя",
+                anchor.plate
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Маски значков рядом с паспортом (`<ячейка>.icons/<ключ>.png`): ровно по одной на видимый

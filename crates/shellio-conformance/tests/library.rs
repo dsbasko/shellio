@@ -363,6 +363,76 @@ fn registry_rejects_incomplete_exceptions() {
     assert!(registry_error(&unknown).contains("нет в реестре"));
 }
 
+const ANCHOR: &str = "
+[[anchor]]
+plate = \"chrome.workspace.popover\"
+anchor = \"chrome.workspace\"
+adr = \"ADR-0037\"
+";
+
+#[test]
+fn registry_anchor_names_keys_of_the_key_table_once_per_plate() {
+    let registry = ok(Registry::parse(
+        "registry.toml",
+        &format!("{REGISTRY}{ANCHOR}"),
+    ));
+    assert_eq!(
+        registry.anchor_of("chrome.workspace.popover"),
+        Some("chrome.workspace")
+    );
+    assert_eq!(registry.anchor_of("chrome.picker"), None);
+
+    let with = |from: &str, to: &str| format!("{REGISTRY}{}", ANCHOR.replace(from, to));
+    assert!(
+        registry_error(&with("\"chrome.workspace\"", "\"chrome.workspace.button\""))
+            .contains("таблице шаблонов")
+    );
+    assert!(
+        registry_error(&with("\"chrome.workspace.popover\"", "\"popover\""))
+            .contains("таблице шаблонов")
+    );
+    assert!(
+        registry_error(&with(
+            "\"chrome.workspace.popover\"",
+            "\"chrome.workspace\""
+        ))
+        .contains("свой же якорь")
+    );
+    assert!(registry_error(&with("\"ADR-0037\"", "\" \"")).contains("без ADR"));
+    assert!(registry_error(&format!("{REGISTRY}{ANCHOR}{ANCHOR}")).contains("повторяется"));
+}
+
+#[test]
+fn anchored_plate_with_a_parent_in_the_passport_is_reported() {
+    let (_dir, inputs, _) = repo();
+    let registry = ok(Registry::parse(
+        "registry.toml",
+        &format!("{REGISTRY}{ANCHOR}"),
+    ));
+    let cell = Cell::new(Theme::Dark, Contrast::Normal);
+    let path = inputs.passport_path("chrome-titlebar", cell);
+    let write_plate = |parent: Option<&str>| {
+        let mut passport = ok(Passport::parse("p", &ok(fs::read_to_string(&path))));
+        passport.elements.truncate(1);
+        let mut plate = element("chrome.workspace.popover", ElementKind::Container);
+        plate.parent = parent.map(str::to_owned);
+        passport.elements.push(plate);
+        write(&path, &ok(passport.to_canonical()));
+    };
+
+    write_plate(None);
+    assert_eq!(stale(&inputs, &registry), vec![]);
+
+    write_plate(Some("chrome"));
+    let found = stale(&inputs, &registry);
+    assert_eq!(found.len(), 1);
+    assert!(
+        matches!(&found[0], (c, Problem::Broken(reason)) if *c == cell
+            && reason.contains("chrome.workspace.popover")),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn completeness_names_unassigned_scenarios_and_pairs() {
     let registry = Registry::parse(
