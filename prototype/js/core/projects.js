@@ -439,12 +439,14 @@
 
   S.projAdd = (tab = 'folders') => {
     const ws = St.route.ws;
-    const st = { tab, paths: '', url: '', dest: '~/src', root: '~/src', scan: null, picked: {}, show: {}, clone: null };
+    const st = { tab, paths: '', url: '', dest: '~/src', root: '~/src', scan: null, show: {}, clone: null };
     let timer = null;
     const stop = () => { clearInterval(timer); timer = null; };
-    const lines = () => (st.tab === 'scan' ? (st.scan && st.scan.done ? st.scan.found.filter((p) => st.picked[p]) : []) : st.tab === 'folders' ? parsePaths(st.paths) : []);
-    const addable = () => lines().map((p) => classify(p, ws)).filter((c) => c.kind === 'new' || c.kind === 'back');
-    const scanShown = () => (st.tab === 'scan' ? addable().filter((c) => c.kind === 'new' && st.show[c.path]) : []);
+    const addable = () => (st.tab === 'folders' ? parsePaths(st.paths) : []).map((p) => classify(p, ws)).filter((c) => c.kind === 'new' || c.kind === 'back');
+    const scanned = () => st.tab === 'scan' && st.scan && st.scan.done;
+    // Находки поиска, ещё живые в этом воркспейсе, и отмеченные «Показать слева» из тех, что вне списка.
+    const added = () => (st.scan ? st.scan.added : []).filter((a) => W.projects[a.id] && !W.projects[a.id].removedAt && W.projects[a.id].ws === ws);
+    const toShow = () => added().filter((a) => st.show[a.id] && !S.listed(W.projects[a.id]));
     // rk — ключ сверки строки: название и подпись `<rk>.label|sub`, кнопки по порядку `<rk>.button.<n>`.
     const statusRow = (c, rk) => {
       const bk = (n) => rk && `${rk}.button.${n}`;
@@ -466,10 +468,17 @@
     };
     const clonePath = () => `${st.dest.replace(/\/+$/, '')}/${st.url.trim().split('/').pop().replace(/\.git$/, '')}`;
     const cloneCheck = () => (st.url.trim() ? classify(clonePath(), ws) : null);
-    const scanDone = (found) => { st.scan.found = found; st.scan.done = true; st.picked = Object.fromEntries(found.filter((p) => classify(p, ws).kind !== 'here').map((p) => [p, true])); };
+    // Поиск сам регистрирует новые находки вне списка (`project.scan`, ADR-0025); занятые корни, в
+    // том числе убранных проектов этого воркспейса, остаются строками с исходом.
+    const scanDone = (found) => {
+      const kinds = found.map((p) => classify(p, ws));
+      st.scan.found = found; st.scan.done = true; st.show = {};
+      st.scan.added = kinds.filter((c) => c.kind === 'new').map((c) => ({ path: c.path, id: createProject(c.path, ws, null, false) }));
+      st.scan.taken = kinds.filter((c) => c.kind !== 'new').map((c) => c.path);
+    };
     // Сцена сверки отдаёт находки своего каталога сразу: часы сцены идут только явным шагом.
     const startScan = () => {
-      st.scan = { seen: 0, found: [], done: false };
+      st.scan = { seen: 0, found: [], done: false, added: [], taken: [] };
       stop();
       const finds = S.scanFinds && S.scanFinds(st.root);
       if (finds) { st.scan.seen = finds.length; scanDone(finds); return; }
@@ -484,7 +493,7 @@
     S.sheet({
       ck: 'sheet', icon: 'folder', width: 600, state: st, title: `Добавить проект в «${esc(S.ws().title)}»`,
       // Ключи сверки формы — `<ck>.folders.tabs[.<n>]`, `.label`, `.field[.button]`, `.note`, строки `.row.<n>`;
-      // у строки находки ещё флажок отбора `.pick` и «Показать слева» `.show[.check|.label]`.
+      // у вкладки «Папки» — «Выбрать папки…» `.choose`; у находки поиска — «Показать слева» `.show[.check|.label]`.
       body: (_, content) => {
         const ck = content && `${content}.folders`;
         const k = (part) => (ck ? ` data-ck="${ck}.${part}"` : '');
@@ -492,16 +501,17 @@
         const later = S.capLater('clone');
         const tabs = K.seg([['folders', 'Папки'], ['clone', 'Клонировать'], ['scan', 'Найти в папке']].map(([id, label], i) => ({ label, on: st.tab === id, do: 'tab', arg: id, ck: at(`tabs.${i + 1}`), disabled: id === 'clone' && !!later, tip: id === 'clone' ? later : '' })), at('tabs'));
         let main = '';
-        if (st.tab === 'folders') main = `<label class="form-l"${k('label')}>Папки, по одной на строку</label>${K.field({ bind: 'paths', value: st.paths, rows: 3, placeholder: '~/src/my-project', ck: at('field') }).replace('<textarea', '<textarea data-autofocus')}${parsePaths(st.paths).length ? `<div class="add-list">${parsePaths(st.paths).map((p, i) => statusRow(classify(p, ws), at(`row.${i + 1}`))).join('')}</div>` : ''}`;
+        if (st.tab === 'folders') main = `<label class="form-l"${k('label')}>Папки, по одной на строку</label>${K.field({ bind: 'paths', value: st.paths, rows: 3, placeholder: '~/src/my-project', ck: at('field') }).replace('<textarea', '<textarea data-autofocus')}<div style="display:flex;margin-top:8px">${K.btn('Выбрать папки…', { small: true, do: 'choose', ck: at('choose') })}</div>${parsePaths(st.paths).length ? `<div class="add-list">${parsePaths(st.paths).map((p, i) => statusRow(classify(p, ws), at(`row.${i + 1}`))).join('')}</div>` : ''}`;
         if (st.tab === 'clone') main = `<label class="form-l">Адрес репозитория</label>${K.field({ bind: 'url', value: st.url, placeholder: 'git@gitlab.com:team/project.git' }).replace('<input', '<input data-autofocus')}<label class="form-l">Куда</label>${K.field({ bind: 'dest', value: st.dest })}${cloneCheck() && cloneCheck().kind !== 'new' ? `<div class="add-list">${statusRow(cloneCheck())}</div>` : ''}${st.clone != null ? `<div class="add-progress"><i style="width:${st.clone}%"></i></div><div class="add-note">Клонирую, ${st.clone}%. Окно можно закрыть, клонирование отменится.</div>` : ''}`;
-        if (st.tab === 'scan') main = `<label class="form-l"${k('label')}>Папка</label><div style="display:flex;gap:8px">${K.field({ bind: 'root', value: st.root, ck: at('field') })}${st.scan && !st.scan.done ? K.btn('Отменить поиск', { do: 'cancelScan', ck: at('field.button') }) : K.btn('Найти', { do: 'scan', disabled: !st.root.trim(), ck: at('field.button') })}</div>${st.scan ? `<div class="add-note"${k('note')}>${st.scan.done ? `Найдено: ${repoWord(st.scan.found.length)}` : `Просмотрено папок: ${st.scan.seen}, найдено: ${st.scan.found.length}`}</div>` : ''}${st.scan && st.scan.found.length ? `<div class="add-list">${st.scan.found.map((p, i) => { const c = classify(p, ws); const rk = at(`row.${i + 1}`); return `<div class="scan-row">${c.kind === 'here' ? '<span style="width:14px"></span>' : K.check(!!st.picked[p], { do: 'pick', arg: p, ck: rk && `${rk}.pick` })}<div style="flex:1;min-width:0">${statusRow(c, rk)}</div>${c.kind === 'new' && st.picked[p] ? `<span class="scan-show"${rk ? ` data-ck="${rk}.show"` : ''}>${K.check(!!st.show[p], { do: 'show', arg: p, ck: rk && `${rk}.show.check` })}<span${rk ? ` data-ck="${rk}.show.label"` : ''}>Показать слева</span></span>` : ''}</div>`; }).join('')}</div>` : ''}`;
+        if (st.tab === 'scan') main = `<label class="form-l"${k('label')}>Папка</label><div style="display:flex;gap:8px">${K.field({ bind: 'root', value: st.root, ck: at('field') })}${st.scan && !st.scan.done ? K.btn('Отменить поиск', { do: 'cancelScan', ck: at('field.button') }) : K.btn('Найти', { do: 'scan', disabled: !st.root.trim(), ck: at('field.button') })}</div>${st.scan ? `<div class="add-note"${k('note')}>${st.scan.done ? `Найдено: ${repoWord(st.scan.found.length)}` : `Просмотрено папок: ${st.scan.seen}, найдено: ${st.scan.found.length}`}</div>` : ''}${scanned() && st.scan.found.length ? `<div class="add-list">${[...added().map((a) => ({ a })), ...st.scan.taken.map((p) => ({ p }))].map(({ a, p }, i) => { const rk = at(`row.${i + 1}`); if (p) return `<div class="scan-row"><div style="flex:1;min-width:0">${statusRow(classify(p, ws), rk)}</div></div>`; const pr = W.projects[a.id]; return `<div class="scan-row"><div style="flex:1;min-width:0">${K.row({ k: a.path, ck: rk, trailCk: false, title: esc(a.path), mono: true, sub: `Добавлен как «${esc(pr.title)}»`, quiet: true })}</div>${S.listed(pr) ? '' : `<span class="scan-show"${rk ? ` data-ck="${rk}.show"` : ''}>${K.check(!!st.show[a.id], { do: 'show', arg: a.id, ck: rk && `${rk}.show.check` })}<span${rk ? ` data-ck="${rk}.show.label"` : ''}>Показать слева</span></span>`}</div>`; }).join('')}</div>` : ''}`;
         return `<div style="margin:2px 0 10px">${tabs}</div>${main}`;
       },
       on: {
         tab: (a) => { st.tab = a; },
         scan: () => startScan(),
         cancelScan: () => { stop(); st.scan = null; },
-        pick: (a) => { st.picked[a] = !st.picked[a]; },
+        // Действие условное: системного выбора папок у прототипа нет, в поле встаёт строка примера.
+        choose: () => { st.paths = [st.paths.replace(/\s+$/, ''), '~/src/new-service'].filter(Boolean).join('\n'); },
         show: (a) => { st.show[a] = !st.show[a]; },
         openIt: (id, o) => { S.ov.pop(o); if (W.projects[id].ws !== St.route.ws) S.goWs(W.projects[id].ws); S.openProject(id); },
         moveIt: (id, o) => { S.ov.pop(o); W.projects[id].removedAt = null; S.projMove([id], { target: ws }); },
@@ -515,11 +525,12 @@
         {
           label: () => {
             if (st.tab === 'clone') return cloneCheck() && cloneCheck().kind === 'back' ? 'Вернуть проект' : 'Клонировать';
-            const n = addable().length; const shown = scanShown().length;
-            return `${n > 1 || shown ? `Добавить ${projWord(n)}` : 'Добавить'}${shown ? `, показать ${shown}` : ''}`;
+            if (scanned()) return toShow().length ? `Показать ${projWord(toShow().length)}` : 'Готово';
+            const n = addable().length;
+            return n > 1 ? `Добавить ${projWord(n)}` : 'Добавить';
           },
           kind: 'primary', close: false,
-          disabled: () => (st.tab === 'clone' ? !st.url.trim() || st.clone != null || !['new', 'back'].includes((cloneCheck() || {}).kind) : !addable().length),
+          disabled: () => (st.tab === 'clone' ? !st.url.trim() || st.clone != null || !['new', 'back'].includes((cloneCheck() || {}).kind) : !scanned() && !addable().length),
           run: (o) => {
             if (st.tab === 'clone') {
               const path = clonePath();
@@ -540,18 +551,12 @@
               S.render();
               return;
             }
-            const list = addable();
-            const scan = st.tab === 'scan';
-            const ids = list.map((c) => { if (c.kind === 'back') { S.projRestore(c.owner.id, { silent: true }); return c.owner.id; } return createProject(c.path, ws, null, !scan || !!st.show[c.path]); });
+            // Итоги поиска: находки уже в каталоге, действие только показывает отмеченные слева.
+            if (scanned()) { const show = toShow(); stop(); S.ov.pop(o); show.forEach((a) => S.projShow(a.id)); S.render(); return; }
+            if (st.tab === 'scan') return;
+            const ids = addable().map((c) => { if (c.kind === 'back') { S.projRestore(c.owner.id, { silent: true }); return c.owner.id; } return createProject(c.path, ws, null, true); });
             stop(); S.ov.pop(o);
-            // Поиск только регистрирует найденное, даже если нашёлся один репозиторий.
-            if (scan) {
-              const back = list.filter((c) => c.kind === 'back').length; const added = list.length - back;
-              const inList = ids.filter((id) => S.listed(W.projects[id])).length;
-              S.notify({ title: back ? (added ? `Добавлено ${added}, возвращено ${back}` : `Возвращено ${projWord(back)}`) : `Добавлено ${projWord(added)}`, text: inList ? `В списке слева: ${inList}.` : 'В список слева они не попали.', tone: 'ok', action: { label: 'Выбрать', run: () => S.projPick() } });
-              S.render();
-            }
-            else if (ids.length === 1) S.openProject(ids[0]);
+            if (ids.length === 1) S.openProject(ids[0]);
             else { S.notify({ title: `Добавлено ${projWord(ids.length)}`, tone: 'ok' }); S.render(); }
           },
         },

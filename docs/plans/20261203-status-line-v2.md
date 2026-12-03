@@ -379,11 +379,12 @@
 - Modify: `prototype/js/core/projects.js`, `conformance/passports/`, `conformance/inventory.json`
 - Delete: `.backlog/prototype-scan-results-pick-before-registration.md`, `.backlog/catalog-add-form-choose-folders-has-no-prototype.md`
 
-- [ ] правки таблицы «Правки прототипа этого плана» с задачей 12; тексты, состав и порядок итогов поиска — по ADR-0025 и виду продукта `catalog_form::Stage::Results` (`apps/shellio/src/catalog_form.rs`); расхождение продукта с ADR-0025 записывается ⚠️ и устраняется в продукте в «Рубеже»
-- [ ] ключи новых и изменённых узлов прототипа — те же, что отдаёт продукт
-- [ ] полный `make passports`: изменения — только названные для задачи 12
-- [ ] дымовой прогон: рецепты `add-scan-results` и `root-taken` на бандле доходят до снимка
-- [ ] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- [x] правки таблицы «Правки прототипа этого плана» с задачей 12; тексты, состав и порядок итогов поиска — по ADR-0025 и виду продукта `catalog_form::Stage::Results` (`apps/shellio/src/catalog_form.rs`); расхождение продукта с ADR-0025 записывается ⚠️ и устраняется в продукте в «Рубеже»
+- [x] ключи новых и изменённых узлов прототипа — те же, что отдаёт продукт
+- [x] полный `make passports`: изменения — только названные для задачи 12
+- [x] дымовой прогон: рецепты `add-scan-results` и `root-taken` на бандле доходят до снимка
+- [x] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- ⚠️ В демо-мире строки итогов поиска рисуются только после завершения поиска: им нужны id проектов, которые поиск регистрирует в конце; мир сцены отдаёт находки сразу; журнал, «Task 12», «Прототип».
 
 ### Task 13: Остаток: прототип (этап 3): источники мира сцены
 
@@ -399,6 +400,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
 
 ### Task 14: Рубеж поверхности «Остаток: прототип»
+
+Передача от задачи 12: в `root-taken` продукт ставит «Выбрать папки…» на 3 выше прототипа (нет 4 точек строчной коробки под `textarea`), подпись кнопки высотой 15 против 18 — устраняется в продукте. В `add-scan-results` и `root-taken` светлых ячеек дымовой прогон дал маски значков навигатора и заливки зон под затемнением sheet, которых нет в базе; журнал, «Task 12», «Дымовой прогон».
 
 Передача от задачи 9: в её среде не судились пиксельные поля сверки (нет встроенного экрана), `conform-palette-*` (окно `dndmode` над областью снимка) и пункты со щелчками `CGEvent` (`palette-open`, `palette-shadow-click`, `exit-chord-cancel`, `workspace-popover`, `home`, `list-click-label`, `move-drag*`, `resize-drag`, остаток `layout.sh`) — их исход, включая `status.*` по снимку, судит полный `make e2e` этой задачи на встроенном экране без AeroSpace и без чужого окна поверх экрана.
 

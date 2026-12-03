@@ -840,14 +840,14 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 40.703125,
+        "w": 40.960938,
         "x": 83.695312,
         "y": 50.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.left.part.1.body.section.1",
-      "text": "4 из 45",
+      "text": "4 из 48",
       "truncated": false,
       "visible": true
     },
@@ -3719,31 +3719,11 @@
       "visible": true
     },
     {
-      "ck": "sheet.body.content.folders.row.1.pick",
-      "fill": {
-        "a": 1.000000,
-        "b": 150,
-        "g": 110,
-        "r": 78
-      },
-      "frame": {
-        "h": 14.000000,
-        "w": 14.000000,
-        "x": 309.000000,
-        "y": 175.000000
-      },
-      "kind": "plate",
-      "line_width": 0.000000,
-      "parent": "sheet.body.content",
-      "radius": 4.000000,
-      "visible": true
-    },
-    {
       "ck": "sheet.body.content.folders.row.1",
       "frame": {
         "h": 36.000000,
-        "w": 412.062500,
-        "x": 335.000000,
+        "w": 434.062500,
+        "x": 313.000000,
         "y": 164.000000
       },
       "kind": "container",
@@ -3763,7 +3743,7 @@
           {
             "custom": true,
             "family": "JetBrainsMono-Regular",
-            "glyphs": 107
+            "glyphs": 54
           }
         ],
         "family": "JetBrains Mono",
@@ -3772,15 +3752,15 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 388.062500,
-        "x": 343.000000,
+        "w": 418.062500,
+        "x": 321.000000,
         "y": 166.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "sheet.body.content.folders.row.1",
       "text": "/private/tmp/shellio-conformance-p17/incoming/repo-001",
-      "truncated": true,
+      "truncated": false,
       "visible": true
     },
     {
@@ -3796,7 +3776,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 29
+            "glyphs": 23
           }
         ],
         "family": "-apple-system",
@@ -3805,14 +3785,14 @@
       },
       "frame": {
         "h": 14.000000,
-        "w": 388.062500,
-        "x": 343.000000,
+        "w": 418.062500,
+        "x": 321.000000,
         "y": 184.000000
       },
       "kind": "text",
       "line_height": 14.000000,
       "parent": "sheet.body.content.folders.row.1",
-      "text": "Будет добавлен как «repo-001»",
+      "text": "Добавлен как «repo-001»",
       "truncated": false,
       "visible": true
     },
@@ -3891,31 +3871,11 @@
       "visible": true
     },
     {
-      "ck": "sheet.body.content.folders.row.2.pick",
-      "fill": {
-        "a": 1.000000,
-        "b": 150,
-        "g": 110,
-        "r": 78
-      },
-      "frame": {
-        "h": 14.000000,
-        "w": 14.000000,
-        "x": 309.000000,
-        "y": 211.000000
-      },
-      "kind": "plate",
-      "line_width": 0.000000,
-      "parent": "sheet.body.content",
-      "radius": 4.000000,
-      "visible": true
-    },
-    {
       "ck": "sheet.body.content.folders.row.2",
       "frame": {
         "h": 36.000000,
-        "w": 412.062500,
-        "x": 335.000000,
+        "w": 434.062500,
+        "x": 313.000000,
         "y": 200.000000
       },
       "kind": "container",
@@ -3935,7 +3895,7 @@
           {
             "custom": true,
             "family": "JetBrainsMono-Regular",
-            "glyphs": 107
+            "glyphs": 54
           }
         ],
         "family": "JetBrains Mono",
@@ -3944,15 +3904,15 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 388.062500,
-        "x": 343.000000,
+        "w": 418.062500,
+        "x": 321.000000,
         "y": 202.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "sheet.body.content.folders.row.2",
       "text": "/private/tmp/shellio-conformance-p17/incoming/repo-002",
-      "truncated": true,
+      "truncated": false,
       "visible": true
     },
     {
@@ -3968,7 +3928,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 29
+            "glyphs": 23
           }
         ],
         "family": "-apple-system",
@@ -3977,14 +3937,14 @@
       },
       "frame": {
         "h": 14.000000,
-        "w": 388.062500,
-        "x": 343.000000,
+        "w": 418.062500,
+        "x": 321.000000,
         "y": 220.000000
       },
       "kind": "text",
       "line_height": 14.000000,
       "parent": "sheet.body.content.folders.row.2",
-      "text": "Будет добавлен как «repo-002»",
+      "text": "Добавлен как «repo-002»",
       "truncated": false,
       "visible": true
     },
@@ -4063,31 +4023,11 @@
       "visible": true
     },
     {
-      "ck": "sheet.body.content.folders.row.3.pick",
-      "fill": {
-        "a": 1.000000,
-        "b": 150,
-        "g": 110,
-        "r": 78
-      },
-      "frame": {
-        "h": 14.000000,
-        "w": 14.000000,
-        "x": 309.000000,
-        "y": 247.000000
-      },
-      "kind": "plate",
-      "line_width": 0.000000,
-      "parent": "sheet.body.content",
-      "radius": 4.000000,
-      "visible": true
-    },
-    {
       "ck": "sheet.body.content.folders.row.3",
       "frame": {
         "h": 36.000000,
-        "w": 412.062500,
-        "x": 335.000000,
+        "w": 434.062500,
+        "x": 313.000000,
         "y": 236.000000
       },
       "kind": "container",
@@ -4107,7 +4047,7 @@
           {
             "custom": true,
             "family": "JetBrainsMono-Regular",
-            "glyphs": 107
+            "glyphs": 54
           }
         ],
         "family": "JetBrains Mono",
@@ -4116,15 +4056,15 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 388.062500,
-        "x": 343.000000,
+        "w": 418.062500,
+        "x": 321.000000,
         "y": 238.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "sheet.body.content.folders.row.3",
       "text": "/private/tmp/shellio-conformance-p17/incoming/repo-003",
-      "truncated": true,
+      "truncated": false,
       "visible": true
     },
     {
@@ -4140,7 +4080,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 29
+            "glyphs": 23
           }
         ],
         "family": "-apple-system",
@@ -4149,14 +4089,14 @@
       },
       "frame": {
         "h": 14.000000,
-        "w": 388.062500,
-        "x": 343.000000,
+        "w": 418.062500,
+        "x": 321.000000,
         "y": 256.000000
       },
       "kind": "text",
       "line_height": 14.000000,
       "parent": "sheet.body.content.folders.row.3",
-      "text": "Будет добавлен как «repo-003»",
+      "text": "Добавлен как «repo-003»",
       "truncated": false,
       "visible": true
     },
@@ -4279,7 +4219,7 @@
       "frame": {
         "h": 26.000000,
         "w": 119.140625,
-        "x": 598.968750,
+        "x": 682.195312,
         "y": 295.000000
       },
       "kind": "control",
@@ -4329,7 +4269,7 @@
       "frame": {
         "h": 18.000000,
         "w": 60.234375,
-        "x": 610.968750,
+        "x": 694.195312,
         "y": 299.000000
       },
       "kind": "text",
@@ -4368,7 +4308,7 @@
       "frame": {
         "h": 17.000000,
         "w": 28.906250,
-        "x": 677.203125,
+        "x": 760.429688,
         "y": 299.500000
       },
       "kind": "badge",
@@ -4414,8 +4354,8 @@
       },
       "frame": {
         "h": 26.000000,
-        "w": 148.890625,
-        "x": 726.109375,
+        "w": 65.664062,
+        "x": 809.335938,
         "y": 295.000000
       },
       "kind": "control",
@@ -4455,7 +4395,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght1F40000",
-            "glyphs": 18
+            "glyphs": 6
           }
         ],
         "family": "-apple-system",
@@ -4464,14 +4404,14 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 124.890625,
-        "x": 738.109375,
+        "w": 41.664062,
+        "x": 821.335938,
         "y": 299.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "sheet.action.2",
-      "text": "Добавить 3 проекта",
+      "text": "Готово",
       "truncated": false,
       "visible": true
     }
@@ -4479,7 +4419,7 @@
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "2e138d84cf9681fab150b444557aa4a2ad590e68c6085838d2ce3eb6731e833e",
+    "prototype": "75979cbe37a03c46b80a6f72df22d60fd085f4f2eb389d6a4a2201ffa09660c4",
     "recipe": "562cbe1c366aff68f4bc423e9faaab68bc80384f2cf28edef108fb57a50573c6",
     "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
     "schema": 8
