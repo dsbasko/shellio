@@ -1207,6 +1207,105 @@ pub fn product_mask(
     mask_at(&product.frame(node), background, scale, pixel)
 }
 
+/// Пересечение участков; `None` — участки не пересекаются площадью.
+fn intersect(a: &Rect, b: &Rect) -> Option<Rect> {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    (x1 > x0 && y1 > y0).then_some(Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    })
+}
+
+/// Видимая часть кадра значка на обеих сторонах (ADR-0037, правило «Видимая часть»): пересечение
+/// кадра с кадрами предков, у которых ключ есть и в паспорте, и в продукте. Набор ключей один,
+/// каждая сторона обрезается своими кадрами. Значок целиком в кадрах предков получает свой кадр
+/// без изменений. Пустое пересечение — отказ.
+pub fn visible_part(
+    passport: &Passport,
+    product: &Product,
+    element: &Element,
+    node: &Node,
+) -> Result<(Rect, Rect), String> {
+    let mut theirs = Vec::new();
+    let mut current = node;
+    for _ in 0..product.components.len() {
+        let Some(ck) = product.parent_key(current) else {
+            break;
+        };
+        theirs.push(ck);
+        match product.keyed(ck) {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    let (mut want, mut got) = (element.frame, product.frame(node));
+    let mut ancestor = element;
+    for _ in 0..passport.elements.len() {
+        let Some(parent) = ancestor.parent.as_deref() else {
+            break;
+        };
+        let Some(next) = judge_parent(passport, parent) else {
+            break;
+        };
+        ancestor = next;
+        if !theirs.contains(&parent) {
+            continue;
+        }
+        let Some(other) = product.keyed(parent) else {
+            continue;
+        };
+        let cut = |frame: &Rect, by: &Rect| {
+            intersect(frame, by)
+                .ok_or_else(|| format!("значок вне видимой части предка «{parent}»"))
+        };
+        want = cut(&want, &next.frame)?;
+        got = cut(&got, &product.frame(other))?;
+    }
+    Ok((want, got))
+}
+
+/// Эталонная маска значка, обрезанная по видимой части `visible` его кадра `frame` в своих пикселях
+/// при плотности паспорта `dpr`. Значок целиком в кадре предков получает маску без изменений.
+pub fn crop_reference(
+    reference: Mask,
+    frame: &Rect,
+    visible: &Rect,
+    dpr: f64,
+) -> Result<Mask, String> {
+    let full = PixelClip::of(frame, dpr)?;
+    let part = PixelClip::of(visible, dpr)?;
+    if part == full {
+        return Ok(reference);
+    }
+    if (reference.width, reference.height) != (full.width, full.height) {
+        return Err(format!(
+            "эталонная маска {}×{} не совпадает с кадром значка {}×{}",
+            reference.width, reference.height, full.width, full.height
+        ));
+    }
+    if part.x < full.x
+        || part.y < full.y
+        || part.x + part.width > full.x + full.width
+        || part.y + part.height > full.y + full.height
+    {
+        return Err(format!("видимая часть {part:?} вне кадра значка {full:?}"));
+    }
+    let (dx, dy) = (part.x - full.x, part.y - full.y);
+    let mut on = Vec::with_capacity(part.width as usize * part.height as usize);
+    for y in 0..part.height {
+        let start = ((y + dy) * full.width + dx) as usize;
+        on.extend_from_slice(&reference.on[start..start + part.width as usize]);
+    }
+    Ok(Mask {
+        width: part.width,
+        height: part.height,
+        on,
+    })
+}
+
 /// Маска участка снимка по кадру в координатах паспорта и известному фону: та же сетка пикселей
 /// (`PixelClip`) и то же правило переднего плана `ICON_FG`, что у маски значка паспорта.
 pub fn mask_at(
@@ -1683,10 +1782,11 @@ fn underline_column(tab: &Rect, scale: f64) -> Rect {
     }
 }
 
-/// Участок, который стадия снимка мерит у поля, в координатах паспорта: столбец серии линии, кадр
-/// маски значка, участок цвета. `None` — поле не мерится участком или участка нет (тогда суждение
+/// Участок, который стадия снимка мерит у поля, в координатах паспорта: столбец серии линии,
+/// видимая часть кадра маски значка ([`visible_part`]), участок цвета. `None` — поле не мерится участком или участка нет (тогда суждение
 /// само называет отказ).
 fn measure_area(
+    passport: &Passport,
     check: &SnapshotCheck,
     element: Option<&Element>,
     node: Option<&Node>,
@@ -1694,7 +1794,12 @@ fn measure_area(
     scale: f64,
 ) -> Option<Rect> {
     match (check.kind, check.field) {
-        (SnapshotKind::Mask | SnapshotKind::IconColor, _) => node.map(|n| product.frame(n)),
+        (SnapshotKind::Mask, _) => {
+            let node = node?;
+            let visible = element.and_then(|e| visible_part(passport, product, e, node).ok());
+            Some(visible.map_or_else(|| product.frame(node), |(_, got)| got))
+        }
+        (SnapshotKind::IconColor, _) => node.map(|n| product.frame(n)),
         (SnapshotKind::Region, Field::Fill) => {
             let element = element?;
             if element.fill?.a < 1.0 {
@@ -1786,7 +1891,7 @@ fn overlay_over(
 }
 
 /// Стадия снимка: судит поля [`Report::snapshot`] по снимку окна. Маска значка — против эталонной
-/// маски паспорта, подпись кнопки — чернилами, непрозрачная заливка — медианой участка: у
+/// маски паспорта, обе по видимой части кадра значка ([`visible_part`]), подпись кнопки — чернилами, непрозрачная заливка — медианой участка: у
 /// элемента с узлом продукта по кадру узла (место судит поле кадра), у псевдоэлемента — по кадру
 /// паспорта, цвет цветного значка — медианой ядра чернил ([`ink_color`]), линия под активной
 /// вкладкой — поперечной серией ([`underline_mismatch`]), вуаль и тон плитки — медианой
@@ -1812,7 +1917,7 @@ pub fn snapshot_stage(
         let element = judge_parent(passport, ck);
         let node = product.keyed(ck).filter(|n| n.visible);
         let veil = sheet_veil(passport, ck, snapshot.scrim);
-        let cover = measure_area(check, element, node, product, snapshot.scale)
+        let cover = measure_area(passport, check, element, node, product, snapshot.scale)
             .and_then(|area| overlay_over(passport, check, &area));
         if let Some((plate, cover)) = cover {
             let reason = match cover {
@@ -1833,8 +1938,16 @@ pub fn snapshot_stage(
             (SnapshotKind::Mask, _) => {
                 node.ok_or_else(|| "нет узла продукта".to_owned())
                     .and_then(|node| {
-                        let reference = (snapshot.mask)(ck)?;
-                        let mask = product_mask(product, node, snapshot.scale, snapshot.pixel)?;
+                        let element = element.ok_or_else(|| "нет элемента паспорта".to_owned())?;
+                        let (want, got) = visible_part(passport, product, element, node)?;
+                        let reference = crop_reference(
+                            (snapshot.mask)(ck)?,
+                            &element.frame,
+                            &want,
+                            passport.window.dpr,
+                        )?;
+                        let background = product_backdrop(product, node)?;
+                        let mask = mask_at(&got, background, snapshot.scale, snapshot.pixel)?;
                         Ok(mask_mismatch(
                             ck,
                             &reference,
@@ -2251,6 +2364,40 @@ mod tests {
             .keyed("chrome.search.icon")
             .unwrap_or_else(|| panic!("значок"));
         assert!(product_mask(&product, icon, 2.0, |_, _| None).is_err());
+    }
+
+    #[test]
+    fn reference_mask_is_cropped_in_its_own_pixels_and_whole_one_is_kept() {
+        let frame = Rect {
+            x: 1.5,
+            y: 1.0,
+            w: 2.0,
+            h: 2.0,
+        };
+        let reference = mask(4, 4, &[1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1]);
+        assert_eq!(
+            crop_reference(reference.clone(), &frame, &frame, 2.0),
+            Ok(reference.clone())
+        );
+        // Нижний край предка на 2,25 точки: видимы три строки пикселей кадра (граница вверх).
+        let visible = Rect { h: 1.25, ..frame };
+        assert_eq!(
+            crop_reference(reference.clone(), &frame, &visible, 2.0),
+            Ok(mask(4, 3, &[1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0]))
+        );
+        // Правая половина: столбцы 2 и 3.
+        let right = Rect {
+            x: 2.5,
+            w: 1.0,
+            ..frame
+        };
+        assert_eq!(
+            crop_reference(reference.clone(), &frame, &right, 2.0),
+            Ok(mask(2, 4, &[0, 1, 1, 0, 1, 0, 1, 1]))
+        );
+        // Маска другого размера, чем кадр, не обрезается.
+        assert!(crop_reference(mask(3, 4, &[0; 12]), &frame, &visible, 2.0).is_err());
+        assert_eq!(intersect(&frame, &Rect { x: 3.5, ..frame }), None);
     }
 
     #[test]

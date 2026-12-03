@@ -500,3 +500,43 @@
 - `make check-fast PKGS="shellio-e2e shellio-conformance"` — `target/runs/20261203-status-line-v2/task-17/check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 280 пройдено, 0 упавших. Паспорта, допуски и записи окна не менялись.
 - Прогон оракула на настоящих деревьях `ui.inspect` в задаче не делался: неравномерные сдвиги (3,4 точки у `ws-other-wait-on`) судит «Рубеж» 19.
 - Пункт бэклога `workspace-popover-shifted-with-the-workspace-button.md` удалён.
+
+## Task 18: Остаток: мера (этап 4): видимая часть у края прокрутки
+
+### Вид палитры
+
+- `PaletteRowView::nodes` (`crates/shellio-appkit/src/command_palette/view.rs`) больше не проверяет `visibleRect`: строка и заголовок группы, пересекающие край списка, отдают части (`icon`, `title`, `detail`, клавиши) и узел `PaletteGroupTitle` с текстом, как видимые целиком. Кадры — полные (`convertRect_toView` границ вида), признак `visible` от обрезки не зависит: так их пишет паспорт.
+- Строки вне видимой области список не перечисляет (`VirtualList::shown_views` — строки, пересекающие видимую область), лишних узлов правка не даёт.
+
+### Правило «Видимая часть»
+
+- `conform::visible_part`: набор ключей — предки значка по цепочке `parent` паспорта, которые есть и среди предков узла продукта по ключам (`Product::parent_key`). Кадр каждой стороны пересекается со своими кадрами этих предков. Значок целиком в кадрах предков получает свой кадр без изменений; пустое пересечение — отказ («значок вне видимой части предка …»), поле уходит в `unjudged`.
+- `conform::crop_reference`: эталонная маска обрезается в своих пикселях при `dpr` паспорта — область `PixelClip` видимой части внутри `PixelClip` кадра. Совпадение областей — маска без изменений; маска другого размера, чем кадр, — отказ.
+- Маска продукта — `mask_at` по видимой части кадра узла с тем же фоном `product_backdrop`. `product_mask`, `mask_at`, `aligned_coverage` и мера калибровки (`calibrate.rs`) не менялись, паспорта и маски в репозитории тоже.
+- Участок меры маски для правил «Закрытое наложением» и «Под тенью наложения» (`measure_area`) — тоже видимая часть кадра: закрытость считается по участку, который мерит суждение (правило задачи 16).
+- Охват по паспортам репозитория (все ячейки, только видимые элементы): кадр значка выходит за кадр предка с ключом только у нижнего края прокрутки — `palette.group.5.row.1.icon` (`palette-providers`, `palette.list`), `list.row.5.icon` и `.action.1.icon`, `.action.2.icon` (`projects-bottom`), `table.row.20.action.1.icon`, `.action.2.icon` (`projects-center`, `projects-bulk`, `ws-cli-move`, `ws-move-block`). Остальные значки судятся как раньше.
+
+### Тесты
+
+- `src/conform.rs`: `reference_mask_is_cropped_in_its_own_pixels_and_whole_one_is_kept` — обрезка по нижнему и правому краю на сетке DPR 2, целая маска не меняется, маска другого размера — отказ.
+- `tests/conform.rs` на настоящих паспортах и эталонных масках, во всех четырёх ячейках, синтетический снимок: силуэт эталона выше края, под краем — цвет ровно на пороге `ICON_FG` от фона, как фон зоны под плиткой:
+  - `icon_cut_by_the_scroll_edge_is_judged_by_its_visible_part` — `projects-center` `row.20.action.1.icon` и `palette-providers` `palette.group.5.row.1.icon` в допуске; маска по всему кадру на том же снимке ниже порога (прежний отказ); видимая часть кончается краем предка на обеих сторонах;
+  - `other_silhouette_in_the_visible_part_is_a_mask_mismatch` — обращённый силуэт в видимой части даёт расхождение `icon_mask`;
+  - `icon_inside_its_ancestors_is_judged_as_before` — `row.1.action.1.icon`: видимая часть — весь кадр, силуэт проходит, обращённый расходится;
+  - `ancestor_keyed_on_one_side_does_not_cut_the_icon` — без узла тела части у продукта значок не обрезается.
+- `tests/conform.rs`: `palette_row_crossing_the_list_edge_gives_its_parts` на записях окна `tests/fixtures/conform/palette-groups-light-normal.inspect.json` и `palette-providers-light-normal.inspect.json` (чтения `ui.inspect` бандла задачи, ниже; путь шрифта бандла заменён на `file:///fixture/…`, как в записи `p15`): строка пересекает нижний край списка, расхождений по `palette.group.3.title` и `palette.group.5.row.1` с частями нет; запись без частей строки (прежний вид) даёт расхождение состава `palette.group.5.row.1.title`.
+- Вид AppKit в `cargo test` не создаётся (тесты идут не на главном потоке, в `shellio-appkit` и `apps/shellio` тестов видов нет), поэтому «тест вида» — запись настоящего окна, а не вид в процессе теста.
+
+### Дымовой прогон
+
+- `make bundle` — `target/runs/20261203-status-line-v2/task-18/bundle.log`, код 0.
+- `smoke-conformance.sh` — копия `scripts/e2e/conformance.sh` с абсолютным `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)` и `STATES=(palette-groups palette-providers projects-center)`; копия дописывает к ним все состояния реестра, поэтому прогон вышел полным (61 состояние, три названных — дважды). Под `scripts/e2e/with-latin-input.sh`, лог `task-18/smoke.log`, каталог `target/e2e/conformance/20261204-000843-71113/`, код 1.
+- `projects-center`, `projects-bulk`, `ws-cli-move` — `pass` во всех четырёх ячейках; `projects-bottom` — `pass` в трёх ячейках, в `dark-high` расхождения только вне класса (`zone.center.part.1::after`, значок и крестик вкладки, `zone.right.part.1::after`). Ключи `row.20.*.icon` и `list.row.5.*` в логе прогона не встречаются ни разу: класс «Маска значка у края прокрутки» закрыт во всех ячейках внешнего экрана. Повтор `projects-center` в той же папке дал «итог есть у 8 ячеек из 4» — следствие повтора состояния в копии, а не продукта.
+- `palette-groups` и `palette-providers`: рецепт исполнен, снимок отказан — «чужое окно 68608 (PID 87411) над областью снимка» (`/opt/homebrew/bin/dndmode --watch`, процесс владельца, не останавливался).
+- Наблюдение палитры: `observe-palette.sh` — та же копия только с двумя состояниями палитры, без основы и с чтением `ui.inspect` перед парой окон (`observe-N.inspect`); лог `task-18/observe.log`, каталог `target/e2e/conformance/20261204-002024-28856/`. В `light-normal` обоих состояний рецепт дошёл до открытой палитры: `palette.group.3.title` — `PaletteGroupTitle` «Панели» (271; 563,5; 638×32) против паспорта (271; 563,39; 638×32); `palette.group.5.row.1` — узлы `icon` «analytics-pipeline» 14×14, `title` «analytics-pipeline», `detail` «1 репозиторий, вне списка», кадры в пределах точки от паспорта. Эти чтения — записи окна теста выше.
+- Не наблюдалось: маска `palette.group.5.row.1.icon` по снимку и пиксельные поля палитры — `not_run` (окно `dndmode`), их судит полный `make e2e` «Рубежа» 19 на встроенном экране без чужого окна.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-appkit shellio-e2e shellio"` — `target/runs/20261203-status-line-v2/task-18/check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты трёх пакетов — 1128 пройдено, 0 упавших. Паспорта, допуски и прежние записи окна не менялись, добавлены две записи окна палитры.
+- Пункты бэклога `palette-edge-row-parts-only-when-whole.md` и `icon-mask-shell-background-at-fg-threshold.md` удалены.

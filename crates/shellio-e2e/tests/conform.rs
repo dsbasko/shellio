@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use shellio_conformance::fields::{Field, is_ring};
+use shellio_conformance::mask::{ICON_FG, Mask, PixelClip, backdrop};
 use shellio_conformance::passport::{Element, Passport};
 use shellio_conformance::registry::Registry;
 use shellio_e2e::conform::{
     BUNDLED_FONTS, Cover, Mismatch, Product, Report, Snapshot, SnapshotKind, Staged, Tolerances,
-    coverage, free_strip, judge, product_backdrop, sheet_veil, snapshot_stage,
+    aligned_coverage, coverage, free_strip, judge, product_backdrop, product_mask, sheet_veil,
+    snapshot_stage, visible_part,
 };
 use shellio_e2e::css::Rgb;
 
@@ -2543,5 +2545,309 @@ fn conform_subcommand_rejects_a_pair_with_changed_pixels() {
             .as_str()
             .is_some_and(|r| r.contains("изменилось пикселей")),
         "{report:#}"
+    );
+}
+
+/// Значок строки таблицы каталога у нижнего края прокрутки тела части: состояние, ключ значка и
+/// ключ предка, по которому он обрезан.
+const TABLE_EDGE: (&str, &str, &str) = (
+    "projects-center",
+    "zone.center.part.1.body.table.row.20.action.1.icon",
+    "zone.center.part.1.body",
+);
+/// Значок первой строки «Проектов» у нижнего края списка палитры.
+const PALETTE_EDGE: (&str, &str, &str) = (
+    "palette-providers",
+    "palette.group.5.row.1.icon",
+    "palette.list",
+);
+/// Значок первой строки таблицы каталога: целиком в кадрах предков.
+const TABLE_WHOLE: &str = "zone.center.part.1.body.table.row.1.action.1.icon";
+
+fn reference_mask(state: &str, cell: &str, ck: &str) -> Mask {
+    let path = root().join(format!(
+        "conformance/passports/{state}/{cell}.icons/{ck}.png"
+    ));
+    let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    Mask::read_png(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn element<'a>(passport: &'a Passport, ck: &str) -> &'a Element {
+    passport
+        .elements
+        .iter()
+        .find(|e| e.ck == ck)
+        .unwrap_or_else(|| panic!("нет элемента {ck}"))
+}
+
+/// Силуэт наоборот: передний план там, где у маски фон.
+fn inverted(mask: &Mask) -> Mask {
+    Mask {
+        on: mask.on.iter().map(|on| !on).collect(),
+        ..mask.clone()
+    }
+}
+
+/// Снимок окна при плотности паспорта: фон под значком `ck` всюду, в кадре значка выше края `edge`
+/// (в точках окна) — силуэт `silhouette` в пикселях кадра, ниже края — цвет ровно на пороге
+/// `ICON_FG` от фона, как фон зоны под плиткой у края прокрутки.
+fn painted(
+    passport: &Passport,
+    ck: &str,
+    silhouette: Mask,
+    edge: f64,
+) -> impl Fn(u32, u32) -> Option<[u8; 3]> + use<> {
+    let dpr = passport.window.dpr;
+    let clip = PixelClip::of(&element(passport, ck).frame, dpr).unwrap_or_else(|e| panic!("{e}"));
+    let fill = backdrop(&passport.elements, ck).unwrap_or_else(|e| panic!("{e}"));
+    let base = [fill.r, fill.g, fill.b];
+    let ink = base.map(|c| if c > 127 { 0 } else { 255 });
+    let under = base.map(|c| {
+        if c >= ICON_FG {
+            c - ICON_FG
+        } else {
+            c + ICON_FG
+        }
+    });
+    let edge = edge * dpr;
+    move |x, y| {
+        let inside = (clip.x..clip.x + clip.width).contains(&x)
+            && (clip.y..clip.y + clip.height).contains(&y);
+        if !inside {
+            return Some(base);
+        }
+        if f64::from(y) >= edge {
+            return Some(under);
+        }
+        let at = ((y - clip.y) * silhouette.width + x - clip.x) as usize;
+        Some(if silhouette.on[at] { ink } else { base })
+    }
+}
+
+/// Стадия снимка с эталонными масками паспорта и снимком `pixel` при его плотности.
+fn staged_with_masks(
+    state: &str,
+    cell: &str,
+    passport: &Passport,
+    tree: &Value,
+    pixel: &dyn Fn(u32, u32) -> Option<[u8; 3]>,
+) -> Staged {
+    let registry = registry();
+    let report = run_by(&registry, state, passport, tree);
+    let product =
+        Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("дерево продукта: {e}"));
+    let icons = root().join(format!("conformance/passports/{state}/{cell}.icons"));
+    let mask = |ck: &str| {
+        let bytes = fs::read(icons.join(format!("{ck}.png"))).map_err(|e| e.to_string())?;
+        Mask::read_png(&bytes)
+    };
+    snapshot_stage(
+        passport,
+        &product,
+        &registry,
+        state,
+        &report,
+        TOLERANCES,
+        &Snapshot {
+            scale: passport.window.dpr,
+            pixel,
+            mask: &mask,
+            scrim: SCRIM,
+        },
+    )
+}
+
+/// Исход маски значка `ck`: `Ok(None)` — в допуске, `Ok(Some(…))` — расхождение, `Err` — поле не
+/// судилось или закрыто.
+fn mask_outcome(staged: &Staged, ck: &str) -> Result<Option<Mismatch>, String> {
+    if let Some(left) = staged
+        .unjudged
+        .iter()
+        .find(|u| u.ck == ck && u.field == Field::IconMask)
+    {
+        return Err(left.reason.clone());
+    }
+    if cover_of(staged, (ck, Field::IconMask)).is_some() {
+        return Err("закрыто".to_owned());
+    }
+    Ok(staged
+        .mismatches
+        .iter()
+        .find(|m| m.ck == ck && m.field == Field::IconMask)
+        .cloned())
+}
+
+/// Значок, обрезанный краем прокрутки, судится по видимой части обеих масок: силуэт эталона выше
+/// края и фон под краем на самом пороге проходят, хотя маска по всему кадру захватывает фон под
+/// краем и расходится. Значок палитры у края списка судится тем же правилом.
+#[test]
+fn icon_cut_by_the_scroll_edge_is_judged_by_its_visible_part() {
+    for (state, ck, ancestor) in [TABLE_EDGE, PALETTE_EDGE] {
+        for cell in CELLS {
+            let passport = passport(state, cell);
+            let tree = mirror(&passport);
+            let reference = reference_mask(state, cell, ck);
+            let edge = element(&passport, ancestor).frame;
+            let edge = edge.y + edge.h;
+            let pixel = painted(&passport, ck, reference.clone(), edge);
+            let staged = staged_with_masks(state, cell, &passport, &tree, &pixel);
+            assert_eq!(mask_outcome(&staged, ck), Ok(None), "{state} {cell}");
+            // Прежняя мера по всему кадру значка: фон под краем уходит в передний план.
+            let product = Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("{e}"));
+            let node = product.keyed(ck).unwrap_or_else(|| panic!("узел {ck}"));
+            let whole = product_mask(&product, node, passport.window.dpr, &pixel)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let coverage = aligned_coverage(&reference, &whole).unwrap_or_else(|e| panic!("{e}"));
+            assert!(
+                coverage < TOLERANCES.mask_coverage,
+                "{state} {cell}: {coverage}"
+            );
+            // Видимая часть — до края предка на обеих сторонах.
+            let (want, got) = visible_part(&passport, &product, element(&passport, ck), node)
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(want, got, "{state} {cell}");
+            assert!((want.y + want.h - edge).abs() < 1e-9, "{state} {cell}");
+        }
+    }
+}
+
+/// Другой силуэт в видимой части обрезанного значка — расхождение маски.
+#[test]
+fn other_silhouette_in_the_visible_part_is_a_mask_mismatch() {
+    for (state, ck, ancestor) in [TABLE_EDGE, PALETTE_EDGE] {
+        for cell in CELLS {
+            let passport = passport(state, cell);
+            let tree = mirror(&passport);
+            let reference = reference_mask(state, cell, ck);
+            let edge = element(&passport, ancestor).frame;
+            let pixel = painted(&passport, ck, inverted(&reference), edge.y + edge.h);
+            let staged = staged_with_masks(state, cell, &passport, &tree, &pixel);
+            assert!(
+                matches!(mask_outcome(&staged, ck), Ok(Some(_))),
+                "{state} {cell}: {:?}",
+                mask_outcome(&staged, ck)
+            );
+        }
+    }
+}
+
+/// Значок целиком в кадрах предков судится как раньше: видимая часть — весь кадр, силуэт эталона
+/// проходит, другой силуэт расходится.
+#[test]
+fn icon_inside_its_ancestors_is_judged_as_before() {
+    let state = TABLE_EDGE.0;
+    for cell in CELLS {
+        let passport = passport(state, cell);
+        let tree = mirror(&passport);
+        let product = Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("{e}"));
+        let node = product
+            .keyed(TABLE_WHOLE)
+            .unwrap_or_else(|| panic!("узел {TABLE_WHOLE}"));
+        let frame = element(&passport, TABLE_WHOLE).frame;
+        assert_eq!(
+            visible_part(&passport, &product, element(&passport, TABLE_WHOLE), node),
+            Ok((frame, product.frame(node))),
+            "{cell}"
+        );
+        let reference = reference_mask(state, cell, TABLE_WHOLE);
+        let pixel = painted(&passport, TABLE_WHOLE, reference.clone(), f64::INFINITY);
+        let staged = staged_with_masks(state, cell, &passport, &tree, &pixel);
+        assert_eq!(mask_outcome(&staged, TABLE_WHOLE), Ok(None), "{cell}");
+        let pixel = painted(&passport, TABLE_WHOLE, inverted(&reference), f64::INFINITY);
+        let staged = staged_with_masks(state, cell, &passport, &tree, &pixel);
+        assert!(
+            matches!(mask_outcome(&staged, TABLE_WHOLE), Ok(Some(_))),
+            "{cell}"
+        );
+    }
+}
+
+/// Предок с ключом только в паспорте значок не обрезает: тело части без узла продукта не даёт края.
+#[test]
+fn ancestor_keyed_on_one_side_does_not_cut_the_icon() {
+    let (state, ck, ancestor) = TABLE_EDGE;
+    let passport = passport(state, "light-normal");
+    let mut tree = mirror(&passport);
+    tree["components"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("узлы"))
+        .retain(|n| n["ck"] != ancestor);
+    let product = Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    let node = product.keyed(ck).unwrap_or_else(|| panic!("узел {ck}"));
+    let frame = element(&passport, ck).frame;
+    assert_eq!(
+        visible_part(&passport, &product, element(&passport, ck), node),
+        Ok((frame, product.frame(node)))
+    );
+}
+
+/// Частично видимые строка и заголовок группы на краю списка палитры в записях настоящего окна:
+/// заголовок «Панели» (`palette-groups`) и первая строка «Проектов» (`palette-providers`).
+const PALETTE_EDGE_ROWS: [(&str, &str); 2] = [
+    ("palette-groups", "palette.group.3.title"),
+    ("palette-providers", "palette.group.5.row.1"),
+];
+
+/// Расхождения записи окна состояния по ключу `ck` и его частям.
+fn edge_mismatches(state: &str, tree: &Value, ck: &str) -> Vec<Mismatch> {
+    let passport = passport(state, "light-normal");
+    let prefix = format!("{ck}.");
+    run(state, &passport, tree)
+        .mismatches
+        .into_iter()
+        .filter(|m| m.ck == ck || m.ck.starts_with(&prefix))
+        .collect()
+}
+
+fn palette_record(state: &str) -> Value {
+    let path = recorded(&format!("{state}-light-normal.inspect.json"));
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let value: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+    value["ok"]["ui"]["inspect"].clone()
+}
+
+/// Вид списка палитры отдаёт части строки и текст заголовка, пересекающих край списка, как у
+/// видимых целиком: записи окна сходятся с паспортом по этим ключам. Без частей — расхождение.
+#[test]
+fn palette_row_crossing_the_list_edge_gives_its_parts() {
+    for (state, ck) in PALETTE_EDGE_ROWS {
+        let tree = palette_record(state);
+        let list = tree["components"]
+            .as_array()
+            .and_then(|nodes| nodes.iter().find(|n| n["ck"] == "palette.list"))
+            .map(|n| n["frame"].clone())
+            .unwrap_or_else(|| panic!("{state}: нет списка"));
+        let row = tree["components"]
+            .as_array()
+            .and_then(|nodes| nodes.iter().find(|n| n["ck"] == ck))
+            .map(|n| n["frame"].clone())
+            .unwrap_or_else(|| panic!("{state}: нет {ck}"));
+        let y = |frame: &Value| frame["y"].as_f64().unwrap_or_default();
+        // Начало кадров внизу слева: строка начинается ниже нижнего края списка и заходит в него.
+        assert!(
+            y(&row) < y(&list),
+            "{state}: строка не пересекает край списка"
+        );
+        assert!(
+            y(&row) + row["height"].as_f64().unwrap_or_default() > y(&list),
+            "{state}: строка за краем списка"
+        );
+        assert_eq!(edge_mismatches(state, &tree, ck), [], "{state}");
+    }
+    // Прежний вид: у строки за краем — один узел без частей, у заголовка — строка без текста.
+    let mut tree = palette_record("palette-providers");
+    tree["components"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("узлы"))
+        .retain(|n| {
+            !n["ck"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("palette.group.5.row.1."))
+        });
+    let lost = edge_mismatches("palette-providers", &tree, "palette.group.5.row.1");
+    assert!(
+        lost.iter()
+            .any(|m| m.ck == "palette.group.5.row.1.title" && m.field == Field::Composition),
+        "{lost:#?}"
     );
 }

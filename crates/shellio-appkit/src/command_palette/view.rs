@@ -402,7 +402,8 @@ impl PaletteRowView {
         });
     }
 
-    /// Узлы строки для `ui.inspect` под ключом `ck`: строка, у видимой целиком — её части.
+    /// Узлы строки для `ui.inspect` под ключом `ck`: строка и её части. Строка, обрезанная краем
+    /// списка, отдаёт части с полными кадрами, как видимая целиком: так её пишет паспорт.
     fn nodes(&self, ck: &str, parent: &str) -> Vec<InspectNode> {
         let ivars = self.ivars();
         let mut row = inspect::node(ck, "PaletteRow", Some(parent), self, None, None).with_ck(ck);
@@ -418,11 +419,7 @@ impl PaletteRowView {
             style.radius = Some(SELECTION_RADIUS);
             style.fill = ivars.selection.get();
         }
-        let whole = self.visibleRect().size.height >= self.bounds().size.height;
         let mut nodes = vec![row];
-        if !whole {
-            return nodes;
-        }
         if ivars.header {
             nodes[0] =
                 inspect::typeset_node(ck, "PaletteGroupTitle", parent, &ivars.title).with_ck(ck);
