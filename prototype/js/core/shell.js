@@ -72,7 +72,8 @@
   };
 
   const keyTip = (id, usual) => K.keyChips(S.keyFor(id, usual)).replace(/ /g, '');
-  const zoneBtn = (on, arg, label, keys, name, ck) => `<button type="button" class="${cx('ib', on && 'on')}" data-cmd="zone.toggle" data-arg="${arg}" aria-pressed="${on}" aria-label="${label}" title="${label}  ${keys}" data-ck="${ck}">${icon(name, 15, `${ck}.icon`)}</button>`;
+  // Без открытой рабочей области кнопки зон недоступны и не нажаты (docs/ux.md, «Заголовок окна»).
+  const zoneBtn = (on, arg, label, keys, name, ck, off) => `<button type="button" class="${cx('ib', on && !off && 'on')}" data-cmd="zone.toggle" data-arg="${arg}" aria-pressed="${on && !off}"${off ? ' disabled' : ''} aria-label="${label}" title="${label}  ${keys}" data-ck="${ck}">${icon(name, 15, `${ck}.icon`)}</button>`;
 
   const titlebar = (L) => {
     const wb = S.wb(); const pr = S.project(); const ws = S.ws();
@@ -93,9 +94,9 @@
       <button type="button" class="search" data-cmd="palette" aria-label="Поиск и команды" data-ck="chrome.search">${icon('search', 14, 'chrome.search.icon')}<span data-ck="chrome.search.label">Сессии, файлы, команды</span>${S.keyFor('palette', 'Cmd-k') ? K.kbd(S.keyFor('palette', 'Cmd-k'), 'chrome.search.kbd') : ''}</button>
       <div class="tb-right">
         <div class="seg" role="group" aria-label="Зоны" data-k="zones" data-ck="chrome.zones">
-          ${zoneBtn(!L.hidden.left, 'left', 'Навигация', keyTip('zone.left', 'Cmd-0'), 'sideL', 'chrome.zones.left')}
-          ${zoneBtn(!L.hidden.bottom, 'bottom', 'Нижняя зона', keyTip('zone.bottom', 'Cmd-j'), 'sideB', 'chrome.zones.bottom')}
-          ${zoneBtn(sideOn, sideLeft ? 'plate' : 'right', sideLeft ? 'Левая зона' : 'Правая зона', keyTip('zone.right', 'Cmd-Alt-0'), sideLeft ? 'sideLP' : 'sideR', 'chrome.zones.right')}
+          ${zoneBtn(!L.hidden.left, 'left', 'Навигация', keyTip('zone.left', 'Cmd-0'), 'sideL', 'chrome.zones.left', !wb)}
+          ${zoneBtn(!L.hidden.bottom, 'bottom', 'Нижняя зона', keyTip('zone.bottom', 'Cmd-j'), 'sideB', 'chrome.zones.bottom', !wb)}
+          ${zoneBtn(sideOn, sideLeft ? 'plate' : 'right', sideLeft ? 'Левая зона' : 'Правая зона', keyTip('zone.right', 'Cmd-Alt-0'), sideLeft ? 'sideLP' : 'sideR', 'chrome.zones.right', !wb)}
         </div>
         <button type="button" class="ib" data-cmd="theme.toggle" aria-label="${themeLabel}" title="${themeLabel}" data-ck="chrome.appearance">${icon({ light: 'sun', dark: 'moon', system: 'appearanceSystem' }[choice], 15, 'chrome.appearance.icon')}</button>
       </div>

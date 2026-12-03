@@ -146,11 +146,8 @@
     const w = W.workbenches[key]; const pr = w && W.projects[w.project];
     return !!pr && pr.ws === ws && !pr.removedAt;
   };
-  S.landing = (ws) => {
-    if (validKey(ws, St.lastKey[ws])) return St.lastKey[ws];
-    const pr = S.projectsIn(ws).filter((p) => S.listed(p) && p.workbenches.length).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
-    return pr ? pr.lastWb || pr.workbenches[0] : `home:${ws}`;
-  };
+  // Последний живой маршрут воркспейса или его главная, как `workspace_route` ядра.
+  S.landing = (ws) => (validKey(ws, St.lastKey[ws]) ? St.lastKey[ws] : `home:${ws}`);
   S.land = (key) => {
     S.setRoute(key);
     S.seedLayout(key);
@@ -363,7 +360,10 @@
     (W.threads || []).forEach((t) => { const a = W.sessions[S.threadTo(t)]; if (t.homeWs && a && S.wsOf(a.wb) === S.wsOf(t.wb)) delete t.homeWs; });
     S.moveToasts(ids, target);
     St.histories[from] = (St.histories[from] || []).filter((h) => !h.wb || S.wsOf(h.wb) === from);
-    delete St.lastKey[from];
+    // Последний маршрут исходного воркспейса сбрасывается, только если его область ушла с набором.
+    // У активного воркспейса последний маршрут — текущий, как `last_workbench` ядра.
+    const gone = new Set(ids.flatMap((id) => W.projects[id].workbenches));
+    if (moving || gone.has(St.lastKey[from])) delete St.lastKey[from];
     const title = W.workspaces.find((w) => w.id === target).title;
     const one = W.projects[ids[0]];
     if (moving && !o.cli) St.route.ws = target;

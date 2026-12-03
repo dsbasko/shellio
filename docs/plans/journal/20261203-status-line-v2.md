@@ -260,3 +260,39 @@
 
 - `make check-fast PKGS="shellio-conformance shellio-e2e"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 266 пройдено, 0 упавших.
 - Пункты бэклога `prototype-folder-span-measured-past-cell-clip.md` и `prototype-when-opened-ignores-scene-offsets.md` удалены.
+
+## Task 11: Остаток: прототип (этап 3): главная воркспейса
+
+Сырые данные — `target/runs/20261203-status-line-v2/task-11/`: `landing-route.js` и `landing-route.txt`, `passports.log`, `passport-diff.py` и `passport-diff.txt`, `bundle.log`, `smoke-conformance.sh`, `smoke.log`, `check-fast.log`.
+
+### Прототип
+
+- `prototype/js/core/shell.js`: `zoneBtn` получает признак недоступности; без открытой рабочей области (`!S.wb()`) все три кнопки зон — `disabled`, без класса `on` и с `aria-pressed="false"`. Вид — вид ненажатой `.ib`: значок `--text-3`, заливки нет. Так рисует продукт (`chrome_bar.rs`, `zone_pressed` и `style_zone_buttons`: недоступная кнопка не нажата, оттенок `text_3`, без заливки; база `ws-empty` мерила значок продукта (102, 97, 90) — `--text-3` светлой темы без приглушения).
+- ⚠️ Приглушение `opacity: .45` (`.btn:disabled`) кнопкам зон не дано. Основание: продукт рисует недоступную кнопку зоны полным `--text-3`; съёмщик учитывает только собственную непрозрачность элемента (`conformance.js:428`), поэтому `opacity` на кнопке оставила бы цвет значка в паспорте полным, а страница рисовала бы 45 % — расхождение, которого мера не видит; `app.css` нет в файлах задачи. Команда `zone.toggle` и клавиши не менялись: таблица правок называет только кнопки.
+- `prototype/js/core/projects.js`: `S.landing` — последний действительный маршрут воркспейса, иначе его главная; выбор недавно открытого проекта ушёл. Это меняет и `S.goWs`, и уход с забытого проекта (`eraseProject`) в демо-мире: воркспейс без последнего маршрута открывается главной, как `focus` ядра (`handler.rs:580`).
+- Перенос проектов: `delete St.lastKey[from]` был безусловным, теперь последний маршрут сбрасывается, если его область ушла с набором, или если ушёл текущий проект (`moving`). Второе условие нужно потому, что `St.lastKey[ws]` прототипа пишется только при уходе из воркспейса (`S.goWs`, `state.js:191`), а `last_workbench` ядра — при каждом открытии области: у активного воркспейса последний маршрут ядра — текущая область. Без него сценарий A→B→A, затем другая область, затем перенос текущего проекта из сокета вёл бы на устаревшую область, а ядро — на главную.
+
+### Сверка с `workspace_route`
+
+- `landing-route.js` берёт из `projects.js` настоящие фрагменты (`validKey` и `S.landing`, строки сброса при переносе) и повторяет тесты ядра `crates/shellio-core/src/project_move.rs`: `current_project_from_socket_leaves_the_window_in_source` (в том числе с устаревшим `lastKey` после A→B→A), `socket_move_keeps_window_on_other_project_and_fixes_last_workbench_of_inactive_source`, `current_project_from_interface_takes_the_window_along`; плюс перенос соседнего проекта (живая область неактивного воркспейса остаётся) и воркспейс без последнего маршрута — главная. Все 10 проверок — `ok` (`landing-route.txt`).
+- Тот же разрыв `lastKey` и `last_workbench` есть у «Забыть» текущий проект (`eraseProject`): правка вне таблицы задачи, записана в бэклог `prototype-erase-current-project-lands-on-stale-last-route.md`. Состояний сверки, которые доходят до этого пути с непустым `lastKey`, нет.
+
+### Рецепт
+
+- `conformance/recipes/ws-cli-move.json`: постусловие — главная воркспейса: центр — вкладка `projects` (вид как у `ws-empty`), остальное без изменений, строка статуса — `status.mode` и `status.toast.action` (уведомление переноса из сокета с действием «Перейти»).
+
+### Паспорта
+
+- `make passports` — код 0, все ячейки, два съёма каждой совпали, набор и `inventory.json` опубликованы.
+- `passport-diff.txt`: у `ws-empty` и `navigator-list-empty` во всех четырёх ячейках изменились только `chrome.zones.left` и `chrome.zones.bottom` (`fill` — заливки нажатия нет, `color` — `--text-3`) и их значки (`color`); `chrome.zones.right` не изменился — он и раньше не был нажат. `ws-cli-move` переснят целиком (4 файла). Посторонних элементов, полей, добавленных и удалённых нет. Других состояний на главной в реестре нет: все рецепты `Cmd-3` ведут в пустую «Песочницу», где маршрут и раньше был главной.
+
+### Дымовой прогон
+
+- `make bundle` — код 0 (продукт в задаче не менялся). `smoke-conformance.sh` — копия `scripts/e2e/conformance.sh` с абсолютным `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)` (AeroSpace запущен) и `STATES=(ws-empty ws-cli-move)`, под `scripts/e2e/with-latin-input.sh`; каталог `target/e2e/conformance/20261203-210914-20007/`. `dndmode --watch` запущен, на эти состояния не повлиял.
+- `ws-empty`: окно на Home, постусловия выполнены, код оракула 0 во всех четырёх ячейках — класс «Кнопки зон на главной» у `ws-empty` закрыт.
+- `ws-cli-move`: впервые доходит до оракула — окно на Home, постусловия выполнены. `dark-normal`, `dark-high` — код 0; `light-normal`, `light-high` — код 3, по два расхождения `icon_mask` у `zone.center.part.1.body.table.row.20.action.1.icon` и `.action.2.icon` — класс «Маска значка у края прокрутки» задачи 18. Расхождений `status.*` нет. `navigator-list-empty` и остальные состояния судит «Рубеж» 14.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-conformance shellio-e2e"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 266 пройдено, 0 упавших; записи окна не переснимались.
+- Пункты бэклога `home-zone-buttons-prototype-vs-ux.md` и `ws-cli-move-lands-on-home-prototype-on-last-area.md` удалены, добавлен `prototype-erase-current-project-lands-on-stale-last-route.md`.

@@ -487,15 +487,9 @@
       "ck": "chrome.zones.left",
       "color": {
         "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
-      },
-      "fill": {
-        "a": 1.000000,
-        "b": 220,
-        "g": 226,
-        "r": 229
+        "b": 90,
+        "g": 97,
+        "r": 102
       },
       "frame": {
         "h": 24.000000,
@@ -519,9 +513,9 @@
       "ck": "chrome.zones.left.icon",
       "color": {
         "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
+        "b": 90,
+        "g": 97,
+        "r": 102
       },
       "frame": {
         "h": 15.000000,
@@ -541,15 +535,9 @@
       "ck": "chrome.zones.bottom",
       "color": {
         "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
-      },
-      "fill": {
-        "a": 1.000000,
-        "b": 220,
-        "g": 226,
-        "r": 229
+        "b": 90,
+        "g": 97,
+        "r": 102
       },
       "frame": {
         "h": 24.000000,
@@ -582,9 +570,9 @@
       "ck": "chrome.zones.bottom.icon",
       "color": {
         "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
+        "b": 90,
+        "g": 97,
+        "r": 102
       },
       "frame": {
         "h": 15.000000,
@@ -2580,7 +2568,7 @@
   "validity": {
     "cell": "light-normal",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "73fa276ba87537b68d46ffc0da435d6bbbe03db25915ceececf4dd5a4720d435",
+    "prototype": "2e138d84cf9681fab150b444557aa4a2ad590e68c6085838d2ce3eb6731e833e",
     "recipe": "17c3a234611c9307383600b05e9fba87c569a23335f3b4599c4fe321aef06b27",
     "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
     "schema": 8

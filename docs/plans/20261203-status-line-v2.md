@@ -365,11 +365,13 @@
 - Modify: `prototype/js/core/shell.js`, `prototype/js/core/projects.js`, `conformance/recipes/ws-cli-move.json`, `conformance/passports/`, `conformance/inventory.json`
 - Delete: `.backlog/home-zone-buttons-prototype-vs-ux.md`, `.backlog/ws-cli-move-lands-on-home-prototype-on-last-area.md`
 
-- [ ] правки таблицы «Правки прототипа этого плана» с задачей 11; правило `S.landing` сверено с `workspace_route` (`crates/shellio-core/src/handler.rs:588`), итог сверки — в журнале
-- [ ] постусловие рецепта `ws-cli-move` — главная воркспейса на обеих сторонах
-- [ ] полный `make passports`: изменения — только названные для задачи 11
-- [ ] дымовой прогон: рецепты `ws-empty` и `ws-cli-move` на бандле доходят до снимка
-- [ ] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- [x] правки таблицы «Правки прототипа этого плана» с задачей 11; правило `S.landing` сверено с `workspace_route` (`crates/shellio-core/src/handler.rs:588`), итог сверки — в журнале
+- [x] постусловие рецепта `ws-cli-move` — главная воркспейса на обеих сторонах
+- [x] полный `make passports`: изменения — только названные для задачи 11
+- [x] дымовой прогон: рецепты `ws-empty` и `ws-cli-move` на бандле доходят до снимка
+- [x] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- ⚠️ Кнопки зон на главной — `disabled` без `on` в виде ненажатой `.ib`, без `opacity: .45`: продукт рисует их полным `--text-3`, а `opacity` кнопки мера не видит; журнал, «Task 11», «Прототип».
+- ⚠️ Сброс последнего маршрута при переносе — и при уходе текущего проекта (`moving`): `lastKey` прототипа пишется только при уходе из воркспейса, а `last_workbench` ядра — при открытии области; тот же разрыв у «Забыть» — бэклог `prototype-erase-current-project-lands-on-stale-last-route`; журнал, «Task 11», «Прототип».
 
 ### Task 12: Остаток: прототип (этап 3): формы каталога
 
