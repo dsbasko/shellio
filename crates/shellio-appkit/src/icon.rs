@@ -115,3 +115,39 @@ fn draw(shapes: &[Shape], scale: f64, inks: &Inks) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Каждое имя набора, в том числе значки набора `awake`, `gauge`, `claude`, `codex` и `nvim`,
+    /// рисуется своими контурами: шаблонный и цветной значок нужного размера, не системный символ.
+    #[test]
+    fn every_set_icon_draws_from_its_contours() {
+        let names: Vec<&str> = icons::names().collect();
+        for name in ["awake", "gauge", "claude", "codex", "nvim"] {
+            assert!(names.contains(&name), "значка {name} нет в наборе");
+        }
+        let description = NSString::from_str("");
+        let ink = Srgb8::new(0x20, 0x20, 0x20);
+        for name in names {
+            assert!(
+                icons::shapes(name).is_some_and(|shapes| !shapes.is_empty()),
+                "{name}"
+            );
+            let template = image(name, 16.0, &description);
+            assert!(
+                template.as_ref().is_some_and(|image| image.isTemplate()),
+                "{name}: шаблонный значок не нарисован"
+            );
+            let size = template.map(|image| image.size());
+            assert_eq!(
+                size.map(|size| (size.width, size.height)),
+                Some((16.0, 16.0))
+            );
+            let colored = colored(name, 12.0, ink, ink, &description);
+            assert!(!colored.isTemplate(), "{name}");
+            assert_eq!((colored.size().width, colored.size().height), (12.0, 12.0));
+        }
+    }
+}

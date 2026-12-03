@@ -499,6 +499,10 @@ const ICONS: &[(&str, &str)] = &[
         r#"<circle cx="8" cy="8" r="5.6"/><path d="M8 2.4v11.2M10.4 3.9v8.2M12.5 5.9v4.2"/>"#,
     ),
     (
+        "awake",
+        r#"<path d="M3 6.5h8v3.2a3.5 3.5 0 0 1-3.5 3.5h-1A3.5 3.5 0 0 1 3 9.7z"/><path d="M11 7.5h.8a1.6 1.6 0 0 1 0 3.2H11"/><path d="M5.5 2.2v2M8.5 2.2v2"/>"#,
+    ),
+    (
         "book",
         r#"<path d="M2.5 3c2.2-.8 4-.5 5.5.8 1.5-1.3 3.3-1.6 5.5-.8v10c-2.2-.8-4-.5-5.5.8-1.5-1.3-3.3-1.6-5.5-.8z"/><path d="M8 3.8v10"/>"#,
     ),
@@ -515,11 +519,19 @@ const ICONS: &[(&str, &str)] = &[
     ("chevL", r#"<path d="M10 3.5 5.5 8l4.5 4.5"/>"#),
     ("chevR", r#"<path d="M6 4l4 4-4 4"/>"#),
     (
+        "claude",
+        r#"<path d="M8 1.8v4.4M8 9.8v4.4M1.8 8h4.4M9.8 8h4.4M3.6 3.6l3.1 3.1M9.3 9.3l3.1 3.1M12.4 3.6 9.3 6.7M6.7 9.3l-3.1 3.1"/>"#,
+    ),
+    (
         "clock",
         r#"<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/>"#,
     ),
     ("close", r#"<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>"#),
     ("cmd", r#"<path d="M5 4.5L8.5 8 5 11.5M9.5 11.5H13"/>"#),
+    (
+        "codex",
+        r#"<path d="M8 1.9 13.3 5v6L8 14.1 2.7 11V5z"/><path d="m5.6 6.6 1.8 1.4-1.8 1.4M8.6 9.6h2"/>"#,
+    ),
     (
         "commit",
         r#"<circle cx="8" cy="8" r="2.6"/><path d="M1.5 8h3.9M10.6 8h3.9"/>"#,
@@ -555,6 +567,10 @@ const ICONS: &[(&str, &str)] = &[
     ("file", r#"<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>"#),
     ("filter", r#"<path d="M2 3.5h12L9.5 9v4l-3 1.2V9z"/>"#),
     ("folder", r#"<path d="M2 4.5h4.2l1.5 1.5H14v6.5H2z"/>"#),
+    (
+        "gauge",
+        r#"<path d="M2.6 11.5a5.6 5.6 0 1 1 10.8 0"/><path d="M8 9.2 10.6 5.6"/><circle cx="8" cy="9.6" r="1" fill="currentColor" stroke="none"/>"#,
+    ),
     (
         "gear",
         r#"<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6 4.8 4.8M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/>"#,
@@ -620,6 +636,10 @@ const ICONS: &[(&str, &str)] = &[
     (
         "more",
         r#"<circle cx="3.5" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor" stroke="none"/>"#,
+    ),
+    (
+        "nvim",
+        r#"<path d="M2.8 4.2 5.4 2.6v10.8L2.8 11.8z"/><path d="M13.2 4.2 10.6 2.6v10.8l2.6-1.6z"/><path d="M5.4 2.6l5.2 10.8"/>"#,
     ),
     (
         "okc",
@@ -891,6 +911,39 @@ mod tests {
         );
         assert_eq!(parse_fragment(r#"<line x1="0" y1="0"/>"#), None);
         assert!(parse_fragment(r#"<rect x="1" y="1" width="4" height="4" rx="9"/>"#).is_some());
+    }
+
+    #[test]
+    fn set_icons_keep_their_contours_and_paints() {
+        let paints = |name: &str| -> Vec<Paint> {
+            shapes(name)
+                .unwrap_or_default()
+                .iter()
+                .map(|shape| shape.paint)
+                .collect()
+        };
+        assert_eq!(paints("awake"), vec![Paint::Stroke; 3]);
+        assert_eq!(paints("claude"), vec![Paint::Stroke]);
+        assert_eq!(paints("codex"), vec![Paint::Stroke; 2]);
+        assert_eq!(paints("nvim"), vec![Paint::Stroke; 3]);
+        assert_eq!(
+            paints("gauge"),
+            vec![Paint::Stroke, Paint::Stroke, Paint::Fill],
+            "дуга шкалы, стрелка и точка оси"
+        );
+        let gauge = shapes("gauge").unwrap_or_default();
+        let dial = gauge.first().map(|shape| end(&shape.ops));
+        let dial = dial.unwrap_or((f64::NAN, f64::NAN));
+        assert!(close(dial, (13.4, 11.5)), "дуга шкалы кончается в {dial:?}");
+        let claude = shapes("claude").unwrap_or_default();
+        let strokes = claude.first().map_or(0, |shape| {
+            shape
+                .ops
+                .iter()
+                .filter(|op| matches!(op, Op::Move(..)))
+                .count()
+        });
+        assert_eq!(strokes, 8, "восемь лучей");
     }
 
     #[test]

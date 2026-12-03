@@ -26,3 +26,10 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio-conformance"` — `target/runs/20261203-status-line-v2/task-1/check-fast-conformance.log`: код 0, `fmt` и `clippy` всего workspace прошли, все наборы `shellio-conformance` (94 теста, в том числе проверки репозитория и раздела планов) прошли.
+
+## Task 2: Строка статуса (этап 2): значки набора
+
+- Фрагменты `awake`, `gauge`, `claude`, `codex`, `nvim` перенесены в `ICONS` (`crates/shellio-theme/src/icons.rs`) из `prototype/js/core/util.js` программно, строкой в строку, без правки контуров; места в таблице — по порядку байтов имён (`awake` перед `book`, `claude` перед `clock`, `codex` перед `commit`, `gauge` перед `gear`, `nvim` перед `okc`), его проверяет `table_is_sorted_and_every_icon_parses`.
+- Потребителей с исчерпывающим разбором имён значков нет: имена — строки, неизвестное имя рисуется системным символом или значком по умолчанию. Других файлов задача не меняет.
+- Новые тесты: `icons::tests::set_icons_keep_their_contours_and_paints` (состав и краска контуров пяти значков, дуга шкалы `gauge` кончается в своей цели, восемь лучей `claude`) и `shellio-appkit` `icon::tests::every_set_icon_draws_from_its_contours` (каждое имя набора, в том числе пять новых, даёт шаблонный и цветной `NSImage` своих контуров нужного размера). Отдельного теста отрисовки по всем именам в `shellio-appkit` до задачи не было.
+- Рубеж `make check-fast PKGS="shellio-theme shellio-appkit"` — `target/runs/20261203-status-line-v2/task-2/check-fast.log`: код 0, `fmt` и `clippy` всего workspace прошли, `product_icons_equal_prototype_icons` и `every_prototype_icon_has_contours` проходят, упавших тестов нет.

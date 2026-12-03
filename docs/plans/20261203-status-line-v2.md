@@ -253,9 +253,9 @@
 **Files:**
 - Modify: `crates/shellio-theme/src/icons.rs`, потребители таблицы значков с исчерпывающим разбором имён
 
-- [ ] пять фрагментов `awake`, `gauge`, `claude`, `codex`, `nvim` скопированы из `prototype/js/core/util.js:149`–`:153` без правки контуров
-- [ ] `product_icons_equal_prototype_icons` и `every_prototype_icon_has_contours` проходят; тест отрисовки значка покрывает новые имена
-- [ ] рубеж `make check-fast PKGS="shellio-theme shellio-appkit"`
+- [x] пять фрагментов `awake`, `gauge`, `claude`, `codex`, `nvim` скопированы из `prototype/js/core/util.js:149`–`:153` без правки контуров
+- [x] `product_icons_equal_prototype_icons` и `every_prototype_icon_has_contours` проходят; тест отрисовки значка покрывает новые имена
+- [x] рубеж `make check-fast PKGS="shellio-theme shellio-appkit"`
 
 ### Task 3: Строка статуса (этап 2): плашка режима и слот без подсказок
 
