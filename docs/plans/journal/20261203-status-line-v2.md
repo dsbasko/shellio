@@ -540,3 +540,46 @@
 
 - `make check-fast PKGS="shellio-appkit shellio-e2e shellio"` — `target/runs/20261203-status-line-v2/task-18/check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты трёх пакетов — 1128 пройдено, 0 упавших. Паспорта, допуски и прежние записи окна не менялись, добавлены две записи окна палитры.
 - Пункты бэклога `palette-edge-row-parts-only-when-whole.md` и `icon-mask-shell-background-at-fg-threshold.md` удалены.
+
+## Task 19: Рубеж поверхности «Остаток: мера»
+
+Итерация 2026-12-04, 00:27–01:05. Сырые данные — `target/runs/20261203-status-line-v2/task-19/`: `e2e-1.log`, `e2e-1.code`, `check.log`, `check.times`, копии сценариев `*-nowm.sh` и их журналы `*-1.log`, `copies.sh`, `copies.times`, разбор сверки `keys.py` и `classify.py` задачи 14 с выходами `cur.keys`, `cur.vals`, `cur.status`, `classify.txt`, проверки `verify.py` с выходом `verify.txt`, разбор прогона задачи 18 тем же кодом `pre.*`. Код — `1aa1d7b0` (задача 18). Среда та же, что в задачах 9 и 14: AeroSpace запущен (pid 46478), экран — только внешний «Redmi 27 NU» (масштаб 2, 60 Гц), поверх экрана — окно 68608 процесса `dndmode --watch` (pid 87411). Исполнитель ни то ни другое не останавливает.
+
+### Проверки
+
+- `make check` (00:28:44–00:29:33) — код 0: `--verify`, `fmt`, `clippy` всего workspace, тесты workspace без проб — 2498 пройдено, 0 упавших.
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`) — код 2 цели, итог сценариев 1: бандл собран, `single-instance.sh` — код 0 (`target/e2e/single-instance/20261204-002759-35417/`), `appkit.sh` — ошибка исполнения на предусловии AeroSpace, остальные сценарии не запускались — как в задачах 9 и 14.
+- Копии `*-nowm.sh` — из текущих `scripts/e2e/*.sh`, отличия только абсолютный `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)`; `copies.sh` запускает их по одному под `with-latin-input.sh` на бандле прогона `make e2e` в порядке conformance, keyboard, navigator, appkit, plugins, layout (00:28–00:57).
+
+### Сверка
+
+`conformance-nowm.sh` (`conformance-1.log`, `target/e2e/conformance/20261204-002842-40091/`, 00:28–00:39) — код 1: `pass` 16 — `cell-override`, `fonts-bundled`, `ck-coverage`, `conform-chrome-titlebar`, `chrome-statusline`, `layout-default`, `layout-zoom`, `tabs-wide`, `status-split-no-room`, `status-wrong-axis`, `status-keymap-error`, `projects-center`, `projects-bulk`, `ws-empty`, `navigator-list-empty`, `ws-cli-move`; `voiceover-speech` — `not_run`; `fail` 48: 44 состояния с расхождениями и четыре состояния палитры с ошибкой исполнения «чужое окно 68608 (PID 87411) над областью снимка».
+
+- Ключей «состояние|ячейка|поле|ключ» — 321 (задача 14 — 882, задача 9 — 1678, база `20261203-034907-24285` — 4278). Набор совпал ключ в ключ с полным дымовым прогоном задачи 18 (`target/e2e/conformance/20261204-000843-71113/`, `pre.keys`). `status.*` нет, `unjudged` пуст во всех ячейках, `ck-coverage` — `pass`.
+- Полей `ui.inspect` нет ни одного: классы 15 и 17 закрыты во всех ячейках. Радиус по чтению значений (`verify.txt`): `sheet.body.content.opt.{1,2,3}.radio` и `opt.4.toggle.knob` у `workbench-new`, `opt.{1,2}.radio` у `ws-move-block` — паспорт 7, продукт 7 во всех четырёх ячейках; правка продукта не нужна. Кадры `chrome.workspace.popover*` и `chrome.switcher*` у `workspace-popover`, `ws-other-wait-on`, `workbench-switcher` — без расхождений: неравномерный сдвиг 3,4 у `ws-other-wait-on` правило «Якорь плашки» держит в допуске.
+- Класс 18 таблицы и списка каталога закрыт: ключей `row.20.*.icon`, `list.row.5.*` нет, `projects-center`, `projects-bulk`, `ws-cli-move` — `pass` во всех ячейках, `projects-bottom` — только тёмный тон `dark-high`.
+- `covered` (`verify.txt`): 188 полей; против зеркала задачи 16 (`task-16/covered-mirror.tsv`, 160) — сверх него 28 полей `root-taken` (семь на ячейку: маски заголовка и кнопок строки вкладок, линия и значок закрытия под sheet, вуаль центра под тенью — то, что задача 16 вывела для `root-taken` по действующему паспорту), и у `workbench-switcher` вуаль `zone.center.part.1::after` закрыта самой плашкой, а не её тенью, как на зеркале: свободный промежуток строки вкладок продукта пересекает кадр плашки. Исход тот же — поле не судится.
+- 317 пиксельных ключей — класс внешнего экрана: все до одного есть в прогоне задачи 9 на том же экране и ни одного нет в базе встроенного экрана (тёмный тон `::after` частей и масок `dark-high`, вуаль sheet светлых ячеек у `add-scan-results`, `root-taken`, `workbench-new`, `workspace-edit`, `hints-full` `chrome.zones.right.icon`). Ключи передачи задачи 13 — `ws-move-block` тёмных ячеек (`chrome.workspace.chevron` цвет, `zone.center.part.1.tabs.tab.1::after` линия), `workbench-switcher` `dark-high` (`zone.bottom.part.1.tabs.tab.1.icon` маска, `zone.right.part.1::after` заливка) — из их числа: в базе встроенного экрана их нет. Тоже — `workbench-switcher` `light-high` `zone.bottom.part.1.tabs.tab.1.close.icon` и `dark-high` `zone.bottom.part.1::after` и `close.icon` у `workspace-popover` и `ws-other-wait-on`. Без встроенного экрана они не судятся.
+- 4 ключа есть и в базе встроенного экрана: `workbench-switcher`, `zone.center.part.1.tabs.tab.1::after`, поле `underline`, во всех четырёх ячейках — «в столбце нет пикселей цвета линии».
+
+### Остаток класса «Тень плашки»
+
+- Столбец серии линии — x ≈ 70,8 по паспорту (вкладка 11…130,6), левее плашки `chrome.switcher` (x 84…604, y 36,5…432,5): закрытым плашкой он не считается (задача 16, «Охват на зеркале паспорта»). Тени плашки — размытие 48 со сдвигом y 18 и 8 со сдвигом 2: столбец в досягаемости первой.
+- Снимок `light-normal` (`conform-workbench-switcher/light-normal/2.png`, пиксели 141–142, строки 157–160): линия есть, толщиной 2 и на месте паспорта, цвет (70, 99, 135) против #48678C (72, 103, 140); у x 30 — (72, 103, 139). `dark-normal`: (109, 133, 166) против #7F9BC0 (127, 155, 192), у x 30 — (126, 154, 191). Поле требует точный цвет линии, тень плашки его темнит; прототип темнит ту же линию той же тенью, паспорт держит цвет CSS.
+- Правило «Под тенью наложения» закрывает только участок цвета и заливки (решение задачи 16), линия под тенью судится по снимку. Это остаток класса меры, а не вида продукта: правки продукта нет, мера и допуски исполнителем не меняются (план, «Куда устраняется расхождение»). Пункт `.backlog/conform-overlay-shadow-darkens-chrome-ink.md` возвращён с описанием остатка.
+
+### Остальные сценарии
+
+База — задача 14 (та же среда, копии).
+
+- `keyboard-nowm.sh` (`target/e2e/keyboard/20261204-003927-1850/`) — код 3: 49 `pass`, в их числе четыре пункта строки статуса; `fail` — `palette-open`, `palette-shadow-click`, `exit-chord-cancel` (щелчки `CGEvent`); `not_run` — `palette-latency`, `palette-latency-345` (экран 60 Гц), `exit-chord-hid`, `folder-drop-hid` — как в задаче 14.
+- `navigator-nowm.sh` (`target/e2e/navigator/20261204-004335-19470/`) — код 3: 33 `pass`, `fail` — `workspace-popover` и `home` (щелчок по кнопке, `ui.overlay` не показал), `nav-collapse` — необязательный `not_run` — как в задаче 14.
+- `appkit-nowm.sh` (`target/e2e/appkit/20261204-004752-32657/`) — код 3: 20 `pass`; `fail` — `snapshot-dark`, `contrast-cells`, `appearance-live` (тёмный тон внешнего экрана), `tabstrip-regimes`, `key-latency-60`, `list-click-label` (щелчок `CGEvent`) — как в задаче 14.
+- `plugins-nowm.sh` (`target/e2e/plugins/20261204-005127-45483/`) — код 3: 25 `pass`, `demo-snapshot` — `fail` тёмной ячейкой, `voiceover-speech` — `not_run` — как в задаче 14.
+- `layout-nowm.sh` (`target/e2e/layout/20261204-005520-50695/`) — код 1: 4 `pass`, `layout-snapshot` — `fail` тёмной ячейкой, `move-drag`, `move-drag-body`, `resize-drag` — `fail` (перетаскивание `CGEvent`), дальше ошибка исполнения и 14 `not_run` — как в задаче 14.
+- Отказа из-за правок задач 15–18 нет ни в одном сценарии.
+
+### Исход
+
+- Судимое в этой среде: классы 15, 17 и 18 таблицы и списка каталога закрыты во всех ячейках, класс 16 закрыт, кроме линии вкладки центра `workbench-switcher` под тенью переключателя — `fail` с возвратом пункта бэклога; поля `ui.inspect` всех состояний чисты, `unjudged` пуст. Устранять в продукте нечего.
+- Не судились, третий раз после задач 9 и 14: пиксельные поля вне базы (нет встроенного экрана), четыре состояния палитры, в их числе маска `palette.group.5.row.1.icon` класса 18 (окно `dndmode` над областью снимка), щелчки и перетаскивания `CGEvent` и остаток `layout.sh`, `palette-latency` (экран 60 Гц). Кода 0 `conformance.sh` в этой среде нет; задача 21 получит его только на встроенном экране без AeroSpace и без окна `dndmode` поверх экрана, и даже там линия `workbench-switcher` останется `fail`, пока пункт бэклога не закрыт.
