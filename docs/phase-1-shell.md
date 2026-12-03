@@ -2,7 +2,7 @@
 
 Обзор фазы: что в ней реализуется, что система даёт по её итогу и что входит в каждый шаг. Состав и порядок шагов задаёт [дорожная карта](roadmap.md), решения — [ADR](adr/README.md), поведение — [ux.md](ux.md), подробности выполненных шагов — планы в [plans/completed/](plans/completed/). Статусы приведены на 2026-11-24, актуальный статус шага — колонка «Готов» дорожной карты.
 
-Фаза в работе. Шаги P1.1–P1.4 выполнены и описаны фактическим итогом. P1.5 исполняется по плану [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md). P1.6 выполнен двумя планами: [plans/completed/20261126-navigation-keymap.md](plans/completed/20261126-navigation-keymap.md) и [plans/completed/20261126-command-overlays.md](plans/completed/20261126-command-overlays.md). P1.7 выполнен двумя планами: [plans/completed/20261128-project-catalog.md](plans/completed/20261128-project-catalog.md) и [plans/completed/20261128-navigator-panel.md](plans/completed/20261128-navigator-panel.md). После P1.7 до P1.8 идёт внеочередной план `status-line-v2` ([ADR-0043](adr/0043-status-line-v2.md)), плана ещё нет. У P1.8 плана ещё нет: его состав собран из дорожной карты, ADR, `ux.md`, прототипа и передач выполненных шагов и уточняется при планировании ([ADR-0036](adr/0036-autonomous-execution.md)).
+Фаза в работе. Шаги P1.1–P1.4 выполнены и описаны фактическим итогом. P1.5 исполняется по плану [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md). P1.6 выполнен двумя планами: [plans/completed/20261126-navigation-keymap.md](plans/completed/20261126-navigation-keymap.md) и [plans/completed/20261126-command-overlays.md](plans/completed/20261126-command-overlays.md). P1.7 выполнен двумя планами: [plans/completed/20261128-project-catalog.md](plans/completed/20261128-project-catalog.md) и [plans/completed/20261128-navigator-panel.md](plans/completed/20261128-navigator-panel.md). После P1.7 до P1.8 идёт внеочередной план `status-line-v2` ([ADR-0043](adr/0043-status-line-v2.md)), он исполняется по плану [plans/20261203-status-line-v2.md](plans/20261203-status-line-v2.md). У P1.8 плана ещё нет: его состав собран из дорожной карты, ADR, `ux.md`, прототипа и передач выполненных шагов и уточняется при планировании ([ADR-0036](adr/0036-autonomous-execution.md)).
 
 ## Цель фазы
 
@@ -817,8 +817,8 @@ P1.5 добавляет `panel open|command|get`, `plugin list` и `ui receipts`
 Открытые вопросы:
 
 - Число внимания на кнопке воркспейса зависит от настройки «Показывать внимание других воркспейсов». Источники — ждущий агент и упавший запуск — до фаз 2 и 4 приходят из фикстуры профиля. Настройку хранит P1.8.
-- Кнопки зон на Home: `ux.md` делает их недоступными без рабочей области, прототип рисует нажатыми ([ADR-0025](adr/0025-workspaces-and-project-catalog.md), «Уточнено в P1.7: навигатор»): решает владелец.
-- После CLI-переноса текущего проекта ядро ведёт окно на Home, прототип — в область недавно открытого проекта; «Выбрать папки…» формы добавления у прототипа нет: решает владелец по пунктам `.backlog/`.
+- Кнопки зон на Home: `ux.md` делает их недоступными без рабочей области, прототип рисует нажатыми ([ADR-0025](adr/0025-workspaces-and-project-catalog.md), «Уточнено в P1.7: навигатор»). Решение владельца 2026-12-03: прототип гасит кнопки, как продукт и `ux.md`; исполняет план [`status-line-v2`](plans/20261203-status-line-v2.md) ([ADR-0026](adr/0026-titlebar-workspace-only.md), «Уточнено в `status-line-v2` (планирование)»).
+- После CLI-переноса текущего проекта ядро ведёт окно на Home, прототип — в область недавно открытого проекта; «Выбрать папки…» формы добавления у прототипа нет. Решения владельца 2026-12-03: прототип ведёт окно на Home, как ядро, кнопка «Выбрать папки…» добавляется в форму прототипа на место продукта, итоги поиска в прототипе показывают уже зарегистрированные находки; остальные классы остатка сверки P1.7 закрываются правкой прототипа или меры. Исполняет план [`status-line-v2`](plans/20261203-status-line-v2.md) ([ADR-0025](adr/0025-workspaces-and-project-catalog.md) и [ADR-0037](adr/0037-prototype-conformance.md), «Уточнено в `status-line-v2` (планирование)»).
 - Краска нажатия кнопки sheet живьём не наблюдалась: её нет в `ui.inspect` (`not_run`, [ADR-0021](adr/0021-testing.md), «Уточнено в P1.7: навигатор»).
 - Отмена скрытия проекта из середины списка ставит его в конец, а не на прежнее место ([ADR-0025](adr/0025-workspaces-and-project-catalog.md), «Уточнено в P1.7»): решает владелец при следующем планировании.
 
@@ -843,11 +843,11 @@ P1.5 добавляет `panel open|command|get`, `plugin list` и `ui receipts`
 
 | | |
 | --- | --- |
-| Статус | ⬜ не начат, плана нет |
+| Статус | ⬜ в работе: план составлен, решения записаны в ADR разделами «Уточнено в `status-line-v2` (планирование)»; по решению владельца 2026-12-03 план закрывает и остаток сверки P1.7: классы 16 состояний вне `status.*` и постусловие `ws-cli-move` |
 | Зависит от | План [`navigator-panel`](plans/completed/20261128-navigator-panel.md) шага P1.7 |
 | Готово, когда | Плашка «НАВИ» и «ВВОД» шириной 56 точек, подсказок клавиш в строке статуса нет, слот сообщения после плашки, прототип строки статуса v2 целиком, сверка состояний строки проходит |
-| Решения | [ADR-0043](adr/0043-status-line-v2.md), [ADR-0010](adr/0010-input-and-navigation.md), [ADR-0024](adr/0024-main-screen-design.md), [ADR-0037](adr/0037-prototype-conformance.md) |
-| План | — |
+| Решения | [ADR-0043](adr/0043-status-line-v2.md), [ADR-0010](adr/0010-input-and-navigation.md), [ADR-0024](adr/0024-main-screen-design.md), [ADR-0037](adr/0037-prototype-conformance.md), [ADR-0021](adr/0021-testing.md), [ADR-0025](adr/0025-workspaces-and-project-catalog.md), [ADR-0026](adr/0026-titlebar-workspace-only.md) |
+| План | [plans/20261203-status-line-v2.md](plans/20261203-status-line-v2.md) |
 
 ### Зачем этот шаг
 
