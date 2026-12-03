@@ -611,3 +611,44 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты пакета — 538 пройдено, 0 упавших.
+
+## Task 21: Приёмка (этап 5): формальный рубеж
+
+Итерация 2026-12-04, 01:06–01:45. Сырые данные — `target/runs/20261203-status-line-v2/task-21/`: `head` (код — `bd9394fd`, задача 20; против задачи 19 менялись только документы), `check.log`, `check.times`, `e2e-1.log`, `e2e-1.code`, `e2e-1.start`, копии сценариев `*-nowm.sh` и их журналы `*-1.log`, `copies.sh`, `copies.times`, ключи сверки `cur.*` и базы `base.*` разбором `task-14/keys.py`. Среда та же, что в задачах 9, 14 и 19: AeroSpace запущен (pid 46478), экран — только внешний «Redmi 27 NU» (масштаб 2, 60 Гц), поверх экрана — окно процесса `dndmode --watch` (pid 87411). Исполнитель ни то ни другое не останавливает.
+
+### Проверки
+
+- `make check` (01:07:31–01:08:09) — код 0: `--verify`, `fmt`, `clippy` всего workspace, тесты workspace без проб — 2498 пройдено, 0 упавших.
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`, `e2e-1.code` — 2) — бандл собран, `single-instance.sh` — код 0 (`target/e2e/single-instance/20261204-010907-61139/`), `appkit.sh` — ошибка исполнения на предусловии «запущен оконный менеджер AeroSpace» (`target/e2e/appkit/20261204-010941-64632/`), `layout.sh`, `plugins.sh`, `conformance.sh`, `keyboard.sh`, `navigator.sh` не запускались — как в задачах 9, 14 и 19.
+- Копии `*-nowm.sh` из текущих `scripts/e2e/*.sh` (отличия только абсолютный `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)`), `copies.sh` — копия задачи 19 с каталогом `task-21`; по одному под `with-latin-input.sh` на бандле прогона `make e2e` в порядке conformance, keyboard, navigator, appkit, plugins, layout (01:09–01:37).
+
+### Сверка
+
+`conformance-nowm.sh` (`target/e2e/conformance/20261204-010946-65902/`) — код 1: `pass` 16, `fail` 48, `not_run` 1 (`voiceover-speech`). Статусы пунктов и 321 ключ «состояние|ячейка|поле|ключ» совпали с задачей 19 ключ в ключ (`cur.keys` против `task-19/cur.keys`, разности нет). `unjudged` пуст, `status.*` и полей `ui.inspect` нет.
+
+Исход по классам, против базы встроенного экрана `target/e2e/conformance/20261203-034907-24285/` (`base.keys`):
+
+- `fail`, который есть и в базе, — 4 ключа: `workbench-switcher`, `zone.center.part.1.tabs.tab.1::after`, поле `underline`, все четыре ячейки (линия под тенью переключателя, задача 19, «Остаток класса «Тень плашки»»). Получатель — `.backlog/conform-overlay-shadow-darkens-chrome-ink.md`.
+- `fail` класса внешнего экрана — 317 пиксельных ключей, ни одного нет в базе; перечень и состояния — как в задаче 19, «Сверка». Получатель — `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md` (заведён этой задачей).
+- Ошибка исполнения «чужое окно … над областью снимка» (окно `dndmode`) — `conform-palette-groups`, `conform-palette-tab-narrowed`, `conform-palette-no-results`, `conform-palette-providers`, в их числе маска `palette.group.5.row.1.icon`. Получатель — тот же пункт и `.backlog/e2e-mouse-events-have-no-foreign-overlay-precondition.md`.
+- `conformance.sh` кода 0 в этой среде нет; в условиях плана ожидаемый остаток — только линия `workbench-switcher`, то есть и там код 0 не получится, пока пункт тени не закрыт.
+
+### Остальные сценарии
+
+База — формальный прогон P1.7 (ADR-0021, «Уточнено в P1.7: навигатор», «Формальный рубеж»): `single-instance.sh`, `appkit.sh`, `layout.sh`, `plugins.sh`, `navigator.sh` — код 0, `keyboard.sh` — код 3 с одним `fail` `palette-latency`.
+
+- `keyboard-nowm.sh` (`target/e2e/keyboard/20261204-012021-21492/`) — код 3: 49 `pass`, в их числе новые пункты `status-mode-badge`, `status-no-hints`, `status-prefix`, `status-slot-order`; `fail` — `palette-open`, `palette-shadow-click`, `exit-chord-cancel` (щелчки `CGEvent`); `not_run` — `palette-latency`, `palette-latency-345` (экран 60 Гц), `exit-chord-hid`, `folder-drop-hid`. Против базы: `palette-latency` — `not_run` вместо перенятого `fail`, три `fail` щелчков — среда.
+- `navigator-nowm.sh` (`target/e2e/navigator/20261204-012429-39019/`) — код 3: 33 `pass`, `fail` — `workspace-popover` и `home` (щелчок по кнопке, `ui.overlay` не показал), `nav-collapse` — необязательный `not_run`. Против базы: два `fail` щелчков — среда.
+- `appkit-nowm.sh` (`target/e2e/appkit/20261204-012847-52225/`) — код 3: 20 `pass`; `fail` — `snapshot-dark`, `contrast-cells`, `appearance-live` (тёмный тон внешнего экрана, медиана #111415 против #101011), `tabstrip-regimes` (меню «…» не открылось за 3000 мс: срок включает обход AX, на внешнем экране нажатие уходит через 4,6 с — `.backlog/tabstrip-regimes-menu-deadline-includes-ax-walk.md`), `key-latency-60` (p95 блоков без тактов 18,9 мс против 16 — `.backlog/key-latency-item-has-no-witness-of-desktop-state.md`), `list-click-label` (щелчок `CGEvent`). В базе `appkit.sh` — код 0; здесь те же шесть, что в задачах 14 и 19 в этой среде.
+- `plugins-nowm.sh` (`target/e2e/plugins/20261204-013222-65130/`) — код 3: 25 `pass`, `demo-snapshot` — `fail` тёмной ячейкой (тот же тон), `voiceover-speech` — `not_run`.
+- `layout-nowm.sh` (`target/e2e/layout/20261204-013616-71606/`) — код 1: 4 `pass`, `layout-snapshot` — `fail` тёмной ячейкой, `move-drag`, `move-drag-body`, `resize-drag` — `fail` (перетаскивание `CGEvent`), затем ошибка исполнения в условии пункта `hide-zones` (`shellioctl panel move ?` — панели для переноса нет после несостоявшихся перетаскиваний) и 14 `not_run` — как в задачах 14 и 19. Правило «Известная нестабильность меры» не применимо: `layout-split-picker-press-lost-stops-e2e.md` описывает отказ `split-single-picker` и `fatal` в `only-bottom`, а здесь `split-single-picker` не запускался и `fatal` — в `hide-zones`; `key-latency-measurer-lost-press.md` — сбой измерителя без отметки отрисовки, а `key-latency-60` ниже — суждение p95 по бюджету; `ws-move-block-escape-left-the-sheet-open.md` — пункт сверки, он прошёл. Повтора нет.
+- Отказа, которого нет в задаче 19 в той же среде, нет ни в одном сценарии; правок продукта задача не делала.
+
+### Исход
+
+- `make check` — код 0, условие пункта выполнено.
+- `make e2e` — условие пункта не выполнено четвёртый раз: цель остановилась на предусловии, `conformance.sh` копией — код 1, в `keyboard.sh` сверх `palette-latency` — три `fail` щелчков, а сам `palette-latency` — `not_run`. Формального рубежа плана в этой среде нет; нужен прогон на встроенном экране 120 Гц без AeroSpace и без окна `dndmode` поверх экрана, пункт `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md`.
+- Задача 22 идёт веткой «иначе правило остаётся». Для итога в ADR исход делится на три группы:
+  - наблюдён и есть в базе — 4 ключа линии `workbench-switcher` `zone.center.part.1.tabs.tab.1::after`, `.backlog/conform-overlay-shadow-darkens-chrome-ink.md`;
+  - перенят из базы, здесь `not_run` (экран 60 Гц) — `palette-latency`, `.backlog/palette-close-latency-over-budget.md`;
+  - не судилось в условиях плана (среда) — 317 пиксельных ключей внешнего экрана, `conform-palette-*`, щелчки и перетаскивания `CGEvent`, тёмный тон снимков вне сверки (`snapshot-dark`, `contrast-cells`, `appearance-live`, `demo-snapshot`, `layout-snapshot`), `tabstrip-regimes`, `key-latency-60` — `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md`.

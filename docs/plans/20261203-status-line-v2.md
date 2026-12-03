@@ -502,10 +502,13 @@
 
 Передача от задачи 19: код 0 `conformance.sh` требует встроенного экрана без AeroSpace и без окна `dndmode` поверх экрана — в задачах 9, 14 и 19 их не было, пиксельные поля вне базы, `conform-palette-*` (маска `palette.group.5.row.1.icon`) и щелчки `CGEvent` не судились. Ожидаемый перенятый `fail` и там — `workbench-switcher` `zone.center.part.1.tabs.tab.1::after` под тенью переключателя, пункт `.backlog/conform-overlay-shadow-darkens-chrome-ink.md`; задача 22 идёт веткой «иначе правило остаётся». Журнал, «Task 19».
 
-- [ ] `make check` — код 0
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: `conformance.sh` — код 0; `keyboard.sh` — новые пункты `pass`, единственный `fail` — `palette-latency`; остальные сценарии — как в базе; пути прогона — в журнале
+- [x] `make check` — код 0 (2498 тестов)
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: `conformance.sh` — код 0; `keyboard.sh` — новые пункты `pass`, единственный `fail` — `palette-latency`; остальные сценарии — как в базе; пути прогона — в журнале (условие не выполнено: цель — код 2 на предусловии AeroSpace; копии: `conformance.sh` — код 1, 321 ключ и статусы ключ в ключ как в задаче 19, в базе из них только линия `workbench-switcher`; `keyboard.sh` — четыре новых пункта `pass`, `fail` три щелчка `CGEvent`, `palette-latency` — `not_run` на 60 Гц; остальные отличия от базы — среда, как в задаче 19; пути — в журнале)
+- ⚠️ Среда задач 9, 14 и 19 не изменилась (AeroSpace, только внешний экран 60 Гц, окно `dndmode` поверх экрана): формальный рубеж не получен четвёртый раз, сценарии судились копиями; нового против задачи 19 отказа нет, правки продукта нет; получатель прогона в условиях плана — `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md`; журнал, «Task 21».
 
 ### Task 22: [Final] Итог в ADR и перенос плана
+
+Передача от задачи 21: формального рубежа нет (среда задач 9, 14, 19), задача идёт веткой «иначе правило остаётся». Наблюдённый и бывший в базе `fail` один — линия `workbench-switcher` `zone.center.part.1.tabs.tab.1::after` во всех ячейках (`.backlog/conform-overlay-shadow-darkens-chrome-ink.md`); перенятый `palette-latency` здесь `not_run` на 60 Гц (`.backlog/palette-close-latency-over-budget.md`). Не судилось в условиях плана: 317 пиксельных ключей внешнего экрана, `conform-palette-*`, щелчки `CGEvent`, тёмный тон снимков, `tabstrip-regimes`, `key-latency-60` — `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md`. Журнал, «Task 21», «Исход».
 
 **Files:**
 - Modify: `docs/adr/0043-status-line-v2.md`, `docs/adr/0010-input-and-navigation.md`, `docs/adr/0021-testing.md`, `docs/adr/0025-workspaces-and-project-catalog.md`, `docs/adr/0026-titlebar-workspace-only.md`, `docs/adr/0037-prototype-conformance.md`, `docs/adr/README.md`, `docs/phase-1-shell.md`, `docs/roadmap.md`, `docs/plans/20261203-settings-panel.md`, `docs/plans/20261203-keymap-editor.md`
