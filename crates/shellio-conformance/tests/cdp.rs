@@ -5,7 +5,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use shellio_conformance::cdp::{
     Capture, PseudoReply, assemble, assemble_surface, elements, font_faces, kind_of, line,
-    parse_color, parse_px, parse_shadows, pseudo_fact,
+    parse_color, parse_px, parse_radius, parse_shadows, pseudo_fact,
 };
 use shellio_conformance::fields::ElementKind;
 use shellio_conformance::mask::{
@@ -609,4 +609,42 @@ fn kinds_of_layout_keys() {
         kind_of("div", "zone.center.divider.1"),
         ElementKind::Container
     );
+}
+
+fn radio(radius: &str, w: f64, h: f64) -> Value {
+    json!({
+        "ck": "sheet.body.content.opt.1.radio", "tag": "span", "parent": "sheet.body.content.opt.1",
+        "frame": {"x": 10.0, "y": 20.0, "w": w, "h": h}, "visible": true,
+        "text": null, "truncated": false,
+        "style": {"fontFamily": "-apple-system", "fontWeight": "400", "fontSize": "13px",
+                  "lineHeight": "16px", "letterSpacing": "normal", "color": "rgb(1, 2, 3)",
+                  "background": "rgb(255, 255, 255)", "border": [], "radius": radius,
+                  "padding": ["0px", "0px", "0px", "0px"], "shadow": "none"},
+    })
+}
+
+#[test]
+fn percent_radius_is_read_in_points_by_the_frame() {
+    let read = |radius: &str, w: f64, h: f64| {
+        shellio_conformance::cdp::element(&radio(radius, w, h))
+            .unwrap()
+            .radius
+    };
+    assert_eq!(read("50%", 16.0, 16.0), Some(8.0));
+    assert_eq!(read("25%", 16.0, 16.0), Some(4.0));
+    assert_eq!(read("50%", 30.0, 16.0), Some(8.0));
+    assert_eq!(read("100%", 16.0, 16.0), Some(8.0));
+    assert_eq!(read("4px", 16.0, 16.0), Some(4.0));
+    assert_eq!(read("40px", 16.0, 16.0), Some(40.0));
+    assert_eq!(read("0px", 16.0, 16.0), Some(0.0));
+    let frame = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 14.0,
+        h: 14.0,
+    };
+    assert_eq!(parse_radius("50%", &frame), Some(7.0));
+    assert_eq!(parse_radius("6px", &frame), Some(6.0));
+    assert_eq!(parse_radius("6px 3px", &frame), None);
+    assert_eq!(parse_radius("abc%", &frame), None);
 }

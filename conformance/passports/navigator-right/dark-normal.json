@@ -123,7 +123,7 @@
         "top": 0.000000
       },
       "parent": "chrome",
-      "radius": 0.000000,
+      "radius": 6.000000,
       "shadow": [
         {
           "blur": 0.000000,
@@ -170,7 +170,7 @@
         "top": 0.000000
       },
       "parent": "chrome",
-      "radius": 0.000000,
+      "radius": 6.000000,
       "shadow": [
         {
           "blur": 0.000000,
@@ -217,7 +217,7 @@
         "top": 0.000000
       },
       "parent": "chrome",
-      "radius": 0.000000,
+      "radius": 6.000000,
       "shadow": [
         {
           "blur": 0.000000,
@@ -3194,7 +3194,7 @@
     "prototype": "718d592a316ab23a3100243b04e736c4c90dd3b16e5c6ea4a65922255fd787aa",
     "recipe": "66c2903272dd1bf07ac966e0e460d8beee7bb61b6c4711fad860b1898eb3c5a6",
     "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
-    "schema": 8
+    "schema": 9
   },
   "window": {
     "dpr": 2.000000,

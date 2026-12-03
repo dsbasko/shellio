@@ -19,6 +19,18 @@ pub fn parse_px(text: &str) -> Option<f64> {
     text.trim().strip_suffix("px")?.trim().parse().ok()
 }
 
+/// Радиус угла в точках по вычисленному `border-top-left-radius` и кадру элемента. Проценты
+/// берутся от меньшей стороны кадра и не превышают её половины: так CSS сводит одинаковые углы,
+/// которые не помещаются на стороне, а продукт рисует скругление одним радиусом.
+pub fn parse_radius(text: &str, frame: &Rect) -> Option<f64> {
+    let Some(percent) = text.trim().strip_suffix('%') else {
+        return parse_px(text);
+    };
+    let percent: f64 = percent.trim().parse().ok()?;
+    let side = frame.w.min(frame.h).max(0.0);
+    Some((side * percent / 100.0).min(side / 2.0))
+}
+
 /// Цвет вычисленного стиля Chrome: `rgb(r, g, b)` или `rgba(r, g, b, a)`.
 pub fn parse_color(text: &str) -> Option<Rgba> {
     let text = text.trim();
@@ -349,7 +361,7 @@ pub fn element(fact: &Value) -> Result<Element, String> {
         ElementKind::Control | ElementKind::Plate | ElementKind::Badge
     ) {
         out.line_width = Some(out.line_width.unwrap_or(0.0));
-        out.radius = Some(parse_px(str_of(&style, "radius")).unwrap_or(0.0));
+        out.radius = Some(parse_radius(str_of(&style, "radius"), &out.frame).unwrap_or(0.0));
     }
     out.shadow = parse_shadows(str_of(&style, "shadow")).map_err(place)?;
     if matches!(kind, ElementKind::Control | ElementKind::Badge) {
