@@ -2758,12 +2758,7 @@
           {
             "custom": true,
             "family": "JetBrainsMono-Regular",
-            "glyphs": 80
-          },
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 1
+            "glyphs": 81
           }
         ],
         "family": "JetBrains Mono",
@@ -2771,16 +2766,16 @@
         "weight": 400.000000
       },
       "frame": {
-        "h": 15.500000,
-        "w": 324.000000,
+        "h": 18.000000,
+        "w": 262.000000,
         "x": 563.000000,
-        "y": 147.000000
+        "y": 146.421875
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.center.part.1.body.table.row.1.folder",
       "text": "/private/tmp/shellio-conformance-p17/src/blog",
-      "truncated": false,
+      "truncated": true,
       "visible": true
     },
     {
@@ -3112,7 +3107,7 @@
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "abaa6e9afac279774041e76123d5e557cfba584f4b0a8143e1c77b4fad5eecd5",
+    "prototype": "73fa276ba87537b68d46ffc0da435d6bbbe03db25915ceececf4dd5a4720d435",
     "recipe": "7a1f9dad0f160326d3222e25bbc9d279d628ffb75a64a0abdacc1e4872197b44",
     "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
     "schema": 8

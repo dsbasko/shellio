@@ -601,6 +601,7 @@ button:focus-visible, [data-tab]:focus-visible { outline: 2px solid var(--nav-li
 .cat-mark { color: var(--text-3); font-size: var(--t-meta); flex: none; }
 .cat-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 12px; }
 .tbl td .tree-rn { display: block; width: 100%; }
+.tbl td .cat-path { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .tbl td .check, .tbl th .check { vertical-align: middle; }
 
 /* Вкладка «Агенты»: колонка списка, один или два терминала, сведения о выбранном. */

@@ -352,10 +352,12 @@
 - Modify: `prototype/js/plugins/projects.js`, `prototype/css/app.css`, `prototype/js/conformance.js`, `conformance/passports/`, `conformance/inventory.json`
 - Delete: `.backlog/prototype-folder-span-measured-past-cell-clip.md`, `.backlog/prototype-when-opened-ignores-scene-offsets.md`
 
-- [ ] правки таблицы «Правки прототипа этого плана» с задачей 10; единицы «Открыт» сверены с `opened` (`plugins/projects/src/face.rs:254`) и его тестом
-- [ ] полный `make passports`: изменения — только названные для задачи 10
-- [ ] дымовой прогон: рецепт `projects-center` на бандле, `folder.label` и `opened.label` строк совпадают текстом на обеих сторонах
-- [ ] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- [x] правки таблицы «Правки прототипа этого плана» с задачей 10; единицы «Открыт» сверены с `opened` (`plugins/projects/src/face.rs:254`) и его тестом
+- [x] полный `make passports`: изменения — только названные для задачи 10
+- [x] дымовой прогон: рецепт `projects-center` на бандле, `folder.label` и `opened.label` строк совпадают текстом на обеих сторонах
+- [x] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- ⚠️ Порядковые метки `lastOpenedAt` демо-мира (меньше суток от эпохи) остаются «недавно», остальное — по единицам `face::opened`: `world.js` вне правок плана, в паспорта демо-мир не входит; журнал, «Task 10», «Прототип».
+- ⚠️ Кроме названных полей у тех же элементов изменилось поле `font` (число глифов по начертаниям) — следствие нового текста и многоточия на самом элементе, высота `folder.label` 15,5 → 18 при сдвиге середины 0,67 в допуске 1; пересъём принят; журнал, «Task 10», «Паспорта».
 
 ### Task 11: Остаток: прототип (этап 3): главная воркспейса
 

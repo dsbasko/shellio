@@ -2061,12 +2061,7 @@
           {
             "custom": true,
             "family": "JetBrainsMono-Regular",
-            "glyphs": 108
-          },
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 1
+            "glyphs": 109
           }
         ],
         "family": "JetBrains Mono",
@@ -2074,16 +2069,16 @@
         "weight": 400.000000
       },
       "frame": {
-        "h": 15.500000,
-        "w": 410.406250,
+        "h": 18.000000,
+        "w": 377.000000,
         "x": 448.000000,
-        "y": 147.000000
+        "y": 146.421875
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.center.part.1.body.table.row.1.folder",
       "text": "/private/tmp/shellio-conformance-p17/src/payments-gateway",
-      "truncated": false,
+      "truncated": true,
       "visible": true
     },
     {
@@ -2198,7 +2193,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 10
+            "glyphs": 9
           }
         ],
         "family": "-apple-system",
@@ -2207,14 +2202,14 @@
       },
       "frame": {
         "h": 14.000000,
-        "w": 62.750000,
+        "w": 55.460938,
         "x": 991.000000,
         "y": 147.750000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.center.part.1.body.table.row.1.opened",
-      "text": "только что",
+      "text": "3 ч назад",
       "truncated": false,
       "visible": true
     },
@@ -2473,10 +2468,10 @@
         "weight": 400.000000
       },
       "frame": {
-        "h": 15.500000,
+        "h": 18.000000,
         "w": 374.406250,
         "x": 448.000000,
-        "y": 175.250000
+        "y": 174.671875
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2597,7 +2592,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 10
+            "glyphs": 9
           }
         ],
         "family": "-apple-system",
@@ -2606,14 +2601,14 @@
       },
       "frame": {
         "h": 14.000000,
-        "w": 62.750000,
+        "w": 55.460938,
         "x": 991.000000,
         "y": 176.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.center.part.1.body.table.row.2.opened",
-      "text": "только что",
+      "text": "3 ч назад",
       "truncated": false,
       "visible": true
     },
@@ -2864,12 +2859,7 @@
           {
             "custom": true,
             "family": "JetBrainsMono-Regular",
-            "glyphs": 104
-          },
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 1
+            "glyphs": 105
           }
         ],
         "family": "JetBrains Mono",
@@ -2877,16 +2867,16 @@
         "weight": 400.000000
       },
       "frame": {
-        "h": 15.500000,
-        "w": 381.601562,
+        "h": 18.000000,
+        "w": 377.000000,
         "x": 448.000000,
-        "y": 203.250000
+        "y": 202.671875
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.center.part.1.body.table.row.3.folder",
       "text": "/private/tmp/shellio-conformance-p17/src/billing-core",
-      "truncated": false,
+      "truncated": true,
       "visible": true
     },
     {
@@ -3001,7 +2991,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 10
+            "glyphs": 9
           }
         ],
         "family": "-apple-system",
@@ -3010,14 +3000,14 @@
       },
       "frame": {
         "h": 14.000000,
-        "w": 62.750000,
+        "w": 55.460938,
         "x": 991.000000,
         "y": 204.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.center.part.1.body.table.row.3.opened",
-      "text": "только что",
+      "text": "5 ч назад",
       "truncated": false,
       "visible": true
     },
@@ -3268,12 +3258,7 @@
           {
             "custom": true,
             "family": "JetBrainsMono-Regular",
-            "glyphs": 105
-          },
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 1
+            "glyphs": 106
           }
         ],
         "family": "JetBrains Mono",
@@ -3281,16 +3266,16 @@
         "weight": 400.000000
       },
       "frame": {
-        "h": 15.500000,
-        "w": 388.804688,
+        "h": 18.000000,
+        "w": 377.000000,
         "x": 448.000000,
-        "y": 231.250000
+        "y": 230.671875
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.center.part.1.body.table.row.4.folder",
       "text": "/private/tmp/shellio-conformance-p17/src/cms-admin-old",
-      "truncated": false,
+      "truncated": true,
       "visible": true
     },
     {
@@ -4568,7 +4553,7 @@
   "validity": {
     "cell": "light-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "abaa6e9afac279774041e76123d5e557cfba584f4b0a8143e1c77b4fad5eecd5",
+    "prototype": "73fa276ba87537b68d46ffc0da435d6bbbe03db25915ceececf4dd5a4720d435",
     "recipe": "234908b8f0da228be1e0e27e9dfffe8941c05b99b5a20232d90df93931877f57",
     "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
     "schema": 8

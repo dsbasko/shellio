@@ -65,7 +65,18 @@
     const list = pr.removedAt ? '' : K.iconBtn(S.listed(pr) ? 'minus' : 'plus', { do: 'listRow', arg: pr.id, tip: S.listed(pr) ? 'Скрыть из списка (x)' : 'Показать в списке (x)', ck: action() });
     return `${list}${K.iconBtn('more', { do: 'more', arg: pr.id, tip: 'Действия', ck: action() })}`;
   };
-  const whenOpened = (pr) => (pr.lastOpenedAt ? (pr.lastOpenedAt > 100000 ? 'только что' : 'недавно') : 'не открывался');
+  // Единицы подписи продукта (`face::opened`). Порядковые метки демо-мира (меньше суток от эпохи)
+  // временем не являются и остаются «недавно».
+  const MIN = 60000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
+  const whenOpened = (pr) => {
+    if (!pr.lastOpenedAt) return 'не открывался';
+    if (pr.lastOpenedAt < DAY) return 'недавно';
+    const ago = Math.max(0, Date.now() - pr.lastOpenedAt);
+    if (ago < MIN) return 'только что';
+    if (ago < HOUR) return `${Math.floor(ago / MIN)} мин назад`;
+    if (ago < DAY) return `${Math.floor(ago / HOUR)} ч назад`;
+    return `${Math.floor(ago / DAY)} дн назад`;
+  };
   const text = (value, ck, cls) => (value === '' ? '' : `<span${cls ? ` class="${cls}"` : ''}${ck ? ` data-ck="${ck}"` : ''}>${value}</span>`);
 
   const bulkBar = (p, sel) => {
@@ -94,7 +105,7 @@
         const part = (name) => ck && `${ck}.${name}`;
         return {
           k: pr.id, ck, on: !!cur && cur.id === pr.id, dim: !!pr.removedAt, do: 'row', arg: pr.id,
-          cells: [K.check(!!p.state.sel[pr.id], { do: 'sel', arg: pr.id, ck: part('check.box') }), titleCell(p, pr, part('title')), ...(wide ? [text(esc(pr.roots[0] || ''), part('folder.label'), 'mono'), text(String(pr.workbenches.length), part('workbenches.label'))] : []), live(pr) ? text(String(live(pr)), part('sessions.label')) : '', ...(wide ? [text(whenOpened(pr), part('opened.label'))] : []), rowActions(pr, ck)],
+          cells: [K.check(!!p.state.sel[pr.id], { do: 'sel', arg: pr.id, ck: part('check.box') }), titleCell(p, pr, part('title')), ...(wide ? [text(esc(pr.roots[0] || ''), part('folder.label'), 'mono cat-path'), text(String(pr.workbenches.length), part('workbenches.label'))] : []), live(pr) ? text(String(live(pr)), part('sessions.label')) : '', ...(wide ? [text(whenOpened(pr), part('opened.label'))] : []), rowActions(pr, ck)],
         };
       }),
     }), 'cat-list')}`;

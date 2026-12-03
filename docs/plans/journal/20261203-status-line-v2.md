@@ -231,3 +231,32 @@
 
 - Расхождений `status.*` нет ни в одной ячейке, дошедшей до оракула; `ck-coverage` — `pass`; поля `ui.inspect` 41 состояния, у которых в базе было только `status.*`, чисты; у 14 состояний остатка — только классы таблицы; `ws-cli-move` — на постусловии. Отказа из-за строки статуса v2 нет ни в одном сценарии: устранять в продукте нечего.
 - Не судились в этой среде: пиксельные поля сверки — нет встроенного экрана. Четыре состояния палитры, в их числе `palette-groups` и `palette-providers` остатка, — окно `dndmode` над областью снимка. Щелчки и перетаскивания `CGEvent` в `keyboard.sh`, `navigator.sh`, `appkit.sh`, `layout.sh` и остаток `layout.sh` после `only-bottom` — то же окно. `palette-latency` — экран 60 Гц. Получатель — следующий полный `make e2e`, «Рубеж» 14 (передача в плане).
+
+## Task 10: Остаток: прототип (этап 3): «Папка» и «Открыт» таблицы каталога
+
+Сырые данные — `target/runs/20261203-status-line-v2/task-10/`: `passports.log`, `passport-diff.py` и `passport-diff.txt`, `opened-units.js` и `opened-units.txt`, `bundle.log`, `smoke-conformance.sh`, `smoke.log`, `smoke-texts.py` и `smoke-texts.txt`, `check-fast.log`.
+
+### Прототип
+
+- `prototype/js/plugins/projects.js`: ячейка «Папка» — `span` с классами `mono cat-path`. `prototype/css/app.css`: `.tbl td .cat-path { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }`. Обрезка стоит на элементе с ключом: кадр — ширина набора, но не шире места ячейки (как `Label` продукта: 374,5 у пути, который помещается, 377 у обрезанного), `truncated` считается на нём же. Вариант `display: block` отвергнут: кадр короткого пути был бы шириной ячейки, а продукт отдаёт ширину набора.
+- `whenOpened` строит подпись по единицам `face::opened` (`plugins/projects/src/face.rs:254`): «не открывался», «только что» до минуты, «N мин назад», «N ч назад», «N дн назад», будущее время — «только что». Давность — `Date.now() - lastOpenedAt`; в мире сцены `Date.now()` — управляемые часы, а `lastOpenedAt` уже строится из `opened_ago_s` (`prototype/js/conformance.js:130`), поэтому `conformance.js` из списка файлов задачи не правился.
+- ⚠️ Метки `lastOpenedAt` демо-мира (`prototype/js/core/world.js`: 3000…9000) — порядковые числа, а не время; правило продукта дало бы им «20454 дн назад». Метка меньше суток от эпохи остаётся «недавно», как было. Основание: `world.js` вне правок плана, демо-мир в паспорта не входит, в мире сцены и после открытия проекта в демо (`S.noteOpen` — `Date.now()`) действует правило продукта. Отвергнуто: правка `world.js` (вне таблицы «Правки прототипа этого плана»).
+- Сверка единиц с тестом `face.rs:948`–`:954`: `opened-units.js` повторяет функцию и проверяет те же шесть случаев от эпохи сцены плюс порядковую метку — все `ok` (`opened-units.txt`).
+
+### Паспорта
+
+- `make passports` — код 0: 244 ячейки, два съёма каждой совпали, набор и `inventory.json` опубликованы (в инвентаре изменилась одна строка — хеш `prototype`).
+- `passport-diff.txt` (сравнение с HEAD без штампа): изменились только элементы `….table.row.N.folder.label` и `….table.row.N.opened.label` состояний `projects-center`, `projects-bulk`, `project-forget`, `ws-move-block` (оба) и `navigator-list-empty` (только `folder`). Посторонних элементов, добавленных, удалённых и других полей паспорта нет; маски `.icons` и другие файлы `conformance/` не изменились.
+- Поля: у `folder.label` — `truncated` и ширина места ячейки у обрезанных путей (176 элементов): 377 в таблицах каталога, 262 у `navigator-list-empty` — как продукт в пункте бэклога (262, `truncated: true`), высота 15,5 → 18 и `y` на −0,58 у всех (260): у `inline-block` высота — строка 18, у строчного `span` была область шрифта. Оракул судит однострочный текст по середине строки (`crates/shellio-e2e/src/conform.rs:608`): середина сдвинулась на 0,67 от середины продукта (16 высотой с отступом 6 от ячейки), допуск 1 — повторный съём ради высоты не нужен. У `opened.label` — текст и ширина (72). Поле `font` (число глифов по начертаниям) меняется вслед за текстом: многоточие обрезки рисуется теперь JetBrains Mono на самом элементе, а не SF ячейки; новый текст «Открыт» короче.
+- В `projects-center` теперь: строки 2, 3, 5, 20 — «3 ч назад», «2 ч назад», «5 ч назад», «6 ч назад», остальные — «не открывался»; обрезаны 13 путей из 20.
+
+### Дымовой прогон
+
+- `make bundle` — код 0 (продукт в задаче не менялся). `smoke-conformance.sh` — копия `scripts/e2e/conformance.sh` с абсолютным `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)` (AeroSpace запущен) и `STATES=(projects-center)`; запуск под `scripts/e2e/with-latin-input.sh`, каталог `target/e2e/conformance/20261203-204325-4830/`.
+- Рецепт исполнен до снимка во всех четырёх ячейках («шагов рецепта 4, постусловия выполнены»). `dark-normal`, `dark-high` — код оракула 0. `light-normal`, `light-high` — код 3, по два расхождения `icon_mask` у `row.20.action.1.icon` и `row.20.action.2.icon` — класс «Маска значка у края прокрутки» задачи 18.
+- `smoke-texts.txt`: во всех четырёх ячейках 40 ключей `folder.label` и `opened.label` паспорта и чтения продукта совпали текстом и признаком обрезки, лишних нет, в отчётах оракула ячеек эти ключи не упоминаются. Классы «Путь «Папка» мерится за обрезкой ячейки» и «Открыт» всегда «только что» у `projects-center` закрыты; остальные состояния классов судит «Рубеж» 14.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-conformance shellio-e2e"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 266 пройдено, 0 упавших.
+- Пункты бэклога `prototype-folder-span-measured-past-cell-clip.md` и `prototype-when-opened-ignores-scene-offsets.md` удалены.
