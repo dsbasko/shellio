@@ -49,6 +49,9 @@ const LABEL_TOP: f64 = 10.0;
 const LABEL_BOTTOM: f64 = 4.0;
 /// Поле и кнопка справа (`gap: 8px`).
 const FIELD_GAP: f64 = 8.0;
+/// Многострочное поле — строчный `textarea`: его строчная коробка ниже поля на нижнюю часть
+/// строки тела (паспорт `root-taken`: поле 68, кнопка выбора папок на 8 ниже коробки 72).
+const AREA_DESCENT: f64 = 4.0;
 /// Примечание и кнопка выбора папок под полем (`.add-note { margin-top: 8px }`).
 const NOTE_TOP: f64 = 8.0;
 /// Список строк (`.add-list { margin-top: 10px }`).
@@ -148,6 +151,8 @@ pub struct SheetFoldersSpec {
     pub label_line: f64,
     /// Высота поля; `None` — поля нет.
     pub field: Option<f64>,
+    /// Поле многострочное: под ним строчная коробка `textarea`.
+    pub field_area: bool,
     /// Ширина кнопки справа от поля.
     pub field_button: Option<f64>,
     /// Ширина кнопки выбора папок.
@@ -211,6 +216,9 @@ pub fn sheet_folders_layout(width: f64, spec: &SheetFoldersSpec) -> SheetFolders
                 None => {
                     let field = Frame::new(0.0, y, width, height);
                     y += height;
+                    if spec.field_area {
+                        y += AREA_DESCENT;
+                    }
                     (field, None)
                 }
             };
@@ -880,6 +888,7 @@ impl SheetFoldersView {
                     preferred_height(&theme)
                 }
             }),
+            field_area: folders.field.as_ref().is_some_and(|field| field.lines > 1),
             field_button: folders
                 .field
                 .as_ref()
@@ -1219,6 +1228,7 @@ mod tests {
             tabs: vec![36.0, 80.0, 90.0],
             label_line: 18.0,
             field: Some(68.0),
+            field_area: true,
             field_button: None,
             choose: None,
             note: None,
@@ -1261,7 +1271,7 @@ mod tests {
     }
 
     /// «Папки»: сегменты высотой 22 в рамке 1, ниже на 10 подпись (её поле схлопнуто), поле во
-    /// всю ширину через 4.
+    /// всю ширину через 4, под многострочным полем — строчная коробка 4.
     #[test]
     fn tabs_label_and_field_stack_by_the_css_of_the_prototype() {
         let frames = sheet_folders_layout(552.0, &spec());
@@ -1273,7 +1283,7 @@ mod tests {
         assert_eq!(frames.label, Some(Frame::new(0.0, 34.0, 552.0, 18.0)));
         assert_eq!(frames.field, Some(Frame::new(0.0, 56.0, 552.0, 68.0)));
         assert_eq!(frames.field_button, None);
-        assert_eq!(frames.height, 124.0);
+        assert_eq!(frames.height, 128.0);
     }
 
     /// «Найти в папке»: кнопка обычной высоты справа от поля через 8, обе у верха строки.
@@ -1281,6 +1291,7 @@ mod tests {
     fn find_button_sits_right_of_the_field() {
         let mut spec = spec();
         spec.field = Some(32.0);
+        spec.field_area = false;
         spec.field_button = Some(60.0);
         spec.note = Some(18.0);
         let frames = sheet_folders_layout(552.0, &spec);
@@ -1293,8 +1304,8 @@ mod tests {
         assert_eq!(frames.height, 114.0);
     }
 
-    /// Выбор папок — малая кнопка через 8 под полем; список — через 10, строки без полей по краям
-    /// на 4, малые кнопки у правого края через 6, по середине строки.
+    /// Выбор папок — малая кнопка через 8 под строчной коробкой поля; список — через 10, строки без
+    /// полей по краям на 4, малые кнопки у правого края через 6, по середине строки.
     #[test]
     fn rows_carry_small_buttons_at_the_right_edge() {
         let mut spec = spec();
@@ -1312,18 +1323,18 @@ mod tests {
             },
         ];
         let frames = sheet_folders_layout(552.0, &spec);
-        assert_eq!(frames.choose, Some(Frame::new(0.0, 132.0, 110.0, 22.0)));
+        assert_eq!(frames.choose, Some(Frame::new(0.0, 136.0, 110.0, 22.0)));
         let first = &frames.rows[0];
-        assert_eq!(first.row, Frame::new(4.0, 164.0, 544.0, 36.0));
+        assert_eq!(first.row, Frame::new(4.0, 168.0, 544.0, 36.0));
         assert_eq!(
             first.buttons,
             vec![
-                Frame::new(344.0, 171.0, 80.0, 22.0),
-                Frame::new(430.0, 171.0, 110.0, 22.0),
+                Frame::new(344.0, 175.0, 80.0, 22.0),
+                Frame::new(430.0, 175.0, 110.0, 22.0),
             ]
         );
-        assert_eq!(frames.rows[1].row, Frame::new(4.0, 200.0, 544.0, 30.0));
-        assert_eq!(frames.height, 230.0);
+        assert_eq!(frames.rows[1].row, Frame::new(4.0, 204.0, 544.0, 30.0));
+        assert_eq!(frames.height, 234.0);
     }
 
     /// Итоги поиска без вкладок и поля: список с самого верха, галочка «Показать слева» справа
@@ -1334,6 +1345,7 @@ mod tests {
             tabs: Vec::new(),
             label_line: 18.0,
             field: None,
+            field_area: false,
             field_button: None,
             choose: None,
             note: None,

@@ -49,6 +49,9 @@ pub enum SwitcherNowSpec {
 pub struct SwitcherBodySpec {
     /// Высота строки текста `--t-sm`.
     pub line: f64,
+    /// Высота строки «Сейчас»: `.sw-now` задаёт только размер `--t-sm`, высота строки тела
+    /// `--lh-body` наследуется от `body`.
+    pub row: f64,
     pub now: SwitcherNowSpec,
     /// Высота поля запроса.
     pub field: f64,
@@ -158,7 +161,7 @@ fn now_layout(width: f64, height: f64, line: f64, spec: &SwitcherNowSpec) -> Swi
     }
 }
 
-/// Раскладка тела переключателя шириной `width`: строка «Сейчас» высотой строки текста (с кнопкой
+/// Раскладка тела переключателя шириной `width`: строка «Сейчас» высотой строки тела (с кнопкой
 /// «Вернуть» — высотой малой кнопки), поле во всю ширину с полями 10, под ним колонки — проекты
 /// шириной 240, линия 1 и рабочие области на остаток. Колонка — заголовок раздела высотой 30 через
 /// 4 сверху и список не выше 320; строка колонок и линия — по высоте большей колонки.
@@ -168,8 +171,8 @@ pub fn switcher_body_layout(width: f64, spec: &SwitcherBodySpec) -> SwitcherBody
     let now_height = match spec.now {
         SwitcherNowSpec::Open {
             removed: Some(_), ..
-        } => spec.line.max(SMALL_BUTTON_HEIGHT),
-        _ => spec.line,
+        } => spec.row.max(SMALL_BUTTON_HEIGHT),
+        _ => spec.row,
     };
     let now = now_layout(width, now_height, spec.line, &spec.now);
     let mut y = now_height + NOW_BOTTOM;
@@ -274,6 +277,7 @@ mod tests {
     fn spec(now: SwitcherNowSpec, lists: [f64; 2]) -> SwitcherBodySpec {
         SwitcherBodySpec {
             line: 16.0,
+            row: 18.0,
             now,
             field: 30.0,
             caption: 14.0,
@@ -296,21 +300,21 @@ mod tests {
     #[test]
     fn now_field_and_two_columns_stack_with_the_paddings_of_the_prototype() {
         let frames = switcher_body_layout(WIDTH, &spec(open(None), [108.0, 72.0]));
-        assert_eq!(frames.now.label, Frame::new(12.0, 0.0, 50.0, 16.0));
-        assert_eq!(frames.now.project, Some(Frame::new(68.0, 0.0, 60.0, 16.0)));
-        assert_eq!(frames.now.dot, Some(Frame::new(134.0, 0.0, 5.0, 16.0)));
-        assert_eq!(frames.now.area, Some(Frame::new(145.0, 0.0, 80.0, 16.0)));
+        assert_eq!(frames.now.label, Frame::new(12.0, 1.0, 50.0, 16.0));
+        assert_eq!(frames.now.project, Some(Frame::new(68.0, 1.0, 60.0, 16.0)));
+        assert_eq!(frames.now.dot, Some(Frame::new(134.0, 1.0, 5.0, 16.0)));
+        assert_eq!(frames.now.area, Some(Frame::new(145.0, 1.0, 80.0, 16.0)));
         assert_eq!(frames.now.restore, None);
-        assert_eq!(frames.field, Frame::new(10.0, 24.0, 498.0, 30.0));
+        assert_eq!(frames.field, Frame::new(10.0, 26.0, 498.0, 30.0));
         let [projects, areas] = &frames.columns;
-        assert_eq!(projects.column, Frame::new(0.0, 62.0, 240.0, 142.0));
-        assert_eq!(projects.title, Frame::new(12.0, 74.0, 216.0, 14.0));
-        assert_eq!(projects.list, Frame::new(0.0, 96.0, 240.0, 108.0));
-        assert_eq!(areas.column, Frame::new(241.0, 62.0, 277.0, 142.0));
-        assert_eq!(areas.list, Frame::new(241.0, 96.0, 277.0, 72.0));
+        assert_eq!(projects.column, Frame::new(0.0, 64.0, 240.0, 142.0));
+        assert_eq!(projects.title, Frame::new(12.0, 76.0, 216.0, 14.0));
+        assert_eq!(projects.list, Frame::new(0.0, 98.0, 240.0, 108.0));
+        assert_eq!(areas.column, Frame::new(241.0, 64.0, 277.0, 142.0));
+        assert_eq!(areas.list, Frame::new(241.0, 98.0, 277.0, 72.0));
         assert!(!projects.scrolls && !areas.scrolls);
-        assert_eq!(frames.divider, Frame::new(240.0, 62.0, 1.0, 142.0));
-        assert_eq!(frames.height, 204.0);
+        assert_eq!(frames.divider, Frame::new(240.0, 64.0, 1.0, 142.0));
+        assert_eq!(frames.height, 206.0);
     }
 
     /// Список длиннее 320 прокручивается в своей колонке; другая колонка не растёт.
@@ -359,10 +363,10 @@ mod tests {
             WIDTH,
             &spec(SwitcherNowSpec::Closed { width: 120.0 }, [0.0, 0.0]),
         );
-        assert_eq!(frames.now.label, Frame::new(12.0, 0.0, 120.0, 16.0));
+        assert_eq!(frames.now.label, Frame::new(12.0, 1.0, 120.0, 16.0));
         assert_eq!(frames.now.project, None);
         assert_eq!(frames.columns[0].list.height, 0.0);
-        assert_eq!(frames.height, 62.0 + 34.0);
+        assert_eq!(frames.height, 64.0 + 34.0);
     }
 
     fn other(name: &str) -> PopoverKey {

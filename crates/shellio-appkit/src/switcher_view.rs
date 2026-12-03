@@ -334,6 +334,7 @@ impl SwitcherBody {
             width,
             &SwitcherBodySpec {
                 line: theme.metrics.line_height.small,
+                row: theme.metrics.line_height.body,
                 now: now.clone(),
                 field: 0.0,
                 caption: 0.0,
@@ -343,6 +344,7 @@ impl SwitcherBody {
         let widths = first.columns.map(|column| column.column.width);
         SwitcherBodySpec {
             line: theme.metrics.line_height.small,
+            row: theme.metrics.line_height.body,
             now,
             field: preferred_height(&theme),
             caption: theme.metrics.line_height.caption,
