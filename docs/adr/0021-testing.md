@@ -847,7 +847,7 @@ PID берётся только из `hello` и сверяется с бинар
 
 ## Уточнено в `status-line-v2` (планирование)
 
-Решение плана [`status-line-v2`](../plans/20261203-status-line-v2.md), внеочередного плана фазы 1 после плана `navigator-panel` шага P1.7 и до P1.8, принятое при планировании 2026-12-03.
+Решение плана [`status-line-v2`](../plans/completed/20261203-status-line-v2.md), внеочередного плана фазы 1 после плана `navigator-panel` шага P1.7 и до P1.8, принятое при планировании 2026-12-03.
 Решение не меняется, статус остаётся `Proposed`.
 Строка статуса записана в [ADR-0043](0043-status-line-v2.md), сверка и остаток P1.7 в [ADR-0037](0037-prototype-conformance.md), разделы «Уточнено в `status-line-v2` (планирование)».
 
@@ -888,6 +888,44 @@ PID берётся только из `hello` и сверяется с бинар
 
 - все `conform-*` имеют `pass`: правило «Готовность при коде 3» для `conformance.sh` снимается, любой не-`pass` его пункта блокирует готовность, единственный перенятый `fail` это `palette-latency`;
 - иначе правило остаётся, а итог плана называет перенятые `fail` по состоянию и ключу с получателем.
+
+## Уточнено в `status-line-v2`
+
+Вывод плана [`status-line-v2`](../plans/completed/20261203-status-line-v2.md), внеочередного плана фазы 1 после плана `navigator-panel` шага P1.7 и до P1.8, по приёмочному проходу исполнителя (задача 20) и формальному рубежу 2026-12-04 (задача 21).
+Решение не меняется, статус остаётся `Proposed`.
+Сверка записана в [ADR-0037](0037-prototype-conformance.md), строка статуса в [ADR-0043](0043-status-line-v2.md), разделы «Уточнено в `status-line-v2`».
+
+### Формальный рубеж не получен
+
+`make check` (`target/runs/20261203-status-line-v2/task-21/check.log`) — код 0, 2498 тестов. Три красных теста базы (значки набора и запись окна `p15`) проходят с задачи 5.
+
+`scripts/e2e/with-latin-input.sh make e2e` (`task-21/e2e-1.log`) — код 2: `single-instance.sh` — код 0, `appkit.sh` — ошибка исполнения на предусловии «запущен оконный менеджер AeroSpace», остальные сценарии не запускались. Так же в рубежах задач 9, 14 и 19.
+В окружении исполнителя, кроме того, единственный экран — внешний, 60 Гц, без встроенного, и поверх экрана стоит окно процесса `dndmode --watch`. Исполнитель ни то ни другое не останавливает.
+Поэтому сценарии подтверждены только наблюдением копиями без проверки оконных менеджеров, рубежом они не считаются. Формальный прогон ждёт встроенного экрана без AeroSpace и чужого окна (`.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md`).
+
+Наблюдение копиями на коде задачи 20:
+
+- `conformance.sh` (`target/e2e/conformance/20261204-010946-65902/`) — код 1: `pass` 16, `fail` 48, `not_run` 1 (`voiceover-speech`). Статусы и 321 ключ сверки совпали с рубежом задачи 19 ключ в ключ; итог по классам в [ADR-0037](0037-prototype-conformance.md), «Уточнено в `status-line-v2`».
+- `keyboard.sh` (`target/e2e/keyboard/20261204-012021-21492/`) — код 3: 49 `pass`, в их числе `status-mode-badge`, `status-no-hints`, `status-prefix`, `status-slot-order`; `fail` — `palette-open`, `palette-shadow-click`, `exit-chord-cancel` (щелчки `CGEvent`); `not_run` — `palette-latency`, `palette-latency-345` (экран 60 Гц), `exit-chord-hid`, `folder-drop-hid`.
+- `navigator.sh` (`target/e2e/navigator/20261204-012429-39019/`) — код 3: 33 `pass`, `fail` — `workspace-popover` и `home` (щелчок `CGEvent`).
+- `appkit.sh` (`target/e2e/appkit/20261204-012847-52225/`) — код 3: 20 `pass`; `fail` — `snapshot-dark`, `contrast-cells`, `appearance-live` (тёмный тон внешнего экрана), `tabstrip-regimes` (`.backlog/tabstrip-regimes-menu-deadline-includes-ax-walk.md`), `key-latency-60` (`.backlog/key-latency-item-has-no-witness-of-desktop-state.md`), `list-click-label` (щелчок `CGEvent`).
+- `plugins.sh` (`target/e2e/plugins/20261204-013222-65130/`) — код 3: 25 `pass`, `demo-snapshot` — `fail` тёмной ячейкой.
+- `layout.sh` (`target/e2e/layout/20261204-013616-71606/`) — код 1: `layout-snapshot` тёмной ячейкой и три перетаскивания `CGEvent` — `fail`, затем ошибка исполнения в условии `hide-zones` и 14 `not_run`.
+
+Отказа, которого нет в той же среде в рубежах задач 9, 14 и 19, нет ни в одном сценарии. Приёмочный проход (задача 20): 12 обязательных проверок `pass`, `voiceover-read` — `not_run`.
+
+### Готовность при коде 3
+
+Ветка «иначе» раздела «Уточнено в `status-line-v2` (планирование)», «Готовность при коде 3»: не все `conform-*` имеют `pass`, правило «Готовность при коде 3» для `conformance.sh` остаётся.
+Критерий плана «`conformance.sh` — код 0, остальные сценарии как в базе» не выполнен.
+
+Перенятые `fail` по состоянию и ключу:
+
+- `conform-workbench-switcher`: `zone.center.part.1.tabs.tab.1::after`, поле `underline`, все четыре ячейки — линия вкладки центра в досягаемости тени переключателя темнее цвета паспорта. Наблюдён в задачах 19 и 21 и есть в базе встроенного экрана. Получатель — `.backlog/conform-overlay-shadow-darkens-chrome-ink.md`.
+- `palette-latency` сценария `keyboard.sh` — решение владельца 2026-11-29, `.backlog/palette-close-latency-over-budget.md`. В рубеже плана `not_run` на экране 60 Гц.
+
+Не судилось в условиях плана, получатель — `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md`: 317 пиксельных ключей внешнего экрана, четыре состояния `conform-palette-*` (чужое окно над областью снимка, также `.backlog/e2e-mouse-events-have-no-foreign-overlay-precondition.md`), щелчки и перетаскивания `CGEvent`, тёмный тон снимков вне сверки, `tabstrip-regimes` и `key-latency-60`.
+Следующий план судит `make e2e` по прежнему правилу: перенятые `fail` выше не блокируют, любой другой не-`pass` обязательного пункта блокирует.
 
 ## Условие пересмотра
 
