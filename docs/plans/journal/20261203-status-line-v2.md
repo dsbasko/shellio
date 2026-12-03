@@ -77,3 +77,26 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio-keymap shellio-appkit shellio"` — `target/runs/20261203-status-line-v2/task-4/check-fast.log`: код 0, `fmt` и `clippy` всего workspace прошли, тесты трёх пакетов — 1021 пройден, 0 упавших.
+
+## Task 5: Строка статуса (этап 2): новая запись окна `p15`
+
+### Съём
+
+- `make bundle` — `target/runs/20261203-status-line-v2/task-5/bundle.log`, код 0.
+- Способ — копия одного съёма ячейки свежего прогона `conformance.sh` на этом бандле (правило выбора «Запись окна»: состояние `layout-all-zones` идёт в прогоне третьим, ручная сборка сцены длиннее).
+- Первый прогон `scripts/e2e/with-latin-input.sh scripts/e2e/conformance.sh` (`task-5/conformance.log`, каталог `target/e2e/conformance/20261203-180519-40889/`) — код 1 до первого пункта: «предусловие: запущен оконный менеджер AeroSpace». Исполнитель AeroSpace не выключает (как в плане `navigator-panel`, журнал, задачи 6 и 10).
+- Второй прогон — копия сценария `task-5/conformance-nowm.sh`: от `scripts/e2e/conformance.sh` отличается двумя строками — абсолютный `here` и список оконных менеджеров `(NoSuchWindowManager)`; лог `task-5/conformance-2.log`, каталог `target/e2e/conformance/20261203-180724-44642/`. Окно владельца AeroSpace не трогал: подготовка состояния прочитала 1180×720.
+- Ячейка `conform-layout-all-zones/light-normal/`: оракул принял пару на съёме 2 (код 0, «паспорт и продукт совпали»). В запись взяты `2.inspect.stdout`, `2.window.stdout` и `2.png` (не `2.raw.png`) одного съёма.
+- Проверка записи: `ui.window` — режим `normal`, кадр 1180×720, масштаб 2, `sRGB IEC61966-2.1`, тема `light`, контраст `normal` (`override`); PNG 2360×1440. Узлы строки статуса в `ui.inspect` — только `status` (1180×26) и `status.mode` (56×25, подпись «НАВИ»): ни `status.hint.*`, ни узлов слота.
+- Путь бандла `/Users/…/target/bundle/shellio.app/` в обеих JSON-записях заменён на `/fixture/`: шрифт `file:///fixture/Contents/Resources/Fonts/JetBrainsMono-Regular.ttf`, подстрока `/Contents/Resources/Fonts/`, по которой оракул узнаёт вложенный шрифт, сохранена; `/Users/` и `target/bundle` в записях не осталось. Прежняя запись держала полный путь бандла, хотя комментарий у `recorded` уже называл `/fixture/`.
+- Экран прогона — внешний «Redmi 27 NU» с масштабом 2 (база P1.7 снималась на встроенном экране). Для записи это условие задачи выполняет; вердикты остальных ячеек прогона формальным исходом не являются. Замечено для задачи 9: в ячейках `dark-high` (и `dark-normal` у `layout-split-center`) этого прогона расходятся заливки `zone.*::after` приглушённых частей и маски значков вкладок нижней части — в базе эти ячейки останавливались на расхождениях `status.*`.
+
+### Тесты
+
+- Комментарии у `recorded` и `p15_inspect` (`crates/shellio-e2e/tests/conform.rs`) описывают строку статуса v2 и происхождение записи. Записи `workspace-edit-*` и `tolerances.json` не тронуты.
+- Пункт `.backlog/status-line-v2-breaks-recorded-window-coverage.md` удалён: запись окна снята со строки v2.
+- Записи `workspace-edit-*` не переснимались: их тесты проходят.
+
+### Рубеж
+
+- Полный `make check` — `target/runs/20261203-status-line-v2/task-5/check.log`: код 0, 2476 тестов пройдено, 0 упавших. `coverage_subcommand_passes_the_recorded_p15_window` и все 46 тестов `--test conform` проходят; красных тестов предусловия больше нет, другого упавшего теста нет.

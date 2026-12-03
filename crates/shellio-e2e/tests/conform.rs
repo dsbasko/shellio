@@ -1745,9 +1745,11 @@ fn conform_subcommand_gives_code_3_with_named_fields_and_code_1_while_a_field_is
     assert_eq!(code, Some(2));
 }
 
-/// Запись живого окна сцены `p15` в ячейке `light-normal`: `ui.inspect`, `ui.window` и снимок окна
-/// 1180×720 при масштабе 2 (путь бандла в записи заменён на `/fixture/`). Допуски — свои, тестовые:
-/// калибровки они не заменяют.
+/// Запись живого окна сцены `p15` в ячейке `light-normal` со строкой статуса v2 (ADR-0043): плашка
+/// режима «НАВИ» шириной 56 и пустой слот. `ui.inspect`, `ui.window` и снимок окна 1180×720 при
+/// масштабе 2 — один съём ячейки `conform-layout-all-zones/light-normal` прогона `conformance.sh`
+/// (путь бандла в записи заменён на `/fixture/`). Допуски — свои, тестовые: калибровки они не
+/// заменяют.
 fn recorded(name: &str) -> String {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/conform")
@@ -1986,7 +1988,7 @@ fn coverage_recorded(inspect: &str) -> (Option<i32>, Value) {
     ])
 }
 
-/// Запись окна `p15` со строкой статуса мира P1.6: подсказка «поиск» есть.
+/// Запись окна `p15` со строкой статуса v2: в строке только `status` и `status.mode`, подсказок нет.
 fn p15_inspect() -> Value {
     let path = recorded("p15-light-normal.inspect.json");
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));

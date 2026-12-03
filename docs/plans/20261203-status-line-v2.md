@@ -292,10 +292,10 @@
 - Modify: `crates/shellio-e2e/tests/fixtures/conform/p15-light-normal.inspect.json`, `p15-light-normal.window.json`, `p15-light-normal.png`, `crates/shellio-e2e/tests/conform.rs`
 - Delete: `.backlog/status-line-v2-breaks-recorded-window-coverage.md`
 
-- [ ] `make bundle`; запись снимается с одного окна сцены `p15`, состояние `layout-all-zones`, ячейка `light-normal`, 1180×720 при масштабе 2: либо теми же командами, что ячейка `conformance.sh` (`ui.inspect`, `ui.window`, снимок с приведением к sRGB), либо копией файлов одного съёма `N` (`N.inspect.stdout`, `N.window.stdout`, `N.png`, не `N.raw.png`) ячейки `conform-layout-all-zones/light-normal/` свежего прогона `conformance.sh` на этом бандле
-- [ ] начало пути бандла в записи заменено на `/fixture/`, хвост `/Contents/Resources/Fonts/` сохранён; комментарии у `recorded` и `p15_inspect` описывают строку статуса v2
-- [ ] `coverage_subcommand_passes_the_recorded_p15_window` и остальные тесты `--test conform` на этой записи (`chrome-titlebar`, `chrome-statusline`, `layout-all-zones`, тело навигатора) проходят; записи `workspace-edit-*` не трогаются, если их тесты проходят
-- [ ] рубеж — полный `make check`, код 0: красных тестов предусловия больше нет, остальные пакеты зелёные; другой упавший тест — невыполненное предусловие с записью ⚠️
+- [x] `make bundle`; запись снимается с одного окна сцены `p15`, состояние `layout-all-zones`, ячейка `light-normal`, 1180×720 при масштабе 2: либо теми же командами, что ячейка `conformance.sh` (`ui.inspect`, `ui.window`, снимок с приведением к sRGB), либо копией файлов одного съёма `N` (`N.inspect.stdout`, `N.window.stdout`, `N.png`, не `N.raw.png`) ячейки `conform-layout-all-zones/light-normal/` свежего прогона `conformance.sh` на этом бандле
+- [x] начало пути бандла в записи заменено на `/fixture/`, хвост `/Contents/Resources/Fonts/` сохранён; комментарии у `recorded` и `p15_inspect` описывают строку статуса v2
+- [x] `coverage_subcommand_passes_the_recorded_p15_window` и остальные тесты `--test conform` на этой записи (`chrome-titlebar`, `chrome-statusline`, `layout-all-zones`, тело навигатора) проходят; записи `workspace-edit-*` не трогаются, если их тесты проходят
+- [x] рубеж — полный `make check`, код 0: красных тестов предусловия больше нет, остальные пакеты зелёные; другой упавший тест — невыполненное предусловие с записью ⚠️
 
 ### Task 6: Строка статуса (этап 2): сцена и ключи без подсказок
 
