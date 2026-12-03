@@ -182,6 +182,11 @@ pub const CAPABILITIES: &[&str] = &[
     "plugin.nvim",
 ];
 
+/// Источники мира сцены (`sources`): элемент без источника в мире сцены показывается только при
+/// своём слове. `branches` — у рабочих областей есть ветки, `accounts` — у воркспейсов есть
+/// аккаунты, `cause_cancel` — у причин есть поставщик отмены.
+pub const SOURCES: &[&str] = &["branches", "accounts", "cause_cancel"];
+
 /// Проект мира сцены. Имя — стабильное имя записи: рецепты ссылаются на него, а не на id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -456,6 +461,9 @@ pub struct Scene {
     /// с объяснением, действие не вызывается. Мир будущих версий признак не задаёт.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities_absent: Vec<String>,
+    /// Источники мира сцены (`SOURCES`). Без поля мир сцены источников не имеет.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
 }
 
 impl Scene {
@@ -483,6 +491,14 @@ impl Scene {
             {
                 return Err(format!(
                     "capabilities_absent: возможность «{capability}» неизвестна или повторяется"
+                ));
+            }
+        }
+        let mut sources = BTreeSet::new();
+        for source in &self.sources {
+            if !SOURCES.contains(&source.as_str()) || !sources.insert(source.as_str()) {
+                return Err(format!(
+                    "sources: источник «{source}» неизвестен или повторяется"
                 ));
             }
         }

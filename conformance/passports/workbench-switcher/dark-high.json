@@ -3601,7 +3601,7 @@
     {
       "ck": "chrome.switcher.workbenches.list",
       "frame": {
-        "h": 108.000000,
+        "h": 78.000000,
         "w": 277.000000,
         "x": 326.000000,
         "y": 171.500000
@@ -3619,7 +3619,7 @@
         "r": 46
       },
       "frame": {
-        "h": 36.000000,
+        "h": 26.000000,
         "w": 269.000000,
         "x": 330.000000,
         "y": 171.500000
@@ -3640,7 +3640,7 @@
         "h": 15.000000,
         "w": 15.000000,
         "x": 338.500000,
-        "y": 182.000000
+        "y": 177.000000
       },
       "icon": {
         "name": "grid",
@@ -3674,7 +3674,7 @@
         "h": 18.000000,
         "w": 229.000000,
         "x": 362.000000,
-        "y": 173.500000
+        "y": 175.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -3684,45 +3684,12 @@
       "visible": true
     },
     {
-      "ck": "chrome.switcher.workbenches.row.1.sub",
-      "color": {
-        "a": 1.000000,
-        "b": 161,
-        "g": 173,
-        "r": 179
-      },
-      "font": {
-        "faces": [
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 17
-          }
-        ],
-        "family": "-apple-system",
-        "size": 11.000000,
-        "weight": 400.000000
-      },
-      "frame": {
-        "h": 14.000000,
-        "w": 229.000000,
-        "x": 362.000000,
-        "y": 191.500000
-      },
-      "kind": "text",
-      "line_height": 14.000000,
-      "parent": "chrome.switcher.workbenches.row.1",
-      "text": "feature/sso-login",
-      "truncated": false,
-      "visible": true
-    },
-    {
       "ck": "chrome.switcher.workbenches.row.2",
       "frame": {
-        "h": 36.000000,
+        "h": 26.000000,
         "w": 269.000000,
         "x": 330.000000,
-        "y": 207.500000
+        "y": 197.500000
       },
       "kind": "container",
       "parent": "chrome.switcher.workbenches.list",
@@ -3740,7 +3707,7 @@
         "h": 15.000000,
         "w": 15.000000,
         "x": 338.500000,
-        "y": 218.000000
+        "y": 203.000000
       },
       "icon": {
         "name": "grid",
@@ -3774,7 +3741,7 @@
         "h": 18.000000,
         "w": 229.000000,
         "x": 362.000000,
-        "y": 209.500000
+        "y": 201.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -3784,45 +3751,12 @@
       "visible": true
     },
     {
-      "ck": "chrome.switcher.workbenches.row.2.sub",
-      "color": {
-        "a": 1.000000,
-        "b": 161,
-        "g": 173,
-        "r": 179
-      },
-      "font": {
-        "faces": [
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 4
-          }
-        ],
-        "family": "-apple-system",
-        "size": 11.000000,
-        "weight": 400.000000
-      },
-      "frame": {
-        "h": 14.000000,
-        "w": 229.000000,
-        "x": 362.000000,
-        "y": 227.500000
-      },
-      "kind": "text",
-      "line_height": 14.000000,
-      "parent": "chrome.switcher.workbenches.row.2",
-      "text": "main",
-      "truncated": false,
-      "visible": true
-    },
-    {
       "ck": "chrome.switcher.workbenches.row.3",
       "frame": {
-        "h": 36.000000,
+        "h": 26.000000,
         "w": 269.000000,
         "x": 330.000000,
-        "y": 243.500000
+        "y": 223.500000
       },
       "kind": "container",
       "parent": "chrome.switcher.workbenches.list",
@@ -3840,7 +3774,7 @@
         "h": 15.000000,
         "w": 15.000000,
         "x": 338.500000,
-        "y": 254.000000
+        "y": 229.000000
       },
       "icon": {
         "name": "grid",
@@ -3874,7 +3808,7 @@
         "h": 18.000000,
         "w": 229.000000,
         "x": 362.000000,
-        "y": 245.500000
+        "y": 227.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -3882,45 +3816,12 @@
       "text": "infra",
       "truncated": false,
       "visible": true
-    },
-    {
-      "ck": "chrome.switcher.workbenches.row.3.sub",
-      "color": {
-        "a": 1.000000,
-        "b": 161,
-        "g": 173,
-        "r": 179
-      },
-      "font": {
-        "faces": [
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 4
-          }
-        ],
-        "family": "-apple-system",
-        "size": 11.000000,
-        "weight": 400.000000
-      },
-      "frame": {
-        "h": 14.000000,
-        "w": 229.000000,
-        "x": 362.000000,
-        "y": 263.500000
-      },
-      "kind": "text",
-      "line_height": 14.000000,
-      "parent": "chrome.switcher.workbenches.row.3",
-      "text": "main",
-      "truncated": false,
-      "visible": true
     }
   ],
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "75979cbe37a03c46b80a6f72df22d60fd085f4f2eb389d6a4a2201ffa09660c4",
+    "prototype": "718d592a316ab23a3100243b04e736c4c90dd3b16e5c6ea4a65922255fd787aa",
     "recipe": "93d37af4902ec0aba3e6282e5118c2c192ae9ef1dfe98d599f28c6b282717480",
     "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
     "schema": 8

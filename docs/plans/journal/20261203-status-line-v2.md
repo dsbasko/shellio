@@ -328,3 +328,38 @@
 
 - `make check-fast PKGS="shellio-conformance shellio-e2e"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 266 пройдено, 0 упавших.
 - Пункты бэклога `prototype-scan-results-pick-before-registration.md` и `catalog-add-form-choose-folders-has-no-prototype.md` удалены.
+
+## Task 13: Остаток: прототип (этап 3): источники мира сцены
+
+Сырые данные — `target/runs/20261203-status-line-v2/task-13/`: `sources-dom.mjs` и `sources-dom.txt`, `p17-sources.json`, `head/` (прототип HEAD для сравнения демо-мира), `passports-1.log` и `passport-diff-1.txt` (первый съём), `passports.log`, `passport-diff.py` и `passport-diff.txt`, `passport-values.txt`, `bundle.log`, `smoke-conformance.sh`, `smoke.log`, `smoke-compare.py` и `smoke-compare.txt`, `check-fast.log`.
+
+### Сцена
+
+- `crates/shellio-conformance/src/scene.rs`: поле `Scene::sources` (`serde(default)`, без поля — пусто и не пишется в каноническую запись) и закрытый словарь `SOURCES` (`branches`, `accounts`, `cause_cancel`); `Scene::check` отвергает неизвестное слово и повтор, как `capabilities_absent`. `CAPABILITIES` не менялся.
+- Тест `scene_reads_sources_of_its_world` (`tests/library.rs`): `p17` без поля читается с пустым `sources` и не пишет поле; все три слова и одно слово приняты, запись переживает круг сериализации; `git`, повтор `branches` и `Branches` отвергнуты с причиной `sources`.
+
+### Прототип
+
+- `prototype/js/conformance.js`: загрузчик кладёт `scene.sources || []` в `St.sceneInputs.sources`.
+- `prototype/js/core/projects.js`: `S.sourced(word)` — истина в демо-мире (`St.sceneInputs` нет) и в мире сцены со словом. Подпись ветки строки области переключателя — только при `branches`; `accounts()` sheet переноса без `accounts` отдаёт пустые `lacking` и `choices`, поэтому нет ни `.add-note`, ни выбора аккаунта (`data-do="acc"`); «Отменить» у строки препятствия (`data-do="drop"`) — только при `cause_cancel`, условие стоит на месте отрисовки, данные `S.moveBlockers` не менялись. Без кнопок у строки нет и обработчиков `acc` и `drop`: вызвать их нечем. Текст `sheet.note` и общая «Отменить» sheet не зависят от слов.
+- `sources-dom.mjs` в `chrome-headless-shell` по DOM: демо-мир рабочего дерева совпадает с HEAD (переключатель и sheet переноса `payments-gateway`: подписи веток, `.add-note`, два `drop`, sheet 364); сцена `p17` без поля после рецептов `workbench-switcher` и `ws-move-block` — подписей ветки, `.add-note`, `acc` и `drop` нет, `sheet.note` и «Отменить» на месте, sheet 374; копия `p17` со всеми словами — все три элемента есть, sheet 414. Итог 11 проверок — `ok`.
+- Решение исполнителя: строка препятствия без кнопок не рисует хвост `.row-r` (`trail: … || null`). Первый съём (`passports-1.log`, `passport-diff-1.txt`) и дымовой прогон по нему (`smoke-1.log`, `smoke-compare-1.txt`) показали `row.2.label` и `.sub` шириной 450 против 458 у продукта: пустой хвост отнимал зазор строки 8. Хвост — следствие правки этой задачи, а не вид продукта, поэтому он убран той же правкой `:400`, и паспорта сняты заново.
+
+### Паспорта
+
+- `make passports` — код 0, 244 ячейки, два съёма каждой совпали, набор и `inventory.json` опубликованы.
+- `passport-diff.txt`: изменились только `workbench-switcher` и `ws-move-block` (по 4 файла), у остальных — штамп. Прочих полей паспорта и новых файлов нет.
+- `workbench-switcher`: удалены `chrome.switcher.workbenches.row.{1,2,3}.sub`; строки областей в одну строку — высота 36 → 26, `y` 171,5 / 197,5 / 223,5, список 108 → 78; кадры значков и подписей строк ниже. Плашка переключателя (396) не изменилась.
+- `ws-move-block`: удалены `sheet.body.content.row.1.button.2`, `row.2.button.1` и их подписи; `sheet` 414 → 374, `sheet.body` 296 → 256, `sheet.body.content` 276 → 236, `sheet.footer`, `sheet.note`, `sheet.action.*` выше на 40 — сходится с базой (продукт: тело 256, sheet 375). Кроме кадров у `row.1.sub` изменились `font` и `truncated` (true → false, ширина 228,6 → 310,7): у строки осталась одна кнопка, и пояснение помещается целиком, как у продукта (`row.1.sub` 311, не обрезан); `row.2.label` и `.sub` — ширина 373,9 → 458, как у продукта.
+
+### Дымовой прогон
+
+- `make bundle` — код 0 (продукт не менялся). `smoke-conformance.sh` — копия `smoke-conformance.sh` задачи 12 со `STATES=(workbench-switcher ws-move-block)`, под `scripts/e2e/with-latin-input.sh`; каталог по второму съёму — `target/e2e/conformance/20261203-221547-68066/` (по первому — `20261203-215739-55166`).
+- Оба рецепта исполнены до снимка во всех четырёх ячейках, постусловия выполнены, код оракула 3.
+- `smoke-compare.txt` (против базы `20261203-034907-24285`): у `workbench-switcher` ушли `workbenches.row.N.sub` (состав); кадры строк областей совпали размером (269×26, подпись 229 в ширину), а остаток класса — `x` на 3 и `y` до 1,5 всей плашки и её потомков, это класс задачи 17 («Плашка сдвинута вместе с кнопкой воркспейса»). Остальное — `status.*` базы ушло. Новые против базы: `light-high` — `zone.bottom.part.1.tabs.tab.1.close.icon` маска (ключ класса задачи 16); `dark-high` — `zone.bottom.part.1.tabs.tab.1.icon` маска и `zone.right.part.1::after` заливка — таких ключей в таблице «Остаток сверки» нет, судит Рубеж 14.
+- `ws-move-block`: 3–4 расхождения против 82 в базе — `opt.{1,2}.radio` радиус (класс задачи 15). Новые против базы, судит Рубеж 14: светлые ячейки — `zone.center.part.1::after` заливка, тёмные — `chrome.workspace.chevron` цвет и `zone.center.part.1.tabs.tab.1::after` линия; состояния `ws-move-block` нет в строках класса задачи 16, а затемнение sheet задача 16 судит прежним правилом. Ключи класса примечания и «Отменить» препятствия — sheet, тело, подвал, `sheet.note`, `sheet.action.*`, кнопки строк — ушли.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-conformance shellio-e2e"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 267 пройдено, 0 упавших.
+- Пункты бэклога `prototype-switcher-workbench-branch-without-source.md` и `prototype-move-sheet-account-note-without-source.md` удалены.

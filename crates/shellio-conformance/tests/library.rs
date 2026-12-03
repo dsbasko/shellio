@@ -1183,6 +1183,38 @@ fn scene_rejects_bad_capabilities_and_absent_commands() {
 }
 
 #[test]
+fn scene_reads_sources_of_its_world() {
+    // Сцена без поля — мир без источников, каноническая запись поля не пишет.
+    let scene = Scene::parse("p17.json", P17).unwrap();
+    assert!(scene.sources.is_empty());
+    let back = serde_json::to_value(&scene).unwrap();
+    assert!(back.get("sources").is_none());
+
+    let with = |sources: serde_json::Value| {
+        let mut value: serde_json::Value = serde_json::from_str(P17).unwrap();
+        value["sources"] = sources;
+        Scene::parse("s", &value.to_string())
+    };
+    let scene = with(serde_json::json!(["branches", "accounts", "cause_cancel"])).unwrap();
+    assert_eq!(scene.sources, ["branches", "accounts", "cause_cancel"]);
+    let again: Scene = serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+    assert_eq!(again, scene);
+    assert_eq!(
+        with(serde_json::json!(["accounts"])).unwrap().sources,
+        ["accounts"]
+    );
+
+    for bad in [
+        serde_json::json!(["git"]),
+        serde_json::json!(["branches", "branches"]),
+        serde_json::json!(["Branches"]),
+    ] {
+        let reason = with(bad.clone()).unwrap_err().reason;
+        assert!(reason.contains("sources"), "{bad}: {reason}");
+    }
+}
+
+#[test]
 fn scene_names_the_search_rows_of_a_plugin() {
     let scene = Scene::parse("p15.json", P15).unwrap();
     let rows = |id: &str| {

@@ -194,6 +194,8 @@
       capabilities: Object.fromEntries(scene.catalog.map((c) => [c.id, { input: false, list_keys: false, filter: false, ...(c.capabilities || {}) }])),
       commandsAbsent: scene.commands_absent || [],
       capabilitiesAbsent: scene.capabilities_absent || [],
+      // Источники мира сцены: подпись ветки области, аккаунты переноса и отмена причины.
+      sources: scene.sources || [],
       causes: Object.fromEntries((scene.world.causes || []).map((c) => [c.name, { project: c.project, kind: c.kind, title: c.title || c.name, related: c.related || [], on: !!c.on }])),
       right: { load: (scene.status || {}).load || null },
       // Мир сцены с записями сессий не описывает: терминал сцены — заполнитель, его сессию списки

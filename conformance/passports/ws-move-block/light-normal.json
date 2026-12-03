@@ -10731,7 +10731,7 @@
         "r": 250
       },
       "frame": {
-        "h": 414.000000,
+        "h": 374.000000,
         "w": 520.000000,
         "x": 330.000000,
         "y": 0.000000
@@ -10871,7 +10871,7 @@
     {
       "ck": "sheet.body",
       "frame": {
-        "h": 296.000000,
+        "h": 256.000000,
         "w": 518.000000,
         "x": 331.000000,
         "y": 60.000000
@@ -10883,7 +10883,7 @@
     {
       "ck": "sheet.body.content",
       "frame": {
-        "h": 276.000000,
+        "h": 236.000000,
         "w": 482.000000,
         "x": 349.000000,
         "y": 68.000000
@@ -11247,7 +11247,7 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 228.585938,
+        "w": 310.687500,
         "x": 361.000000,
         "y": 234.000000
       },
@@ -11271,7 +11271,7 @@
           {
             "custom": false,
             "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 88
+            "glyphs": 52
           }
         ],
         "family": "-apple-system",
@@ -11280,7 +11280,7 @@
       },
       "frame": {
         "h": 14.000000,
-        "w": 228.585938,
+        "w": 310.687500,
         "x": 361.000000,
         "y": 252.000000
       },
@@ -11288,7 +11288,7 @@
       "line_height": 14.000000,
       "parent": "sheet.body.content.row.1",
       "text": "Поручение. Связывает payments-gateway и billing-core",
-      "truncated": true,
+      "truncated": false,
       "visible": true
     },
     {
@@ -11308,7 +11308,7 @@
       "frame": {
         "h": 22.000000,
         "w": 139.312500,
-        "x": 597.585938,
+        "x": 679.687500,
         "y": 239.000000
       },
       "kind": "control",
@@ -11358,90 +11358,13 @@
       "frame": {
         "h": 18.000000,
         "w": 121.312500,
-        "x": 606.585938,
+        "x": 688.687500,
         "y": 241.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "sheet.body.content.row.1.button.1",
       "text": "Вместе с billing-core",
-      "truncated": false,
-      "visible": true
-    },
-    {
-      "ck": "sheet.body.content.row.1.button.2",
-      "color": {
-        "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
-      },
-      "fill": {
-        "a": 1.000000,
-        "b": 246,
-        "g": 249,
-        "r": 250
-      },
-      "frame": {
-        "h": 22.000000,
-        "w": 76.101562,
-        "x": 742.898438,
-        "y": 239.000000
-      },
-      "kind": "control",
-      "line_color": {
-        "a": 1.000000,
-        "b": 186,
-        "g": 196,
-        "r": 201
-      },
-      "line_sides": [
-        "top",
-        "right",
-        "bottom",
-        "left"
-      ],
-      "line_width": 1.000000,
-      "padding": {
-        "bottom": 0.000000,
-        "left": 8.000000,
-        "right": 8.000000,
-        "top": 0.000000
-      },
-      "parent": "sheet.body.content.row.1",
-      "radius": 6.000000,
-      "visible": true
-    },
-    {
-      "ck": "sheet.body.content.row.1.button.2.label",
-      "color": {
-        "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
-      },
-      "font": {
-        "faces": [
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 8
-          }
-        ],
-        "family": "-apple-system",
-        "size": 12.000000,
-        "weight": 400.000000
-      },
-      "frame": {
-        "h": 18.000000,
-        "w": 58.101562,
-        "x": 751.898438,
-        "y": 241.000000
-      },
-      "kind": "text",
-      "line_height": 18.000000,
-      "parent": "sheet.body.content.row.1.button.2",
-      "text": "Отменить",
       "truncated": false,
       "visible": true
     },
@@ -11479,7 +11402,7 @@
       },
       "frame": {
         "h": 18.000000,
-        "w": 373.898438,
+        "w": 458.000000,
         "x": 361.000000,
         "y": 270.000000
       },
@@ -11512,7 +11435,7 @@
       },
       "frame": {
         "h": 14.000000,
-        "w": 373.898438,
+        "w": 458.000000,
         "x": 361.000000,
         "y": 288.000000
       },
@@ -11520,83 +11443,6 @@
       "line_height": 14.000000,
       "parent": "sheet.body.content.row.2",
       "text": "Публикация. Запрос выполняется",
-      "truncated": false,
-      "visible": true
-    },
-    {
-      "ck": "sheet.body.content.row.2.button.1",
-      "color": {
-        "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
-      },
-      "fill": {
-        "a": 1.000000,
-        "b": 246,
-        "g": 249,
-        "r": 250
-      },
-      "frame": {
-        "h": 22.000000,
-        "w": 76.101562,
-        "x": 742.898438,
-        "y": 275.000000
-      },
-      "kind": "control",
-      "line_color": {
-        "a": 1.000000,
-        "b": 186,
-        "g": 196,
-        "r": 201
-      },
-      "line_sides": [
-        "top",
-        "right",
-        "bottom",
-        "left"
-      ],
-      "line_width": 1.000000,
-      "padding": {
-        "bottom": 0.000000,
-        "left": 8.000000,
-        "right": 8.000000,
-        "top": 0.000000
-      },
-      "parent": "sheet.body.content.row.2",
-      "radius": 6.000000,
-      "visible": true
-    },
-    {
-      "ck": "sheet.body.content.row.2.button.1.label",
-      "color": {
-        "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
-      },
-      "font": {
-        "faces": [
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 8
-          }
-        ],
-        "family": "-apple-system",
-        "size": 12.000000,
-        "weight": 400.000000
-      },
-      "frame": {
-        "h": 18.000000,
-        "w": 58.101562,
-        "x": 751.898438,
-        "y": 277.000000
-      },
-      "kind": "text",
-      "line_height": 18.000000,
-      "parent": "sheet.body.content.row.2.button.1",
-      "text": "Отменить",
       "truncated": false,
       "visible": true
     },
@@ -11612,7 +11458,7 @@
         "h": 57.000000,
         "w": 518.000000,
         "x": 331.000000,
-        "y": 356.000000
+        "y": 316.000000
       },
       "kind": "container",
       "line_color": {
@@ -11652,7 +11498,7 @@
         "h": 36.000000,
         "w": 240.281250,
         "x": 345.000000,
-        "y": 367.000000
+        "y": 327.000000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -11679,7 +11525,7 @@
         "h": 26.000000,
         "w": 119.140625,
         "x": 593.281250,
-        "y": 372.000000
+        "y": 332.000000
       },
       "kind": "control",
       "line_color": {
@@ -11729,7 +11575,7 @@
         "h": 18.000000,
         "w": 60.234375,
         "x": 605.281250,
-        "y": 376.000000
+        "y": 336.000000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -11768,7 +11614,7 @@
         "h": 17.000000,
         "w": 28.906250,
         "x": 671.515625,
-        "y": 376.500000
+        "y": 336.500000
       },
       "kind": "badge",
       "line_color": {
@@ -11815,7 +11661,7 @@
         "h": 26.000000,
         "w": 114.578125,
         "x": 720.421875,
-        "y": 372.000000
+        "y": 332.000000
       },
       "kind": "control",
       "line_color": {
@@ -11865,7 +11711,7 @@
         "h": 18.000000,
         "w": 67.976562,
         "x": 732.421875,
-        "y": 376.000000
+        "y": 336.000000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -11898,7 +11744,7 @@
         "h": 18.000000,
         "w": 12.601562,
         "x": 810.398438,
-        "y": 376.000000
+        "y": 336.000000
       },
       "kind": "badge",
       "line_height": 18.000000,
@@ -11919,7 +11765,7 @@
   "validity": {
     "cell": "light-normal",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "75979cbe37a03c46b80a6f72df22d60fd085f4f2eb389d6a4a2201ffa09660c4",
+    "prototype": "718d592a316ab23a3100243b04e736c4c90dd3b16e5c6ea4a65922255fd787aa",
     "recipe": "ef93d32ed31ef85d369f7deda78861d449805960af11060cab4999a8b2d9326f",
     "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
     "schema": 8

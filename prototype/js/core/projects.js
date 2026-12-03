@@ -14,6 +14,8 @@
   S.repoWs = (repo) => { const p = Object.values(W.projects).find((x) => x.repos.includes(repo)); return p ? p.ws : null; };
   // Мир сцены без записей сессий: терминал сцены — заполнитель, живых сессий у проекта нет.
   S.sessionsOf = (id) => (St.sceneInputs && St.sceneInputs.sessionsAbsent ? [] : Object.values(W.sessions).filter((s) => W.workbenches[s.wb].project === id && s.host !== 'finished' && s.state !== 'exited'));
+  // Элемент без источника в мире сцены показывается только при слове поля сцены `sources`.
+  S.sourced = (word) => !St.sceneInputs || St.sceneInputs.sources.includes(word);
   S.repoProject = (repo) => { const p = Object.values(W.projects).find((x) => x.repos.includes(repo)); return p ? p.id : null; };
   S.projectWs = (id) => (W.projects[id] ? W.projects[id].ws : null);
   // Допустимый аккаунт ищется в воркспейсе проекта. Нет такого — операции с сервисом приостановлены.
@@ -383,6 +385,7 @@
     const group = () => [...ids, ...st.peers];
     const blockers = () => S.moveBlockers(group());
     const accounts = () => {
+      if (!S.sourced('accounts')) return { lacking: [], choices: [] };
       const repos = group().flatMap((id) => W.projects[id].repos).map((r) => W.repos[r]);
       const of = (r) => W.accounts.filter((a) => a.ws === st.target && a.provider === r.provider && a.host === r.host);
       const lacking = [...new Set(repos.filter((r) => !of(r).length).map((r) => r.host))];
@@ -397,7 +400,7 @@
         const b = blockers(); const acc = accounts(); const keys = bodyKeys(ck);
         return `${K.sec('В воркспейс', '', keys.sec())}${targets.map((w) => opt(st.target === w.id, 'target', w.id, esc(w.title), projWord(S.projectsIn(w.id).filter((p) => !p.removedAt).length), keys.opt())).join('')}
         ${group().length > ids.length ? `${K.sec('Вместе с ним', '', keys.sec())}${st.peers.map((id) => K.row({ k: id, icon: 'folder', title: esc(W.projects[id].title), quiet: true, ck: keys.row() })).join('')}` : ''}
-        ${b.length ? `${K.sec('Сначала разберите', b.length, keys.sec())}${b.map((x) => { const row = keys.row(); return K.row({ k: x.id, title: esc(x.title), sub: `${x.kind}. ${esc(x.sub)}`, quiet: true, ck: row, trailCk: false, trail: rowButtons(row, [x.peer && [`Вместе с ${esc(W.projects[x.peer].title)}`, { do: 'peer', arg: x.peer }], x.cancel && ['Отменить', { do: 'drop', arg: x.id }]]) }); }).join('')}` : ''}
+        ${b.length ? `${K.sec('Сначала разберите', b.length, keys.sec())}${b.map((x) => { const row = keys.row(); return K.row({ k: x.id, title: esc(x.title), sub: `${x.kind}. ${esc(x.sub)}`, quiet: true, ck: row, trailCk: false, trail: rowButtons(row, [x.peer && [`Вместе с ${esc(W.projects[x.peer].title)}`, { do: 'peer', arg: x.peer }], x.cancel && S.sourced('cause_cancel') && ['Отменить', { do: 'drop', arg: x.id }]]) || null }); }).join('')}` : ''}
         ${acc.choices.map(([host, list]) => `${K.sec(`Аккаунт для ${esc(host)}`, '', keys.sec())}${list.map((a, i) => { const on = st.picks[host] ? st.picks[host] === a.id : i === 0; return opt(on, 'acc', esc(`${host}|${a.id}`), esc(a.user), esc(a.host), keys.opt()); }).join('')}`).join('')}
         ${acc.lacking.length ? `<div class="add-note">Нет аккаунта для ${acc.lacking.map(esc).join(', ')} в этом воркспейсе. Операции с этими сервисами приостановятся, пока вы не подключите его в настройках.</div>` : ''}`;
       },
@@ -781,7 +784,7 @@
       head: `<span class="meter">${K.kbd('Up', `${ck}.hint.1.key.1`)}${K.kbd('Down', `${ck}.hint.1.key.2`)} строка &nbsp; ${K.kbd('Left', `${ck}.hint.2.key.1`)}${K.kbd('Right', `${ck}.hint.2.key.2`)} колонка &nbsp; ${K.kbd('Enter', `${ck}.hint.3.key.1`)} открыть</span>`,
       body: () => `${here()}<div style="padding:0 10px 8px">${K.field({ bind: 'q', value: st.q, placeholder: 'Найти проект', ck: `${ck}.field` }).replace('<input', '<input data-autofocus')}</div>${K.cols([
         { w: '240px', html: `<div class="sw-1">${K.sec(st.q.trim() ? 'Проекты' : 'Недавние проекты', '', `${ck}.projects`)}<div class="sw-list" data-ck="${ck}.projects.list">${prL().map((p, i) => K.row({ k: p.id, ck: `${ck}.projects.row.${i + 1}`, icon: 'folder', title: esc(p.title), sub: repoWord(p.repos.length), on: st.project === p.id, quiet: st.col !== 1, do: 'pr', arg: p.id })).join('') || `<div class="pad row-s" data-ck="${ck}.projects.list.empty">Ничего не найдено</div>`}</div></div>` },
-        { html: `<div class="sw-2">${K.sec('Рабочая область', '', `${ck}.workbenches`)}<div class="sw-list" data-ck="${ck}.workbenches.list">${wbL().map((w, i) => K.row({ k: w.id, ck: `${ck}.workbenches.row.${i + 1}`, icon: 'grid', title: esc(w.title), sub: w.branch, on: st.wb === w.id, quiet: st.col !== 2, do: 'wb', arg: w.id })).join('') || `<div class="pad row-s" data-ck="${ck}.workbenches.list.empty">Первая область создастся при открытии</div>`}</div></div>` },
+        { html: `<div class="sw-2">${K.sec('Рабочая область', '', `${ck}.workbenches`)}<div class="sw-list" data-ck="${ck}.workbenches.list">${wbL().map((w, i) => K.row({ k: w.id, ck: `${ck}.workbenches.row.${i + 1}`, icon: 'grid', title: esc(w.title), sub: S.sourced('branches') ? w.branch : '', on: st.wb === w.id, quiet: st.col !== 2, do: 'wb', arg: w.id })).join('') || `<div class="pad row-s" data-ck="${ck}.workbenches.list.empty">Первая область создастся при открытии</div>`}</div></div>` },
       ], '', ck)}`,
       on: { pr: (a) => { st.project = a; st.col = 1; st.wb = null; fix(); }, wb: (a, o) => { st.wb = a; go(o); }, restoreHere: (_, o) => { S.ov.pop(o); S.projRestore(cur.project); } },
       onKey: (e, tok, o) => {
