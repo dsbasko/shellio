@@ -282,9 +282,9 @@
 - Modify: `crates/shellio-keymap/src/lib.rs`, `docs/architecture.md`
 - Delete: `crates/shellio-keymap/src/status_hints.rs`, `crates/shellio-keymap/tests/status_hints.rs`
 
-- [ ] `status_hints`, `Hint`, `PanelHint`, `HintQuery`, `StatusText`, `MAX_HINTS` и их экспорт удалены; потребителей после задачи 3 нет
-- [ ] `docs/architecture.md`: описание `status_hints` убрано
-- [ ] рубеж `make check-fast PKGS="shellio-keymap shellio-appkit shellio"`
+- [x] `status_hints`, `Hint`, `PanelHint`, `HintQuery`, `StatusText`, `MAX_HINTS` и их экспорт удалены; потребителей после задачи 3 нет
+- [x] `docs/architecture.md`: описание `status_hints` убрано
+- [x] рубеж `make check-fast PKGS="shellio-keymap shellio-appkit shellio"`
 
 ### Task 5: Строка статуса (этап 2): новая запись окна `p15`
 

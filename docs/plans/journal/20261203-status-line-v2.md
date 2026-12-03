@@ -64,3 +64,16 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio-appkit shellio"` — `target/runs/20261203-status-line-v2/task-3/check-fast.log` (до исправления подписи) и `check-fast-2.log` (итог): оба код 0, `fmt` и `clippy` всего workspace прошли, тесты обоих пакетов — 941 пройден, 0 упавших.
+
+## Task 4: Строка статуса (этап 2): сборщик подсказок уходит
+
+### Код
+
+- Удалены `crates/shellio-keymap/src/status_hints.rs` и `crates/shellio-keymap/tests/status_hints.rs`; из `lib.rs` ушли `mod status_hints` и экспорт `Hint`, `HintQuery`, `PanelHint`, `StatusText`, `status_hints`. `MAX_HINTS` был закрытой константой модуля и ушёл вместе с ним.
+- Потребителей вне модуля и его теста не было: `grep -rn` по `crates`, `apps`, `plugins` на `status_hints`, `PanelHint`, `HintQuery`, `MAX_HINTS`, `StatusText` и слово `Hint` нашёл только удалённые файлы и строку экспорта. `HintLabels`, `HintStep`, `hint_labels` — метки перехода `f` (модуль `hints`), остаются.
+- `Keymap::key_for` остаётся: он публичный и используется в тестах `keymap.rs`. `serde_json` в `shellio-keymap` используют и другие модули, зависимость не меняется.
+- Документация crate (`lib.rs`) и `docs/architecture.md` (раздел `shellio-keymap`) больше не называют выбор подсказок строки статуса.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-keymap shellio-appkit shellio"` — `target/runs/20261203-status-line-v2/task-4/check-fast.log`: код 0, `fmt` и `clippy` всего workspace прошли, тесты трёх пакетов — 1021 пройден, 0 упавших.

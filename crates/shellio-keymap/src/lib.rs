@@ -1,7 +1,7 @@
 //! Чистая модель клавиатуры (ADR-0010, «Уточнено в P1.6 (планирование)»): аккорды по физической
 //! клавише, последовательности, контексты и их порядок, привязки по умолчанию, разбор
-//! `keymap.toml`, автомат аккорда выхода, история переходов, подсказки строки статуса и чистые
-//! модели наложений: выдача палитры, продолжения which-key, метки `f` и командная строка `:`.
+//! `keymap.toml`, автомат аккорда выхода, история переходов и чистые модели наложений: выдача
+//! палитры, продолжения which-key, метки `f` и командная строка `:`.
 //!
 //! Имена действий здесь строки: их проверяет приложение по реестру плагинов и командам хоста.
 
@@ -17,7 +17,6 @@ mod jump_list;
 mod keymap;
 mod palette;
 mod sequence;
-mod status_hints;
 mod toml;
 mod which_key;
 
@@ -37,7 +36,6 @@ pub use palette::{
     PANELS as PALETTE_PANELS, Palette, PaletteRow, PaletteSource, PaletteView, Section, ViewGroup,
 };
 pub use sequence::{MAX_SEQUENCE, Match, Overlap, Sequence, SequenceError, SequenceTree};
-pub use status_hints::{Hint, HintQuery, PanelHint, StatusText, status_hints};
 pub use toml::{ActionCheck, ActionError};
 pub use which_key::{
     WHICH_KEY_LONG, WHICH_KEY_SHORT, WhichItem, WhichKey, group_title, which_key, which_key_delay,
