@@ -2563,7 +2563,7 @@ fn status_keyed(node: InspectNode) -> InspectNode {
     if node.id == STATUS_ID {
         return node.with_root_ck(shellio_appkit::ck::STATUS);
     }
-    // Плашка режима приходит с ключом; значки набранного префикса ключа пока не получают.
+    // Плашка режима и значки набранного префикса приходят со своими ключами.
     if node.ck.is_some() || node.id != STATUS_MESSAGE_ID {
         return node;
     }
@@ -8786,9 +8786,13 @@ mod tests {
         let keyed = status_keyed(node("status.mode", true, Some("НАВИ")).with_ck("status.mode"));
         assert_eq!(keyed.ck.as_deref(), Some("status.mode"));
         assert_eq!(keyed.style, None, "плашка — не корень поверхности");
-        // Значки префикса — узлы `status.prefix.{n}` без ключа сообщения.
-        for id in shellio_appkit::prefix_ids(STATUS_ID, 2) {
-            assert_eq!(status_keyed(node(&id, true, Some("w"))).ck, None, "{id}");
+        // Значки префикса — узлы `status.prefix.{n}` со своими ключами, ключа сообщения они не
+        // получают.
+        let ids = shellio_appkit::prefix_ids(STATUS_ID, 2);
+        for (id, ck) in ids.iter().zip(shellio_appkit::prefix_cks(2)) {
+            assert_eq!(status_keyed(node(id, true, Some("w"))).ck, None, "{id}");
+            let keyed = status_keyed(node(id, true, Some("w")).with_ck(ck.clone()));
+            assert_eq!(keyed.ck, Some(ck), "{id}");
         }
         // Подпись в теле панели — тот же компонент под другим именем: ключей окна она не получает.
         for id in ["caption", "caption.message"] {
@@ -8823,6 +8827,11 @@ mod tests {
                 shellio_appkit::prefix_ids(STATUS_ID, shown.len()).len(),
                 badges.len()
             );
+            let cks = shellio_appkit::prefix_cks(shown.len());
+            match badges.len() {
+                1 => assert_eq!(cks, ["status.prefix"], "{typed:?}"),
+                n => assert_eq!(cks.len(), n, "{typed:?}"),
+            }
             let which = which_key(&keymap, &contexts, &pending, &title)
                 .unwrap_or_else(|| panic!("which-key пуст на {typed:?}"));
             assert_eq!(which.prefix, prefix, "{typed:?}");

@@ -312,15 +312,18 @@
 **Files:**
 - Modify: `prototype/js/core/shell.js`, `prototype/js/core/overlays.js`, `prototype/css/app.css`, `prototype/js/conformance.js`, `crates/shellio-conformance/src/keys.rs`, `crates/shellio-appkit/src/status_line.rs`, `crates/shellio-appkit/src/inspect.rs`, `conformance/passports/`, `conformance/inventory.json`
 
-- [ ] правки таблицы «Правки прототипа этого плана» с задачей 7
-- [ ] проверка прототипа с записью в журнале: действие уведомления, закрытое сообщением на время, возвращается в слот с прежним остатком времени
-- [ ] шаблоны `status.prefix` и `status.prefix.{n}` в таблице ключей; узлы значков префикса продукта получают эти ключи
-- [ ] тесты: ключи одного и нескольких значков, вид узла — значок клавиши
-- [ ] полный `make passports`: изменения — только названные разделом «Сверка с прототипом» для задачи 7
-- [ ] дымовой прогон: рецепты `whichkey-leader` и `whichkey-ctrlw` исполняются на бандле до снимка, узлы префикса есть на обеих сторонах
-- [ ] рубеж `make check-fast PKGS="shellio-conformance shellio-appkit shellio-e2e"`
+- [x] правки таблицы «Правки прототипа этого плана» с задачей 7
+- [x] проверка прототипа с записью в журнале: действие уведомления, закрытое сообщением на время, возвращается в слот с прежним остатком времени
+- [x] шаблоны `status.prefix` и `status.prefix.{n}` в таблице ключей; узлы значков префикса продукта получают эти ключи
+- [x] тесты: ключи одного и нескольких значков, вид узла — значок клавиши
+- [x] полный `make passports`: изменения — только названные разделом «Сверка с прототипом» для задачи 7
+- [x] дымовой прогон: рецепты `whichkey-leader` и `whichkey-ctrlw` исполняются на бандле до снимка, узлы префикса есть на обеих сторонах
+- [x] рубеж `make check-fast PKGS="shellio-conformance shellio-appkit shellio-e2e"`
+- ⚠️ Рубеж назвал и пакет `shellio`: его тесты (`window_ui.rs`) используют новый `prefix_cks` из `shellio-appkit`; журнал, «Task 7», «Ключи и продукт».
 
 ### Task 8: Строка статуса (этап 2): пункты `keyboard.sh`
+
+Передача от задачи 7: значки префикса в `ui.inspect` — id `status.prefix.{n}`, ключ сверки `status.prefix` у одного значка и `status.prefix.{n}` у нескольких (`shellio_appkit::prefix_cks`). Прототип рисует уведомление только при пустом от префикса и сообщения слоте (`S.slotToast`).
 
 **Files:**
 - Modify: `scripts/e2e/keyboard.sh`, `scripts/e2e/plugins.sh`, `docs/build.md`; при находке — `scripts/e2e/layout.sh`, `scripts/e2e/navigator.sh`, `scripts/e2e/appkit-expect/`, `scripts/e2e/layout-expect/`, `scripts/e2e/plugins-expect/`

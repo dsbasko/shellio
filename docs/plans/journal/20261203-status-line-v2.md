@@ -124,3 +124,38 @@
 
 - Первый запуск `make check-fast PKGS="shellio-conformance shellio-e2e"` упал на `cargo fmt --check` (длинные строки `tests/cdp.rs`); после `cargo fmt` повтор — `target/runs/20261203-status-line-v2/task-6/check-fast.log`: код 0, `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 0 упавших.
 
+## Task 7: Строка статуса (этап 2): префикс под сверкой и порядок слота
+
+### Прототип
+
+- `prototype/js/core/shell.js`: обёртка префикса — `<div class="sb-prefix">` вместо `.hints`, значки — `K.kbd(St.pending.join(' '), 'status.prefix')`: один значок — `status.prefix`, несколько — `status.prefix.{n}`. Сообщение берётся из `S.statusMsg()`; `toastHtml` и `statusClass` читают `S.slotToast()`.
+- `prototype/js/core/overlays.js`: `S.statusMsg` (отказ живой строки или сообщение сцены) и `S.slotToast` — уведомление слота, `undefined`, пока есть префикс или сообщение. Отрисовка, класс строки и часы действия (`expire`: `onScreen` растёт, только если `S.slotToast() === t`) читают это одно условие.
+- `prototype/css/app.css`: правила `.hints` переименованы в `.sb-prefix` с теми же значениями; мёртвые `.hints .h em` и `.hints .to` (подсказки) ушли; `.status.has-act .hints` удалено, медиа-правило `≤1440px` прячет при уведомлении только `.sb-opt`. Других элементов с классом `hints` в прототипе нет (`grep` по `prototype/js` и `prototype/css`): метки перехода рисуются классом `hint`.
+- `prototype/js/conformance.js`: умолчание `hints: []` возможностей плагина сцены убрано. Полей `hints` у плагинов прототипа не было.
+
+### Проверка прототипа
+
+- Страница `target/runs/20261203-status-line-v2/task-7/slot-check.html` (скрипты прототипа плюс сценарий проверки), `chrome-headless-shell --virtual-time-budget=15000 --dump-dom`, вывод — `slot-check.txt`. Отрисовка в проверке синхронная (`S.renderNow`): `requestAnimationFrame` в виртуальном времени не срабатывает.
+- Уведомление с действием и сроком 2000 мс: через 1 с в слоте `status.toast` с действием, `onScreen` 1000. `S.refuse` — в слоте только `status.message`, класс строки без `has-toast`/`has-act`; 5 с под сообщением — уведомление живо, `onScreen` всё ещё 1000. Сообщение снято — уведомление с действием вернулось.
+- Префикс `Ctrl-w` закрыл уведомление (узлы `status.prefix.1`, `status.prefix.2`), 3 с под префиксом — живо, `onScreen` 1500 не растёт; префикс `Space` — один узел `status.prefix`. Префикс снят — уведомление вернулось и ушло, набрав на экране ровно 2000.
+
+### Ключи и продукт
+
+- `crates/shellio-conformance/src/keys.rs`: шаблоны `status.prefix` и `status.prefix.{n}`; тест `prefix_keys_are_key_badges_of_the_status_line` — ключи принадлежат поверхности строки статуса, `kbd` с ними — вид `Badge`, `status.prefix.0`, `status.prefix.1.key`, `status.hint.1` отвергаются.
+- `crates/shellio-appkit/src/inspect.rs`: `ck::STATUS_PREFIX` в списке `ALL`. `status_line.rs`: чистая `prefix_cks(count)` по правилу `K.kbd`; `inspect` даёт значкам префикса ключ по порядку из полного числа значков, id узлов прежние `status.prefix.{n}`. Тест `prefix_keys_follow_the_kbd_rule` («Space» — один ключ без номера, «Ctrl-w» — два с номерами). Комментарии с классами прототипа названы `.sb-prefix`.
+- Вне списка файлов задачи: `crates/shellio-appkit/src/lib.rs` — реэкспорт `prefix_cks`; `apps/shellio/src/window_ui.rs` — комментарий `status_keyed` и тесты: значки префикса проходят с собственным ключом, ключа сообщения не получают, `prefix_cks` на тех же аккордах. Поэтому рубеж задачи назвал и пакет `shellio`.
+
+### Паспорта
+
+- `make passports` — `target/runs/20261203-status-line-v2/task-7/passports.log`, код 0: 244 ячейки, два съёма каждой совпали, набор и `inventory.json` опубликованы (в инвентаре изменилась одна строка).
+- Сравнение с HEAD без поля `validity` — `passport-diff.py`, вывод `passport-diff.txt`: изменились только `whichkey-leader` (во всех четырёх ячейках добавлен `status.prefix`, badge «Space», 68, 41,5×17) и `whichkey-ctrlw` (добавлены `status.prefix.1` «Ctrl» 68, 35,203×17 и `status.prefix.2` «w» 106,203, 17×17). Других добавленных, удалённых или изменённых элементов и полей нет, у остальных 236 паспортов изменился только штамп; новых и удалённых файлов в `conformance/` нет. `hints-full` и `hints-partial` — только штамп.
+
+### Дымовой прогон
+
+- `make bundle` — `task-7/bundle.log`, код 0. Сценарий `task-7/smoke-conformance.sh` — копия `scripts/e2e/conformance.sh` с тремя отличиями: абсолютный `here`, список оконных менеджеров `(NoSuchWindowManager)` (как в задаче 5) и `STATES=(whichkey-leader whichkey-ctrlw)`. Запуск через `scripts/e2e/with-latin-input.sh`, лог `task-7/smoke.log`, каталог `target/e2e/conformance/20261203-192130-29732/`.
+- Оба рецепта исполнены до снимка: «шагов рецепта 1, постусловия выполнены», снимки сняты во всех четырёх ячейках. В `light-normal`, `light-high`, `dark-normal` обоих состояний оракул — код 0 «паспорт и продукт совпали». В `dark-high` обоих — код 3, четыре расхождения вне `status.*`: заливки `zone.bottom.part.1::after` и `zone.right.part.1::after`, маски значка и крестика вкладки нижней части — те же, что задача 5 видела в `dark-high` на внешнем экране. Судит их «Рубеж» 9.
+- Узлы префикса продукта (`light-normal/2.inspect.stdout`): `whichkey-leader` — `status.prefix.1`, `KeyBadge`, ключ `status.prefix`, «Space»; `whichkey-ctrlw` — `status.prefix.1` ключ `status.prefix.1` «Ctrl» (68, 4, 35,5×17) и `status.prefix.2` ключ `status.prefix.2` «w». Отчёт ячейки перечисляет только расхождения: узлы префикса есть в паспорте и в чтении, расхождений по ним нет.
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-conformance shellio-appkit shellio shellio-e2e"` — `target/runs/20261203-status-line-v2/task-7/check-fast.log`: код 0, `fmt` и `clippy` всего workspace прошли, тесты четырёх пакетов — 1208 пройдено, 0 упавших. Пакет `shellio` добавлен к названным в задаче: его тесты используют новый `prefix_cks` (правило «задача, которая меняет API crate, добавляет его потребителей»).

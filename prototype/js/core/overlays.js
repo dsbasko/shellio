@@ -81,6 +81,12 @@
   S.toasts = () => toasts.filter((t) => t.ws === St.route.ws && liveToast(t));
   // Уведомление с действием важнее нового сообщения без действия.
   S.shownToast = () => { const list = S.toasts(); return [...list].reverse().find((t) => t.action) || list[list.length - 1]; };
+  // Сообщение строки статуса: отказ живой строки или сообщение сцены сверки.
+  S.statusMsg = () => St.statusMessage || (St.scene && (St.scene.status || {}).message) || '';
+  // Слот показывает одно содержимое (ADR-0043, «Слот сообщения»): набранное начало
+  // последовательности и сообщение закрывают уведомление, не снимая его. Отрисовка, класс строки
+  // и часы действия читают это одно условие.
+  S.slotToast = () => (St.pending.length || S.statusMsg() ? undefined : S.shownToast());
   const TOAST_TICK = 500;
   S.notify = (t) => {
     t.id = `toast${++seq}`;
@@ -90,9 +96,10 @@
     const ttl = t.ttl || (t.action ? 8000 : 3800);
     const expire = () => {
       if (!toasts.includes(t)) return;
-      // Действие не исчезает, пока его не показали целиком: считается только время на экране.
+      // Действие не исчезает, пока его не показали целиком: считается только время в слоте, под
+      // префиксом и сообщением оно не идёт.
       if (t.action) {
-        if (S.shownToast() === t) t.onScreen = (t.onScreen || 0) + TOAST_TICK;
+        if (S.slotToast() === t) t.onScreen = (t.onScreen || 0) + TOAST_TICK;
         if ((t.onScreen || 0) < ttl) { setTimeout(expire, TOAST_TICK); return; }
       }
       toasts = toasts.filter((x) => x !== t); S.render();

@@ -55,13 +55,15 @@ pub mod ck {
     /// Строка статуса окна. Ключ назначает окно: тот же компонент рисует подписи в телах панелей.
     pub const STATUS: &str = "status";
     pub const STATUS_MESSAGE: &str = "status.message";
-    /// Плашка режима строки статуса. Ключи подсказок — `status.hint.{n}` с `.key.{m}` и `.label`.
+    /// Плашка режима строки статуса.
     pub const STATUS_MODE: &str = "status.mode";
+    /// Значки набранного префикса: один — сам ключ, несколько — `status.prefix.{n}` по порядку.
+    pub const STATUS_PREFIX: &str = "status.prefix";
     /// Уведомление строки статуса. Части — `.tone`, `.title`, `.text`, `.action`, `.more`.
     pub const STATUS_TOAST: &str = "status.toast";
 
     /// Все ключи, которые назначают заголовок и строка статуса.
-    pub const ALL: [&str; 24] = [
+    pub const ALL: [&str; 25] = [
         CHROME,
         WORKSPACE,
         SEARCH,
@@ -76,6 +78,7 @@ pub mod ck {
         STATUS,
         STATUS_MESSAGE,
         STATUS_MODE,
+        STATUS_PREFIX,
         WINDOW_BUTTONS[0],
         WINDOW_BUTTONS[1],
         WINDOW_BUTTONS[2],

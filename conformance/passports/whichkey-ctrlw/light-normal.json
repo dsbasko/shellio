@@ -2651,6 +2651,124 @@
       "visible": true
     },
     {
+      "ck": "status.prefix.1",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 246,
+        "g": 249,
+        "r": 250
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": true,
+            "family": "JetBrainsMono-Regular",
+            "glyphs": 4
+          }
+        ],
+        "family": "JetBrains Mono",
+        "size": 10.500000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 17.000000,
+        "w": 35.203125,
+        "x": 68.000000,
+        "y": 699.000000
+      },
+      "kind": "badge",
+      "line_color": {
+        "a": 1.000000,
+        "b": 186,
+        "g": 196,
+        "r": 201
+      },
+      "line_height": 14.000000,
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 4.000000,
+        "right": 4.000000,
+        "top": 0.000000
+      },
+      "parent": "status",
+      "radius": 4.000000,
+      "text": "Ctrl",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "status.prefix.2",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 246,
+        "g": 249,
+        "r": 250
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": true,
+            "family": "JetBrainsMono-Regular",
+            "glyphs": 1
+          }
+        ],
+        "family": "JetBrains Mono",
+        "size": 10.500000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 17.000000,
+        "w": 17.000000,
+        "x": 106.203125,
+        "y": 699.000000
+      },
+      "kind": "badge",
+      "line_color": {
+        "a": 1.000000,
+        "b": 186,
+        "g": 196,
+        "r": 201
+      },
+      "line_height": 14.000000,
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 4.000000,
+        "right": 4.000000,
+        "top": 0.000000
+      },
+      "parent": "status",
+      "radius": 4.000000,
+      "text": "w",
+      "truncated": false,
+      "visible": true
+    },
+    {
       "ck": "whichkey",
       "fill": {
         "a": 1.000000,
@@ -4320,7 +4438,7 @@
   "validity": {
     "cell": "light-normal",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "d1ad8cb984322f5f9a8627d8ff9d03efea27bfbbda3dfc0e0926f1c494f67eb7",
+    "prototype": "abaa6e9afac279774041e76123d5e557cfba584f4b0a8143e1c77b4fad5eecd5",
     "recipe": "09dd7bbbe40c4b827c3b9b68ae328fd2c99f28eefb0b80b4b811a1336e017dc8",
     "scene": "9d1e670a5d2566b45151f218bd87f719d4c81c8b40327f374740972e5ead627d",
     "schema": 8

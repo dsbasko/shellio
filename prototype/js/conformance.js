@@ -191,7 +191,7 @@
     // Возможности плагинов, отсутствующие действия и сводки правой части строки статуса — входы
     // сцены: по ним общая отрисовка строки статуса считает подсказки.
     St.sceneInputs = {
-      capabilities: Object.fromEntries(scene.catalog.map((c) => [c.id, { input: false, list_keys: false, filter: false, hints: [], ...(c.capabilities || {}) }])),
+      capabilities: Object.fromEntries(scene.catalog.map((c) => [c.id, { input: false, list_keys: false, filter: false, ...(c.capabilities || {}) }])),
       commandsAbsent: scene.commands_absent || [],
       capabilitiesAbsent: scene.capabilities_absent || [],
       causes: Object.fromEntries((scene.world.causes || []).map((c) => [c.name, { project: c.project, kind: c.kind, title: c.title || c.name, related: c.related || [], on: !!c.on }])),

@@ -94,6 +94,10 @@ pub const TEMPLATES: &[&str] = &[
     // Строка статуса.
     "status",
     "status.mode",
+    // Набранное начало последовательности значками клавиш по правилу `K.kbd`: один значок —
+    // `status.prefix`, несколько — `status.prefix.{n}` по порядку.
+    "status.prefix",
+    "status.prefix.{n}",
     "status.message",
     "status.load",
     "status.load.label",
@@ -702,6 +706,21 @@ mod tests {
         }
         // Плашка и строка крошек вне тела — прежние правила.
         assert_eq!(kind_of("span", "status.mode"), ElementKind::Text);
+    }
+
+    #[test]
+    fn prefix_keys_are_key_badges_of_the_status_line() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        use crate::registry::Surface;
+        for key in ["status.prefix", "status.prefix.1", "status.prefix.2"] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert!(Surface::Statusline.owns(key), "{key}");
+            assert_eq!(kind_of("kbd", key), ElementKind::Badge, "{key}");
+        }
+        for key in ["status.prefix.0", "status.prefix.1.key", "status.hint.1"] {
+            assert!(check_key(key).is_err(), "{key}");
+        }
     }
 
     #[test]

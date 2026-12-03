@@ -34,7 +34,7 @@ counter!(STATUS_OWNER, Owner, "StatusLine");
 counter!(STATUS_VIEW, Class, "ShellioStatusLine");
 counter!(STATUS_MODE_VIEW, Class, "ShellioStatusMode");
 
-/// Отступ текста и значков префикса от края своего слота (`.sb-msg`, `.hints { padding: 0 12px }`
+/// Отступ текста и значков префикса от края своего слота (`.sb-msg`, `.sb-prefix { padding: 0 12px }`
 /// прототипа).
 const PAD: f64 = 12.0;
 /// Высота строки текста.
@@ -45,7 +45,7 @@ const MESSAGE_LINE: f64 = 18.0;
 pub const MODE_WIDTH: f64 = 56.0;
 /// Межбуквенный интервал подписи плашки режима в долях кегля (`.mode { letter-spacing: .08em }`).
 const MODE_SPACING: f64 = 0.08;
-/// Промежуток между значками префикса (`.hints .h { gap: 3px }`).
+/// Промежуток между значками префикса (`.sb-prefix .h { gap: 3px }`).
 const KEY_GAP: f64 = 3.0;
 
 /// Слот сообщения в строке статуса `width`×`height` с линией `line` сверху, в точках строки с
@@ -193,7 +193,7 @@ impl StatusSlot {
 
 /// Кадры значков набранного префикса в строке `width`×`height` с линией `line` сверху: от правого
 /// края плашки режима `left` с отступом слота, через [`KEY_GAP`], по середине высоты под линией
-/// (`.hints`, `.hints .h` и `kbd` прототипа). Значок не сжимается: `None` — значок не помещается
+/// (`.sb-prefix`, `.sb-prefix .h` и `kbd` прототипа). Значок не сжимается: `None` — значок не помещается
 /// целиком до отступа слота у правого поля строки и не рисуется.
 pub fn prefix_frames(
     left: f64,
@@ -217,6 +217,16 @@ pub fn prefix_frames(
 /// Id узлов `ui.inspect` значков префикса строки `id` по порядку: `<id>.prefix.{n}`.
 pub fn prefix_ids(id: &str, count: usize) -> Vec<String> {
     (1..=count).map(|n| format!("{id}.prefix.{n}")).collect()
+}
+
+/// Ключи сверки значков префикса по порядку, по правилу `K.kbd`: один значок — `status.prefix`,
+/// несколько — `status.prefix.{n}`.
+pub fn prefix_cks(count: usize) -> Vec<String> {
+    let ck = inspect::ck::STATUS_PREFIX;
+    match count {
+        1 => vec![ck.to_owned()],
+        _ => (1..=count).map(|n| format!("{ck}.{n}")).collect(),
+    }
 }
 
 /// Ширины частей уведомления: точки тона, набора заголовка и текста, подписи действия и
@@ -717,7 +727,8 @@ impl StatusLine {
 
     /// Строка, плашка режима и содержимое слота для `ui.inspect`. Сообщение — узел
     /// `<id>.message` с текстом и кадром [`message_frame`], а не кадром поля: слот несёт отступы
-    /// текста. Набранный префикс — значки `<id>.prefix.{n}` по порядку. Пустой слот узлов не даёт.
+    /// текста. Набранный префикс — значки `<id>.prefix.{n}` по порядку с ключами [`prefix_cks`].
+    /// Пустой слот узлов не даёт.
     /// Линию над строкой рисует отдельный слой. Плашка несёт свой ключ сверки.
     pub fn inspect(&self, id: &str, parent: Option<&str>) -> Vec<InspectNode> {
         let view = self.view.view();
@@ -745,9 +756,13 @@ impl StatusLine {
         match slot {
             StatusSlot::Prefix => {
                 let badges = parts.prefix.borrow();
-                let shown = badges.iter().filter(|badge| !badge.view().isHidden());
-                for (badge, node_id) in shown.zip(prefix_ids(id, badges.len())) {
-                    nodes.push(badge.node(&node_id, id));
+                let names = prefix_ids(id, badges.len())
+                    .into_iter()
+                    .zip(prefix_cks(badges.len()));
+                for (badge, (node_id, ck)) in badges.iter().zip(names) {
+                    if !badge.view().isHidden() {
+                        nodes.push(badge.node(&node_id, id).with_ck(ck));
+                    }
                 }
             }
             StatusSlot::Message => {
@@ -1662,6 +1677,26 @@ mod tests {
         );
         // Значок не сжимается: строка уже первого значка не рисует ни одного.
         assert_eq!(prefix_frames(MODE_WIDTH, 100.0, 26.0, 1.0, &[41.5]), [None]);
+    }
+
+    #[test]
+    fn prefix_keys_follow_the_kbd_rule() {
+        assert_eq!(prefix_cks(1), ["status.prefix"]);
+        assert_eq!(prefix_cks(2), ["status.prefix.1", "status.prefix.2"]);
+        assert_eq!(
+            prefix_cks(3),
+            ["status.prefix.1", "status.prefix.2", "status.prefix.3"]
+        );
+        assert!(prefix_cks(0).is_empty());
+        // «Ctrl-w» — два значка и два ключа, «Space» — один значок с ключом без номера.
+        assert_eq!(
+            prefix_cks(key_badges(&["Ctrl-w".to_owned()]).len()),
+            ["status.prefix.1", "status.prefix.2"]
+        );
+        assert_eq!(
+            prefix_cks(key_badges(&["Space".to_owned()]).len()),
+            ["status.prefix"]
+        );
     }
 
     #[test]

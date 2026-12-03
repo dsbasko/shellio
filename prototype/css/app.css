@@ -128,11 +128,9 @@ kbd + kbd { margin-left: 3px; }
 .status { height: var(--status); flex: none; display: flex; align-items: center; border-top: 1px solid var(--line); font-size: var(--t-sm); color: var(--text-2); padding-right: 6px; white-space: nowrap; }
 .mode { height: 25px; width: 56px; flex: none; display: grid; place-items: center; font-weight: 700; letter-spacing: .08em; font-size: var(--t-cap); background: var(--nav-chip); color: var(--nav-ink); }
 :root[data-mode="input"] .mode { background: var(--inp-chip); color: var(--inp-ink); }
-.hints { display: flex; align-items: center; gap: 14px; padding: 0 12px; color: var(--text-3); min-width: 0; overflow: hidden; }
-.hints .h { display: inline-flex; align-items: center; gap: 3px; flex: none; }
-.hints .h kbd + kbd { margin-left: 0; }
-.hints .h em { font-style: normal; margin-left: 4px; }
-.hints .to { color: var(--text-2); }
+.sb-prefix { display: flex; align-items: center; gap: 14px; padding: 0 12px; color: var(--text-3); min-width: 0; overflow: hidden; }
+.sb-prefix .h { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.sb-prefix .h kbd + kbd { margin-left: 0; }
 .sb-msg { padding: 0 12px; color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .toast { color: var(--text); padding: 0 10px; border-left: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast .toast-s { color: var(--text-3); }
@@ -145,10 +143,9 @@ kbd + kbd { margin-left: 3px; }
 .toast .lnk, .toast .toast-n { flex: none; margin-left: 0; }
 .toast .toast-n { color: var(--text-3); height: 18px; padding: 0 5px; border-radius: 4px; }
 .toast .toast-n:hover { background: var(--hover); color: var(--text); }
-.status.has-act .hints { display: none; }
 .sb .hit { display: contents; }
 @media (max-width: 1440px) {
-  .status.has-toast .hints, .status.has-toast .sb-opt { display: none; }
+  .status.has-toast .sb-opt { display: none; }
 }
 .sb-right { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: none; }
 .sb { height: 22px; padding: 0 8px; border-radius: 4px; display: flex; align-items: center; gap: 6px; color: var(--text-2); }

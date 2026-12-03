@@ -247,7 +247,7 @@ pub use split_view::{
 };
 pub use status_line::{
     StatusLine, StatusSlot, StatusToast, ToastFrames, ToastTone, ToastWidths, chip_badges,
-    key_badges, key_line, prefix_ids, toast_frames, toast_tone_color,
+    key_badges, key_line, prefix_cks, prefix_ids, toast_frames, toast_tone_color,
 };
 pub use style::{
     FontFacts, IconFacts, Padding, Rgba, ShadowFacts, Side, Style, css_weight, seen_fill,

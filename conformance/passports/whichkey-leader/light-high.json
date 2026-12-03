@@ -2651,6 +2651,65 @@
       "visible": true
     },
     {
+      "ck": "status.prefix",
+      "color": {
+        "a": 1.000000,
+        "b": 47,
+        "g": 53,
+        "r": 56
+      },
+      "fill": {
+        "a": 1.000000,
+        "b": 246,
+        "g": 249,
+        "r": 250
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": true,
+            "family": "JetBrainsMono-Regular",
+            "glyphs": 5
+          }
+        ],
+        "family": "JetBrains Mono",
+        "size": 10.500000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 17.000000,
+        "w": 41.500000,
+        "x": 68.000000,
+        "y": 699.000000
+      },
+      "kind": "badge",
+      "line_color": {
+        "a": 1.000000,
+        "b": 98,
+        "g": 107,
+        "r": 111
+      },
+      "line_height": 14.000000,
+      "line_sides": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "line_width": 1.000000,
+      "padding": {
+        "bottom": 0.000000,
+        "left": 4.000000,
+        "right": 4.000000,
+        "top": 0.000000
+      },
+      "parent": "status",
+      "radius": 4.000000,
+      "text": "Space",
+      "truncated": false,
+      "visible": true
+    },
+    {
       "ck": "whichkey",
       "fill": {
         "a": 1.000000,
@@ -3325,7 +3384,7 @@
   "validity": {
     "cell": "light-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "d1ad8cb984322f5f9a8627d8ff9d03efea27bfbbda3dfc0e0926f1c494f67eb7",
+    "prototype": "abaa6e9afac279774041e76123d5e557cfba584f4b0a8143e1c77b4fad5eecd5",
     "recipe": "f2dc65a1f98ba3f76d02ac6f0259018383870ba79fdeceb5936afa4d5730676d",
     "scene": "9d1e670a5d2566b45151f218bd87f719d4c81c8b40327f374740972e5ead627d",
     "schema": 8

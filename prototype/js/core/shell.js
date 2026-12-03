@@ -106,25 +106,26 @@
   // агентов, затем набранный префикс, сообщение или пустой слот (ADR-0043). Подсказок клавиш нет.
   const statusLeft = () => {
     const mode = S.mode();
-    const msg = St.statusMessage || (St.scene && (St.scene.status || {}).message);
+    const msg = S.statusMsg();
     const quick = `<div class="sb-left">${S.limitsHtml()}</div>`;
-    const pend = St.pending.length ? `<div class="hints"><span class="h">${K.kbd(St.pending.join(' '))}</span></div>` : '';
+    const pend = St.pending.length ? `<div class="sb-prefix"><span class="h">${K.kbd(St.pending.join(' '), 'status.prefix')}</span></div>` : '';
     return `<button type="button" class="mode" data-cmd="mode.toggle" title="Переключить режим  ${S.modeKey()}" aria-label="Режим клавиатуры: ${mode === 'input' ? 'ввод' : 'навигация'}" data-ck="status.mode">${mode === 'input' ? 'ВВОД' : 'НАВИ'}</button>
       ${St.scene ? '' : quick}
       ${pend || (msg ? `<span class="sb-msg" role="status" data-ck="status.message">${msg}</span>` : '')}`;
   };
 
-  // Уведомление слота: живая строка и сцена сверки рисуют его одной отрисовкой.
+  // Уведомление слота: живая строка и сцена сверки рисуют его одной отрисовкой, только когда слот
+  // не занят префиксом или сообщением.
   const toastHtml = () => {
+    const t = S.slotToast();
+    if (!t) return '';
     const list = S.toasts();
-    if (!list.length) return '';
-    const t = S.shownToast();
     const tone = t.tone === 'err' || t.tone === 'ok' || t.tone === 'wait' ? t.tone : '';
     const more = list.length > 1 ? `<button type="button" class="toast-n" data-cmd="toast.list" title="Все уведомления" aria-label="Все уведомления: ${list.length}" data-ck="status.toast.more">+${list.length - 1}</button>` : '';
     return `<span class="${cx('toast', (t.action || more) && 'act')}" role="status" data-k="toast" data-ck="status.toast">${tone ? `<span class="dot ${tone}" data-ck="status.toast.tone"></span>` : ''}<span class="toast-t" data-ck="status.toast.title">${t.title}</span>${t.text ? ` <span class="toast-s" title="${S.esc(t.text.replace(/<[^>]+>/g, ''))}" data-ck="status.toast.text">${t.text}</span>` : ''}${t.action ? `<button type="button" class="lnk" data-cmd="toast.act" data-arg="${t.id}" data-ck="status.toast.action">${t.action.label}</button>` : ''}${more}</span>`;
   };
   const statusClass = () => {
-    const shown = S.shownToast();
+    const shown = S.slotToast();
     return cx('status', shown && 'has-toast', shown && (shown.action || S.toasts().length > 1) && 'has-act');
   };
 
