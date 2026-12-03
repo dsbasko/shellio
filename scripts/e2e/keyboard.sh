@@ -33,6 +33,10 @@
 # remove-current-view) идут последними у основного владельца: перетаскивание — служебный ui drop тем же обработчиком,
 # что настоящее, Cmd-<n> судят записи ui.receipts и дерево tree --all, перенос и удаление — свои проекты пункта.
 #
+# Пункты строки статуса v2 (status-mode-badge, status-no-hints, status-prefix, status-slot-order) идут у основного
+# владельца после пунктов каталога в своём воркспейсе: его поток уведомлений пуст, а главная — главная пустого
+# воркспейса. Слот строки статуса судит ui.inspect, AX-имя плашки режима — System Events.
+#
 # Пункты exit-chord и exit-chord-cancel идут на галерее (--gallery) своего профиля после выхода основного владельца:
 # фокус приёмнику отдаёт gallery focus input, свидетели — журнал приёмника (gallery input journal) и ui.mode.
 #
@@ -88,12 +92,13 @@ ITEMS=(focus-hjkl list-owns-keys move-and-split wrong-axis resize-zoom tabs zone
   palette-run palette-open-panel palette-split-axis palette-args palette-run-focus palette-shadow-click
   whichkey-continuation whichkey-show-hide whichkey-remap cmdline-run cmdline-unknown hints-activate hints-f-label
   hints-cancel hints-hidden folder-drop folder-drop-hid workspace-digit workspace-return remove-current-view
-  cli-move-current move-lock)
+  cli-move-current move-lock status-mode-badge status-no-hints status-prefix status-slot-order)
 STAGE=(1 2 2 3 5 2 4 1 6 8 11 11 8 7 9 9 6 5 10 10 10 0 12 0 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12
-  12 12 13 0 13 13 13 13 13)
+  12 12 13 0 13 13 13 13 13 14 14 14 14)
 # Срез, до которого сценарий доведён: пункты более поздних срезов не судятся. Срез 12 — пункты наложений плана
-# command-overlays, срез 13 — пункты каталога проектов и воркспейсов плана project-catalog.
-DONE_STAGE=13
+# command-overlays, срез 13 — пункты каталога проектов и воркспейсов плана project-catalog, срез 14 — пункты строки
+# статуса v2 плана status-line-v2.
+DONE_STAGE=14
 
 # Коды клавиш (kVK_ANSI_*).
 K_H=4
@@ -2091,7 +2096,7 @@ item_window_quit() {
 # Опрос ui.mode: режим панели с фокусом — want (navigation или input) и подпись плашки status.mode в ui.inspect ему
 # соответствует; чтения — <prefix>.stdout и <prefix>.inspect.stdout, иначе WHY.
 wait_mode() {
-  local prefix="$1" want="$2" deadline got="?" plate="?" label="НАВИГАЦИЯ"
+  local prefix="$1" want="$2" deadline got="?" plate="?" label="НАВИ"
   WHY=""
   [[ "$want" != input ]] || label="ВВОД"
   deadline=$(($(now_ms) + MIRROR_MS))
@@ -2615,7 +2620,7 @@ item_field_input() {
     fkey "$dir" cross-esc "$K_ESC"
     wait_mode "$dir/cross-esc.mode" navigation || failures+=("Esc после аккорда: $WHY")
   fi
-  conclude "$item" "«Демо: поле» открыта с вводом в поле; Esc — режим navigation и плашка «НАВИГАЦИЯ», первый ответчик — окно; Tab ${reached} раз по цепочке ключевых видов окна доводит ввод до поля — режим input, плашка «ВВОД»; клавиши a, b, c — текст поля «abc»; Esc — navigation, «НАВИГАЦИЯ», фокус query.layout в панели; i — одна запись ui.receipts mode.input с источником key и режим input, Esc и h — одна запись panel.focus.left; Tab, буквы и Esc записей кольца не дают. Из терминала слева Tab ${cross} раз доводит ввод до поля — фокус query.layout переходит к «Демо: поле», ui.mode называет её в режиме input; первый Ctrl-\\ — запись mode.navigation, выход armed у неё, поле без ввода; второй — режим input, выход idle, ввод снова в поле, буква a дописывается в поле"
+  conclude "$item" "«Демо: поле» открыта с вводом в поле; Esc — режим navigation и плашка «НАВИ», первый ответчик — окно; Tab ${reached} раз по цепочке ключевых видов окна доводит ввод до поля — режим input, плашка «ВВОД»; клавиши a, b, c — текст поля «abc»; Esc — navigation, «НАВИ», фокус query.layout в панели; i — одна запись ui.receipts mode.input с источником key и режим input, Esc и h — одна запись panel.focus.left; Tab, буквы и Esc записей кольца не дают. Из терминала слева Tab ${cross} раз доводит ввод до поля — фокус query.layout переходит к «Демо: поле», ui.mode называет её в режиме input; первый Ctrl-\\ — запись mode.navigation, выход armed у неё, поле без ввода; второй — режим input, выход idle, ввод снова в поле, буква a дописывается в поле"
 }
 
 # --- keymap.toml и источник ввода ---
@@ -5472,6 +5477,361 @@ item_remove_current_view() {
   conclude "$item" "project remove текущего проекта при вводе в поле: маршрут прежний, буквы a и b дописываются в поле в режиме input, Esc — navigation, Ctrl-w l — одна запись panel.focus.right без отказа и фокус справа; после Cmd-$other_n и Cmd-$ws_n маршрут — ${T_ROUTE:-главная воркспейса}, не область убранного проекта; query.catalog «Убранные» называет проект"
 }
 
+# --- строка статуса v2 (план status-line-v2) ---
+
+# Воркспейс пунктов строки статуса и его проект: заводит status-no-hints.
+ws_s=""
+project_s=""
+
+# Плашка и слот строки статуса чтения ui.inspect: «подпись плашки|слот». Слот: empty — после плашки ни одного узла,
+# prefix:<ключ>=<подпись>… — значки префикса по порядку, message:<текст>, toast:<заголовок>|<действие или нет>;
+# несколько видов — через «+»; узел status.hint.* в любом виде даёт hints:<id>…, плашки нет — «нет».
+status_of() {
+  /usr/bin/perl -Mutf8 -MJSON::PP -e 'local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    binmode STDOUT, ":utf8";
+    my @all = grep { ref $_ eq "HASH" } @{ $v->{ok}{ui}{inspect}{components} // [] };
+    my @hints = grep { ($_->{id} // "") =~ /^status\.hint/ || ($_->{ck} // "") =~ /^status\.hint/ } @all;
+    my %by = map { (($_->{ck} // ""), $_) } grep { $_->{visible} } @all;
+    my $mode = $by{"status.mode"};
+    my $plate = $mode ? ($mode->{label} // "") : "нет";
+    if (@hints) { print "$plate|hints:", join(" ", map { $_->{id} } @hints), "\n"; exit }
+    my @slot;
+    my @prefix = grep { $_->{visible} && ($_->{id} // "") =~ /^status\.prefix(\.|$)/ } @all;
+    push @slot, "prefix:" . join(" ", map { ($_->{ck} // "нет") . "=" . ($_->{label} // "") } @prefix) if @prefix;
+    my ($msg) = grep { $_->{visible} && ($_->{id} // "") eq "status.message" } @all;
+    push @slot, "message:" . ($msg->{label} // "") if $msg;
+    if (grep { $_->{visible} && ($_->{id} // "") =~ /^status\.toast(\.|$)/ } @all) {
+      my $title = $by{"status.toast.title"};
+      my $act = $by{"status.toast.action"};
+      push @slot, "toast:" . ($title ? $title->{label} // "" : "нет") . "|" . ($act ? $act->{label} // "" : "нет");
+    }
+    print "$plate|", (@slot ? join("+", @slot) : "empty"), "\n"' <"$1"
+}
+
+# Опрос ui.inspect: status_of равно want; чтение — <prefix>.stdout, последнее значение — в SLOT, иначе WHY.
+SLOT=""
+wait_slot() {
+  local prefix="$1" want="$2" deadline
+  WHY=""
+  SLOT="?"
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ui_read "$profile" "$prefix" inspect; then
+      SLOT="$(status_of "$prefix.stdout" 2>/dev/null || echo "?")"
+      [[ "$SLOT" != "$want" ]] || return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс строка статуса ui.inspect — «${SLOT}», ожидалось «${want}» (плашка|слот)"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Кнопка окна владельца через AX: read — описание первой кнопки, чьё описание начинается с текста, press — AXPress
+# первой кнопки с этим описанием или заголовком.
+AX_BUTTON_JS='function run(argv) {
+  const se = Application("System Events");
+  const proc = se.processes.whose({unixId: Number(argv[0])})[0];
+  const op = argv[1], text = argv[2];
+  const find = (el, depth) => {
+    if (depth > 14) return null;
+    let kids = [];
+    try { kids = el.uiElements(); } catch (e) { return null; }
+    for (const k of kids) {
+      let role = "", desc = "", title = "";
+      try { role = k.role(); } catch (e) {}
+      if (role === "AXButton") {
+        try { desc = k.description() || ""; } catch (e) {}
+        try { title = k.title() || ""; } catch (e) {}
+        if (op === "read" ? desc.indexOf(text) === 0 : desc === text || title === text) return k;
+      }
+      const hit = find(k, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const button = find(proc.windows[0], 0);
+  if (!button) throw new Error("кнопки «" + text + "» нет в окне");
+  if (op === "press") {
+    button.actions.byName("AXPress").perform();
+    return "pressed";
+  }
+  return button.description();
+}'
+
+# AXPress кнопки окна владельца по описанию или заголовку с записью в журнал клавиш; иначе WHY.
+ax_press() {
+  printf '%s AXPress «%s»\n' "$(now_ms)" "$2" >>"$1/keys.log"
+  osascript -l JavaScript -e "$AX_BUTTON_JS" "$owner_pid" press "$2" >>"$1/keys.log" 2>&1 || {
+    WHY="«${2}» не нажата по AX: $(tail -n 1 "$1/keys.log")"
+    return 1
+  }
+}
+
+# Плашка режима: опрос ui.inspect до подписи label при ширине 56 и AX до имени кнопки ax; чтения — <prefix>.*,
+# иначе WHY.
+PLATE_W=56
+plate_is() {
+  local prefix="$1" label="$2" ax="$3" deadline got="?" width="?" name="?"
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ui_read "$profile" "$prefix.inspect" inspect; then
+      got="$(comp "$prefix.inspect.stdout" status.mode label 2>/dev/null || echo "?")"
+      width="$(comp "$prefix.inspect.stdout" status.mode frame.width 2>/dev/null || echo "?")"
+    fi
+    if [[ "$got" == "$label" ]] && awk -v w="$width" -v W="$PLATE_W" 'BEGIN { exit !(w == W) }'; then
+      break
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс плашка status.mode — «${got}» шириной $width, ожидались «${label}» и $PLATE_W"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    name="$(osascript -l JavaScript -e "$AX_BUTTON_JS" "$owner_pid" read "Режим клавиатуры" 2>"$prefix.ax.stderr" ||
+      echo "?")"
+    printf '%s\n' "$name" >"$prefix.ax.stdout"
+    [[ "$name" != "$ax" ]] || return 0
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс AX-имя плашки — «${name}», ожидалось «${ax}»: $(oneline "$prefix.ax.stderr")"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Щелчок плашки режима (AXPress по AX-имени ax): одна запись ui.receipts mode.toggle с источником button без отказа;
+# расхождения — в failures.
+plate_click() {
+  local dir="$1" name="$2" ax="$3" got
+  if ! receipts_last "$profile" "$dir/$name.before"; then
+    failures+=("$name: $WHY")
+    return 0
+  fi
+  BEFORE="$LAST"
+  if ! ax_press "$dir" "$ax"; then
+    failures+=("$name: $WHY")
+    return 0
+  fi
+  if ! wait_receipts "$profile" "$dir/$name.receipts" "$BEFORE" 1; then
+    failures+=("$name: щелчок «${ax}»: $WHY")
+    return 0
+  fi
+  got="$(rc "$dir/$name.receipts.stdout" 0 action) от $(rc "$dir/$name.receipts.stdout" 0 source), отказ $(rc "$dir/$name.receipts.stdout" 0 error)"
+  [[ "$got" == "mode.toggle от button, отказ нет" ]] ||
+    failures+=("$name: запись кольца «${got}», ожидалась «mode.toggle от button» без отказа")
+  once "$dir" "$name" || failures+=("$name: $WHY")
+}
+
+# Главная пустого воркспейса пунктов строки статуса, затем строка статуса на списке и на поле в Навигации и во Вводе:
+# ни одного узла status.hint.*, слот пуст. Затем у воркспейса появляется проект следующих пунктов.
+item_status_no_hints() {
+  local item=status-no-hints dir="$run/status-no-hints" demo deadline folder
+  log "== $item"
+  failures=()
+  core_cmd "$profile" "$dir/ws" workspace new "e2e-keyboard-s-$$" --all || fatal "$item: $WHY"
+  ws_s="$(jv "$dir/ws.stdout" ok.value.workspace)" || fatal "$item: нет id воркспейса"
+  core_cmd "$profile" "$dir/focus" workspace focus --target "$ws_s" --all || fatal "$item: $WHY"
+  deadline=$(($(now_ms) + MIRROR_MS))
+  until tree_now "$dir/home.tree" && [[ "$T_ACTIVE" == "$ws_s" && -z "$T_ROUTE" ]]; do
+    (($(now_ms) < deadline)) ||
+      fatal "$item: подготовка: за $MIRROR_MS мс не главная пустого воркспейса: активный ${T_ACTIVE:-?}, маршрут «${T_ROUTE}»"
+    sleep "$POLL"
+  done
+  wait_slot "$dir/home" "НАВИ|empty" || failures+=("главная воркспейса: $WHY")
+  folder="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)"
+  profiles+=("$folder")
+  core_cmd "$profile" "$dir/project" project add "$folder" --title "keyboard-s-$$" --workspace "$ws_s" ||
+    fatal "$item: подготовка: $WHY"
+  project_s="$(tree_id "$dir" project "keyboard-s-$$")" || fatal "$item: подготовка: проект не найден в tree"
+  # Остальные пункты основного владельца идут в этом воркспейсе.
+  ws="$ws_s"
+  project="$project_s"
+  fresh_bench "$item" "$dir"
+  open_panel "$dir/open-list" demo-list center
+  demo="$PANEL"
+  wait_focus "$dir/open-list.layout" "$demo" || fatal "$item: $WHY"
+  wait_mode "$dir/list.mode" navigation || fatal "$item: подготовка: $WHY"
+  to_front "$dir" "$item"
+  wait_slot "$dir/list-nav" "НАВИ|empty" || failures+=("список в Навигации: $WHY")
+  if act "$dir" slash panel.filter "$K_SLASH"; then
+    [[ "$OUTCOME" == ok ]] || failures+=("/: действие panel.filter отказало: $OUTCOME")
+    wait_mode "$dir/slash.mode" input || failures+=("/: $WHY")
+    wait_slot "$dir/list-input" "ВВОД|empty" || failures+=("список во Вводе: $WHY")
+  else
+    failures+=("/: $WHY")
+  fi
+  fkey "$dir" esc-list "$K_ESC"
+  wait_mode "$dir/esc-list.mode" navigation || failures+=("Esc в строке фильтра: $WHY")
+  open_panel "$dir/open-field" demo-native center
+  demo="$PANEL"
+  wait_focus "$dir/open-field.layout" "$demo" || fatal "$item: $WHY"
+  wait_mode "$dir/field.mode" input || failures+=("поле: $WHY")
+  wait_slot "$dir/field-input" "ВВОД|empty" || failures+=("поле во Вводе: $WHY")
+  fkey "$dir" esc-field "$K_ESC"
+  wait_mode "$dir/esc-field.mode" navigation || failures+=("Esc в поле: $WHY")
+  wait_slot "$dir/field-nav" "НАВИ|empty" || failures+=("поле в Навигации: $WHY")
+  conclude "$item" "главная пустого воркспейса, «Демо: список» в Навигации и во Вводе строки фильтра (/), «Демо: поле» во Вводе и после Esc в Навигации: в ui.inspect ни одного узла status.hint.*, после плашки «НАВИ» или «ВВОД» ни префикса, ни сообщения, ни уведомления"
+}
+
+# Плашка режима на «Демо: поле»: подписи «НАВИ» и «ВВОД» шириной 56, AX-имена «Режим клавиатуры: навигация» и
+# «Режим клавиатуры: ввод»; щелчок (AXPress) — запись mode.toggle от button, Ctrl-\ в Навигации — mode.toggle от key.
+item_status_mode_badge() {
+  local item=status-mode-badge dir="$run/status-mode-badge" demo nav="Режим клавиатуры: навигация"
+  local input="Режим клавиатуры: ввод"
+  log "== $item"
+  failures=()
+  fresh_bench "$item" "$dir"
+  open_panel "$dir/open-field" demo-native center
+  demo="$PANEL"
+  wait_focus "$dir/open-field.layout" "$demo" || fatal "$item: $WHY"
+  wait_mode "$dir/start.mode" input || fatal "$item: подготовка: $WHY"
+  to_front "$dir" "$item"
+  plate_is "$dir/start" ВВОД "$input" || failures+=("поле во Вводе: $WHY")
+  fkey "$dir" esc "$K_ESC"
+  wait_mode "$dir/esc.mode" navigation || failures+=("Esc: $WHY")
+  plate_is "$dir/esc" НАВИ "$nav" || failures+=("Esc: $WHY")
+  plate_click "$dir" click-input "$nav"
+  wait_mode "$dir/click-input.mode" input || failures+=("щелчок в Навигации: $WHY")
+  plate_is "$dir/click-input" ВВОД "$input" || failures+=("щелчок в Навигации: $WHY")
+  plate_click "$dir" click-nav "$input"
+  wait_mode "$dir/click-nav.mode" navigation || failures+=("щелчок во Вводе: $WHY")
+  plate_is "$dir/click-nav" НАВИ "$nav" || failures+=("щелчок во Вводе: $WHY")
+  if act "$dir" key-toggle mode.toggle "$K_BACKSLASH+control"; then
+    [[ "$OUTCOME" == ok ]] || failures+=("Ctrl-\\: действие mode.toggle отказало: $OUTCOME")
+    wait_mode "$dir/key-toggle.mode" input || failures+=("Ctrl-\\: $WHY")
+    plate_is "$dir/key-toggle" ВВОД "$input" || failures+=("Ctrl-\\: $WHY")
+    once "$dir" key-toggle || failures+=("Ctrl-\\: $WHY")
+  else
+    failures+=("Ctrl-\\: $WHY")
+  fi
+  fkey "$dir" esc-end "$K_ESC"
+  wait_mode "$dir/esc-end.mode" navigation || failures+=("Esc в конце: $WHY")
+  conclude "$item" "«Демо: поле»: во Вводе плашка «ВВОД», AX «${input}», в Навигации «НАВИ», AX «${nav}», ширина $PLATE_W; щелчок плашки (AXPress) — одна запись ui.receipts mode.toggle от button без отказа, режим input, второй — navigation; Ctrl-\\ в Навигации — одна запись mode.toggle от key, режим input и «ВВОД»"
+}
+
+# Префикс значками клавиш: Space — один значок с ключом status.prefix, Ctrl-w — два с ключами status.prefix.1 и
+# status.prefix.2; Esc и продолжение h убирают префикс, which-key уходит вместе с ним.
+item_status_prefix() {
+  local item=status-prefix dir="$run/status-prefix"
+  log "== $item"
+  failures=()
+  fresh_bench "$item" "$dir"
+  to_front "$dir" "$item"
+  wait_slot "$dir/start" "НАВИ|empty" || failures+=("до клавиш: $WHY")
+  receipts_last "$profile" "$dir/space.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  fkey "$dir" space "$K_SPACE"
+  wait_slot "$dir/space" "НАВИ|prefix:status.prefix=Space" || failures+=("Space: $WHY")
+  fkey "$dir" space-esc "$K_ESC"
+  wait_slot "$dir/space-esc" "НАВИ|empty" || failures+=("Space Esc: $WHY")
+  wk_wait "$dir/space-esc.wk" нет || failures+=("Space Esc: $WHY")
+  no_receipts "$dir" space-esc || failures+=("Space Esc: $WHY")
+  key "$dir/keys.log" "$K_W" control || failures+=("ctrl-w: клавиша не отправлена: $(tail -n 1 "$dir/keys.log")")
+  wait_slot "$dir/ctrl-w" "НАВИ|prefix:status.prefix.1=Ctrl status.prefix.2=w" || failures+=("Ctrl-w: $WHY")
+  fkey "$dir" ctrl-w-esc "$K_ESC"
+  wait_slot "$dir/ctrl-w-esc" "НАВИ|empty" || failures+=("Ctrl-w Esc: $WHY")
+  wk_wait "$dir/ctrl-w-esc.wk" нет || failures+=("Ctrl-w Esc: $WHY")
+  no_receipts "$dir" ctrl-w-esc || failures+=("Ctrl-w Esc: $WHY")
+  receipts_last "$profile" "$dir/h.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  key "$dir/keys.log" "$K_W" control || failures+=("ctrl-w-2: клавиша не отправлена: $(tail -n 1 "$dir/keys.log")")
+  wait_slot "$dir/ctrl-w-2" "НАВИ|prefix:status.prefix.1=Ctrl status.prefix.2=w" || failures+=("второй Ctrl-w: $WHY")
+  fkey "$dir" h "$K_H"
+  if key_receipt "$dir" h panel.focus.left; then
+    [[ "$OUTCOME" == ok ]] || failures+=("Ctrl-w h: действие panel.focus.left отказало: $OUTCOME")
+    wait_focus "$dir/h.layout" "$p_left" || failures+=("Ctrl-w h: $WHY")
+    wait_slot "$dir/h" "НАВИ|empty" || failures+=("Ctrl-w h: $WHY")
+    wk_wait "$dir/h.wk" нет || failures+=("Ctrl-w h: $WHY")
+    once "$dir" h || failures+=("Ctrl-w h: $WHY")
+  else
+    failures+=("Ctrl-w h: $WHY")
+  fi
+  ov_clear "$dir" "$item"
+  conclude "$item" "Space — в слоте один значок «Space» с ключом status.prefix, Esc убирает его без записи кольца и which-key; Ctrl-w — значки «Ctrl» и «w» с ключами status.prefix.1 и status.prefix.2, Esc убирает их без записи; продолжение h — одна запись panel.focus.left от key, фокус слева, слот пуст, which-key снят"
+}
+
+# Порядок слота: уведомление с действием (скрытие проекта) в слоте; префикс Space закрывает его, Esc возвращает
+# уведомление с действием; сообщение отказа Ctrl-w v закрывает его, следующая клавиша h сообщение убирает и
+# уведомление возвращается; «Показать» уведомления возвращает проект, слот пуст. Часы потока стоят от скрытия до
+# снятия уведомления: клавиши пункта дольше времени уведомления в слоте.
+item_status_slot_order() {
+  local item=status-slot-order dir="$run/status-slot-order" t2 p2 title toast deadline seen="?"
+  local said="Правая зона делится одна над другой: Ctrl-w s"
+  log "== $item"
+  failures=()
+  new_project "$item" "$dir" "keyboard-s2-$$"
+  p2="$NEW_PROJECT"
+  title="Проект «keyboard-s2-$$» скрыт из списка"
+  toast="toast:$title|Показать"
+  fresh_bench "$item" "$dir"
+  open_panel "$dir/open-t2" terminal right
+  t2="$PANEL"
+  wait_focus "$dir/open-t2.layout" "$t2" || fatal "$item: $WHY"
+  to_front "$dir" "$item"
+  wait_slot "$dir/start" "НАВИ|empty" || failures+=("до уведомления: $WHY")
+  ui_cmd "$profile" "$dir/hold-on" ui notifications hold on || fatal "$item: часы уведомлений: $WHY"
+  core_cmd "$profile" "$dir/hide" project hide "$p2" --workspace "$ws" || fatal "$item: $WHY"
+  wait_slot "$dir/toast" "НАВИ|$toast" || failures+=("уведомление: $WHY")
+  fkey "$dir" space "$K_SPACE"
+  wait_slot "$dir/space" "НАВИ|prefix:status.prefix=Space" || failures+=("Space над уведомлением: $WHY")
+  fkey "$dir" space-esc "$K_ESC"
+  wait_slot "$dir/space-esc" "НАВИ|$toast" || failures+=("уведомление после префикса: $WHY")
+  wk_wait "$dir/space-esc.wk" нет || failures+=("Space Esc: $WHY")
+  if act "$dir" refused layout.split "$K_W+control" "$K_V"; then
+    [[ "$OUTCOME" == invalid_argument ]] ||
+      failures+=("Ctrl-w v: исход записи кольца — $OUTCOME, ожидался отказ invalid_argument")
+    wait_slot "$dir/refused" "НАВИ|message:$said" || failures+=("сообщение над уведомлением: $WHY")
+  else
+    failures+=("Ctrl-w v: $WHY")
+  fi
+  step "$item" "$dir" next-key panel.focus.left "$p_center" "$K_H"
+  wait_slot "$dir/next-key" "НАВИ|$toast" || failures+=("уведомление после сообщения: $WHY")
+  toast_show_run "$dir"
+  ui_cmd "$profile" "$dir/hold-off" ui notifications hold off || fatal "$item: часы уведомлений: $WHY"
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ctl "$profile" "$dir/notes" --json --timeout "$CTL_TIMEOUT_MS" ui notifications list; then
+      seen="$(jv "$dir/notes.stdout" 'ok.ui.notifications.items[#]' 2>/dev/null || echo "?")"
+      [[ "$seen" != 0 ]] || break
+    fi
+    if (($(now_ms) >= deadline)); then
+      failures+=("после «Показать»: за $MIRROR_MS мс в потоке уведомлений $seen, ожидалось пусто")
+      break
+    fi
+    sleep "$POLL"
+  done
+  wait_slot "$dir/end" "НАВИ|empty" || failures+=("после «Показать»: $WHY")
+  ov_clear "$dir" "$item"
+  conclude "$item" "скрытие проекта — в слоте «${title}» с действием «Показать»; Space закрывает уведомление значком префикса, Esc возвращает уведомление с действием; Ctrl-w v в правой зоне — запись layout.split с отказом и сообщение «${said}» вместо уведомления, h убирает сообщение и уведомление возвращается; «Показать» — запись notification.run от button, проект в списке, поток уведомлений пуст, слот пуст"
+}
+
+# «Показать» уведомления в слоте (AXPress): одна запись notification.run от button без отказа, скрытый проект
+# снова в списке; расхождения — в failures.
+toast_show_run() {
+  local dir="$1" got
+  if ! receipts_last "$profile" "$dir/show.before"; then
+    failures+=("«Показать»: $WHY")
+    return 0
+  fi
+  BEFORE="$LAST"
+  if ! ax_press "$dir" Показать; then
+    failures+=("«Показать»: $WHY")
+    return 0
+  fi
+  if ! wait_receipts "$profile" "$dir/show.receipts" "$BEFORE" 1; then
+    failures+=("«Показать»: $WHY")
+    return 0
+  fi
+  got="$(rc "$dir/show.receipts.stdout" 0 action) от $(rc "$dir/show.receipts.stdout" 0 source), отказ $(rc "$dir/show.receipts.stdout" 0 error)"
+  [[ "$got" == "notification.run от button, отказ нет" ]] ||
+    failures+=("«Показать»: запись кольца «${got}», ожидалась «notification.run от button» без отказа")
+}
+
 prepare
 preconditions
 setup_main
@@ -5528,6 +5888,13 @@ if ((DONE_STAGE >= 13)); then
   item_move_lock
   item_cli_move_current
   item_remove_current_view
+fi
+# Пункты среза 14 (план status-line-v2) идут в своём воркспейсе после пунктов каталога: status-no-hints заводит его.
+if ((DONE_STAGE >= 14)); then
+  item_status_no_hints
+  item_status_mode_badge
+  item_status_prefix
+  item_status_slot_order
 fi
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
