@@ -194,3 +194,40 @@
 ### Рубеж
 
 - `make check-fast PKGS="shellio-e2e"` — `target/runs/20261203-status-line-v2/task-8/check-fast.log`: код 0, `fmt` и `clippy` всего workspace прошли, 14 наборов `shellio-e2e`, 171 тест пройден, 0 упавших.
+
+## Task 9: Рубеж поверхности «Строка статуса»
+
+Итерация 2026-12-03, 19:48–20:35. Сырые данные — `target/runs/20261203-status-line-v2/task-9/`: `check.log`, `check.summary`, `e2e-1.log`, `e2e-1.code`, копии сценариев `*-nowm.sh` и их журналы `*-1.log`, `copies.times`, разбор сверки `keys.py` и его выходы `base.*`, `cur.*`, `new.np`, `gone.np`, `*.lpx`. Код — `903fd573` (задача 8). AeroSpace запущен (pid 46478), исполнитель его не выключает. Экран — только внешний «Redmi 27 NU» (вид 2560×1440, масштаб 2, 60 Гц), встроенного нет. Поверх экрана — окно 68608 процесса `/opt/homebrew/bin/dndmode --watch` (pid 87411): 2560×1440, слой 2147483628, alpha 1.
+
+### Проверки
+
+- `make check` (19:50:53–19:51:34, сборка из кэша) — код 0: `--verify`, `fmt`, `clippy` всего workspace, тесты workspace без проб — 2478 пройдено, 0 упавших.
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`, 19:52:43–19:53:22) — код 2 цели, итог сценариев 1: бандл собран, `single-instance.sh` — код 0 (`target/e2e/single-instance/20261203-195247-79014/`), `appkit.sh` — ошибка исполнения до первого пункта «предусловие: запущен оконный менеджер AeroSpace (pid 46478)» (`target/e2e/appkit/20261203-195321-82607/`), остальные сценарии не запускались.
+- Копии `*-nowm.sh` — из текущих `scripts/e2e/*.sh`, отличия только абсолютный `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)`, как в задаче 37 плана `navigator-panel`. Запуск по одному под `with-latin-input.sh` на бандле прогона `make e2e`, одной фоновой командой инструмента в порядке conformance, keyboard, navigator, appkit, plugins, layout. `appkit` получил `--single-instance` с `result.json` прогона `make e2e`.
+
+### Сверка
+
+`conformance-nowm.sh` (`conformance-1.log`, `target/e2e/conformance/20261203-195330-83868/`, 19:53–20:04) — код 1: `pass` 11 — `cell-override`, `fonts-bundled`, `ck-coverage`, `conform-chrome-titlebar`, `chrome-statusline`, `layout-default`, `layout-zoom`, `tabs-wide`, `status-split-no-room`, `status-wrong-axis`, `status-keymap-error`; `voiceover-speech` — `not_run`; `fail` 53.
+
+- Ключи «состояние|ячейка|поле|ключ» из `report.json` ячеек (`keys.py`): база `20261203-034907-24285` — 4278, прогон — 1678. Ключей `status.*` в прогоне нет ни в одной ячейке ни одного состояния, `unjudged` пуст. `ck-coverage` — `pass` (coverage — код 0 на `layout-all-zones`).
+- Поля `ui.inspect` (всё, кроме `fill`, `icon_mask`, `color`, `underline`) вне `status.*`: база — 1288 ключей, прогон — 1260. Новых нет (`new.np` пуст), значения ожидания и наблюдения у оставшихся совпали с базой (`cur.npv` против `base.npv`). Ушли 28 — `palette-groups` (16) и `palette-providers` (12): они до оракула не дошли (ниже).
+- Состояния, у которых в базе расходилось только `status.*`, по полям `ui.inspect` чисты. 7 из них `pass` во всех ячейках, у 34 остаются только пиксельные поля. Это тёмные ячейки (`::after` частей, маски значков, тон #111415 против #101011), а в светлых — `hints-full` (маска `chrome.zones.right.icon`) и `workspace-edit` (заливки частей и маски строк навигатора под вуалью sheet). Ровно этот класс внешнего экрана записан задачей 37 плана `navigator-panel` (бэклог `conformance-screen-color-profile-not-checked`). На встроенном экране в базе эти состояния расходились только `status.*`.
+- 14 состояний остатка, дошедших до оракула, — только ключи классов таблицы «Остаток сверки» по полям `ui.inspect`, как в базе. Светлые пиксельные ключи сверх базы — та же вуаль sheet внешнего экрана (`add-scan-results`, `root-taken`, `workbench-new`, `project-forget`, `ws-move-block`) и значок закрытия нижней вкладки под переключателем у `workbench-switcher` — класс «Линия вкладки и значок закрытия под плашкой».
+- `conform-ws-cli-move` — `fail` на постусловии «Home: вкладки части 1 зоны center — projects, постусловие — terminal», до оракула не дошёл, как в базе.
+- `conform-palette-groups`, `palette-tab-narrowed`, `palette-no-results`, `palette-providers` — ошибка исполнения пункта: «пара окон (closed), код 1: чужое окно 68608 (PID 87411) над областью снимка». Снимок композиции палитры судит экран, окно `dndmode` его накрывает. В 20:21 окно на месте, повтор копией только этих состояний (`conformance-palette.sh`) не запускался: он дал бы ту же ошибку. Процесс владельца исполнитель не останавливает.
+
+### Остальные сценарии
+
+База — задача 37 плана `navigator-panel` (та же среда: внешний экран, AeroSpace, копии) и формальный прогон задачи 57 (встроенный экран).
+
+- `keyboard-nowm.sh` (`target/e2e/keyboard/20261203-200358-39480/`, 20:04–20:08) — код 3: 49 `pass`, в их числе `status-mode-badge`, `status-no-hints`, `status-prefix`, `status-slot-order`, `field-input`, `filter`. `fail` — `palette-open`, `palette-shadow-click`, `exit-chord-cancel`; `not_run` — `palette-latency` и `palette-latency-345` (экран 60 Гц), `exit-chord-hid`, `folder-drop-hid`.
+- `navigator-nowm.sh` (`target/e2e/navigator/20261203-200807-57299/`, 20:08–20:12) — код 3: 33 `pass`, `fail` — `workspace-popover` («щелчок по кнопке: за 5000 мс ui.overlay не показал») и `home` (`empty-add`, `empty-scan` — то же), `nav-collapse` — необязательный `not_run`.
+- `appkit-nowm.sh` (`target/e2e/appkit/20261203-201222-70733/`, 20:12–20:16) — код 3: 20 `pass`. `fail` тёмного тона внешнего экрана (`snapshot-dark`, `contrast-cells`, `appearance-live`), `tabstrip-regimes` и `key-latency-60` — как в задаче 37. Сверх неё `list-click-label`: «после щелчка по подписи … выбор s0.r00000».
+- `plugins-nowm.sh` (`target/e2e/plugins/20261203-201558-83672/`, 20:16–20:20) — код 3: 25 `pass`, `demo-snapshot` — `fail` тёмной ячейкой (внешний экран), `voiceover-speech` — `not_run`; как в задаче 37.
+- `layout-nowm.sh` (`target/e2e/layout/20261203-201952-89085/`, 20:20–20:21) — код 1: 4 `pass`, `layout-snapshot` — `fail` тёмной ячейкой, `move-drag`, `move-drag-body`, `resize-drag` — `fail` (перетаскивание `CGEvent` не дошло). Затем ошибка исполнения «условие пункта: shellioctl panel move ?» — следствие несделанного перетаскивания.
+- Общее у всех отказов сверх задачи 37: щелчок или перетаскивание `CGEvent` по координатам экрана, в том числе в местах, которых план не касался (галерея `appkit.sh`, полоса вкладок `layout.sh`, кнопка воркспейса). Пункты с AXPress прошли, в их числе четыре пункта строки статуса и нажатия кнопок уведомления. Задача 8 получила те же три отказа `keyboard.sh` и со сценарием HEAD до неё. Предположение — окно `dndmode` поверх экрана: в задаче 37 (2026-12-02, 12:33) палитра и щелчки проходили, тогда снимки композиции палитры ошибки «чужое окно» не давали. Проба попадания `NSWindow.windowNumber(at:)` из `swift` вне приложения вернула 0, перехват не доказан. Строки статуса v2 эти пункты не читают, расхождения v2 в них нет, правка продукта не делалась. Пункт бэклога `e2e-mouse-events-have-no-foreign-overlay-precondition`.
+
+### Исход
+
+- Расхождений `status.*` нет ни в одной ячейке, дошедшей до оракула; `ck-coverage` — `pass`; поля `ui.inspect` 41 состояния, у которых в базе было только `status.*`, чисты; у 14 состояний остатка — только классы таблицы; `ws-cli-move` — на постусловии. Отказа из-за строки статуса v2 нет ни в одном сценарии: устранять в продукте нечего.
+- Не судились в этой среде: пиксельные поля сверки — нет встроенного экрана. Четыре состояния палитры, в их числе `palette-groups` и `palette-providers` остатка, — окно `dndmode` над областью снимка. Щелчки и перетаскивания `CGEvent` в `keyboard.sh`, `navigator.sh`, `appkit.sh`, `layout.sh` и остаток `layout.sh` после `only-bottom` — то же окно. `palette-latency` — экран 60 Гц. Получатель — следующий полный `make e2e`, «Рубеж» 14 (передача в плане).
