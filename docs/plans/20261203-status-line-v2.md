@@ -302,10 +302,10 @@
 **Files:**
 - Modify: `crates/shellio-conformance/src/scene.rs`, `crates/shellio-conformance/src/keys.rs`, `crates/shellio-conformance/tests/library.rs`, `crates/shellio-conformance/tests/cdp.rs`, `crates/shellio-e2e/tests/conform.rs`
 
-- [ ] поле `hints` возможностей плагина сцены, поле `status.hints`, тип подсказки сцены и проверка «больше трёх подсказок» удалены; сцены `p15` и `p17` читаются как раньше
-- [ ] шаблоны `status.hint.*` удалены из таблицы ключей; тесты, которые строили подсказки строки статуса, переписаны на строку v2
-- [ ] ожидания строки статуса рецептов `hints-full` и `hints-partial` сверены с v2 без правки файлов: в списке `statusline` стоит ровно `status.mode`
-- [ ] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- [x] поле `hints` возможностей плагина сцены, поле `status.hints`, тип подсказки сцены и проверка «больше трёх подсказок» удалены; сцены `p15` и `p17` читаются как раньше
+- [x] шаблоны `status.hint.*` удалены из таблицы ключей; тесты, которые строили подсказки строки статуса, переписаны на строку v2
+- [x] ожидания строки статуса рецептов `hints-full` и `hints-partial` сверены с v2 без правки файлов: в списке `statusline` стоит ровно `status.mode`
+- [x] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
 
 ### Task 7: Строка статуса (этап 2): префикс под сверкой и порядок слота
 

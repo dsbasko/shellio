@@ -12,7 +12,7 @@ use shellio_conformance::recipe::{Recipe, Step};
 use shellio_conformance::registry::{
     Inventory, InventoryPlugin, Registry, completeness, done_steps,
 };
-use shellio_conformance::scene::{Capabilities, Scene, StatusHint};
+use shellio_conformance::scene::{Capabilities, Scene};
 use shellio_conformance::validity::{Inputs, Problem, SNAP_SCHEMA, check_registry, tree_stamp};
 use shellio_conformance::{Zone, plans};
 
@@ -528,6 +528,10 @@ fn key_templates_reject_names_ids_and_unknown_paths() {
         "picker.item.4.icon",
         "status.toast.list.row.toast3",
         "status.toast.list.rows.row.1",
+        // Подсказок клавиш в строке статуса v2 нет (ADR-0043).
+        "status.hint.1",
+        "status.hint.1.key.1",
+        "status.hint.1.label",
         "zone.center.part.1.body.table.row.1.name",
         "zone.center.part.1.body.table.head.check.icon",
         "zone.left.part.2.body.list.row.p3",
@@ -1135,10 +1139,7 @@ fn scene_reads_capabilities_absent_commands_and_right_summaries() {
     let mut value: serde_json::Value = serde_json::from_str(P15).unwrap();
     value["status"] = serde_json::json!({"load": "3% CPU · 210 МБ"});
     value["commands_absent"] = serde_json::json!(["palette"]);
-    value["catalog"][0]["capabilities"] = serde_json::json!({
-        "input": true,
-        "hints": [{"key": "Enter", "label": "открыть"}]
-    });
+    value["catalog"][0]["capabilities"] = serde_json::json!({"input": true, "list_keys": true});
     let scene = Scene::parse("s", &value.to_string()).unwrap();
     assert_eq!(scene.status.load.as_deref(), Some("3% CPU · 210 МБ"));
     assert_eq!(scene.commands_absent, ["palette"]);
@@ -1147,11 +1148,12 @@ fn scene_reads_capabilities_absent_commands_and_right_summaries() {
         ["status.mode", "status.load"]
     );
     assert_eq!(
-        scene.catalog[0].capabilities.hints,
-        [StatusHint {
-            key: "Enter".to_owned(),
-            label: "открыть".to_owned(),
-        }]
+        scene.catalog[0].capabilities,
+        Capabilities {
+            input: true,
+            list_keys: true,
+            ..Capabilities::default()
+        }
     );
     // Запись без возможностей и без отсутствующих действий остаётся прежней сценой P1.5.
     let back = serde_json::to_value(Scene::parse("s", SCENE).unwrap()).unwrap();
@@ -1166,11 +1168,12 @@ fn scene_rejects_bad_capabilities_and_absent_commands() {
         edit(&mut value);
         Scene::parse("s", &value.to_string()).unwrap_err().reason
     };
+    // Подсказок строки статуса у плагина и у сцены нет (ADR-0043): поле — неизвестное.
     let hint = serde_json::json!({"key": "j", "label": "вниз"});
-    let reason = with(&|v| {
-        v["catalog"][0]["capabilities"] = serde_json::json!({"hints": [hint, hint, hint, hint]});
-    });
-    assert!(reason.contains("подсказок"), "{reason}");
+    let reason = with(&|v| v["catalog"][0]["capabilities"] = serde_json::json!({"hints": [hint]}));
+    assert!(reason.contains("hints"), "{reason}");
+    let reason = with(&|v| v["status"] = serde_json::json!({"hints": [hint]}));
+    assert!(reason.contains("hints"), "{reason}");
     let reason = with(&|v| v["catalog"][0]["capabilities"] = serde_json::json!({"typing": true}));
     assert!(reason.contains("typing"), "{reason}");
     let reason = with(&|v| v["commands_absent"] = serde_json::json!(["palette", "palette"]));

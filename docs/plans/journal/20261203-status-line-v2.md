@@ -100,3 +100,27 @@
 ### Рубеж
 
 - Полный `make check` — `target/runs/20261203-status-line-v2/task-5/check.log`: код 0, 2476 тестов пройдено, 0 упавших. `coverage_subcommand_passes_the_recorded_p15_window` и все 46 тестов `--test conform` проходят; красных тестов предусловия больше нет, другого упавшего теста нет.
+
+## Task 6: Строка статуса (этап 2): сцена и ключи без подсказок
+
+### Код
+
+- `crates/shellio-conformance/src/scene.rs`: удалены поле `Capabilities::hints`, поле `SceneStatus::hints`, тип `StatusHint` и проверка «больше трёх подсказок» в `Scene::check`. Обе структуры остаются `deny_unknown_fields`: сцена с полем `hints` теперь отвергается как с неизвестным полем.
+- `crates/shellio-conformance/src/keys.rs`: шаблоны `status.hint.{n}`, `.key`, `.key.{n}`, `.label` удалены из таблицы ключей.
+- Правило `kind_of` «`span` с номером после `.hint.` — группа» (`src/cdp.rs`) остаётся: его использует подвал палитры `palette.footer.hint.{n}`; комментарий называет теперь подвал палитры, а не строку статуса.
+- `crates/shellio-e2e/tests/conform.rs` подсказок не читал: правка не понадобилась.
+
+### Тесты
+
+- `tests/library.rs`: шаблоны `status.hint.1`, `status.hint.1.key.1`, `status.hint.1.label` добавлены в отвергаемые ключи; разбор возможностей плагина проверяет `input` и `list_keys` вместо подсказки; отказ «больше трёх подсказок» заменён отказом неизвестного поля `hints` у возможностей плагина и у `status` сцены.
+- `src/keys.rs` и `tests/cdp.rs`: проверки вида узла по ключу `status.hint.*` переписаны на ключи подвала палитры (`palette.footer.hint.*`), принадлежность поверхности палитре — на `status.message`.
+- Сцены `conformance/scenes/p15.json` и `p17.json` поле `hints` не задают и читаются без изменений (тесты разбора сцен проходят).
+
+### Рецепты `hints-full` и `hints-partial`
+
+- Сверены без правки файлов: в `post.composition.statusline` обоих рецептов стоит ровно `["status.mode"]`, как отдаёт `SceneStatus::controls` сцены без `load`.
+
+### Рубеж
+
+- Первый запуск `make check-fast PKGS="shellio-conformance shellio-e2e"` упал на `cargo fmt --check` (длинные строки `tests/cdp.rs`); после `cargo fmt` повтор — `target/runs/20261203-status-line-v2/task-6/check-fast.log`: код 0, `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 0 упавших.
+

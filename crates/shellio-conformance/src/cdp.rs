@@ -66,7 +66,7 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "button" => ElementKind::Control,
         // Крестик вкладки — контрол, хотя прототип рисует его строчным элементом со значком.
         "span" if last == "close" => ElementKind::Control,
-        // Подсказка строки статуса — группа из клавиш и подписи, а не текст.
+        // Подсказка подвала палитры — группа из клавиш и подписи, а не текст.
         "span" if numbered(".hint.") => ElementKind::Container,
         // Уведомление строки статуса — группа с линией слева, точка тона своего текста не несёт.
         "span" if matches!(ck, "status.toast" | "status.toast.tone") => ElementKind::Container,

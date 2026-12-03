@@ -62,9 +62,8 @@ pub struct SearchRow {
     pub title: String,
 }
 
-/// Возможности плагина в поставленном продукте: от них зависят режим клавиатуры и подсказки
-/// строки статуса. Без поля плагин ввода не принимает, списка и фильтра не объявляет, своих
-/// подсказок не даёт.
+/// Возможности плагина в поставленном продукте: от них зависит режим клавиатуры. Без поля плагин
+/// ввода не принимает, списка и фильтра не объявляет.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
@@ -77,9 +76,6 @@ pub struct Capabilities {
     /// Панель принимает фильтр (`filter` манифеста).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub filter: bool,
-    /// Свои подсказки панели в строке статуса, не больше трёх (ADR-0023).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hints: Vec<StatusHint>,
 }
 
 impl Capabilities {
@@ -148,14 +144,6 @@ pub enum StatusMode {
     Input,
 }
 
-/// Подсказка строки статуса: клавиши и подпись.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StatusHint {
-    pub key: String,
-    pub label: String,
-}
-
 /// Сводки строки статуса: их задаёт сцена, а не демо-мир прототипа. Чего сцена не назвала, того
 /// в строке нет.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,8 +155,6 @@ pub struct SceneStatus {
     /// Сообщение слота строки статуса.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hints: Vec<StatusHint>,
     /// Сводка правой части строки: нагрузка приложения целиком, готовый текст. Других сводок
     /// справа у сцены нет: чего сцена не назвала, того правая часть не показывает.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -513,9 +499,6 @@ impl Scene {
             }
             if plugin.min_size.width == 0 || plugin.min_size.height == 0 {
                 return Err(format!("плагин «{}»: пустой min_size", plugin.id));
-            }
-            if plugin.capabilities.hints.len() > 3 {
-                return Err(format!("плагин «{}»: больше трёх подсказок", plugin.id));
             }
             let mut rows = BTreeSet::new();
             for row in &plugin.search {

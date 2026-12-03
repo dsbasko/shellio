@@ -95,10 +95,6 @@ pub const TEMPLATES: &[&str] = &[
     "status",
     "status.mode",
     "status.message",
-    "status.hint.{n}",
-    "status.hint.{n}.key",
-    "status.hint.{n}.key.{n}",
-    "status.hint.{n}.label",
     "status.load",
     "status.load.label",
     "status.load.value",
@@ -589,7 +585,10 @@ mod tests {
             assert!(check_key(key).is_err(), "{key}");
         }
         // Кнопкой становится только кнопка строки: подпись с номером в другом месте — текст.
-        assert_eq!(kind_of("span", "status.hint.1.key.2"), ElementKind::Text);
+        assert_eq!(
+            kind_of("span", "palette.footer.hint.1.key.2"),
+            ElementKind::Text
+        );
         assert_eq!(
             kind_of("span", "zone.left.part.1.body.empty.action.1"),
             ElementKind::Text
@@ -1071,7 +1070,7 @@ mod tests {
             assert!(Surface::Palette.owns(key), "{key}");
         }
         assert!(check_key("palette.row.1").is_err());
-        assert!(!Surface::Palette.owns("status.hint.1"));
+        assert!(!Surface::Palette.owns("status.message"));
         assert!(!Surface::Palette.owns("palettes"));
         assert_eq!(kind_of("div", "palette"), ElementKind::Plate);
         assert_eq!(kind_of("span", "palette.category"), ElementKind::Badge);

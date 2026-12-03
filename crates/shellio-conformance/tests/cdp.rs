@@ -529,10 +529,19 @@ fn kinds_of_layout_keys() {
         ElementKind::Plate
     );
     assert_eq!(kind_of("div", "picker"), ElementKind::Plate);
-    // Подсказка строки статуса — группа, её подпись — текст, клавиша — плашка.
-    assert_eq!(kind_of("span", "status.hint.2"), ElementKind::Container);
-    assert_eq!(kind_of("em", "status.hint.2.label"), ElementKind::Text);
-    assert_eq!(kind_of("kbd", "status.hint.2.key.1"), ElementKind::Badge);
+    // Подсказка подвала палитры — группа, её подпись — текст, клавиша — плашка.
+    assert_eq!(
+        kind_of("span", "palette.footer.hint.2"),
+        ElementKind::Container
+    );
+    assert_eq!(
+        kind_of("em", "palette.footer.hint.2.label"),
+        ElementKind::Text
+    );
+    assert_eq!(
+        kind_of("kbd", "palette.footer.hint.2.key.1"),
+        ElementKind::Badge
+    );
     assert_eq!(kind_of("span", "status.message"), ElementKind::Text);
     // Сегменты и флажки каталога — плитки, подпись сегмента — текст.
     for ck in [
