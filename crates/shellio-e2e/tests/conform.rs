@@ -9,8 +9,8 @@ use shellio_conformance::fields::{Field, is_ring};
 use shellio_conformance::passport::{Element, Passport};
 use shellio_conformance::registry::Registry;
 use shellio_e2e::conform::{
-    BUNDLED_FONTS, Mismatch, Product, Report, Snapshot, SnapshotKind, Staged, Tolerances, coverage,
-    free_strip, judge, sheet_veil, snapshot_stage,
+    BUNDLED_FONTS, Cover, Mismatch, Product, Report, Snapshot, SnapshotKind, Staged, Tolerances,
+    coverage, free_strip, judge, sheet_veil, snapshot_stage,
 };
 use shellio_e2e::css::Rgb;
 
@@ -1604,6 +1604,45 @@ fn conform_on_white(
     (code, report, [passport_arg, inspect, window, png])
 }
 
+/// Отчёт подкоманды перечисляет закрытые поля отдельно, а код выносится как без них: 1 — только
+/// при поле без суждения, 3 — только при расхождении.
+#[test]
+fn conform_subcommand_lists_covered_fields_and_keeps_its_code() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("каталог: {e}"));
+    let (code, report, _) = conform_on_white(dir.path(), "workspace-popover", |_| {});
+    let list = |name: &str| report[name].as_array().cloned().unwrap_or_default();
+    let covered = list("covered");
+    for ((ck, _), field, cover) in [
+        (CENTER_LINE, "underline", "plate"),
+        (CENTER_CLOSE, "icon_mask", "plate"),
+        (CHEVRON, "color", "shadow"),
+    ] {
+        assert!(
+            covered.iter().any(|c| c["ck"] == ck
+                && c["field"] == field
+                && c["cover"] == cover
+                && c["plate"] == POPOVER),
+            "{ck}: {report:#}"
+        );
+        for name in ["mismatches", "unjudged"] {
+            assert!(
+                list(name)
+                    .iter()
+                    .all(|m| m["ck"] != ck || m["field"] != field),
+                "{name} {ck}"
+            );
+        }
+    }
+    let expected = if !list("unjudged").is_empty() {
+        1
+    } else if !list("mismatches").is_empty() {
+        3
+    } else {
+        0
+    };
+    assert_eq!(code, Some(expected), "{report:#}");
+}
+
 /// Отрицательные случаи оракула подкомандой: правка годного дерева даёт код 3, а отчёт называет
 /// поле, которого без правки в нём нет.
 #[test]
@@ -1951,6 +1990,194 @@ fn part_veil_under_the_sheet_is_judged_with_the_scrim_share() {
     // Ожидание паспорта без затемнения.
     let (_, undimmed) = staged_under(&registry, state, &passport, &tree, [239, 237, 232], 0.22);
     assert_eq!(flagged(&undimmed), parts);
+}
+
+/// Закрытие поля снимка: плашка и вид закрытия или `None`, если поле не закрыто.
+fn cover_of(staged: &Staged, (ck, field): (&str, Field)) -> Option<(String, Cover)> {
+    staged
+        .covered
+        .iter()
+        .find(|c| c.ck == ck && c.field == field)
+        .map(|c| (c.plate.clone(), c.cover))
+}
+
+/// Судилось ли поле снимка: дало расхождение или осталось без суждения, но не закрыто.
+fn judged_field(staged: &Staged, (ck, field): (&str, Field)) -> bool {
+    cover_of(staged, (ck, field)).is_none()
+        && (staged
+            .mismatches
+            .iter()
+            .any(|m| m.ck == ck && m.field == field)
+            || staged
+                .unjudged
+                .iter()
+                .any(|u| u.ck == ck && u.field == field))
+}
+
+fn element_mut<'a>(passport: &'a mut Passport, ck: &str) -> &'a mut Element {
+    passport
+        .elements
+        .iter_mut()
+        .find(|e| e.ck == ck)
+        .unwrap_or_else(|| panic!("нет элемента {ck}"))
+}
+
+const POPOVER: &str = "chrome.workspace.popover";
+const CENTER_LINE: (&str, Field) = ("zone.center.part.1.tabs.tab.1::after", Field::Underline);
+const CENTER_CLOSE: (&str, Field) = ("zone.center.part.1.tabs.tab.1.close.icon", Field::IconMask);
+const CHEVRON: (&str, Field) = ("chrome.workspace.chevron", Field::Color);
+
+/// Линия и маска под плашкой поповера закрыты ею, шеврон над плашкой — под её тенью: в итоге
+/// стадии они только в списке закрытых, на одноцветном снимке без плашки они расходятся.
+#[test]
+fn fields_under_an_overlay_plate_and_its_shadow_are_covered_not_judged() {
+    let state = "workspace-popover";
+    for cell in CELLS {
+        let passport = passport(state, cell);
+        let tree = mirror(&passport);
+        let (_, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+        for ck in [CENTER_LINE, CENTER_CLOSE] {
+            assert_eq!(
+                cover_of(&staged, ck),
+                Some((POPOVER.to_owned(), Cover::Plate)),
+                "{cell} {ck:?}"
+            );
+        }
+        assert_eq!(
+            cover_of(&staged, CHEVRON),
+            Some((POPOVER.to_owned(), Cover::Shadow)),
+            "{cell}"
+        );
+        for ck in [CENTER_LINE, CENTER_CLOSE, CHEVRON] {
+            assert!(!judged_field(&staged, ck), "{cell} {ck:?}");
+        }
+        let reasons: Vec<&str> = staged.covered.iter().map(|c| c.reason.as_str()).collect();
+        assert!(reasons.contains(&"закрыто наложением «chrome.workspace.popover»"));
+        assert!(reasons.contains(&"под тенью наложения «chrome.workspace.popover»"));
+        // Тот же паспорт со скрытой плашкой: линия, маска и цвет шеврона судятся как раньше.
+        let mut open = passport.clone();
+        element_mut(&mut open, POPOVER).visible = false;
+        let (_, bare) = staged_in(state, &open, &tree, [255, 255, 255]);
+        assert!(bare.covered.is_empty(), "{cell}: {:#?}", bare.covered);
+        for ck in [CENTER_LINE, CENTER_CLOSE, CHEVRON] {
+            assert!(judged_field(&bare, ck), "{cell} {ck:?}");
+        }
+    }
+}
+
+/// Участок цвета под самой плашкой закрыт её кадром, а не тенью: кадр проверяется раньше.
+#[test]
+fn colour_area_under_the_plate_is_covered_by_the_plate_before_its_shadow() {
+    let state = "workspace-popover";
+    let mut passport = passport(state, "light-normal");
+    let plate = element_mut(&mut passport, POPOVER);
+    plate.frame.h += plate.frame.y - 10.0;
+    plate.frame.y = 10.0;
+    let tree = mirror(&passport);
+    let (_, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+    assert_eq!(
+        cover_of(&staged, CHEVRON),
+        Some((POPOVER.to_owned(), Cover::Plate))
+    );
+}
+
+/// Плашка, которая закрывает вкладку в стороне от столбца серии, линию не закрывает, а её потомки
+/// не закрыты своей плашкой.
+#[test]
+fn plate_beside_the_series_column_and_the_plate_subtree_are_judged() {
+    let state = "workspace-popover";
+    let mut passport = passport(state, "dark-normal");
+    let tab = passport
+        .elements
+        .iter()
+        .find(|e| e.ck == "zone.center.part.1.tabs.tab.1")
+        .map(|e| e.frame)
+        .unwrap_or_else(|| panic!("вкладка"));
+    let plate = element_mut(&mut passport, POPOVER);
+    // Правый край плашки — внутри вкладки, но левее её середины.
+    plate.frame.w = tab.x + tab.w / 4.0 - plate.frame.x;
+    plate.shadow.clear();
+    let tree = mirror(&passport);
+    let (report, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+    assert_eq!(cover_of(&staged, CENTER_LINE), None);
+    assert!(judged_field(&staged, CENTER_LINE));
+    // Потомки плашки лежат над ней: значки строк судятся, маски нет — без суждения.
+    let rows: Vec<&str> = report
+        .snapshot
+        .iter()
+        .filter(|c| c.ck.starts_with("chrome.workspace.popover.") && c.kind == SnapshotKind::Mask)
+        .map(|c| c.ck.as_str())
+        .collect();
+    assert!(!rows.is_empty());
+    for ck in rows {
+        assert!(judged_field(&staged, (ck, Field::IconMask)), "{ck}");
+    }
+}
+
+/// Закрытый маской значок по-прежнему судится полями `ui.inspect`: сдвиг узла — расхождение кадра.
+#[test]
+fn inspect_fields_of_a_covered_element_are_judged_as_before() {
+    let state = "workbench-switcher";
+    let passport = passport(state, "light-normal");
+    let mut tree = mirror(&passport);
+    let x = node(&mut tree, CENTER_CLOSE.0)["frame"]["x"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("кадр"));
+    node(&mut tree, CENTER_CLOSE.0)["frame"]["x"] = json!(x + 3.0);
+    let (report, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+    assert_eq!(
+        cover_of(&staged, CENTER_CLOSE),
+        Some(("chrome.switcher".to_owned(), Cover::Plate))
+    );
+    assert!(
+        fields(&report, CENTER_CLOSE.0).contains(&Field::Frame),
+        "{:#?}",
+        report.mismatches
+    );
+}
+
+/// Вуаль части в досягаемости тени переключателя закрыта тенью; та же вуаль при тени, которая
+/// до неё не достаёт, и вуаль правой части вне досягаемости судятся как раньше.
+#[test]
+fn veil_within_the_shadow_reach_is_covered_and_beyond_it_is_judged() {
+    let state = "workbench-switcher";
+    let bottom = ("zone.bottom.part.1::after", Field::Fill);
+    let right = ("zone.right.part.1::after", Field::Fill);
+    for cell in CELLS {
+        let passport = passport(state, cell);
+        let tree = mirror(&passport);
+        let (_, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+        assert_eq!(
+            cover_of(&staged, bottom),
+            Some(("chrome.switcher".to_owned(), Cover::Shadow)),
+            "{cell}"
+        );
+        assert!(judged_field(&staged, right), "{cell}");
+        let mut short = passport.clone();
+        for shadow in &mut element_mut(&mut short, "chrome.switcher").shadow {
+            shadow.blur = 2.0;
+            shadow.y = 0.0;
+        }
+        let (_, staged) = staged_in(state, &short, &tree, [255, 255, 255]);
+        assert_eq!(cover_of(&staged, bottom), None, "{cell}");
+        assert!(judged_field(&staged, bottom), "{cell}");
+    }
+}
+
+/// Затемнение sheet плашкой не считается: вуали частей под ним вне досягаемости тени sheet не
+/// закрыты и судятся с долей затемнения.
+#[test]
+fn sheet_scrim_is_not_an_overlay_plate() {
+    let state = "workspace-edit";
+    for cell in CELLS {
+        let passport = passport(state, cell);
+        let (_, staged) = staged_in(state, &passport, &mirror(&passport), [255, 255, 255]);
+        for ck in ["zone.bottom.part.1::after", "zone.right.part.1::after"] {
+            assert_eq!(cover_of(&staged, (ck, Field::Fill)), None, "{cell} {ck}");
+            assert!(judged_field(&staged, (ck, Field::Fill)), "{cell} {ck}");
+        }
+        assert!(staged.covered.iter().all(|c| c.plate == "sheet"), "{cell}");
+    }
 }
 
 /// Состояние без `sheet.dim` доля затемнения не трогает: итог стадии снимка тот же при любой доле.

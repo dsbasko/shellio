@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use shellio_conformance::Zone;
 use shellio_conformance::fields::{self, Applicability, ElementKind, Field, Judgement};
-use shellio_conformance::keys::{check_key, glob_matches};
+use shellio_conformance::keys::{check_key, glob_matches, overlay_plate};
 use shellio_conformance::mask::{ICON_FG, Mask, PixelClip, backdrop, foreground};
 use shellio_conformance::passport::{Element, Passport, Rect, Rgba, Shadow, Side};
 use shellio_conformance::registry::{Exception, Registry, Surface};
@@ -1568,11 +1568,190 @@ pub struct Unjudged {
     pub reason: String,
 }
 
+/// Чем наложение закрывает участок меры поля снимка.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cover {
+    /// Участок пересекается с кадром плашки наложения.
+    Plate,
+    /// Участок цвета лежит в досягаемости внешней тени плашки.
+    Shadow,
+}
+
+/// Поле снимка, закрытое наложением: по снимку не судится, но и ошибкой исполнения не является
+/// (ADR-0037, правила «Закрытое наложением» и «Под тенью наложения»).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Covered {
+    pub ck: String,
+    pub field: Field,
+    pub kind: SnapshotKind,
+    /// Ключ плашки наложения.
+    pub plate: String,
+    pub cover: Cover,
+    pub reason: String,
+}
+
 /// Итог стадии снимка.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Staged {
     pub mismatches: Vec<Mismatch>,
     pub unjudged: Vec<Unjudged>,
+    pub covered: Vec<Covered>,
+}
+
+/// Основа полупрозрачного слоя части (вуаль, тон плитки) и участок, где он судится: свободный
+/// промежуток строки вкладок плитки в координатах паспорта. Основа — полоса вкладок, а в полосе
+/// без свободного места — её вкладка с собственной непрозрачной заливкой (активная). В узкой части
+/// места нет и у сжатой вкладки: тогда основа — заглушка на месте тела, её поля свободны. У пустой
+/// части полосы нет: основа — её тело, свободное вокруг блока пустого состояния.
+fn veil_base(product: &Product, ck: &str) -> Option<(Rect, Rgba)> {
+    let owner = ck.strip_suffix("::after")?;
+    let strip = format!("{owner}.tabs");
+    let tab = format!("{strip}.tab.");
+    let stub = format!("{owner}.body.stub");
+    let vacant = format!("{owner}.body");
+    let is_vacant = product
+        .keyed(&format!("{vacant}.empty"))
+        .is_some_and(|n| n.visible);
+    let rank = |key: &str| {
+        if key == strip {
+            Some(0)
+        } else if key
+            .strip_prefix(tab.as_str())
+            .is_some_and(|rest| !rest.contains('.'))
+        {
+            Some(1)
+        } else if key == stub {
+            Some(2)
+        } else {
+            (is_vacant && key == vacant).then_some(3)
+        }
+    };
+    let mut bases: Vec<(u8, &Node)> = product
+        .components
+        .iter()
+        .filter(|n| n.visible)
+        .filter_map(|n| Some((rank(n.ck.as_deref()?)?, n)))
+        .collect();
+    bases.sort_by_key(|(rank, _)| *rank);
+    bases.into_iter().find_map(|(_, n)| {
+        let base = n.style.as_ref()?.fill.filter(|fill| fill.a >= 1.0)?;
+        Some((free_strip(product, n).ok()?, base))
+    })
+}
+
+/// Столбец серии линии под вкладкой ([`underline_mismatch`]) в точках паспорта: один пиксель
+/// снимка шириной, от [`ABOVE`] над низом вкладки до [`BELOW`] под ним.
+fn underline_column(tab: &Rect, scale: f64) -> Rect {
+    let bottom = tab.y + tab.h;
+    Rect {
+        x: ((tab.x + tab.w / 2.0) * scale).floor() / scale,
+        y: bottom - ABOVE,
+        w: 1.0 / scale,
+        h: ABOVE + BELOW,
+    }
+}
+
+/// Участок, который стадия снимка мерит у поля, в координатах паспорта: столбец серии линии, кадр
+/// маски значка, участок цвета. `None` — поле не мерится участком или участка нет (тогда суждение
+/// само называет отказ).
+fn measure_area(
+    check: &SnapshotCheck,
+    element: Option<&Element>,
+    node: Option<&Node>,
+    product: &Product,
+    scale: f64,
+) -> Option<Rect> {
+    match (check.kind, check.field) {
+        (SnapshotKind::Mask | SnapshotKind::IconColor, _) => node.map(|n| product.frame(n)),
+        (SnapshotKind::Region, Field::Fill) => {
+            let element = element?;
+            if element.fill?.a < 1.0 {
+                veil_base(product, &check.ck).map(|(gap, _)| gap)
+            } else {
+                Some(node.map_or(element.frame, |n| product.frame(n)))
+            }
+        }
+        (SnapshotKind::Underline, _) => check
+            .ck
+            .strip_suffix("::after")
+            .and_then(|tab| product.keyed(tab))
+            .filter(|n| n.visible)
+            .map(|tab| underline_column(&product.frame(tab), scale)),
+        (SnapshotKind::Region, _) | (SnapshotKind::ButtonTitleInk, _) => None,
+    }
+}
+
+/// Пересекаются ли участки площадью: касание краем пересечением не считается.
+fn overlaps(a: &Rect, b: &Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/// Лежит ли элемент в поддереве плашки: сама плашка, её потомки по цепочке родителей паспорта и
+/// её псевдоэлементы.
+fn inside(passport: &Passport, element: &Element, plate: &str) -> bool {
+    let own = |ck: &str| {
+        ck == plate
+            || ck
+                .strip_prefix(plate)
+                .is_some_and(|rest| rest.starts_with('.') || rest.starts_with("::"))
+    };
+    let mut current = Some(element);
+    while let Some(e) = current {
+        if own(&e.ck) {
+            return true;
+        }
+        current = e.parent.as_deref().and_then(|p| judge_parent(passport, p));
+    }
+    false
+}
+
+/// Досягаемость внешних теней плашки: кадр, сдвинутый на смещение тени и расширенный на её
+/// размытие и разлёт.
+fn shadow_reach(plate: &Element) -> impl Iterator<Item = Rect> + '_ {
+    plate
+        .shadow
+        .iter()
+        .filter(|s| !s.inset && s.color.a > 0.0)
+        .map(|s| {
+            let grow = s.blur + s.spread;
+            Rect {
+                x: plate.frame.x + s.x - grow,
+                y: plate.frame.y + s.y - grow,
+                w: plate.frame.w + 2.0 * grow,
+                h: plate.frame.h + 2.0 * grow,
+            }
+        })
+}
+
+/// Наложение над участком меры поля: видимая плашка [`overlay_plate`], которая стоит выше
+/// элемента по слоям (позже в паспорте: съёмщик пишет элементы в порядке документа, а наложения
+/// лежат после окна) и не содержит его. Сначала кадр плашки, затем — только у участка цвета —
+/// досягаемость её тени.
+fn overlay_over(
+    passport: &Passport,
+    check: &SnapshotCheck,
+    area: &Rect,
+) -> Option<(String, Cover)> {
+    let at = passport.elements.iter().position(|e| e.ck == check.ck)?;
+    let element = &passport.elements[at];
+    let plates: Vec<&Element> = passport.elements[at + 1..]
+        .iter()
+        .filter(|plate| overlay_plate(&plate.ck) && !hidden(passport, plate))
+        .filter(|plate| !inside(passport, element, &plate.ck))
+        .collect();
+    if let Some(plate) = plates.iter().find(|plate| overlaps(area, &plate.frame)) {
+        return Some((plate.ck.clone(), Cover::Plate));
+    }
+    let colour = matches!(
+        (check.kind, check.field),
+        (SnapshotKind::Region, Field::Fill) | (SnapshotKind::IconColor, _)
+    );
+    plates
+        .iter()
+        .filter(|_| colour)
+        .find(|plate| shadow_reach(plate).any(|reach| overlaps(area, &reach)))
+        .map(|plate| (plate.ck.clone(), Cover::Shadow))
 }
 
 /// Стадия снимка: судит поля [`Report::snapshot`] по снимку окна. Маска значка — против эталонной
@@ -1583,8 +1762,9 @@ pub struct Staged {
 /// свободного промежутка строки вкладок ([`free_strip`]) против заливки полосы продукта под
 /// заливкой псевдоэлемента паспорта; в полосе без промежутка основа — вкладка, затем заглушка на
 /// месте тела. Ожидание участка окна владельца под затемнением sheet — под [`sheet_veil`], как и
-/// фон, против которого ищутся чернила значка. Поле, которому не хватило входа, попадает в
-/// [`Staged::unjudged`].
+/// фон, против которого ищутся чернила значка. Поле, чей участок меры закрыт плашкой наложения
+/// или лежит под её тенью, попадает в [`Staged::covered`] и не судится; поле, которому не хватило
+/// входа, попадает в [`Staged::unjudged`].
 pub fn snapshot_stage(
     passport: &Passport,
     product: &Product,
@@ -1601,6 +1781,23 @@ pub fn snapshot_stage(
         let element = judge_parent(passport, ck);
         let node = product.keyed(ck).filter(|n| n.visible);
         let veil = sheet_veil(passport, ck, snapshot.scrim);
+        let cover = measure_area(check, element, node, product, snapshot.scale)
+            .and_then(|area| overlay_over(passport, check, &area));
+        if let Some((plate, cover)) = cover {
+            let reason = match cover {
+                Cover::Plate => format!("закрыто наложением «{plate}»"),
+                Cover::Shadow => format!("под тенью наложения «{plate}»"),
+            };
+            staged.covered.push(Covered {
+                ck: ck.to_owned(),
+                field: check.field,
+                kind: check.kind,
+                plate,
+                cover,
+                reason,
+            });
+            continue;
+        }
         let judged: Result<Option<Mismatch>, String> = match (check.kind, check.field) {
             (SnapshotKind::Mask, _) => {
                 node.ok_or_else(|| "нет узла продукта".to_owned())
@@ -1640,79 +1837,35 @@ pub fn snapshot_stage(
                 _ => Err("нет пары подписи".to_owned()),
             },
             (SnapshotKind::Region, Field::Fill) => match element.and_then(|e| Some((e, e.fill?))) {
-                Some((_, tint)) if tint.a < 1.0 => {
-                    // Вуаль и тон плитки лежат над всей плиткой: судятся там, где основа под
-                    // ними известна, — на свободном промежутке строки вкладок.
-                    // Основа — полоса вкладок, а в полосе без свободного места — её вкладка с
-                    // собственной непрозрачной заливкой (активная). В узкой части места нет и у
-                    // сжатой вкладки: тогда основа — заглушка на месте тела, её поля свободны.
-                    let found = ck.strip_suffix("::after").and_then(|owner| {
-                        let strip = format!("{owner}.tabs");
-                        let tab = format!("{strip}.tab.");
-                        let stub = format!("{owner}.body.stub");
-                        // У пустой части полосы нет: основа — её тело, свободное вокруг блока
-                        // пустого состояния.
-                        let vacant = format!("{owner}.body");
-                        let is_vacant = product
-                            .keyed(&format!("{vacant}.empty"))
-                            .is_some_and(|n| n.visible);
-                        // Порядок основ: полоса, затем вкладки по порядку узлов, затем заглушка,
-                        // затем тело пустой части.
-                        let rank = |key: &str| {
-                            if key == strip {
-                                Some(0)
-                            } else if key
-                                .strip_prefix(tab.as_str())
-                                .is_some_and(|rest| !rest.contains('.'))
-                            {
-                                Some(1)
-                            } else if key == stub {
-                                Some(2)
-                            } else {
-                                (is_vacant && key == vacant).then_some(3)
-                            }
-                        };
-                        let mut bases: Vec<(u8, &Node)> = product
-                            .components
-                            .iter()
-                            .filter(|n| n.visible)
-                            .filter_map(|n| Some((rank(n.ck.as_deref()?)?, n)))
-                            .collect();
-                        bases.sort_by_key(|(rank, _)| *rank);
-                        bases.into_iter().find_map(|(_, n)| {
-                            let base = n.style.as_ref()?.fill.filter(|fill| fill.a >= 1.0)?;
-                            Some((free_strip(product, n).ok()?, base))
+                Some((_, tint)) if tint.a < 1.0 => match veil_base(product, ck) {
+                    Some((gap, base)) => {
+                        region_median(&gap, snapshot.scale, snapshot.pixel).map(|median| {
+                            let over = blend(
+                                Rgb::new(base.r, base.g, base.b),
+                                Tint {
+                                    color: Rgb::new(tint.r, tint.g, tint.b),
+                                    alpha: tint.a,
+                                },
+                            );
+                            let expected = veiled(
+                                Rgba {
+                                    r: over.r,
+                                    g: over.g,
+                                    b: over.b,
+                                    a: 1.0,
+                                },
+                                veil,
+                            );
+                            fill_mismatch(ck, Field::Fill, expected, median)
                         })
-                    });
-                    match found {
-                        Some((gap, base)) => region_median(&gap, snapshot.scale, snapshot.pixel)
-                            .map(|median| {
-                                let over = blend(
-                                    Rgb::new(base.r, base.g, base.b),
-                                    Tint {
-                                        color: Rgb::new(tint.r, tint.g, tint.b),
-                                        alpha: tint.a,
-                                    },
-                                );
-                                let expected = veiled(
-                                    Rgba {
-                                        r: over.r,
-                                        g: over.g,
-                                        b: over.b,
-                                        a: 1.0,
-                                    },
-                                    veil,
-                                );
-                                fill_mismatch(ck, Field::Fill, expected, median)
-                            }),
-                        None => Err(
-                            "полупрозрачный участок судится по строке вкладок плитки: у полосы, \
+                    }
+                    None => Err(
+                        "полупрозрачный участок судится по строке вкладок плитки: у полосы, \
                              её вкладок и заглушки тела нет непрозрачной заливки со свободным \
                              промежутком"
-                                .to_owned(),
-                        ),
-                    }
-                }
+                            .to_owned(),
+                    ),
+                },
                 Some((element, fill)) => {
                     let frame = node.map_or(element.frame, |n| product.frame(n));
                     region_median(&frame, snapshot.scale, snapshot.pixel)

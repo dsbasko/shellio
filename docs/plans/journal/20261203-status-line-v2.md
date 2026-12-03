@@ -436,3 +436,38 @@
 
 - `make check-fast PKGS="shellio-conformance shellio-e2e"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 268 пройдено, 0 упавших. Записи окна `crates/shellio-e2e/tests/fixtures/conform/` не переснимались: тест `conform` прошёл.
 - Пункт бэклога `passport-percent-radius-read-as-zero.md` удалён.
+
+## Task 16: Остаток: мера (этап 4): закрытое и затенённое наложением
+
+Сырые данные — `target/runs/20261203-status-line-v2/task-16/`: `covered-mirror.tsv` (закрытые поля всех паспортов на зеркале паспорта, временным тестом, который в коммит не вошёл), `check-fast.log`.
+
+### Правило
+
+- Стадия снимка (`conform::snapshot_stage`) до суждения поля считает участок меры (`measure_area`) в координатах паспорта: столбец серии линии — один пиксель снимка шириной через середину узла вкладки, от `ABOVE` над её низом до `BELOW` под ним; маска и цвет значка — кадр узла; непрозрачная заливка — кадр узла или паспорта, как у суждения; вуаль и тон части — свободный промежуток строки вкладок (`veil_base`, вынесен из суждения без изменения порядка основ). Подпись кнопки по чернилам и кольцо участком не мерятся и правило не получают.
+- Плашка наложения — ключ из `keys::OVERLAY_PLATES` (`sheet`, `chrome.workspace.popover`, `chrome.switcher`, `chrome.picker`, `palette`, `whichkey`, `zone.{zone}.part.{n}.menu`) по шаблону таблицы ключей, видимая с предками. `sheet.dim`, кнопка «…» строки вкладок (`…tabs.menu`) и псевдоэлементы плашек плашками не являются.
+- «Выше по слоям» — позже в паспорте: съёмщик собирает элементы `querySelectorAll('[data-ck]')` в порядке документа, слой `#overlays` (`z-index: 50`) лежит после окна, порядок наложений в нём — порядок отрисовки. Поддерево плашки (сама плашка, потомки по цепочке `parent`, её псевдоэлементы) своей плашкой не закрывается.
+- Сначала кадр плашки (исход `plate`, «закрыто наложением «…»»), затем — только у заливки участка и цвета значка — досягаемость внешних теней плашки: кадр, сдвинутый на смещение тени и расширенный на размытие и разлёт (исход `shadow`, «под тенью наложения «…»»). Пересечение — по площади, касание краем не считается.
+- Закрытое поле идёт в `Staged::covered` и в поле `covered` отчёта `conform` (`plate`, `cover`, `reason`); вердикт и код оракула считаются без него. `conformance.sh` копирует отчёт ячейки в `report.json` целиком, правка сценария не нужна.
+
+### Решения исполнителя
+
+- Выбор «Открыть в новой части» (`picker`) в число плашек не входит: правило называет «выбор проекта» — это `chrome.picker`; в базе у `picker-new-part` расхождений класса нет.
+- Тень не закрывает маску и линию: правило «Под тенью наложения» называет участок цвета или заливки. Если «Рубеж» покажет маску или линию, расходящуюся только тенью, — это остаток класса с возвратом пункта.
+
+### Охват на зеркале паспорта (`covered-mirror.tsv`)
+
+- Строки таблицы «Остаток сверки» задачи 16 закрыты во всех четырёх ячейках: `tab.1::after` и `tab.1.close.icon` — `add-scan-results`, `project-picker` (линия — центра, значок закрытия — нижней части), `workbench-switcher` (только значок закрытия: линия центра в стороне от плашки), `workspace-popover`, `ws-other-wait-on`; шеврон `chrome.workspace.chevron` под тенью — `workbench-switcher`, `workspace-popover`, `ws-other-wait-on`; `zone.bottom.part.1::after` под тенью — `workbench-switcher`.
+- `root-taken` зеркалом не строится: у пустого многострочного поля `sheet.body.content.folders.field` шрифт без начертаний, вспомогательная `style` теста на нём падает (список состояний теста зеркала `root-taken` не содержит). По действующему паспорту `zone.center.part.1.tabs.tab.1.close.icon` (341,6, 58,5, 10×10) и столбец линии `tab.1` (x 300,5, y 72,5–86,5) лежат внутри `sheet` (290, 0, 600×306), элементы стоят раньше него (64 и 59 против 115) — закрыты тем же правилом.
+- Сверх строк таблицы правило закрывает: маски `chrome.search.icon` (sheet опускается от верха окна и закрывает поле поиска заголовка) — `add-scan-results`, `project-forget`, `workbench-new`, `workspace-edit`, `ws-move-block`; маски `zone.center.part.1.tabs.{menu,split,zoom}.icon` — `add-scan-results`, `workbench-new`, `workspace-edit`; `tab.1.icon` — `workspace-popover`, `ws-other-wait-on`, `project-picker` (bottom); `zone.left.part.1.body.section.1.action.1.icon` — `workspace-popover`, `ws-other-wait-on`. Под тенью: `zone.center.part.1::after` — `add-scan-results`, `project-forget`, `project-picker`, `workbench-switcher`, `ws-move-block`; `zone.bottom.part.1::after` — `project-picker`; `zone.right.part.1::after` — `menu-panel` (тень меню центра).
+- Из передачи задачи 13: `ws-move-block` `zone.center.part.1::after` (светлые ячейки) теперь под тенью sheet; `ws-move-block` шеврон и `tab.1::after` (тёмные) и `workbench-switcher` `dark-high` `zone.bottom.part.1.tabs.tab.1.icon` и `zone.right.part.1::after` правилом не закрыты — их судит «Рубеж» 19.
+- Затемнение sheet: в `workspace-edit` вуали `zone.bottom.part.1::after` и `zone.right.part.1::after` вне досягаемости тени sheet (x 322–858, y до 308; свободный промежуток правой части правее) и судятся прежним правилом; тесты `part_veil_under_the_sheet_is_judged_with_the_scrim_share` и `conform_subcommand_judges_the_recorded_sheet_under_its_scrim` не менялись и проходят.
+
+### Тесты
+
+- `keys::tests::overlay_plates_are_templates_and_spare_their_parts_and_the_scrim` — таблица плашек из таблицы ключей, `sheet.dim`, `picker`, `…tabs.menu`, потомки и псевдоэлемент плашкой не считаются.
+- `tests/conform.rs`: `fields_under_an_overlay_plate_and_its_shadow_are_covered_not_judged` (линия и маска закрыты поповером, цвет шеврона под его тенью, во всех ячейках; та же плашка скрыта — все три судятся), `plate_beside_the_series_column_and_the_plate_subtree_are_judged` (плашка до четверти вкладки — линия судится; маски строк поповера судятся), `inspect_fields_of_a_covered_element_are_judged_as_before` (сдвиг закрытого значка — расхождение `frame`), `veil_within_the_shadow_reach_is_covered_and_beyond_it_is_judged` (вуаль нижней части под тенью переключателя; при короткой тени и у правой части — судится), `sheet_scrim_is_not_an_overlay_plate`, `colour_area_under_the_plate_is_covered_by_the_plate_before_its_shadow` (шеврон под поднятой плашкой — исход `plate`, не `shadow`), `conform_subcommand_lists_covered_fields_and_keeps_its_code` (отчёт подкоманды перечисляет закрытые поля, их нет в `mismatches` и `unjudged`, код — 1 только при поле без суждения, 3 — только при расхождении).
+
+### Рубеж
+
+- `make check-fast PKGS="shellio-e2e shellio-conformance"` — `check-fast.log`, код 0: `fmt` и `clippy` всего workspace прошли, тесты двух пакетов — 276 пройдено, 0 упавших. Паспорта, реестр, допуски и записи окна не менялись.
+- Пункты бэклога `conform-overlay-covers-the-tab-underline.md` и `conform-overlay-shadow-darkens-chrome-ink.md` удалены.

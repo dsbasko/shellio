@@ -23,7 +23,7 @@ use shellio_conformance::passport::Passport;
 use shellio_conformance::registry::Registry;
 use shellio_e2e::calibrate::{self, ChromeCell, Measured, Plan};
 use shellio_e2e::composition::{self, Expect, PairFault};
-use shellio_e2e::conform::{self, Mismatch, Product, Snapshot, Tolerances, Unjudged};
+use shellio_e2e::conform::{self, Covered, Mismatch, Product, Snapshot, Tolerances, Unjudged};
 use shellio_e2e::css::{Appearance, Contrast, Layer, Palette};
 use shellio_e2e::expect::{self, Geometry};
 use shellio_e2e::underline::{UnderlineInputs, UnderlineReport, underline};
@@ -568,6 +568,8 @@ struct ConformReport {
     retry: Option<bool>,
     mismatches: Vec<Mismatch>,
     unjudged: Vec<Unjudged>,
+    /// Поля снимка, закрытые плашкой наложения или её тенью: не судятся и вердикт не меняют.
+    covered: Vec<Covered>,
 }
 
 /// Паспорт, реестр и состояние — имя каталога паспорта: `passports/<состояние>/<ячейка>.json`.
@@ -619,6 +621,7 @@ fn run_coverage(args: &Args) -> Result<ConformReport, Error> {
         retry: None,
         mismatches,
         unjudged: Vec::new(),
+        covered: Vec::new(),
     })
 }
 
@@ -648,6 +651,7 @@ fn run_conform(args: &Args) -> Result<ConformReport, Error> {
                 retry: Some(again),
                 mismatches: Vec::new(),
                 unjudged: Vec::new(),
+                covered: Vec::new(),
             });
         }
         retry = Some(false);
@@ -710,6 +714,7 @@ fn run_conform(args: &Args) -> Result<ConformReport, Error> {
         retry,
         mismatches,
         unjudged: staged.unjudged,
+        covered: staged.covered,
     })
 }
 
@@ -721,6 +726,7 @@ fn conform_command(args: &Args, run: fn(&Args) -> Result<ConformReport, Error>) 
         retry: None,
         mismatches: Vec::new(),
         unjudged: Vec::new(),
+        covered: Vec::new(),
     });
     if let Err(error) = print_json(&report) {
         eprintln!("shellio-e2e-oracle: {error}");

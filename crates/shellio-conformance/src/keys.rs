@@ -415,6 +415,25 @@ pub fn template_of(key: &str) -> Option<&'static str> {
         .find(|template| template_matches(template, base))
 }
 
+/// Шаблоны плашек наложения (ADR-0037, правило «Закрытое наложением»): sheet, поповер воркспейса,
+/// переключатель, выбор проекта, палитра, плитка which-key и меню части. Затемнение sheet и кнопка
+/// «…» строки вкладок плашками не являются.
+pub const OVERLAY_PLATES: &[&str] = &[
+    "sheet",
+    "chrome.workspace.popover",
+    "chrome.switcher",
+    "chrome.picker",
+    "palette",
+    "whichkey",
+    "zone.{zone}.part.{n}.menu",
+];
+
+/// Ключ — плашка наложения [`OVERLAY_PLATES`]; псевдоэлемент плашки плашкой не считается.
+pub fn overlay_plate(key: &str) -> bool {
+    !PSEUDO.iter().any(|suffix| key.ends_with(suffix))
+        && template_of(key).is_some_and(|template| OVERLAY_PLATES.contains(&template))
+}
+
 /// Ключ соответствует таблице шаблонов.
 pub fn check_key(key: &str) -> Result<(), String> {
     template_of(key)
@@ -465,6 +484,39 @@ pub fn check_glob(pattern: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_plates_are_templates_and_spare_their_parts_and_the_scrim() {
+        for template in OVERLAY_PLATES {
+            assert!(TEMPLATES.contains(template), "{template}");
+        }
+        for key in [
+            "sheet",
+            "chrome.workspace.popover",
+            "chrome.switcher",
+            "chrome.picker",
+            "palette",
+            "whichkey",
+            "zone.center.part.1.menu",
+            "zone.right.part.2.menu",
+        ] {
+            assert!(overlay_plate(key), "{key}");
+        }
+        for key in [
+            "sheet.dim",
+            "sheet::after",
+            "sheet.body",
+            "chrome.workspace",
+            "chrome.switcher.field",
+            "palette.list",
+            "picker",
+            "zone.center.part.1.tabs.menu",
+            "zone.center.part.1.menu.item.1",
+            "zone.center.part.1",
+        ] {
+            assert!(!overlay_plate(key), "{key}");
+        }
+    }
 
     #[test]
     fn filter_row_keys_belong_to_a_part_and_not_to_its_body() {
