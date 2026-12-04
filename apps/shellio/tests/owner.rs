@@ -1846,12 +1846,12 @@ async fn previous_protocol_client_is_refused_by_the_owner() {
             .unwrap();
         Response::parse(reader.next_line().await.unwrap().unwrap()).unwrap()
     };
-    assert_eq!(PROTOCOL, 9);
-    let old = serde_json::json!({"id": 1, "hello": {"protocol": 8, "client": "old"}});
+    assert_eq!(PROTOCOL, 10);
+    let old = serde_json::json!({"id": 1, "hello": {"protocol": 9, "client": "old"}});
     match call(old).await {
         Response::Error { error, .. } => {
             assert_eq!(error.code(), ControlErrorCode::ProtocolMismatch);
-            assert_eq!(error.detail("supported"), Some(&serde_json::json!([9])));
+            assert_eq!(error.detail("supported"), Some(&serde_json::json!([10])));
         }
         other => panic!("ожидался protocol_mismatch, получено {other:?}"),
     }

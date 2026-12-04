@@ -3092,8 +3092,8 @@ palette_snapshot() {
 # Шаг мира рецепта штатным CLI: move — перенос проекта шага в воркспейс шага (project move), restore — возврат
 # убранного проекта шага в каталог (project restore), register — поиск в каталоге фикстуры шага (project scan) в
 # воркспейсе маршрута, cause — причина сцены ставится или снимается
-# служебной causes set, prefs — показ внимания других воркспейсов служебной ui prefs cross-attention (память
-# владельца: после шага сцена не чиста, следующее состояние берёт нового владельца). Записи названы именами
+# служебной causes set, prefs — показ внимания других воркспейсов параметром workspaces.cross_attention через
+# config set (settings.toml профиля сцены: после шага сцена не чиста, следующее состояние берёт новый профиль). Записи названы именами
 # сцены. Отказ — причина в WHY
 # и род в STEP_KIND: fail — продукт отказал в команде, broken — ошибка исполнения.
 world_step() {
@@ -3196,11 +3196,12 @@ world_step() {
         WHY="поле шага настройки не прочитано: $(oneline "$prefix.stderr")"
         return 1
       }
-      # Поле шага Perl печатает числом: true — 1, false — 0.
-      [[ "$to" == 1 ]] && to=on || to=off
-      ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" ui prefs cross-attention "$to" || {
+      # Поле шага Perl печатает числом: true — 1, false — 0. Ответ config set приходит после применения
+      # снимка окном: ui.window следующего шага уже видит значение.
+      [[ "$to" == 1 ]] && to=true || to=false
+      ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" config set workspaces.cross_attention "$to" || {
         [[ "$(jv "$prefix.stdout" err.code 2>/dev/null || true)" == "" ]] || STEP_KIND=fail
-        WHY="ui prefs cross-attention $to: $(oneline "$prefix.stdout") $(oneline "$prefix.stderr")"
+        WHY="config set workspaces.cross_attention $to: $(oneline "$prefix.stdout") $(oneline "$prefix.stderr")"
         return 1
       }
       ;;

@@ -375,13 +375,18 @@
 - Modify: `apps/shellio/src/window_ui.rs`, `apps/shellio/src/attention.rs`, `apps/shellio/src/owner.rs`, `crates/shellio-control/src/ui.rs`, `crates/shellio-control/tests/wire.rs`, `apps/shellioctl/src/args.rs`, `apps/shellioctl/src/output.rs`, `crates/shellio-conformance/src/recipe.rs`, `scripts/e2e/conformance.sh`, `scripts/e2e/navigator.sh`
 - Delete: `crates/shellio-control/tests/wire/request.ui.prefs.json`
 
-- [ ] число внимания и разбор поповера читают `workspaces.cross_attention` снимка; `ui.prefs`, его охрана профиля, эталон провода, `shellioctl ui prefs` и значение в памяти главного потока удалены; чтение `ui.window.cross_attention` остаётся
-- [ ] шаг рецепта `cross_attention` в `conformance.sh` включает настройку через `config set` со значениями `true` и `false`; помощник `prefs_set` в `navigator.sh` зовёт `config set` без ожидания `ui.accepted` и ждёт значение в `ui.window`; имя шага и рецепты не меняются, описание шага в `recipe.rs` поправлено
-- [ ] версия протокола и эталоны провода
-- [ ] тесты: число появляется и уходит со сменой настройки, провод без `ui.prefs`
-- [ ] рубеж `make check-fast PKGS="shellio shellio-control shellioctl shellio-conformance shellio-e2e"`
+- [x] число внимания и разбор поповера читают `workspaces.cross_attention` снимка; `ui.prefs`, его охрана профиля, эталон провода, `shellioctl ui prefs` и значение в памяти главного потока удалены; чтение `ui.window.cross_attention` остаётся
+- [x] шаг рецепта `cross_attention` в `conformance.sh` включает настройку через `config set` со значениями `true` и `false`; помощник `prefs_set` в `navigator.sh` зовёт `config set` без ожидания `ui.accepted` и ждёт значение в `ui.window`; имя шага и рецепты не меняются, описание шага в `recipe.rs` поправлено
+- [x] версия протокола и эталоны провода
+- [x] тесты: число появляется и уходит со сменой настройки, провод без `ui.prefs`
+- [x] рубеж `make check-fast PKGS="shellio shellio-control shellioctl shellio-conformance shellio-e2e"`
+- окно читает `Settings::cross_attention()` из ячейки `SETTINGS` (`window_ui::cross_attention`), `PROTOCOL` 10 поднят этой задачей; рубеж — код 0, 1129 тестов ([журнал](journal/20261203-settings-panel.md), «Task 8»)
+- ⚠️ `docs/build.md`, `docs/ux.md` и комментарий `attention.rs` поправлены вне списка файлов: описывали удалённый `ui prefs`; комментарий `prototype/js/conformance.js:382` оставлен задаче 17 ([журнал](journal/20261203-settings-panel.md), «Task 8»)
+- ⚠️ смена настройки обновляет и открытый поповер воркспейса (`sync_workspace_popover`), прежний `ui.prefs` его не обновлял ([журнал](journal/20261203-settings-panel.md), «Task 8»)
 
 ### Task 9: Хранение (этап 2): сценарий `settings.sh` и его пункты
+
+Передача: внимание окно берёт из снимка `SETTINGS` в `window_ui::set_settings`; `prefs_set` в `navigator.sh` и шаг мира `prefs` в `conformance.sh` пишут `settings.toml` профиля через `config set`, поэтому значение переживает перезапуск владельца (прежний `ui.prefs` сбрасывался). `shellioctl ui prefs` больше нет — «неизвестный вызов».
 
 **Files:**
 - Create: `scripts/e2e/settings.sh`

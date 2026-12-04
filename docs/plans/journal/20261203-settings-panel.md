@@ -143,3 +143,23 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 Тесты: `owner::tests::appearance_change_writes_once_and_answers_after_application` — старт с сохранённым выбором (первый снимок доставлен до возврата), цикл и выбор: каждый — одна запись (новый inode, свой ключ, комментарий на месте), ответ задержан до конца доставки и равен применённому снимку, выбор действующего значения файл не трогает и доставок не будит; `owner::tests::refused_appearance_change_keeps_the_choice` — нечитаемый файл: `settings_unreadable` с сообщением строки статуса, файл и применённый снимок прежние; `window_ui::tests::every_appearance_entry_gives_one_settings_change` — меню, имена keymap и CLI сводятся к одному изменению. Применение к окну AppKit и текст строки статуса модульным тестом не наблюдаются: их судят пункты `persist-appearance`, `bad-file`, `bad-value` и `write-refused` задачи 9.
 
 Рубеж: `make check-fast PKGS="shellio shellio-control"` — код 0, 757 тестов (`target/runs/20261203-settings-panel/task-7/check-fast.log`).
+
+## Task 8
+
+Окно читает настройку внимания только из снимка службы: ячейка `CROSS_ATTENTION` удалена, `window_ui::cross_attention()` берёт `Settings::cross_attention()` из ячейки `SETTINGS` (до первого снимка — `false`). Её зовут разбор `attention_marks` (число на кнопке воркспейса, строки поповера, открытие поповера) и `ui.window.cross_attention`. `set_settings` сравнивает значение до и после замены снимка; при смене зовёт `show_attention`, `sync_workspace_popover` и прибавляет поколение, если выбор оформления этого не сделал. Ответ `config set` сокета ждёт доставку снимка главному потоку (`owner::SettingsControl::applied`, задача 6), поэтому `ui.window` и `ui.inspect` сразу после ответа видят новое значение.
+
+Удалены: `UiRequest::Prefs` и `PrefsArgs` с их проводом (`crates/shellio-control/src/ui.rs`), охрана профиля и её тест (`owner::admit_ui`), эталон `request.ui.prefs.json` и запрос 78 в `tests/wire.rs`, разбор `shellioctl ui prefs` с справкой и тестами. `PROTOCOL` поднят до 10 этой задачей: удалённый вариант меняет провод (ADR-0007, «Протокол»); строки `hello` эталонов и тестов (`request.hello.json`, `response.ok.hello.json`, `tests/wire.rs`, `tests/server.rs`, `tests/client.rs`, `apps/shellio/tests/owner.rs`) подняты до 10, «прежний клиент» в тестах отказа — версия 9.
+
+Сценарии. Шаг мира `prefs` в `conformance.sh` зовёт `config set workspaces.cross_attention true|false` вместо `ui prefs cross-attention on|off`; ожидания нет — ответ приходит после применения. `prefs_set` в `navigator.sh` зовёт `config set` по коду выхода без `ui_cmd` (CLI квитанции `ui.accepted` не пишет) и ждёт значение в `ui.window` прежним `prefs_is`. Сцена сверки после шага и так берёт новый профиль (`fresh_scene` → `build_scene` → `new_profile`), поэтому файл настроек в следующее состояние не попадает. Разбор флагов проверен бинарём без владельца: `shellioctl --json --timeout 2000 config set workspaces.cross_attention true` — `not_running`, код 69, не ошибка использования. Дымового прогона на бандле нет: задача без GUI-результата, сценарные пункты прогоняют задачи 9 и 10.
+
+Выборы вне буквы плана:
+
+- `docs/build.md` (шаг рецепта `cross_attention`, список служебных входов с явным профилем, описание `navigator.sh`), `docs/ux.md` (место хранения настройки) и комментарий `attention.rs` поправлены: они описывали удалённый `ui prefs`.
+- Смена настройки обновляет открытый поповер воркспейса (`sync_workspace_popover`): разбор поповера читает тот же параметр, прежний `ui.prefs` поповер не обновлял.
+- Комментарий шага в `prototype/js/conformance.js:382` не тронут: это правка прототипа задачи 17 (таблица «Правки прототипа этого плана»), правка `prototype/` требует полного `make passports`.
+
+Тесты: `window_ui::tests::attention_follows_the_settings_snapshot` — без снимка и с умолчаниями разбор пуст, снимок с `cross_attention = true` даёт число 1 у другого воркспейса, следующий с `false` снимает его; `wire::unknown_variant_is_malformed` — `ui.prefs` даёт `unknown variant`; тест разбора `shellioctl` — `ui prefs cross-attention on` получает «неизвестный вызов».
+
+Первые два рубежа упали на литералах версии 9: `hello_must_come_first` (`tests/server.rs`, ответ `hello`) и `errors_match_goldens` (эталон `error.protocol_mismatch.json`) — оба подняты до 10, `cargo test -p shellio-control` — все `ok`.
+
+Рубеж: `make check-fast PKGS="shellio shellio-control shellioctl shellio-conformance shellio-e2e"` — код 0, 1129 тестов (`target/runs/20261203-settings-panel/task-8/check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.

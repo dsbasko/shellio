@@ -594,8 +594,8 @@ impl<U: Ui> UiHandler for UiPort<U> {
 }
 
 /// Допуск запроса `ui` до главного потока: `ui.cell`, `ui.window.size`, `ui.latency`,
-/// `ui.move_lock`, `ui.drop`, `ui.notifications.hold` и `ui.prefs` принимает только владелец с явным
-/// каталогом состояния (ADR-0007, «Уточнено в
+/// `ui.move_lock`, `ui.drop` и `ui.notifications.hold` принимает только владелец с явным каталогом
+/// состояния (ADR-0007, «Уточнено в
 /// `prototype-conformance`» и «Уточнено в P1.7 (планирование)»).
 /// Отказ приходит до изменения.
 pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefusal> {
@@ -606,7 +606,6 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         | UiRequest::MoveLock { .. }
         | UiRequest::Drop { .. }
         | UiRequest::NotificationsHold { .. }
-        | UiRequest::Prefs { .. }
             if !explicit =>
         {
             Err(UiRefusal::IsolatedProfileOnly)
@@ -617,7 +616,6 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         | UiRequest::MoveLock { .. }
         | UiRequest::Drop { .. }
         | UiRequest::NotificationsHold { .. }
-        | UiRequest::Prefs { .. }
         | UiRequest::Window
         | UiRequest::Inspect
         | UiRequest::Stats
@@ -1329,9 +1327,6 @@ mod tests {
                 path: "/tmp/repo".into(),
             },
             UiRequest::NotificationsHold { on: true },
-            UiRequest::Prefs {
-                cross_attention: true,
-            },
         ];
         for cell in cells {
             assert_eq!(admit_ui(&cell, isolated.is_explicit()), Ok(()));

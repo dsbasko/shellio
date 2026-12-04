@@ -318,7 +318,6 @@ fn request_golden_static(request: &Request) -> &'static str {
             UiRequest::Command(UiCommand::ProjectAddForm) | UiRequest::AddForm { .. },
         ) => "request.ui.project_add_form",
         RequestBody::Ui(UiRequest::NotificationsHold { .. }) => "request.ui.notifications_hold",
-        RequestBody::Ui(UiRequest::Prefs { .. }) => "request.ui.prefs",
         RequestBody::Ui(UiRequest::Gallery(command)) => match command {
             GalleryCommand::Cell { .. } => "request.ui.gallery_cell",
             GalleryCommand::Motion(_) => "request.ui.gallery_motion",
@@ -557,13 +556,6 @@ fn requests() -> Vec<Request> {
         request(
             71,
             RequestBody::Ui(UiRequest::NotificationsHold { on: true }),
-        ),
-        // `navigator-panel`, задача 51: внимание других воркспейсов до хранения настройки.
-        request(
-            78,
-            RequestBody::Ui(UiRequest::Prefs {
-                cross_attention: true,
-            }),
         ),
         // `prototype-conformance`, задача 7: ячейка обычного окна.
         request(
@@ -2740,7 +2732,7 @@ fn assert_malformed(line: &str, id: Option<u64>, reason: &str) {
     assert_rejected(line, ControlErrorCode::MalformedRequest, id, reason);
 }
 
-const HELLO: &str = r#"{"protocol":9,"client":"test"}"#;
+const HELLO: &str = r#"{"protocol":10,"client":"test"}"#;
 const ID: &str = "00000000-0000-0000-0000-000000000001";
 
 #[test]
@@ -2751,7 +2743,7 @@ fn extra_field_is_malformed_and_keeps_id() {
         "unknown field `extra`",
     );
     assert_malformed(
-        r#"{"id":1,"hello":{"protocol":9,"client":"test","extra":1}}"#,
+        r#"{"id":1,"hello":{"protocol":10,"client":"test","extra":1}}"#,
         Some(1),
         "unknown field `extra`",
     );
@@ -3136,6 +3128,12 @@ fn unknown_variant_is_malformed() {
         Some(4),
         "unknown variant `none`",
     );
+    // P1.8: служебный `ui.prefs` удалён, настройку внимания меняет `settings.set`.
+    assert_malformed(
+        r#"{"id":5,"ui":{"ui.prefs":{"cross_attention":true}}}"#,
+        Some(5),
+        "unknown variant `ui.prefs`",
+    );
 }
 
 /// P1.4: команды раскладки и чтение `query.layout` так же строги, как кадры P1.1.
@@ -3505,7 +3503,7 @@ fn assert_response_rejected(line: &str, reason: &str) {
     }
 }
 
-const HELLO_REPLY: &str = r#"{"protocol":9,"server":"0.1.0","pid":1,"owner":"ready"}"#;
+const HELLO_REPLY: &str = r#"{"protocol":10,"server":"0.1.0","pid":1,"owner":"ready"}"#;
 const LEAVING: &str = r#"{"code":"owner_leaving","message":"","retryable":true,"details":{}}"#;
 
 #[test]
@@ -3540,8 +3538,9 @@ fn ok_value_is_strict() {
     for ok in [
         r#"{"status":{}}"#.to_owned(),
         format!(r#"{{"hello":{HELLO_REPLY},"extra":1}}"#),
-        r#"{"hello":{"protocol":9,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#.to_owned(),
-        r#"{"hello":{"protocol":9,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
+        r#"{"hello":{"protocol":10,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#
+            .to_owned(),
+        r#"{"hello":{"protocol":10,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
         r#"{"launch":{"activation":"requested","refused":[{"arg":"x","reason":"busy"}]}}"#
             .to_owned(),
         r#"{"launch":{"activation":"done","refused":[]}}"#.to_owned(),

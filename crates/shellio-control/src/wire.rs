@@ -31,8 +31,9 @@ use crate::ui::{UiReply, UiRequest};
 /// `navigator-panel` (ADR-0007, «Уточнено в P1.7 (планирование): навигатор», «Протокол»),
 /// версия 9 — запрос `settings`, кадр подписки настроек и отказы `settings_unreadable`,
 /// `settings_write_failed`, `invalid_argument` (ADR-0007, «Уточнено в P1.8 (планирование):
-/// настройки»): смешанные версии расходятся на `hello`.
-pub const PROTOCOL: u32 = 9;
+/// настройки»), версия 10 — удалён служебный `ui.prefs`: настройку внимания других воркспейсов
+/// меняет `settings.set` (там же): смешанные версии расходятся на `hello`.
+pub const PROTOCOL: u32 = 10;
 
 /// Номер запроса. Ответ несёт номер своего запроса, кадры подписки — номер `subscribe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

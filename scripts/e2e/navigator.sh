@@ -16,7 +16,7 @@
 # открывается Cmd-k, запрос ставит ui palette open --query, строка выбирается стрелками и Enter. Препятствия
 # переноса и «Забыть» ставит служебная causes set фикстуры, пункт снимает их сам. attention-quiet заводит проект во
 # втором воркспейсе и ставит ему причину agent_waiting, показ внимания других воркспейсов включает и выключает
-# служебная ui prefs cross-attention; attention снимает причину causes clear.
+# config set workspaces.cross_attention; attention снимает причину causes clear.
 #
 # Каталог прогона — target/e2e/navigator/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
@@ -5056,10 +5056,15 @@ notes_sig() {
     my @i = map { $_->{id} } @{ $n->{items} // [] };
     print scalar(@i), " shown=", $n->{shown} // "null", " ", join(",", @i), "\n"' <"$1"
 }
-# Настройка показа внимания: prefs_set <каталог> <имя> on|off с ожиданием её в ui.window. Отказ команды — ошибка
-# исполнения: без настройки пункт судил бы не то.
+# Настройка показа внимания: prefs_set <каталог> <имя> on|off — config set workspaces.cross_attention с ожиданием
+# значения в ui.window. CLI квитанции ui.accepted не пишет. Отказ команды — ошибка исполнения: без настройки пункт
+# судил бы не то.
 prefs_set() {
-  ui_cmd "$profile" "$1/$2" ui prefs cross-attention "$3" || fatal "$item: $WHY"
+  local value=false code=0
+  [[ "$3" == on ]] && value=true
+  ctl "$profile" "$1/$2" --json --timeout "$CTL_TIMEOUT_MS" config set workspaces.cross_attention "$value" || code=$?
+  [[ $code -eq 0 ]] ||
+    fatal "$item: config set workspaces.cross_attention $value: код $code: $(oneline "$1/$2.stdout") $(oneline "$1/$2.stderr")"
   wait_window "$1/$2-window" "настройка внимания $3" prefs_is "$3" || fatal "$item: $WHY"
 }
 # Поповер воркспейса из CLI; числа его строк — в POP_COUNTS, иначе WHY. Поповер закрывается.
@@ -5111,7 +5116,7 @@ item_attention_quiet() {
   conclude "$item" "agent_waiting проекта attn второго воркспейса при выключенной настройке (ui.window без cross_attention): причина в кэше окна (включение дало число 1, выключение сняло), кнопка воркспейса без числа и attention, строки поповера без чисел, поток уведомлений активного воркспейса прежний ($before)"
 }
 
-# ui prefs cross-attention on при той же причине: число 1 на кнопке, в поповере число 1 у второго воркспейса и нет у
+# config set workspaces.cross_attention true при той же причине: число 1 на кнопке, в поповере число 1 у второго воркспейса и нет у
 # активного; causes clear снимает причину — число уходит с кнопки и из поповера на том же владельце.
 item_attention() {
   local item=attention dir="$run/attention"
@@ -5137,7 +5142,7 @@ item_attention() {
   [[ "$HELLO_PID" == "$owner_pid" ]] || failures+=("владелец: pid $HELLO_PID, а не $owner_pid")
   prefs_set "$dir" off off
   causes_put "$dir" reset "[]"
-  conclude "$item" "ui prefs cross-attention on (ui.window cross_attention true): кнопка воркспейса — число 1 (chrome.workspace.count, attention 1), поповер — 1 у второго воркспейса, у активного числа нет; causes clear $ATTN_CAUSE — число ушло с кнопки и из поповера на том же владельце pid $owner_pid"
+  conclude "$item" "config set workspaces.cross_attention true (ui.window cross_attention true): кнопка воркспейса — число 1 (chrome.workspace.count, attention 1), поповер — 1 у второго воркспейса, у активного числа нет; causes clear $ATTN_CAUSE — число ушло с кнопки и из поповера на том же владельце pid $owner_pid"
 }
 
 prepare

@@ -153,9 +153,6 @@ thread_local! {
     /// Последний ввод окна — клавиатура (`St.kbNav` прототипа): ставит нажатие клавиши, снимает
     /// щелчок мыши. Ячейка своя: обработчик монитора окно не заимствует.
     static KEYBOARD: Cell<bool> = const { Cell::new(false) };
-    /// Настройка «Показывать внимание других воркспейсов» в памяти владельца: служебная
-    /// `ui.prefs` до её хранения в P1.8. Выключена по умолчанию: активный воркспейс тихий.
-    static CROSS_ATTENTION: Cell<bool> = const { Cell::new(false) };
     /// Панель с фокусом видимого окна для решения о клавише. Пишет её отрисовка раскладки:
     /// обработчик монитора работает внутри AppKit и окно не заимствует.
     static KEY_PANEL: RefCell<Option<PanelFocus<ModeReceiver>>> = const { RefCell::new(None) };
@@ -2224,7 +2221,7 @@ impl OwnerWindow {
             generation: self.generation.get(),
             windows: std::iter::once(main).chain(palette).collect(),
             sheet: sheet_view(),
-            cross_attention: CROSS_ATTENTION.with(Cell::get),
+            cross_attention: cross_attention(),
         }
     }
 
@@ -4019,10 +4016,20 @@ pub fn deliver(app: &App, delivery: Delivery) -> MirrorStep {
     step
 }
 
-/// Разбор внимания других воркспейсов по причинам окна и настройке `ui.prefs`. `None` — кэш
-/// причин занят.
+/// Настройка «Показывать внимание других воркспейсов» действующего снимка настроек. До первого
+/// снимка — выключена: активный воркспейс тихий.
+fn cross_attention() -> bool {
+    SETTINGS.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|settings| settings.cross_attention())
+    })
+}
+
+/// Разбор внимания других воркспейсов по причинам окна и параметру `workspaces.cross_attention`.
+/// `None` — кэш причин занят.
 fn attention_marks(state: &State) -> Option<BTreeMap<WorkspaceId, u32>> {
-    let shown = CROSS_ATTENTION.with(Cell::get);
+    let shown = cross_attention();
     CAUSES.with(|causes| {
         let causes = causes.try_borrow().ok()?;
         Some(attention::by_workspace(state, causes.view(), shown))
@@ -4123,12 +4130,18 @@ pub fn attach_settings(control: owner::SettingsControl, runtime: tokio::runtime:
 }
 
 /// Новый снимок настроек от службы: первый приходит до публикации сокета и до первого показа окна.
-/// Окно применяет выбор оформления и сообщение диагностики файла.
+/// Окно применяет выбор оформления, внимание других воркспейсов и сообщение диагностики файла.
 pub fn set_settings(snapshot: Arc<Settings>) {
+    let was = cross_attention();
     SETTINGS.with(|slot| *slot.borrow_mut() = Some(snapshot));
+    let attention = cross_attention() != was;
     with_window(|owner| {
         let chosen = owner.apply_settings();
-        if owner.show_settings_note(true) && !chosen {
+        if attention {
+            owner.show_attention();
+            owner.sync_workspace_popover();
+        }
+        if (owner.show_settings_note(true) || attention) && !chosen {
             owner.bump();
         }
     });
@@ -4958,12 +4971,6 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
         }
         UiRequest::NotificationsHold { on } => with_window(|owner| {
             NOTIFICATIONS.with(|stream| stream.borrow_mut().hold(on));
-            owner.accepted_named(name)
-        }),
-        UiRequest::Prefs { cross_attention } => with_window(|owner| {
-            CROSS_ATTENTION.with(|shown| shown.set(cross_attention));
-            owner.show_attention();
-            owner.bump();
             owner.accepted_named(name)
         }),
         UiRequest::Drop { path } => {
@@ -9203,6 +9210,69 @@ mod tests {
         ] {
             assert_eq!(appearance_change(command), None, "{command:?}");
         }
+    }
+
+    /// Число внимания других воркспейсов и разбор поповера читают `workspaces.cross_attention`
+    /// действующего снимка настроек: без снимка и с выключенным параметром разбор пуст, включение
+    /// даёт число, выключение его снимает.
+    #[test]
+    fn attention_follows_the_settings_snapshot() {
+        use shellio_core::{
+            Cause, CauseKind, CausesView, Project, ProjectId, Revision, Title, Workspace,
+        };
+
+        let work: WorkspaceId = "00000000-0000-0000-0000-000000000001".parse().unwrap();
+        let other: WorkspaceId = "00000000-0000-0000-0000-000000000002".parse().unwrap();
+        let project: ProjectId = "00000000-0000-0000-0001-000000000001".parse().unwrap();
+        let mut state = State::default();
+        for (position, id, title) in [(1, work, "Работа"), (2, other, "Личное")] {
+            state.workspaces.insert(
+                id,
+                Workspace {
+                    id,
+                    title: Title::new(title).unwrap(),
+                    position,
+                    last_workbench: None,
+                    deleted_at: None,
+                },
+            );
+        }
+        state.projects.insert(
+            project,
+            Project {
+                id: project,
+                workspace: other,
+                title: Title::new("attn").unwrap(),
+                list_position: None,
+                removed_at: None,
+                last_opened_at: None,
+                last_workbench: None,
+            },
+        );
+        state.window.active_workspace = Some(work);
+        let causes = CausesView {
+            causes: vec![Cause {
+                id: "wait".to_owned(),
+                kind: CauseKind::AgentWaiting,
+                project,
+                title: "ждёт ответа".to_owned(),
+                related: Vec::new(),
+            }],
+            attention: Vec::new(),
+        };
+        CAUSES.with(|cache| cache.borrow_mut().accept(Revision(1), causes));
+        let marks = |snapshot: Option<Settings>| {
+            SETTINGS.with(|slot| *slot.borrow_mut() = snapshot.map(Arc::new));
+            (cross_attention(), attention_marks(&state).unwrap())
+        };
+        assert_eq!(marks(None), (false, BTreeMap::new()), "до снимка — тихо");
+        let defaults = Settings::new();
+        let on = defaults.apply(Some("[workspaces]\ncross_attention = true\n"));
+        let off = on.apply(Some("[workspaces]\ncross_attention = false\n"));
+        assert_eq!(marks(Some(defaults)), (false, BTreeMap::new()));
+        assert_eq!(marks(Some(on)), (true, BTreeMap::from([(other, 1)])));
+        assert_eq!(marks(Some(off)), (false, BTreeMap::new()));
+        SETTINGS.with(|slot| *slot.borrow_mut() = None);
     }
 
     /// Форма новой рабочей области по `S.newWorkbench` в мире P1.7: под полем «Начать с» с

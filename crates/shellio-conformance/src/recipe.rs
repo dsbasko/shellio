@@ -165,8 +165,9 @@ pub enum Step {
         cause: String,
         on: bool,
     },
-    /// Включить (`on`) или выключить показ внимания других воркспейсов: служебная `ui prefs
-    /// cross-attention` владельца, настройка прототипа `crossAttention`.
+    /// Включить (`on`) или выключить показ внимания других воркспейсов: параметр
+    /// `workspaces.cross_attention` через `shellioctl config set`, настройка прототипа
+    /// `crossAttention`.
     CrossAttention {
         on: bool,
     },
