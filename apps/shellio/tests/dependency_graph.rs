@@ -298,6 +298,11 @@ fn settings_reaches_no_workspace_crate() {
     assert_eq!(direct, BTreeSet::from(["serde", "toml", "toml_edit"]));
 }
 
+/// Плагины, которых приложение ещё не регистрирует и потому не зависит от них: `plugin-settings`
+/// между задачей модели и задачей регистрации плана `settings-panel` (правило «Плагин до
+/// регистрации»). Задача регистрации убирает исключение.
+const UNREGISTERED: [&str; 1] = ["plugin-settings"];
+
 /// Обход не пуст: известные зависимости видны, иначе запреты выше проходили бы без проверки.
 #[test]
 fn walk_sees_the_dependencies_that_exist() {
@@ -316,7 +321,9 @@ fn walk_sees_the_dependencies_that_exist() {
         assert!(graph.reaches(plugin, PLUGIN_VIEW));
         assert!(graph.reaches(plugin, PLUGIN_API));
         assert!(graph.reaches(plugin, "objc2"));
-        assert!(graph.reaches(app, graph.name(plugin)));
+        if !UNREGISTERED.contains(&graph.name(plugin)) {
+            assert!(graph.reaches(app, graph.name(plugin)));
+        }
     }
 }
 

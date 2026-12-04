@@ -470,17 +470,23 @@
 - Create: `plugins/settings/Cargo.toml`, `plugins/settings/src/lib.rs`, `plugins/settings/src/model.rs`, `plugins/settings/src/view.rs` (заготовка)
 - Modify: `Cargo.toml`, `Cargo.lock`, `apps/shellio/tests/model_imports.rs`
 
-- [ ] манифест: один на приложение, центр по умолчанию, четыре зоны, `min_size` 300×200, фильтр и движения списка хоста, команды `settings.section` и `settings.back`
-- [ ] модель без UI: разделы «Общие» и «Оформление» (второй скрыт признаком модели до задачи 18), строки из проекций по правилам разделов, курсор, фильтр списка и содержимого, пустая выдача, данные панели `state_version` 1 и `reopen` с разделом
-- [ ] представление по геометрии по правилу «Представления»: исчерпывающий `match` по `Zone`, порог 620, колонка 180 и 210, высота строк
-- [ ] временное исключение незарегистрированного плагина в `model_imports.rs` и заготовка `view.rs` по правилу «Плагин до регистрации»
-- [ ] тесты модели и контрактный тест геометрии
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio"` и `make check-spikes`
+- [x] манифест: один на приложение, центр по умолчанию, четыре зоны, `min_size` 300×200, фильтр и движения списка хоста, команды `settings.section` и `settings.back`
+- [x] модель без UI: разделы «Общие» и «Оформление» (второй скрыт признаком модели до задачи 18), строки из проекций по правилам разделов, курсор, фильтр списка и содержимого, пустая выдача, данные панели `state_version` 1 и `reopen` с разделом
+- [x] представление по геометрии по правилу «Представления»: исчерпывающий `match` по `Zone`, порог 620, колонка 180 и 210, высота строк
+- [x] временное исключение незарегистрированного плагина в `model_imports.rs` и заготовка `view.rs` по правилу «Плагин до регистрации»
+- [x] тесты модели и контрактный тест геометрии
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio"` и `make check-spikes`
+- `plugins/settings/src/model.rs`: `State { section, area, row }` (строка — id), признак `Model::appearance` (`SHIPPED` без «Оформления», `FULL` в тестах), строки — `rows(section, &Facts)` с намерением `Ask`, фильтр — перенос `S.match`, курсор — `Model::step|refilter|activate`, раскладка — `layout(geometry)`; варианты `drill`, `columns`, `bar` по зоне и классу, порог 620 — в регионах, как `wide_table` каталога; 27 тестов ([журнал](journal/20261203-settings-panel.md), «Task 14»)
+- ⚠️ третье действие `settings.cursor {section, area, row}` без названия: курсор `j`/`k` в данные панели иначе не записать — единственный путь записи из вида `PanelRequest::Command`, а `settings.section` и `settings.back` движение не выражают ([журнал](journal/20261203-settings-panel.md), «Task 14»)
+- ⚠️ отличия от прототипа без следа в паспорте: повторное открытие того же раздела сохраняет строку под курсором, смена фильтра переносит курсор на первый показанный раздел или строку ([журнал](journal/20261203-settings-panel.md), «Task 14»)
+- ⚠️ вне списка файлов: временное исключение `UNREGISTERED = ["plugin-settings"]` в `apps/shellio/tests/dependency_graph.rs` — проверка «приложение доходит до каждого плагина» роняла рубеж ([журнал](journal/20261203-settings-panel.md), «Task 14»)
 
 ### Task 15: Панель в центре (этап 4): вид за фабрикой
 
 Передача (из задачи 12): щелчок и `AXPress` контрола, наведение на строку с контролом и переход переключателя на окне не наблюдались. Переход идёт, только если после смены состояния список отдаёт строке тот же `ItemRowView` (`reloadDataForRowIndexes`); переиспользованный вид встаёт сразу — при первом наблюдении на окне проверить, что переход вообще играет.
 Передача: движение в контракте есть — `ctx.motion` при построении и `PluginView::set_motion`; вид настроек зовёт `ItemList::set_motion` из них, иначе переключатель меняется без перехода.
+Передача: модель — `Model::SHIPPED` (вид берёт разделы из `all_sections`/`sections`), строки — `Model::rows(&state, &Facts, filter)`, где `Facts { settings, zones, workbench: workbench_label(&projections) }`; `ListMove` переводится в `model::Move` и `Model::step`, `Expand`/`Activate` — `Model::activate` (`Activation::Cursor` → команда, `Ask` → `PanelRequest::Intent`), `Collapse` — `State::back`; смена фильтра — `Model::refilter`. Новый курсор записывается `settings.cursor` с `State::cursor_args()`, открытие раздела — `settings.section`, назад — `settings.back`. Раскладка — `layout(geometry)` (`columns`, `tall`), тексты — константы модели.
+Передача (и задаче 24): варианты `columns` и `bar` уже 620 точек раскладываются вглубь (центр сцены `p17` — 558 точек): представление судится по регионам или `layout()`, а не по имени варианта.
 
 **Files:**
 - Modify: `plugins/settings/src/view.rs`, `plugins/settings/src/lib.rs`
@@ -491,6 +497,8 @@
 - [ ] рубеж `make check-fast PKGS="plugin-settings shellio-appkit shellio"`
 
 ### Task 16: Панель в центре (этап 4): регистрация, клавиши и меню
+
+Передача: временных исключений два — `UNREGISTERED` в `apps/shellio/tests/model_imports.rs` и в `apps/shellio/tests/dependency_graph.rs` (проверка «приложение доходит до плагина»); регистрация убирает оба. Запись — `plugin_settings::entry()` (`Model::SHIPPED`), фабрика — `plugin_settings::view::factory()`.
 
 **Files:**
 - Modify: `apps/shellio/Cargo.toml`, `Cargo.lock`, `apps/shellio/src/plugins.rs`, `apps/shellio/tests/model_imports.rs`, `apps/shellio/tests/plugin_contract.rs`, `crates/shellio-keymap/src/defaults.rs`, `apps/shellio/src/which_titles.rs`, `crates/shellio-appkit/src/main_menu.rs`, `apps/shellio/src/window_ui.rs`, `prototype/js/core/keyboard.js`, `prototype/js/core/commands.js`, `prototype/js/plugins/settings.js`, `conformance/scenes/p15.json`, `conformance/scenes/p17.json`, `scripts/e2e/plugins.sh`, `scripts/e2e/keyboard.sh`
@@ -515,6 +523,8 @@
 - [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
 
 ### Task 18: Панель в центре (этап 4): видимый срез «Оформление»
+
+Передача: строки «Оформление» модели сейчас шлют `Intent::SettingsSet` с `appearance.theme` (тест `appearance_rows_mark_the_chosen_theme`), а ADR-0008 велит обработчик `ui.appearance.set`; выбор пути и тест равенства с ним — за задачей 18. Раздел открывает `Model::SHIPPED.appearance = true`.
 
 **Files:**
 - Modify: `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `conformance/registry.toml`

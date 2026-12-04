@@ -838,6 +838,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin-settings"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shellio-layout",
+ "shellio-plugin-api",
+ "shellio-plugin-view",
+ "shellio-theme",
+]
+
+[[package]]
 name = "plugin-terminal"
 version = "0.1.0"
 dependencies = [
