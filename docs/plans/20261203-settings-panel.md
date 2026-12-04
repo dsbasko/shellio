@@ -617,9 +617,11 @@
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-left.json`, `conformance/recipes/settings-left-content.json`
 
-- [ ] состояния `settings-left` и `settings-left-content` с рецептами, назначение `settings` × левая; `make passports STATES="settings-left settings-left-content"`
-- [ ] дымовой прогон: рецепты исполняются на бандле до снимка
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- ⚠️ рецепты — `key "Space ,"`, `move` центра в левую зону, `hide_zone right`, `focus` левой части 2 (для `settings-left-content` ещё `key "l"`) по образцу `projects-left`: шаг `Focus` вне списка правила «Рецепты», он не делает нажатия контрола и закрепляет панель под клавишами ([журнал](journal/20261203-settings-panel.md), «Task 22»)
+- ⚠️ после переноса центр активирует соседнюю вкладку «Демо: поле» (`active: 2`) — так и в прототипе, и в продукте; `plugins/settings/src/` не менялся ([журнал](journal/20261203-settings-panel.md), «Task 22»)
+- [x] состояния `settings-left` и `settings-left-content` с рецептами, назначение `settings` × левая; `make passports STATES="settings-left settings-left-content"`
+- [x] дымовой прогон: рецепты исполняются на бандле до снимка (`conform-settings-left` и `conform-settings-left-content` — `pass` в четырёх ячейках, `unjudged` пуст)
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
 
 ### Task 23: Панель в зонах (этап 5): правая и нижняя зоны
 

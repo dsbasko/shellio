@@ -718,3 +718,32 @@ AeroSpace запущен, исполнитель его не выключает 
 ### Вывод
 
 Пункты этапов 2 и 4 — все 20 `pass`. Из трёх новых `conform-*` два `pass`, `conform-settings-appearance` — `fail` радиуса плашек, в продукте не устранён (выше). Перенятые пункты — как в базе предусловий или лучше: не-`pass` сверх `fail` радиуса — только перенятые `conform-workbench-switcher` и `palette-latency` ADR-0037 и ошибка исполнения `conform-palette-*` чужим окном Dock. Формальный `make e2e` не дошёл до сценариев из-за AeroSpace — вердикт по копиям.
+
+## Task 22
+
+Итерация 2026-12-04, 23:57 – 2026-12-05. Сырые данные — `target/runs/20261203-settings-panel/task-22/`: `head` (код — `5650e57e`, задача 21.1), `passports.log`, `bundle.log`, `smoke-conformance.sh`, `smoke.log`, `smoke.dir`, `check-fast.log`. Среда та же, что в задаче 21.1: встроенный экран, AeroSpace (pid 46478), `dndmode --watch` (pid 87411) и `dndmode --style none` (pid 34403).
+
+### Реестр и рецепты
+
+- `settings-left` и `settings-left-content` (P1.8, `layout`, `p17`) за `settings-filter-empty`; назначение `settings` × левая — `recipes = ["settings-left", "settings-left-content"]`; пять списков исключений, где стоят состояния задач 17–19 (кнопки окна, начало кнопки воркспейса, тела и значки демо, карточка терминала), дополнены.
+- Рецепт `settings-left`: `key "Space ,"` (панель в центре), `move` центра, часть 1, `settings` → левая, `hide_zone right`, `focus` левой части 2. `settings-left-content` — тот же и `key "l"`: в представлении вглубь `l` открывает раздел под курсором («Общие»). Постусловие — левая зона из двух частей (навигатор и `[settings]`), центр `[terminal, demo-native]`, фокус левой части 2.
+- Решение исполнителя: образец — `projects-left` (тот же перенос без `new_part`, тот же `hide_zone right` и `focus`). Шаг `Focus` правило «Рецепты» не называет, но он не нажимает контрол и не вводит нового шага: он закрепляет, что `l` уходит в панель настроек, а не в часть, куда фокус вернул бы перенос. `hide_zone right` повторяет образец и даёт левой плитке те же 370 точек тела, что у `projects-left`. Отвергнуто: `move` с `new_part` — перенос в левую зону и без него создаёт вторую часть, как у `projects-left`.
+- Первый съём упал на постусловии: «зона center, часть 1: активная вкладка ожидается Some(1), наблюдается Some(2)» — после ухода вкладки «Настройки» прототип активирует соседнюю «Демо: поле», а не «Терминал». Постусловие исправлено на `active: 2`; продукт на дымовом прогоне выполнил то же постусловие, расхождения поведения нет.
+
+### Паспорта
+
+`passports.log` — `make passports STATES="settings-left settings-left-content"`, код 0: восемь ячеек, два съёма каждой совпали, набор и инвентарь опубликованы; `git status` — перенятые паспорта и `inventory.json` не менялись. Тело левой части 2 (370×606 на `x` 237):
+
+- `settings-left`: `toolbar` «Разделы», `row.1` «Общие» и `row.2` «Оформление» высотой 26 со значком и подписью `.label`; `divider.1` и `detail.toolbar` нет.
+- `settings-left-content`: `detail.toolbar`, `detail.title` «Общие», `detail.back` «К разделам», строки высотой 42 — `row.1` «Рабочая область» со значком и подписью «orbit / feature-sso», `row.2`…`row.5` — три зоны («Показана», «Скрыта», «Показана») и внимание с `.toggle` и `.knob`.
+
+### Дымовой прогон
+
+`make bundle` — `bundle.log`, код 0. `smoke-conformance.sh` — копия текущего `scripts/e2e/conformance.sh` с теми же тремя отличиями, что в задачах 17–19 (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`, `STATES=(settings-left settings-left-content)`); `conformance.sh` с задачи 19 не менялся. Запуск через `with-latin-input.sh`, `smoke.log`, код 0, каталог `target/e2e/conformance/20261204-235958-89803/`.
+
+- Рецепты исполнены на бандле до снимка: «шагов рецепта 4» и «5», «постусловия выполнены».
+- `conform-settings-left` и `conform-settings-left-content` — `pass` в четырёх ячейках: в каждом `2.report.json` `mismatches`, `unjudged` и `covered` пусты. Снимки `dark-normal` просмотрены: список разделов и «Общие» вглубь с «К разделам» и переключателями нарисованы, плашки и контролы видны.
+
+### Рубеж
+
+`check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance"`, код 0, 149 тестов. Код продукта и `Cargo.lock` не менялись: `make check-spikes` не нужен.
