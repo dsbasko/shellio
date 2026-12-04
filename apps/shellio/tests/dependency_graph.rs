@@ -282,7 +282,8 @@ fn keymap_reaches_no_workspace_crate() {
 }
 
 /// Модель настроек не доходит ни до одного crate workspace — ни до ядра, ни до контракта плагина —
-/// и зависит только от `serde` и `toml` (ADR-0018, «Уточнено в P1.8 (планирование): настройки»).
+/// и зависит только от `serde`, `toml` и `toml_edit` (ADR-0018, «Уточнено в P1.8 (планирование):
+/// настройки»).
 #[test]
 fn settings_reaches_no_workspace_crate() {
     let graph = workspace();
@@ -294,7 +295,7 @@ fn settings_reaches_no_workspace_crate() {
         .iter()
         .map(|id| graph.name(id))
         .collect();
-    assert_eq!(direct, BTreeSet::from(["serde", "toml"]));
+    assert_eq!(direct, BTreeSet::from(["serde", "toml", "toml_edit"]));
 }
 
 /// Обход не пуст: известные зависимости видны, иначе запреты выше проходили бы без проверки.

@@ -4,7 +4,7 @@ use toml::de::DeTable;
 
 use crate::{Diagnostic, DiagnosticKind, Entry, Key, Settings, Source, Theme, Values};
 
-fn line_at(text: &str, offset: usize) -> u32 {
+pub(crate) fn line_at(text: &str, offset: usize) -> u32 {
     let before = &text.as_bytes()[..offset.min(text.len())];
     let breaks = before.iter().filter(|&&byte| byte == b'\n').count();
     u32::try_from(breaks + 1).unwrap_or(u32::MAX)
