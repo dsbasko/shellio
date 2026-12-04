@@ -1,21 +1,16 @@
 //! Служба keymap владельца (ADR-0007 и ADR-0018, «Уточнено в P1.6 (планирование)»): единственный
 //! владелец действующей таблицы клавиш.
 //!
-//! Наблюдение за каталогом конфигурации и `keymap.reload` идут одной очередью, поэтому два разбора
-//! не пересекаются. Файл читается и разбирается вне главного потока, служба публикует целый
-//! неизменяемый снимок через `watch`. Доменную ревизию таблица не трогает.
+//! Наблюдение за каталогом конфигурации ([`crate::config_watch`]) и `keymap.reload` идут одной
+//! очередью, поэтому два разбора не пересекаются. Файл читается и разбирается вне главного потока,
+//! служба публикует целый неизменяемый снимок через `watch`. Доменную ревизию таблица не трогает.
 
-use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc as std_mpsc;
-use std::thread;
-use std::time::Duration;
 
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
 use shellio_control::{KeymapDiagnostic, KeymapHandler, KeymapRow, KeymapSource, KeymapView};
 use shellio_keymap::{
@@ -26,11 +21,12 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::spawn_blocking;
 
+use crate::config_watch::ConfigWatch;
+
 /// Имя файла в каталоге конфигурации профиля.
 pub const KEYMAP_FILE: &str = "keymap.toml";
 
-/// Объединение событий наблюдения: правка редактора даёт несколько событий подряд.
-pub const WATCH_DEBOUNCE: Duration = Duration::from_millis(100);
+pub use crate::config_watch::WATCH_DEBOUNCE;
 
 /// Снимок службы: скомпилированная таблица и её представление для управляющего API.
 #[derive(Clone, Debug, PartialEq)]
@@ -402,17 +398,11 @@ impl KeymapHandler for KeymapPort {
     }
 }
 
-/// Сигнал потоку наблюдения.
-enum Signal {
-    Changed,
-    Stop,
-}
-
 /// Служба keymap. Брошенная служба останавливает наблюдение; очередь живёт, пока жив порт.
 #[derive(Debug)]
 pub struct KeymapService {
     port: KeymapPort,
-    stop: Option<std_mpsc::Sender<Signal>>,
+    _watch: Option<ConfigWatch>,
 }
 
 impl KeymapService {
@@ -430,7 +420,13 @@ impl KeymapService {
         // Постановку наблюдения старт не ждёт: регистрация FSEvents — запрос к fseventsd, под
         // нагрузкой он длится десятки секунд. Правку между первым чтением и постановкой не теряет
         // задание, которое поток наблюдения ставит в очередь сразу после постановки.
-        let stop = observe.then(|| observe_dir(config_dir, jobs.downgrade()));
+        let watch = observe.then(|| {
+            let jobs = jobs.downgrade();
+            ConfigWatch::start(config_dir, KEYMAP_FILE, move || {
+                jobs.upgrade()
+                    .is_some_and(|jobs| jobs.send(Reload(None)).is_ok())
+            })
+        });
         let first = {
             let (path, actions) = (path.clone(), Arc::clone(&actions));
             spawn_blocking(move || {
@@ -444,20 +440,12 @@ impl KeymapService {
         runtime.spawn(work(queue, publish, path, actions));
         Ok(Self {
             port: KeymapPort { jobs, snapshots },
-            stop,
+            _watch: watch,
         })
     }
 
     pub fn port(&self) -> KeymapPort {
         self.port.clone()
-    }
-}
-
-impl Drop for KeymapService {
-    fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(Signal::Stop);
-        }
     }
 }
 
@@ -494,109 +482,10 @@ async fn work(
     }
 }
 
-/// Ближайший существующий каталог от `dir` вверх: каталога конфигурации может ещё не быть.
-fn existing(dir: &Path) -> Option<&Path> {
-    dir.ancestors().find(|path| path.is_dir())
-}
-
-/// Наблюдение FSEvents за каталогом конфигурации в своём потоке. Пока каталога нет, наблюдается
-/// ближайший существующий предок, и появление каталога переносит наблюдение на него. После первой
-/// постановки поток ставит в очередь перечитывание: файл мог измениться, пока наблюдения не было.
-fn observe_dir(
-    config_dir: PathBuf,
-    jobs: mpsc::WeakUnboundedSender<Reload>,
-) -> std_mpsc::Sender<Signal> {
-    let (signal, signals) = std_mpsc::channel();
-    let from_watcher = signal.clone();
-    let names = relevant_names(&config_dir);
-    let spawned = thread::Builder::new()
-        .name("shellio-keymap-watch".to_owned())
-        .spawn(move || {
-            let made = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if concerns(&names, &event) {
-                    let _ = from_watcher.send(Signal::Changed);
-                }
-            });
-            // Без наблюдения таблица применяется командой `keymap.reload`.
-            let Ok(mut watcher) = made else { return };
-            let mut watched = retarget(&mut watcher, None, &config_dir);
-            // Каталог мог появиться, пока ставилось наблюдение за предком: о нём события не будет.
-            loop {
-                let next = retarget(&mut watcher, watched.clone(), &config_dir);
-                if next == watched {
-                    break;
-                }
-                watched = next;
-            }
-            let Some(first) = jobs.upgrade() else { return };
-            if first.send(Reload(None)).is_err() {
-                return;
-            }
-            drop(first);
-            while let Ok(Signal::Changed) = signals.recv() {
-                loop {
-                    match signals.recv_timeout(WATCH_DEBOUNCE) {
-                        Ok(Signal::Changed) => {}
-                        Ok(Signal::Stop) | Err(std_mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(std_mpsc::RecvTimeoutError::Timeout) => break,
-                    }
-                }
-                watched = retarget(&mut watcher, watched, &config_dir);
-                let Some(jobs) = jobs.upgrade() else { return };
-                if jobs.send(Reload(None)).is_err() {
-                    return;
-                }
-            }
-        });
-    drop(spawned);
-    signal
-}
-
-/// Имена, изменение которых касается таблицы: сам файл и каталоги пути к нему. Пока каталога
-/// конфигурации нет, наблюдается его предок, и соседние записи предка (например `state.db`
-/// изолированного профиля) службу не будят.
-fn relevant_names(config_dir: &Path) -> Vec<OsString> {
-    config_dir
-        .iter()
-        .map(OsStr::to_owned)
-        .chain([OsString::from(KEYMAP_FILE)])
-        .collect()
-}
-
-/// Событие наблюдения касается таблицы. Отказ наблюдения и событие без путей — тоже: после них
-/// состояние каталога неизвестно, файл перечитывается.
-fn concerns(names: &[OsString], event: &notify::Result<notify::Event>) -> bool {
-    match event {
-        Ok(event) if !event.paths.is_empty() => event.paths.iter().any(|path| {
-            path.file_name()
-                .is_some_and(|name| names.iter().any(|known| known == name))
-        }),
-        Ok(_) | Err(_) => true,
-    }
-}
-
-/// Поставить наблюдение на ближайший существующий каталог, если он сменился.
-fn retarget(
-    watcher: &mut RecommendedWatcher,
-    watched: Option<PathBuf>,
-    config_dir: &Path,
-) -> Option<PathBuf> {
-    let target = existing(config_dir).map(Path::to_owned);
-    if target == watched {
-        return watched;
-    }
-    if let Some(old) = &watched {
-        let _ = watcher.unwatch(old);
-    }
-    let target = target?;
-    watcher
-        .watch(&target, RecursiveMode::NonRecursive)
-        .ok()
-        .map(|()| target)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use serde_json::json;
     use shellio_store::Profile;
     use tempfile::TempDir;
@@ -756,34 +645,6 @@ mod tests {
         ] {
             assert_eq!(check(action, None), Err(ActionError::Unknown), "{action}");
         }
-    }
-
-    #[test]
-    fn watch_events_concern_only_the_file_and_the_way_to_it() {
-        let names = relevant_names(Path::new("/tmp/shellio-x/state/config"));
-        let event = |path: &str| -> notify::Result<notify::Event> {
-            Ok(notify::Event::new(notify::EventKind::Any).add_path(PathBuf::from(path)))
-        };
-        for path in [
-            "/private/tmp/shellio-x/state/config/keymap.toml",
-            "/private/tmp/shellio-x/state/config",
-            "/private/tmp/shellio-x/state",
-        ] {
-            assert!(concerns(&names, &event(path)), "{path}");
-        }
-        for path in [
-            "/private/tmp/shellio-x/state/state.db",
-            "/private/tmp/shellio-x/state/state.db-wal",
-            "/private/tmp/shellio-x/state/config/settings.toml",
-            "/private/tmp/shellio-x/state/config/keymap.toml.swp",
-        ] {
-            assert!(!concerns(&names, &event(path)), "{path}");
-        }
-        assert!(concerns(
-            &names,
-            &Ok(notify::Event::new(notify::EventKind::Any))
-        ));
-        assert!(concerns(&names, &Err(notify::Error::generic("сбой"))));
     }
 
     /// `args` действия плагина разбирает его модель: пример плана проходит, неверный тип, лишнее

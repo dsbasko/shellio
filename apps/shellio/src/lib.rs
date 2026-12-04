@@ -1,7 +1,7 @@
 //! Продуктовый процесс shellio без AppKit: владелец профиля, второй запуск и аргументы запуска
 //! (ADR-0006). UI подключается портом [`owner::Ui`]: бинарь `shellio` даёт его из
 //! `shellio-appkit`, `shellio-owner-fixture` — без UI. Список регистраций плагинов — [`plugins`], чистая часть адаптера
-//! окна — [`scene`], [`bodies`] и [`receipts`], служба таблицы клавиш — [`keymap_service`], чистая часть
+//! окна — [`scene`], [`bodies`] и [`receipts`], служба таблицы клавиш — [`keymap_service`], общее наблюдение файла конфигурации — [`config_watch`], чистая часть
 //! маршрутизатора клавиш — [`key_router`], перевод действий таблицы в исполнение — [`key_actions`],
 //! правило точек истории переходов — [`history`], поставщик причин из фикстуры профиля —
 //! [`causes_fixture`], причины окна — [`causes_cache`], проекции воркспейса для видов и провайдеров
@@ -17,6 +17,7 @@ pub mod calibration;
 pub mod catalog_form;
 pub mod causes_cache;
 pub mod causes_fixture;
+pub mod config_watch;
 pub mod empty_workbench;
 pub mod gallery;
 pub mod hint_targets;
