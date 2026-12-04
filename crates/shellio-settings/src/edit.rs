@@ -49,15 +49,6 @@ fn expected(key: Key) -> &'static str {
     }
 }
 
-fn accepts(key: Key, value: Value) -> bool {
-    match (key, value) {
-        (Key::AppearanceTheme, Value::Theme(_))
-        | (Key::WorkspacesCrossAttention, Value::Bool(_)) => true,
-        (Key::AppearanceTheme, Value::Bool(_))
-        | (Key::WorkspacesCrossAttention, Value::Theme(_)) => false,
-    }
-}
-
 fn to_toml(value: Value) -> toml_edit::Value {
     match value {
         Value::Theme(theme) => theme.as_str().into(),
@@ -101,7 +92,7 @@ fn replace(item: &mut Item, value: toml_edit::Value) {
 /// записью, `None` — файла нет. Недостающая таблица добавляется в конец файла. Результат проходит
 /// общий разбор: параметр в нём читается с новым значением.
 pub fn edit(file: Option<&str>, key: Key, value: Value) -> Result<String, EditError> {
-    if !accepts(key, value) {
+    if !key.accepts(value) {
         return Err(EditError::WrongKind { key, value });
     }
     let text = file.unwrap_or("");

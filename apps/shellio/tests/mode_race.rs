@@ -28,6 +28,7 @@ use shellio_control::{
     UiReply, UiRequest, WindowView,
 };
 use shellio_core::{AppearanceChoice, CoreHandle, Delivery, Mirror, MirrorStep};
+use shellio_settings::Settings;
 use shellio_store::Profile;
 use tokio::sync::{oneshot, watch};
 
@@ -51,6 +52,8 @@ struct RaceUi {
     mirror: Mutex<Option<Mirror>>,
     /// Последняя таблица keymap, которую получил главный поток.
     keymap: Mutex<Option<Arc<KeymapSnapshot>>>,
+    /// Последний снимок настроек, который получил главный поток.
+    settings: Mutex<Option<Arc<Settings>>>,
 }
 
 impl MirrorSink for RaceUi {
@@ -80,6 +83,11 @@ impl Ui for RaceUi {
     }
 
     fn keymap_port(&self, _port: KeymapPort) -> impl Future<Output = ()> + Send {
+        ready(())
+    }
+
+    fn settings(&self, snapshot: Arc<Settings>) -> impl Future<Output = ()> + Send {
+        *self.settings.lock().unwrap() = Some(snapshot);
         ready(())
     }
 
@@ -256,6 +264,7 @@ fn race(
         exit: Mutex::new(Some(exit_tx)),
         mirror: Mutex::new(None),
         keymap: Mutex::new(None),
+        settings: Mutex::new(None),
     });
     let runtime = owner::start(Arc::clone(&ui), run_of(owner_args), Ok(profile.clone())).unwrap();
 

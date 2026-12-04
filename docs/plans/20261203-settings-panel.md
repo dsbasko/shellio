@@ -328,12 +328,16 @@
 - Create: `apps/shellio/src/settings_service.rs`
 - Modify: `apps/shellio/src/owner.rs`, `apps/shellio/src/app_ui.rs`, `apps/shellio/src/bin/shellio-owner-fixture.rs`, `apps/shellio/tests/mode_race.rs`, `apps/shellio/src/lib.rs`
 
-- [ ] служба по правилу «Служба»: очередь чтений и записей, запись по правилам «Запись», «Файл-ссылка» и «Отказ записи», публикация снимка, порт с подпиской, старт до публикации сокета
-- [ ] первый снимок и обновления доходят до главного потока тем же путём, что снимок keymap; все получатели первого снимка обновлены
-- [ ] тесты на временном каталоге: старт без файла и без каталога, правка файла, запись с созданием каталога и прав, запись в цель ссылки, отказ на нечитаемом файле, на ссылке в никуда и на ошибке записи, два изменения подряд, запись действующего значения, цикл оформления от последнего принятого значения
-- [ ] рубеж `make check-fast PKGS="shellio"`
+- [x] служба по правилу «Служба»: очередь чтений и записей, запись по правилам «Запись», «Файл-ссылка» и «Отказ записи», публикация снимка, порт с подпиской, старт до публикации сокета
+- [x] первый снимок и обновления доходят до главного потока тем же путём, что снимок keymap; все получатели первого снимка обновлены
+- [x] тесты на временном каталоге: старт без файла и без каталога, правка файла, запись с созданием каталога и прав, запись в цель ссылки, отказ на нечитаемом файле, на ссылке в никуда и на ошибке записи, два изменения подряд, запись действующего значения, цикл оформления от последнего принятого значения
+- [x] рубеж `make check-fast PKGS="shellio"`
+- `apps/shellio/src/settings_service.rs`: порт `SettingsPort` (`current`, `subscribe`, `reload`, `change`, `set`), `Change::CycleTheme` в очереди, отказы `SettingsError`; главный поток получает снимок `Ui::settings` через общий `owner::feed_snapshots`; рубеж с `shellio-settings` и `make check-spikes` — `Cargo.lock` получил зависимость ([журнал](journal/20261203-settings-panel.md), «Task 5»)
+- ⚠️ находка ссылки в никуда и петли ссылок — вида `unreadable` со значениями по умолчанию, равное действующему значение отвечает успехом до чтения файла, прежний файл сохраняет свои права ([журнал](journal/20261203-settings-panel.md), «Task 5»)
 
 ### Task 6: Хранение (этап 2): запросы и CLI
+
+Передача: служба живёт в `owner::serve` переменной `settings` рядом с `keymap`, порт — `settings.port()`; `set(key, value)` и `reload()` отвечают после публикации, отказ — `SettingsError::code()` и `reason()`. Разбор значения CLI в `shellio_settings::Value` — задача 6, проверка вида — `Key::accepts`.
 
 **Files:**
 - Modify: `crates/shellio-control/src/` (вид запроса `settings`, `client.rs`, `server.rs`, `wire.rs`), `crates/shellio-control/tests/wire.rs`, `apps/shellio/src/owner.rs`, `apps/shellioctl/src/args.rs`, `apps/shellioctl/src/main.rs`, `apps/shellioctl/src/output.rs`, `apps/shellio/src/keymap_service.rs` (имена действий хоста)
@@ -345,6 +349,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-control shellioctl shellio"`
 
 ### Task 7: Хранение (этап 2): оформление из файла
+
+Передача: окно хранит снимок в ячейке `SETTINGS` (`window_ui::set_settings`), но не применяет его; порт службы главному потоку не передан — нужен вход `Ui` по образцу `keymap_port`. Цикл — `Change::CycleTheme`. «Ответ после применения» по `Settings::version()` не построить: снимок без смены значений версию не меняет.
 
 **Files:**
 - Modify: `apps/shellio/src/window_ui.rs`, `apps/shellio/src/app_ui.rs`, `apps/shellio/src/owner.rs`

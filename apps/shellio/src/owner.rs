@@ -32,6 +32,7 @@ use shellio_core::{
     CauseProvider, Core, CoreHandle, Delivery, Event, FsRootResolver, MirrorStep, SystemClock,
     SystemIds,
 };
+use shellio_settings::Settings;
 use shellio_store::{Database, Profile, ProfileError, SqlitePersist};
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::signal::unix::{Signal, SignalKind, signal};
@@ -43,6 +44,7 @@ use crate::causes_fixture;
 use crate::keymap_service::{Actions, KeymapPort, KeymapService, KeymapSnapshot};
 use crate::launch::{self, Outgoing, Run, WindowMode};
 use crate::plugins;
+use crate::settings_service::SettingsService;
 
 /// Срок второго запуска: подключение, `hello` и отправка `launch`.
 pub const SECOND_LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -84,6 +86,10 @@ pub trait Ui: MirrorSink {
     /// Порт службы keymap для главного потока: действие `keymap.reload` с клавиши перечитывает
     /// файл через него. Возвращается после вызова.
     fn keymap_port(&self, port: KeymapPort) -> impl Future<Output = ()> + Send;
+
+    /// Действующие настройки для главного потока: первый снимок — до публикации сокета, дальше
+    /// каждый новый снимок службы настроек целиком. Возвращается после вызова.
+    fn settings(&self, snapshot: Arc<Settings>) -> impl Future<Output = ()> + Send;
 
     /// Выполняет активацию на главном потоке и возвращается после вызова.
     fn activate(&self) -> impl Future<Output = Activation> + Send;
@@ -749,9 +755,22 @@ async fn serve<U: Ui>(
     // Главный поток получает ту же таблицу до публикации сокета и до строки готовности.
     let _keymap_feed = {
         let ui = Arc::clone(&ui);
-        feed_keymap(keymap.port().subscribe(), move |snapshot| {
+        feed_snapshots(keymap.port().subscribe(), move |snapshot| {
             let ui = Arc::clone(&ui);
             async move { ui.keymap(snapshot).await }
+        })
+        .await
+    };
+    // Служба настроек — тем же путём: первый снимок до публикации сокета и до первого показа окна.
+    let settings = match start_settings(&profile).await {
+        Ok(settings) => settings,
+        Err(reason) => return abort(core, ownership, reason).await,
+    };
+    let _settings_feed = {
+        let ui = Arc::clone(&ui);
+        feed_snapshots(settings.port().subscribe(), move |snapshot| {
+            let ui = Arc::clone(&ui);
+            async move { ui.settings(snapshot).await }
         })
         .await
     };
@@ -811,6 +830,7 @@ async fn serve<U: Ui>(
     say(format_args!("shellio: завершение: {cause}"));
     server.shutdown().await;
     drop(keymap);
+    drop(settings);
     release(ownership).await;
     Finish::Terminate
 }
@@ -828,15 +848,24 @@ async fn start_keymap(profile: &Profile) -> Result<KeymapService, String> {
     .map_err(|reason| format!("служба keymap не запущена: {reason}"))
 }
 
-/// Передавать снимки таблицы keymap получателю `deliver`: действующий снимок доставляется до
-/// возврата, каждый следующий — задачей. Отставший получатель видит последний снимок целиком,
-/// промежуточные поколения не гарантируются. Задача заканчивается вместе со службой.
-pub async fn feed_keymap<F, Fut>(
-    mut table: watch::Receiver<Arc<KeymapSnapshot>>,
+/// Служба настроек профиля, наблюдение включено.
+async fn start_settings(profile: &Profile) -> Result<SettingsService, String> {
+    SettingsService::start(&Handle::current(), profile.config_dir().to_owned(), true)
+        .await
+        .map_err(|reason| format!("служба настроек не запущена: {reason}"))
+}
+
+/// Передавать снимки службы (таблицы keymap, настроек) получателю `deliver`: действующий снимок
+/// доставляется до возврата, каждый следующий — задачей. Отставший получатель видит последний
+/// снимок целиком, промежуточные поколения не гарантируются. Задача заканчивается вместе со
+/// службой.
+pub async fn feed_snapshots<T, F, Fut>(
+    mut table: watch::Receiver<Arc<T>>,
     deliver: F,
 ) -> JoinHandle<()>
 where
-    F: Fn(Arc<KeymapSnapshot>) -> Fut + Send + 'static,
+    T: Send + Sync + 'static,
+    F: Fn(Arc<T>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send,
 {
     let first = Arc::clone(&table.borrow_and_update());
@@ -931,7 +960,7 @@ mod tests {
         let first = keymap_snapshot();
         let (publish, table) = watch::channel(Arc::clone(&first));
         let (seen, mut versions) = tokio::sync::mpsc::unbounded_channel();
-        let feed = feed_keymap(table, move |snapshot: Arc<KeymapSnapshot>| {
+        let feed = feed_snapshots(table, move |snapshot: Arc<KeymapSnapshot>| {
             let seen = seen.clone();
             async move {
                 let _ = seen.send(snapshot);
@@ -1246,6 +1275,10 @@ mod tests {
         }
 
         fn keymap_port(&self, _port: KeymapPort) -> impl Future<Output = ()> + Send {
+            std::future::ready(())
+        }
+
+        fn settings(&self, _snapshot: Arc<Settings>) -> impl Future<Output = ()> + Send {
             std::future::ready(())
         }
 

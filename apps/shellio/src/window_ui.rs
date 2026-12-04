@@ -102,6 +102,7 @@ use shellio_keymap::{
 };
 use shellio_plugin_api::{AddTab, CatalogContext, CatalogPage, PageRequest, Refusal};
 use shellio_plugin_view::{Answer, Handled, PanelRequest, SheetEvent, ViewIntent};
+use shellio_settings::Settings;
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 
@@ -138,6 +139,8 @@ thread_local! {
     /// Порт службы keymap и runtime его задач: действие `keymap.reload` с клавиши.
     static KEYMAP_PORT: RefCell<Option<(KeymapPort, tokio::runtime::Handle)>> =
         const { RefCell::new(None) };
+    /// Действующие настройки: целый снимок службы настроек, заменяется одной доставкой.
+    static SETTINGS: RefCell<Option<Arc<Settings>>> = const { RefCell::new(None) };
     /// Номер последнего показанного сообщения строки статуса. Ячейка своя: обработчик монитора
     /// читает его, не заимствуя окно.
     static STATUS_SERIAL: Cell<u64> = const { Cell::new(0) };
@@ -3934,6 +3937,11 @@ pub fn set_keymap(snapshot: Arc<KeymapSnapshot>) {
             owner.bump();
         }
     });
+}
+
+/// Новый снимок настроек от службы: первый приходит до публикации сокета и до первого показа окна.
+pub fn set_settings(snapshot: Arc<Settings>) {
+    SETTINGS.with(|slot| *slot.borrow_mut() = Some(snapshot));
 }
 
 /// Эквиваленты пунктов главного меню из действующей таблицы: постоянные пункты и пункты «Открыть

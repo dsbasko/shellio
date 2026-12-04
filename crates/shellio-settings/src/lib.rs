@@ -93,6 +93,16 @@ impl Key {
             .find(|known| known.table() == table && known.key() == key)
     }
 
+    /// Подходит ли значение параметру по виду.
+    pub fn accepts(self, value: Value) -> bool {
+        match (self, value) {
+            (Self::AppearanceTheme, Value::Theme(_))
+            | (Self::WorkspacesCrossAttention, Value::Bool(_)) => true,
+            (Self::AppearanceTheme, Value::Bool(_))
+            | (Self::WorkspacesCrossAttention, Value::Theme(_)) => false,
+        }
+    }
+
     pub fn default_value(self) -> Value {
         match self {
             Self::AppearanceTheme => Value::Theme(Theme::default()),

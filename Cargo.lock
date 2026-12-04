@@ -1256,6 +1256,7 @@ dependencies = [
  "shellio-layout",
  "shellio-plugin-api",
  "shellio-plugin-view",
+ "shellio-settings",
  "shellio-store",
  "shellio-theme",
  "tempfile",

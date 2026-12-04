@@ -21,6 +21,7 @@ shellio-keymap = { path = "../../crates/shellio-keymap" }
 shellio-layout = { path = "../../crates/shellio-layout" }
 shellio-plugin-api = { path = "../../crates/shellio-plugin-api" }
 shellio-plugin-view = { path = "../../crates/shellio-plugin-view" }
+shellio-settings = { path = "../../crates/shellio-settings" }
 shellio-store = { path = "../../crates/shellio-store" }
 shellio-theme = { path = "../../crates/shellio-theme" }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }

@@ -18,6 +18,7 @@ use shellio::launch::{self, Mode, WindowMode};
 use shellio::owner::{self, Handoff, MirrorSink, Reopen, Ui};
 use shellio_control::{Activation, Exit, UiGate, UiRefusal, UiReply, UiRequest};
 use shellio_core::{CoreHandle, Delivery, Mirror, MirrorStep};
+use shellio_settings::Settings;
 use shellio_store::Profile;
 
 /// Строка активации в stdout владельца.
@@ -69,6 +70,10 @@ impl Ui for NoUi {
     }
 
     fn keymap_port(&self, _port: KeymapPort) -> impl Future<Output = ()> + Send {
+        ready(())
+    }
+
+    fn settings(&self, _snapshot: Arc<Settings>) -> impl Future<Output = ()> + Send {
         ready(())
     }
 
