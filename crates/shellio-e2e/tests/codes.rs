@@ -344,11 +344,15 @@ fn navigator_scenario_writes_result_json_without_a_bundle() -> Result<()> {
 }
 
 /// Каркас восьмого сценария `settings.sh`: 21 пункт матрицы плана `settings-panel`, обязательны
-/// только 11 пунктов этапа 2.
+/// 20 пунктов этапов 2 и 4, `zones` этапа 5 — нет.
 #[test]
 fn settings_scenario_writes_result_json_without_a_bundle() -> Result<()> {
     let text = scenario_without_a_bundle("settings.sh", "settings", 21)?;
-    assert_eq!(text.matches("\"required\": true").count(), 11, "{text}");
+    assert_eq!(text.matches("\"required\": true").count(), 20, "{text}");
+    assert!(
+        text.contains(r#"{"item": "zones", "required": false"#),
+        "{text}"
+    );
     for item in [
         "persist-appearance",
         "write-refused",

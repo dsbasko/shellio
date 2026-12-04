@@ -15,6 +15,14 @@
 # выбирается пунктом «Вид → Оформление → …» по System Events, кнопкой заголовка по AXPress, Cmd-Alt-t кодом клавиши
 # и CLI; причину внимания во втором воркспейсе ставит служебная causes set.
 #
+# Пункты панели «Настройки» (этап 4) идут после cross-attention и до config-cli: home-refusal первым, пока у второго
+# воркспейса нет открытой области, затем open, open-again (создаёт область a-feat и область b-main второго
+# воркспейса), open-section, general, general-follows, appearance, filter и restore (перезапуск владельца). Клавиши
+# панели — коды клавиш System Events, текст фильтра набирается keystroke латиницей, кириллический запрос ставит
+# ui filter. Намерение строки на Enter своей квитанции не пишет: его исход читается опросом ui.inspect, panel get,
+# layout get и config list. Состояние панели судят panel get (раздел, область, строка) и ui.inspect (видимые строки,
+# курсор, подписи, переключатели, радио-кнопки).
+#
 # Каталог прогона — target/e2e/settings/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
 # его именем. Пробы предусловий пишут в preconditions/, уборка — в cleanup/.
@@ -63,6 +71,17 @@ FOLLOW_MS=5000
 
 # Коды клавиш System Events.
 K_T=17
+K_SPACE=49
+K_COMMA=43
+K_J=38
+K_K=40
+K_L=37
+K_H=4
+K_W=13
+K_Q=12
+K_ENTER=36
+K_ESC=53
+K_SLASH=44
 
 # Тексты интерфейса, которые судят пункты.
 NOTE_UNREADABLE="settings.toml не прочитан: "
@@ -78,6 +97,20 @@ MENU_TITLE_dark="Тёмное"
 BUTTON_HELP_system="Оформление: системное"
 BUTTON_HELP_light="Оформление: светлое"
 BUTTON_HELP_dark="Оформление: тёмное"
+# Панель «Настройки»: меню, отказы, строки и пустая выдача.
+APP_MENU="shellio"
+SETTINGS_ITEM="Настройки…"
+OPEN_PANEL_MENU="Открыть панель"
+SETTINGS_TITLE="Настройки"
+NO_WORKBENCH="Рабочая область не открыта"
+RIGHT_EMPTY="Правая зона пуста"
+ZONE_SHOWN="Показана"
+ZONE_HIDDEN="Скрыта"
+NAV_BUTTON="Навигация"
+NOTHING_FOUND="Ничего не найдено"
+RESET_FILTER="Сбросить фильтр"
+APPEARANCE_TITLE="Оформление"
+GENERAL_ROWS="workbench zone-left zone-right zone-bottom cross"
 
 # Окно обычного режима (план P1.4, «Матрица приёмки»).
 WINDOW_W=1180
@@ -89,7 +122,7 @@ ITEMS=(persist-appearance hot-reload symlink-file bad-file bad-value unknown-key
   appearance filter restore zones)
 STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5)
 # Этап, до которого сценарий доведён: пункты более поздних этапов не судятся.
-DONE_STAGE=2
+DONE_STAGE=4
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -171,6 +204,12 @@ LAST=""
 OUTCOME=""
 KREV=""
 ATTN_CAUSE="e2e-settings-attention"
+# Панель «Настройки» и области пунктов этапа 4: a-feat воркспейса пунктов и b-main второго воркспейса.
+SP=""
+A2=""
+B1=""
+NAV=""
+FOCUS=""
 log() {
   printf '%s\n' "$*"
   printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >>"$run/log"
@@ -1019,7 +1058,7 @@ receipt_is() {
   }
   got="$(rc "$dir/$name.receipts.stdout" 0 action) от $(rc "$dir/$name.receipts.stdout" 0 source)"
   if [[ "$got" != "$action от $source" ]]; then
-    WHY="$name: квитанция «${got}», ожидалась «$action от $source»"
+    WHY="$name: квитанция «${got}», ожидалась «$action от ${source}»"
     return 1
   fi
   OUTCOME="$(rc "$dir/$name.receipts.stdout" 0 error)"
@@ -1053,7 +1092,7 @@ menu_pick() {
   until osascript -l JavaScript -e "$AX_SUBMENU_JS" find "$owner_pid" "$VIEW_MENU" "$APPEARANCE_MENU" "$title" \
     >"$dir/$name.find.stdout" 2>"$dir/$name.find.stderr"; do
     if (($(now_ms) >= deadline)); then
-      WHY="$name: за $MIRROR_MS мс System Events не отдал пункт «$VIEW_MENU → $APPEARANCE_MENU → $title»: $(oneline "$dir/$name.find.stderr")"
+      WHY="$name: за $MIRROR_MS мс System Events не отдал пункт «$VIEW_MENU → $APPEARANCE_MENU → ${title}»: $(oneline "$dir/$name.find.stderr")"
       return 1
     fi
     sleep "$POLL"
@@ -1708,6 +1747,801 @@ item_config_cli() {
   conclude "$item" "окно скрыто: config list — версия, оба параметра из file, без находок; config get — dark и false; config list --follow — кадр версии $version, после config set appearance.theme light — кадр с light; config reload применил правку руками (system); config get и set неизвестного параметра, sepia и dark для cross_attention — invalid_argument, файл прежний"
 }
 
+# --- панель «Настройки» ---
+
+# Позиция слова в списке через пробел; -1 — слова нет.
+index_of() {
+  local i=0 x
+  for x in $1; do
+    if [[ "$x" == "$2" ]]; then
+      echo "$i"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  echo -1
+}
+
+# Набор текста по раскладке процессу на переднем плане: type_text <каталог> <текст латиницей>.
+type_text() {
+  to_front "$1" || return 1
+  printf '%s keystroke %s\n' "$(now_ms)" "$2" >>"$1/keys.log"
+  osascript -e "tell application \"System Events\" to keystroke \"$2\"" >>"$1/keys.log" 2>&1
+}
+
+# Пункт меню окна владельца по пути названий от строки меню: AX_MENU_JS <режим> <pid> <название>…; режим find только
+# находит пункт, press нажимает его один раз, enabled печатает доступность, mark — знак отметки.
+AX_MENU_JS='function run(argv) {
+  const [mode, pid, ...path] = argv;
+  const p = Application("System Events").processes.whose({unixId: Number(pid)})[0];
+  let item = p.menuBars[0].menuBarItems.byName(path[0]);
+  for (let i = 1; i < path.length; i++) item = item.menus[0].menuItems.byName(path[i]);
+  if (item.name() !== path[path.length - 1]) throw new Error("нет пункта «" + path.join(" → ") + "»");
+  if (mode === "press") { item.click(); return "pressed"; }
+  if (mode === "enabled") return String(item.enabled());
+  if (mode === "mark") {
+    let mark = "";
+    try { mark = item.attributes.byName("AXMenuItemMarkChar").value() || ""; } catch (e) { mark = ""; }
+    return mark === "" ? "-" : mark;
+  }
+  return "found";
+}'
+
+# Пункт меню по пути: menu_ax <каталог> <имя> <режим> <название>…; вывод — <каталог>/<имя>.stdout. Сразу после
+# запуска System Events отдаёт меню без пунктов, поэтому пункт сначала опрашивается чтением. Иначе WHY.
+menu_ax() {
+  local dir="$1" name="$2" mode="$3" deadline
+  shift 3
+  WHY=""
+  to_front "$dir" || return 1
+  deadline=$(($(now_ms) + MIRROR_MS))
+  until osascript -l JavaScript -e "$AX_MENU_JS" find "$owner_pid" "$@" >"$dir/$name.find.stdout" \
+    2>"$dir/$name.find.stderr"; do
+    if (($(now_ms) >= deadline)); then
+      WHY="$name: за $MIRROR_MS мс System Events не отдал пункт «$(printf '%s → ' "$@")»: $(oneline "$dir/$name.find.stderr")"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+  [[ "$mode" != press ]] || printf '%s AXPress «%s»\n' "$(now_ms)" "$*" >>"$dir/keys.log"
+  osascript -l JavaScript -e "$AX_MENU_JS" "$mode" "$owner_pid" "$@" >"$dir/$name.stdout" 2>"$dir/$name.stderr" || {
+    WHY="$name: пункт «$*» ($mode): $(oneline "$dir/$name.stderr")"
+    return 1
+  }
+}
+
+# Пункт меню и его квитанция panel.open от menu: menu_open <каталог> <имя> <название>…; иначе WHY.
+menu_open() {
+  local dir="$1" name="$2"
+  shift 2
+  receipts_last "$dir/$name.before" || return 1
+  BEFORE="$LAST"
+  menu_ax "$dir" "$name.press" press "$@" || return 1
+  receipt_is "$dir" "$name" panel.open menu
+}
+
+# Сочетание из двух клавиш и его квитанция: chord <каталог> <имя> <действие> <код1> <модификатор1|-> <код2>. Первая
+# клавиша сочетания (лидер, Ctrl-w) квитанции не пишет. Иначе WHY.
+chord() {
+  local dir="$1" name="$2" action="$3" first="$4" mod="$5" second="$6"
+  WHY=""
+  to_front "$dir" || return 1
+  receipts_last "$dir/$name.before" || return 1
+  BEFORE="$LAST"
+  if [[ "$mod" == - ]]; then
+    key "$dir/keys.log" "$first" || {
+      WHY="первая клавиша $name не отправлена"
+      return 1
+    }
+  else
+    key "$dir/keys.log" "$first" "$mod" || {
+      WHY="первая клавиша $name не отправлена"
+      return 1
+    }
+  fi
+  key "$dir/keys.log" "$second" || {
+    WHY="вторая клавиша $name не отправлена"
+    return 1
+  }
+  receipt_is "$dir" "$name" "$action" key
+}
+
+# Квитанция открытия, которую прочитал receipt_is: open_receipt <каталог> <имя> <исход>; панель — в SP_GOT,
+# расхождение — в failures с меткой.
+SP_GOT=""
+open_receipt() {
+  local file="$1/$2.receipts.stdout" want="$3" label="$4" got
+  SP_GOT="$(rc "$file" 0 panel)"
+  got="$(rc "$file" 0 plugin) $(rc "$file" 0 outcome) $OUTCOME"
+  [[ "$got" == "settings $want ok" && "$SP_GOT" != нет ]] ||
+    failures+=("$label: квитанция «плагин, исход, отказ» — «${got}», панель $SP_GOT, ожидалось «settings $want ok»")
+}
+
+# Новых квитанций после BEFORE ровно want: once <каталог> <имя> <want> <метка>; расхождение — в failures.
+once() {
+  local got
+  if receipts_get "$1/$2.count" "$BEFORE"; then
+    got="$(jv "$1/$2.count.stdout" 'ok.ui.receipts.receipts[#]' || echo ?)"
+    [[ "$got" == "$3" ]] || failures+=("$4: квитанций после $BEFORE — $got, ожидалось $3: $(oneline "$1/$2.count.stdout")")
+  else
+    failures+=("$4: ui.receipts не прочитан")
+  fi
+}
+
+# Проверки ui.inspect панели настроек (последний аргумент — файл чтения). Узел панели: panel_at <панель> <зона>
+# — видима в зоне и с фокусом; panel_hidden <панель> — узла нет или он скрыт.
+panel_at() {
+  [[ "$(comp "$3" "layout.panel.$1" visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$3" "layout.panel.$1" state.panel.zone 2>/dev/null || echo нет)" == "$2" &&
+    "$(comp "$3" "layout.panel.$1" state.panel.focused 2>/dev/null || echo нет)" == true ]]
+}
+panel_seen() {
+  [[ "$(comp "$2" "layout.panel.$1" visible 2>/dev/null || echo нет)" == true ]]
+}
+panel_hidden() {
+  jv "$2" ok.ui.inspect.generation >/dev/null 2>&1 || jv "$2" ok.ui.inspect.components >/dev/null 2>&1 || return 1
+  [[ "$(comp "$2" "layout.panel.$1" visible 2>/dev/null || echo нет)" != true ]]
+}
+# Ни одной видимой панели плагина settings.
+no_settings() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 2;
+    my $c = $v->{ok}{ui}{inspect}{components} or exit 2;
+    for (@$c) { exit 1 if ($_->{state}{panel}{plugin} // "") eq "settings" && $_->{visible} }
+    exit 0' <"$1"
+}
+home_shown() {
+  [[ "$(comp "$1" home.catalog visible 2>/dev/null || echo нет)" == true ]]
+}
+# Видимые строки списка панели настроек через пробел: list_ids <sections|content> <файл>.
+list_ids() {
+  /usr/bin/perl -MJSON::PP -e 'my ($id) = @ARGV; local $/; my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    for my $c (@{ $v->{ok}{ui}{inspect}{components} // [] }) {
+      next unless $c->{id} eq $id;
+      print join(" ", map { $_->{id} } @{ $c->{state}{virtual_list}{visible} // [] }), "\n";
+      exit 0;
+    }
+    exit 1' "layout.panel.$SP.$1" <"$2" 2>/dev/null || echo нет
+}
+list_sel() {
+  comp "$2" "layout.panel.$SP.$1" state.virtual_list.selected 2>/dev/null || echo нет
+}
+ids_are() {
+  [[ "$(list_ids "$1" "$3")" == "$2" ]]
+}
+sel_is() {
+  [[ "$(list_sel "$1" "$3")" == "$2" ]]
+}
+# Строка зоны: подпись и переключатель — zone_row <строка> <Показана|Скрыта> <файл>.
+zone_row() {
+  local want=false
+  [[ "$2" != "$ZONE_SHOWN" ]] || want=true
+  [[ "$(comp "$3" "layout.panel.$SP.content.row.$1.sub" label 2>/dev/null || echo нет)" == "$2" &&
+    "$(comp "$3" "layout.panel.$SP.content.row.$1.toggle" selected 2>/dev/null || echo нет)" == "$want" ]]
+}
+zone_text() {
+  printf '%s, переключатель %s' "$(comp "$2" "layout.panel.$SP.content.row.$1.sub" label 2>/dev/null || echo нет)" \
+    "$(comp "$2" "layout.panel.$SP.content.row.$1.toggle" selected 2>/dev/null || echo нет)"
+}
+toggle_is() {
+  [[ "$(comp "$3" "layout.panel.$SP.content.row.$1.toggle" selected 2>/dev/null || echo нет)" == "$2" ]]
+}
+# Радио-кнопка выбрана только у строки темы: radio_only <тема> <файл>.
+radio_only() {
+  local t want
+  for t in system light dark; do
+    want=false
+    [[ "$t" != "$1" ]] || want=true
+    [[ "$(comp "$2" "layout.panel.$SP.content.row.$t.radio" selected 2>/dev/null || echo нет)" == "$want" ]] || return 1
+  done
+}
+radio_text() {
+  local t out=""
+  for t in system light dark; do
+    out="${out:+$out, }$t $(comp "$1" "layout.panel.$SP.content.row.$t.radio" selected 2>/dev/null || echo нет)"
+  done
+  printf '%s' "$out"
+}
+# Пустая выдача содержимого: «Ничего не найдено» и кнопка «Сбросить фильтр».
+empty_shown() {
+  [[ "$(comp "$1" "layout.panel.$SP.content.empty" visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$1" "layout.panel.$SP.content.empty.block.title" label 2>/dev/null || echo нет)" == "$NOTHING_FOUND" &&
+    "$(comp "$1" "layout.panel.$SP.content.empty.block.action.1" label 2>/dev/null || echo нет)" == "$RESET_FILTER" ]]
+}
+all_rows() {
+  [[ "$(list_ids content "$1")" == "$GENERAL_ROWS" ]] &&
+    [[ "$(comp "$1" "layout.panel.$SP.content.empty" visible 2>/dev/null || echo false)" != true ]]
+}
+mode_is() {
+  [[ "$(jv "$2" ok.ui.mode.mode 2>/dev/null || echo ?)" == "$1" ]]
+}
+# Все проверки разом: all_of «проверка аргумент…» … файл; аргументы проверки — через пробел внутри строки, поэтому
+# без пробелов в самих аргументах.
+all_of() {
+  local file="${!#}" check n=$(($# - 1)) i=1
+  while ((i <= n)); do
+    check="${!i}"
+    # shellcheck disable=SC2086
+    $check "$file" || return 1
+    i=$((i + 1))
+  done
+}
+
+# Опрос чтения до истинности проверки: wait_read <prefix> <что ждём> <вызов shellioctl в кавычках> <проверка>
+# [аргумент…]; файл чтения добавляется последним аргументом проверки. Иначе WHY.
+wait_read() {
+  local prefix="$1" what="$2" call="$3" deadline
+  shift 3
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    # shellcheck disable=SC2086
+    if ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" $call && "$@" "$prefix.stdout"; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс shellioctl $call не показал: $what: $(oneline "$prefix.stdout")"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+# Данные панели настроек (panel get): data_is <раздел> <область> <строка|-> <файл>; «-» — строку не судить.
+data_is() {
+  local d="ok.value.data"
+  [[ "$(jv "$4" "$d.section" 2>/dev/null || echo нет)" == "$1" && "$(jv "$4" "$d.area" 2>/dev/null || echo нет)" == "$2" ]] &&
+    [[ "$3" == - || "$(jv "$4" "$d.row" 2>/dev/null || echo нет)" == "$3" ]]
+}
+data_text() {
+  printf 'раздел %s, область %s, строка %s, область окна %s' "$(jv "$1" ok.value.data.section 2>/dev/null || echo нет)" \
+    "$(jv "$1" ok.value.data.area 2>/dev/null || echo нет)" "$(jv "$1" ok.value.data.row 2>/dev/null || echo нет)" \
+    "$(jv "$1" ok.value.panel.workbench 2>/dev/null || echo нет)"
+}
+wait_data() {
+  wait_read "$1" "данные панели: $2 $3 $4" "panel get $SP --all" data_is "$2" "$3" "$4"
+}
+bench_is() {
+  [[ "$(jv "$2" ok.value.panel.workbench 2>/dev/null || echo нет)" == "$1" ]]
+}
+# Скрытие зоны в layout get: hidden_is <navigator|right|bottom> <true|false> <файл>.
+hidden_is() {
+  [[ "$(jv "$3" "ok.value.layout.hidden.$1" 2>/dev/null || echo нет)" == "$2" ]]
+}
+overlay_owner() {
+  [[ "$(jv "$2" ok.ui.overlay.popover.owner 2>/dev/null || echo нет)" == "$1" ]]
+}
+no_popover() {
+  jv "$1" ok.ui.overlay >/dev/null 2>&1 || return 1
+  [[ "$(jv "$1" ok.ui.overlay.popover 2>/dev/null || echo null)" == null ]]
+}
+# Режим и панель фокуса ui.mode: в MODE_PANEL, иначе WHY.
+MODE_PANEL=""
+mode_panel() {
+  MODE_PANEL=""
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" ui mode get || {
+    WHY="ui.mode не прочитан: $(oneline "$1.stderr")"
+    return 1
+  }
+  MODE_PANEL="$(jv "$1.stdout" ok.ui.mode.panel 2>/dev/null || echo null)"
+}
+
+# Фокус на панели и режим навигации, владелец впереди: focus_panel <каталог> <имя> <панель>. Отказ — ошибка
+# исполнения: клавиши пункта ушли бы не туда.
+focus_panel() {
+  local dir="$1" name="$2" panel="$3"
+  core_cmd "$profile" "$dir/$name" panel focus "$panel" --all || fatal "$item: panel focus: $WHY"
+  wait_read "$dir/$name-mode" "фокус у панели $panel в режиме navigation" "ui mode get" focus_on "$panel" ||
+    fatal "$item: $WHY"
+  front_ok "$owner_pid" "$dir" || fatal "$item: $WHY"
+}
+focus_on() {
+  [[ "$(jv "$2" ok.ui.mode.panel 2>/dev/null || echo нет)" == "$1" && "$(jv "$2" ok.ui.mode.mode 2>/dev/null || echo нет)" == navigation ]]
+}
+# Навигатор показанной области: id — в NAV, фокус на нём.
+nav_focus() {
+  ctl "$profile" "$1/nav-layout" --json --timeout "$CTL_TIMEOUT_MS" layout get --all ||
+    fatal "$item: query.layout не прочитан: $(oneline "$1/nav-layout.stdout")"
+  NAV="$(jv "$1/nav-layout.stdout" ok.value.layout.navigator 2>/dev/null || echo null)"
+  [[ "$NAV" != null && -n "$NAV" ]] || fatal "$item: в показанной области нет навигатора"
+  focus_panel "$1" nav-focus "$NAV"
+}
+
+# Клавиша панели с квитанцией и ожиданием её исхода в ui.inspect: step_key <каталог> <имя> <действие> <код>
+# <что ждём> <проверка> [аргумент…]. Квитанция list.* пишется до применения, поэтому исход опрашивается. Иначе WHY.
+step_key() {
+  local dir="$1" name="$2" action="$3" code="$4" what="$5"
+  shift 5
+  press "$dir" "$name" "$action" "$code" || return 1
+  [[ "$OUTCOME" == ok ]] || {
+    WHY="$name: отказ $OUTCOME"
+    return 1
+  }
+  wait_ui "$dir/$name.after" "$what" "$@" || {
+    WHY="$name: $WHY"
+    return 1
+  }
+}
+
+# Курсор списка панели на строку клавишами j и k: cursor_on <каталог> <sections|content> <строка>. Иначе WHY.
+cursor_on() {
+  local dir="$1" list="$2" want="$3" step=0 ids sel i_sel i_want next
+  ui_read "$profile" "$dir/cursor-$list-$want" inspect || {
+    WHY="ui.inspect не прочитан"
+    return 1
+  }
+  while :; do
+    ids="$(list_ids "$list" "$dir/cursor-$list-$want.stdout")"
+    sel="$(list_sel "$list" "$dir/cursor-$list-$want.stdout")"
+    [[ "$sel" != "$want" ]] || return 0
+    i_sel="$(index_of "$ids" "$sel")"
+    i_want="$(index_of "$ids" "$want")"
+    ((i_want >= 0)) || {
+      WHY="строки $want нет в списке $list: $ids"
+      return 1
+    }
+    ((step < 8)) || {
+      WHY="курсор $list не дошёл до $want за 8 клавиш: $sel"
+      return 1
+    }
+    step=$((step + 1))
+    if ((i_sel < 0)); then
+      next="${ids%% *}"
+      step_key "$dir" "cursor-$list-$want-$step" list.down "$K_J" "курсор $list на $next" sel_is "$list" "$next" || return 1
+    elif ((i_sel < i_want)); then
+      next="$(printf '%s\n' $ids | sed -n "$((i_sel + 2))p")"
+      step_key "$dir" "cursor-$list-$want-$step" list.down "$K_J" "курсор $list на $next" sel_is "$list" "$next" || return 1
+    else
+      next="$(printf '%s\n' $ids | sed -n "${i_sel}p")"
+      step_key "$dir" "cursor-$list-$want-$step" list.up "$K_K" "курсор $list на $next" sel_is "$list" "$next" || return 1
+    fi
+    cp "$dir/cursor-$list-$want-$step.after.stdout" "$dir/cursor-$list-$want.stdout"
+  done
+}
+
+# Раздел панели в содержимом с клавиатуры: фокус, h к разделам, курсор на раздел, l. Иначе WHY.
+to_section() {
+  local dir="$1" section="$2"
+  focus_panel "$dir" "focus-$section" "$SP"
+  ctl "$profile" "$dir/data-$section" --json --timeout "$CTL_TIMEOUT_MS" panel get "$SP" --all || {
+    WHY="panel get: $(oneline "$dir/data-$section.stdout")"
+    return 1
+  }
+  if [[ "$(jv "$dir/data-$section.stdout" ok.value.data.area 2>/dev/null || echo нет)" == content ]]; then
+    press "$dir" "back-$section" list.collapse "$K_H" || return 1
+    wait_data "$dir/back-$section.data" "$(jv "$dir/data-$section.stdout" ok.value.data.section)" list - || return 1
+  fi
+  cursor_on "$dir" sections "$section" || return 1
+  press "$dir" "open-$section" list.expand "$K_L" || return 1
+  wait_data "$dir/open-$section.data" "$section" content -
+}
+
+# Тема окна, отметка меню «Вид → Оформление», подсказка кнопки заголовка и радио-кнопка совпадают: theme_agrees
+# <каталог> <имя> <тема> <метка>; расхождение — в failures.
+theme_agrees() {
+  local dir="$1" name="$2" theme="$3" label="$4" t title mark help
+  wait_window "$dir/$name-window" "выбор $theme" choice_is "$theme" || failures+=("$label: $WHY")
+  wait_ui "$dir/$name-radio" "радио-кнопка $theme" radio_only "$theme" ||
+    failures+=("$label: $WHY ($(radio_text "$dir/$name-radio.stdout"))")
+  help="BUTTON_HELP_$theme"
+  help="${!help}"
+  [[ "$(comp "$dir/$name-radio.stdout" chrome.appearance help 2>/dev/null || echo нет)" == "$help" ]] ||
+    failures+=("$label: подсказка кнопки заголовка «$(comp "$dir/$name-radio.stdout" chrome.appearance help 2>/dev/null || echo нет)», ожидалась «${help}»")
+  for t in system light dark; do
+    title="MENU_TITLE_$t"
+    title="${!title}"
+    if menu_ax "$dir" "$name-mark-$t" mark "$VIEW_MENU" "$APPEARANCE_MENU" "$title"; then
+      mark="$(cat "$dir/$name-mark-$t.stdout")"
+      if [[ "$t" == "$theme" ]]; then
+        [[ "$mark" != - ]] || failures+=("$label: пункт «${title}» без отметки")
+      else
+        [[ "$mark" == - ]] || failures+=("$label: пункт «${title}» отмечен «${mark}»")
+      fi
+    else
+      failures+=("$label: $WHY")
+    fi
+  done
+}
+
+# Cmd-, и Space , на главной второго воркспейса: панели нет, после каждого сочетания строка статуса — «Рабочая
+# область не открыта», «Настройки…» и «Вид → Открыть панель → Настройки» недоступны.
+item_home_refusal() {
+  local item=home-refusal dir="$run/home-refusal" got
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/home" workspace focus --target "$ws2" --all || fatal "условие пункта: $WHY"
+  wait_ui "$dir/home-shown" "главная второго воркспейса" home_shown || fatal "условие пункта: $WHY"
+  if press "$dir" cmd panel.open "$K_COMMA" command; then
+    got="$(rc "$dir/cmd.receipts.stdout" 0 plugin) $(rc "$dir/cmd.receipts.stdout" 0 panel)"
+    [[ "$OUTCOME" != ok && "$got" == "settings нет" ]] ||
+      failures+=("Cmd-,: отказ $OUTCOME, плагин и панель квитанции «${got}»")
+    wait_ui "$dir/cmd-note" "«${NO_WORKBENCH}» в строке статуса" note_is "$NO_WORKBENCH" "" ||
+      failures+=("Cmd-,: $WHY ($(note_text "$dir/cmd-note.stdout"))")
+    no_settings "$dir/cmd-note.stdout" || failures+=("Cmd-,: на главной видна панель настроек")
+  else
+    failures+=("Cmd-,: $WHY")
+  fi
+  if chord "$dir" leader panel.open "$K_SPACE" - "$K_COMMA"; then
+    got="$(rc "$dir/leader.receipts.stdout" 0 plugin) $(rc "$dir/leader.receipts.stdout" 0 panel)"
+    [[ "$OUTCOME" != ok && "$got" == "settings нет" ]] ||
+      failures+=("Space ,: отказ $OUTCOME, плагин и панель квитанции «${got}»")
+    wait_ui "$dir/leader-note" "«${NO_WORKBENCH}» в строке статуса" note_is "$NO_WORKBENCH" "" ||
+      failures+=("Space ,: $WHY ($(note_text "$dir/leader-note.stdout"))")
+    no_settings "$dir/leader-note.stdout" || failures+=("Space ,: на главной видна панель настроек")
+  else
+    failures+=("Space ,: $WHY")
+  fi
+  if menu_ax "$dir" app-item enabled "$APP_MENU" "$SETTINGS_ITEM"; then
+    [[ "$(cat "$dir/app-item.stdout")" == false ]] || failures+=("«$APP_MENU → ${SETTINGS_ITEM}» доступен на главной")
+  else
+    failures+=("$WHY")
+  fi
+  if menu_ax "$dir" view-item enabled "$VIEW_MENU" "$OPEN_PANEL_MENU" "$SETTINGS_TITLE"; then
+    [[ "$(cat "$dir/view-item.stdout")" == false ]] ||
+      failures+=("«$VIEW_MENU → $OPEN_PANEL_MENU → ${SETTINGS_TITLE}» доступен на главной")
+  else
+    failures+=("$WHY")
+  fi
+  core_cmd "$profile" "$dir/back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  wait_read "$dir/back-layout" "область a-main воркспейса пунктов" "layout get --all" bench_of "$A1" ||
+    fatal "$item: $WHY"
+  conclude "$item" "главная второго воркспейса: Cmd-, и Space , — по квитанции panel.open settings от key с отказом и без панели, после каждого в строке статуса «${NO_WORKBENCH}» (сообщение держится, поэтому второе сочетание судит прежде всего его квитанция с отказом), панели настроек нет; «$APP_MENU → ${SETTINGS_ITEM}» и «$VIEW_MENU → $OPEN_PANEL_MENU → ${SETTINGS_TITLE}» недоступны"
+}
+bench_of() {
+  [[ "$(jv "$2" ok.value.workbench 2>/dev/null || echo нет)" == "$1" ]]
+}
+
+# Закрыть панель из CLI и дождаться, что её нет в окне. Отказ — ошибка исполнения.
+close_panel() {
+  core_cmd "$profile" "$1/close-$2" panel close "$2" --all || fatal "$item: panel close: $WHY"
+  wait_ui "$1/closed-$2" "панели $2 нет" panel_hidden "$2" || fatal "$item: $WHY"
+}
+
+# Space , из навигатора, Cmd-, из поля фильтра навигатора, «shellio → Настройки…» и panel open settings --all: панель
+# в центре одним действием, по одной квитанции своего источника, у CLI — PanelId без квитанции.
+item_open() {
+  local item=open dir="$run/open" got
+  failures=()
+  log "== $item"
+  nav_focus "$dir"
+  if chord "$dir" leader panel.open "$K_SPACE" - "$K_COMMA"; then
+    open_receipt "$dir" leader created "Space ,"
+    wait_ui "$dir/leader-panel" "панель $SP_GOT в центре с фокусом" panel_at "$SP_GOT" center || failures+=("Space ,: $WHY")
+    once "$dir" leader 1 "Space ,"
+    [[ "$SP_GOT" == нет ]] || close_panel "$dir" "$SP_GOT"
+  else
+    failures+=("Space ,: $WHY")
+  fi
+  nav_focus "$dir"
+  ui_cmd "$profile" "$dir/nav-filter" ui filter || fatal "условие пункта: ui filter: $WHY"
+  wait_read "$dir/nav-input" "режим input в поле фильтра навигатора" "ui mode get" mode_is input || fatal "условие пункта: $WHY"
+  if press "$dir" cmd panel.open "$K_COMMA" command; then
+    open_receipt "$dir" cmd created "Cmd-, из поля ввода"
+    wait_ui "$dir/cmd-panel" "панель $SP_GOT в центре с фокусом" panel_at "$SP_GOT" center ||
+      failures+=("Cmd-, из поля ввода: $WHY")
+    once "$dir" cmd 1 "Cmd-, из поля ввода"
+    [[ "$SP_GOT" == нет ]] || close_panel "$dir" "$SP_GOT"
+  else
+    failures+=("Cmd-, из поля ввода: $WHY")
+  fi
+  if menu_open "$dir" menu "$APP_MENU" "$SETTINGS_ITEM"; then
+    open_receipt "$dir" menu created "«$APP_MENU → ${SETTINGS_ITEM}»"
+    wait_ui "$dir/menu-panel" "панель $SP_GOT в центре с фокусом" panel_at "$SP_GOT" center ||
+      failures+=("«${SETTINGS_ITEM}»: $WHY")
+    once "$dir" menu 1 "«${SETTINGS_ITEM}»"
+    [[ "$SP_GOT" == нет ]] || close_panel "$dir" "$SP_GOT"
+  else
+    failures+=("«${SETTINGS_ITEM}»: $WHY")
+  fi
+  receipts_last "$dir/cli.before" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+  core_cmd "$profile" "$dir/cli" panel open settings --all || fatal "$item: panel open settings: $WHY"
+  SP="$(jv "$dir/cli.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  got="$(jv "$dir/cli.stdout" ok.value.outcome 2>/dev/null || echo нет)"
+  [[ "$SP" != нет && "$got" == created ]] || failures+=("panel open settings: панель $SP, исход $got")
+  [[ "$SP" != нет ]] || fatal "$item: panel open settings не назвал панель: $(oneline "$dir/cli.stdout")"
+  wait_ui "$dir/cli-panel" "панель $SP в центре с фокусом" panel_at "$SP" center || failures+=("panel open settings: $WHY")
+  once "$dir" cli 0 "panel open settings"
+  conclude "$item" "Space , в навигаторе, Cmd-, в поле фильтра навигатора (режим input) и «$APP_MENU → ${SETTINGS_ITEM}» — каждое по одной квитанции panel.open settings created своего источника (key, key, menu), панель в центре с фокусом; panel open settings --all — created с PanelId $SP, новой квитанции нет"
+}
+
+# Повтор Cmd-, из области a-feat того же воркспейса и из b-main другого: тот же PanelId переезжает с разделом;
+# Ctrl-w q возвращает фокус панели-источнику.
+item_open_again() {
+  local item=open-again dir="$run/open-again" src label bench
+  failures=()
+  log "== $item"
+  ctl "$profile" "$dir/a2" --json --timeout "$CTL_TIMEOUT_MS" workbench new --target "$P_A" a-feat --workspace "$ws" ||
+    fatal "условие пункта: workbench new: $(oneline "$dir/a2.stdout")"
+  A2="$(jv "$dir/a2.stdout" ok.value.workbench)" || fatal "условие пункта: нет id области a-feat"
+  ctl "$profile" "$dir/b1" --json --timeout "$CTL_TIMEOUT_MS" workbench new --target "$P_ATTN" b-main --workspace "$ws2" ||
+    fatal "условие пункта: workbench new: $(oneline "$dir/b1.stdout")"
+  B1="$(jv "$dir/b1.stdout" ok.value.workbench)" || fatal "условие пункта: нет id области b-main"
+  core_cmd "$profile" "$dir/section" panel command "$SP" settings.section --args '{"id":"appearance"}' --all ||
+    fatal "условие пункта: $WHY"
+  wait_data "$dir/section-data" appearance content - || fatal "условие пункта: $WHY"
+  for bench in "$A2" "$B1"; do
+    if [[ "$bench" == "$A2" ]]; then
+      label="a-feat"
+      core_cmd "$profile" "$dir/open-$label" workbench open --target "$A2" --workspace "$ws" || fatal "$item: $WHY"
+    else
+      label="b-main"
+      core_cmd "$profile" "$dir/ws2-$label" workspace focus --target "$ws2" --all || fatal "$item: $WHY"
+      core_cmd "$profile" "$dir/open-$label" workbench open --target "$B1" --workspace "$ws2" || fatal "$item: $WHY"
+    fi
+    wait_read "$dir/shown-$label" "показана область $label" "layout get --all" bench_of "$bench" || fatal "$item: $WHY"
+    mode_panel "$dir/src-$label" || fatal "$item: $WHY"
+    src="$MODE_PANEL"
+    if press "$dir" "cmd-$label" panel.open "$K_COMMA" command; then
+      open_receipt "$dir" "cmd-$label" moved "Cmd-, из $label"
+      [[ "$SP_GOT" == "$SP" && "$(rc "$dir/cmd-$label.receipts.stdout" 0 workbench)" == "$bench" ]] ||
+        failures+=("Cmd-, из $label: панель $SP_GOT в $(rc "$dir/cmd-$label.receipts.stdout" 0 workbench), ожидалась $SP в $bench")
+      wait_read "$dir/data-$label" "панель в $label на разделе «Оформление»" "panel get $SP --all" moved_to "$bench" ||
+        failures+=("Cmd-, из $label: $WHY ($(data_text "$dir/data-$label.stdout"))")
+      wait_ui "$dir/panel-$label" "панель $SP в центре с фокусом" panel_at "$SP" center || failures+=("Cmd-, из $label: $WHY")
+    else
+      failures+=("Cmd-, из $label: $WHY")
+    fi
+  done
+  if chord "$dir" close panel.close "$K_W" control "$K_Q"; then
+    [[ "$OUTCOME" == ok ]] || failures+=("Ctrl-w q: отказ $OUTCOME")
+    wait_ui "$dir/closed" "панели $SP нет" panel_hidden "$SP" || failures+=("Ctrl-w q: $WHY")
+    wait_read "$dir/focus-back" "фокус у панели-источника $src" "ui mode get" focus_on "$src" ||
+      failures+=("Ctrl-w q: $WHY")
+  else
+    failures+=("Ctrl-w q: $WHY")
+  fi
+  core_cmd "$profile" "$dir/ws-back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  core_cmd "$profile" "$dir/a1-back" workbench open --target "$A1" --workspace "$ws" || fatal "$item: $WHY"
+  wait_read "$dir/a1-shown" "показана область a-main" "layout get --all" bench_of "$A1" || fatal "$item: $WHY"
+  conclude "$item" "панель на «Оформлении»: Cmd-, из a-feat — panel.open moved с тем же PanelId $SP в a-feat, из b-main второго воркспейса — moved в b-main; panel get — область вслед, раздел «Оформление» в содержимом; Ctrl-w q — panel.close от key, фокус у панели-источника $src"
+}
+moved_to() {
+  bench_is "$1" "$2" && data_is appearance content - "$2"
+}
+
+# panel open settings --args '{"section":"appearance"}' --all на открытой панели: тот же PanelId, раздел «Оформление»
+# в содержимом.
+item_open_section() {
+  local item=open-section dir="$run/open-section" got
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/open" panel open settings --all || fatal "условие пункта: $WHY"
+  SP="$(jv "$dir/open.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  [[ "$SP" != нет ]] || fatal "условие пункта: panel open settings не назвал панель: $(oneline "$dir/open.stdout")"
+  wait_data "$dir/opened" general list - || fatal "условие пункта: $WHY"
+  if core_cmd "$profile" "$dir/section" panel open settings --args '{"section":"appearance"}' --all; then
+    got="$(jv "$dir/section.stdout" ok.value.panel 2>/dev/null || echo нет) $(jv "$dir/section.stdout" ok.value.outcome 2>/dev/null || echo нет)"
+    [[ "$got" == "$SP focused" ]] || failures+=("ответ panel open --args: «${got}», ожидалось «$SP focused»")
+    wait_data "$dir/data" appearance content - || failures+=("$WHY ($(data_text "$dir/data.stdout"))")
+    wait_ui "$dir/view" "содержимое «${APPEARANCE_TITLE}»" content_title "$APPEARANCE_TITLE" || failures+=("$WHY")
+  else
+    failures+=("panel open --args: $WHY")
+  fi
+  conclude "$item" "panel open settings --args '{\"section\":\"appearance\"}' --all на открытой панели ($SP, раздел «Общие» в списке) — тот же PanelId с исходом focused, panel get — раздел appearance в содержимом, строка контекста содержимого «${APPEARANCE_TITLE}»"
+}
+content_title() {
+  [[ "$(comp "$2" "layout.panel.$SP.content.bar.title" label 2>/dev/null || echo нет)" == "$1" ]]
+}
+
+# Переключатель зоны с клавиатуры: Enter на строке и ожидание подписи и layout get вместе. zone_flip <каталог>
+# <строка> <зона layout> <Показана|Скрыта> <hidden>; расхождение — в failures.
+zone_flip() {
+  local dir="$1" row="$2" zone="$3" want="$4" hidden="$5" name="$2-$4"
+  if press "$dir" "$name" list.activate "$K_ENTER"; then
+    wait_ui "$dir/$name.row" "строка $row — $want" zone_row "$row" "$want" ||
+      failures+=("$row → $want: $WHY ($(zone_text "$row" "$dir/$name.row.stdout"))")
+    wait_read "$dir/$name.layout" "hidden.$zone $hidden" "layout get --all" hidden_is "$zone" "$hidden" ||
+      failures+=("$row → $want: $WHY")
+  else
+    failures+=("$row → $want: $WHY")
+  fi
+}
+attn_set() {
+  [[ "$(setting "$2" workspaces.cross_attention)" == "$1" ]]
+}
+
+# «Общие» с клавиатуры: три зоны скрываются и показываются вместе с подписью строки, пустая правая — прежний отказ,
+# внимание записано в файл, строка «Рабочая область» открывает переключатель.
+item_general() {
+  local item=general dir="$run/general" term right flag
+  failures=()
+  log "== $item"
+  core_cmd "$profile" "$dir/term" panel open terminal --workbench "$A1" --zone bottom --all || fatal "условие пункта: $WHY"
+  term="$(jv "$dir/term.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  to_section "$dir" general || fatal "$item: $WHY"
+  wait_ui "$dir/start" "зоны: левая и нижняя показаны, правая скрыта" all_of "zone_row zone-left $ZONE_SHOWN" \
+    "zone_row zone-bottom $ZONE_SHOWN" "zone_row zone-right $ZONE_HIDDEN" || fatal "условие пункта: $WHY"
+  cursor_on "$dir" content zone-left || fatal "$item: $WHY"
+  zone_flip "$dir" zone-left navigator "$ZONE_HIDDEN" true
+  zone_flip "$dir" zone-left navigator "$ZONE_SHOWN" false
+  cursor_on "$dir" content zone-bottom || fatal "$item: $WHY"
+  zone_flip "$dir" zone-bottom bottom "$ZONE_HIDDEN" true
+  zone_flip "$dir" zone-bottom bottom "$ZONE_SHOWN" false
+  cursor_on "$dir" content zone-right || fatal "$item: $WHY"
+  if press "$dir" zone-right list.activate "$K_ENTER"; then
+    wait_ui "$dir/right-note" "«${RIGHT_EMPTY}…» в строке статуса" note_is "$RIGHT_EMPTY" "" ||
+      failures+=("пустая правая зона: $WHY ($(note_text "$dir/right-note.stdout"))")
+    zone_row zone-right "$ZONE_HIDDEN" "$dir/right-note.stdout" ||
+      failures+=("пустая правая зона: строка — $(zone_text zone-right "$dir/right-note.stdout")")
+  else
+    failures+=("пустая правая зона: $WHY")
+  fi
+  core_cmd "$profile" "$dir/term-right" panel open terminal --workbench "$A1" --zone right --all || fatal "условие пункта: $WHY"
+  right="$(jv "$dir/term-right.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  focus_panel "$dir" focus-right "$SP"
+  wait_ui "$dir/right-start" "правая зона с терминалом — $ZONE_SHOWN" zone_row zone-right "$ZONE_SHOWN" ||
+    fatal "условие пункта: $WHY ($(zone_text zone-right "$dir/right-start.stdout"))"
+  cursor_on "$dir" content zone-right || fatal "$item: $WHY"
+  zone_flip "$dir" zone-right right "$ZONE_HIDDEN" true
+  zone_flip "$dir" zone-right right "$ZONE_SHOWN" false
+  [[ "$right" == нет ]] || close_panel "$dir" "$right"
+  focus_panel "$dir" focus-back "$SP"
+  cursor_on "$dir" content cross || fatal "$item: $WHY"
+  for flag in true false; do
+    if press "$dir" "cross-$flag" list.activate "$K_ENTER"; then
+      wait_conf "$dir/cross-$flag.conf" "cross_attention $flag" attn_set "$flag" || failures+=("внимание $flag: $WHY")
+      grep -qx "cross_attention = $flag" "$file" || failures+=("внимание $flag: в файле $(oneline "$file")")
+      wait_ui "$dir/cross-$flag.row" "переключатель внимания $flag" toggle_is cross "$flag" || failures+=("внимание $flag: $WHY")
+    else
+      failures+=("внимание $flag: $WHY")
+    fi
+  done
+  cursor_on "$dir" content workbench || fatal "$item: $WHY"
+  if press "$dir" workbench list.activate "$K_ENTER"; then
+    wait_read "$dir/switcher" "переключатель «Проект и рабочая область»" "ui overlay" overlay_owner switcher ||
+      failures+=("строка «Рабочая область»: $WHY")
+    to_front "$dir" || fatal "$item: $WHY"
+    key "$dir/keys.log" "$K_ESC" || fatal "$item: Esc не отправлен"
+    wait_read "$dir/switcher-closed" "переключатель закрыт" "ui overlay" no_popover || fatal "$item: $WHY"
+  else
+    failures+=("строка «Рабочая область»: $WHY")
+  fi
+  [[ "$term" == нет ]] || close_panel "$dir" "$term"
+  conclude "$item" "Enter на «Левая зона», «Нижняя зона» и «Правая зона» (в нижней и правой — терминал) — подпись «${ZONE_HIDDEN}»/«${ZONE_SHOWN}» и переключатель вместе с hidden в layout get; пустая правая — «$(note_text "$dir/right-note.stdout")», строка прежняя; «Показывать внимание…» — cross_attention true и false в config list и в файле, переключатель вслед; «Рабочая область» — переключатель switcher, Esc закрыл"
+}
+
+# Строки зон следуют области панели: кнопка заголовка «Навигация», перенос панели в a-feat со скрытой левой зоной,
+# скрытие строкой зоны самой панели (низ) и повторный показ на том же разделе и строке.
+item_general_follows() {
+  local item=general-follows dir="$run/general-follows" state
+  failures=()
+  log "== $item"
+  to_section "$dir" general || fatal "$item: $WHY"
+  for state in "$ZONE_HIDDEN" "$ZONE_SHOWN"; do
+    receipts_last "$dir/button-$state.before" || fatal "$item: $WHY"
+    BEFORE="$LAST"
+    printf '%s AXPress «%s»\n' "$(now_ms)" "$NAV_BUTTON" >>"$dir/keys.log"
+    if osascript -l JavaScript -e "$AX_BUTTON_JS" "$owner_pid" "$NAV_BUTTON" >"$dir/button-$state.press.stdout" \
+      2>"$dir/button-$state.press.stderr" && receipt_is "$dir" "button-$state" layout.toggle.navigator button; then
+      wait_ui "$dir/button-$state.row" "строка левой зоны — $state" zone_row zone-left "$state" ||
+        failures+=("кнопка «${NAV_BUTTON}» → $state: $WHY ($(zone_text zone-left "$dir/button-$state.row.stdout"))")
+    else
+      failures+=("кнопка «${NAV_BUTTON}» → $state: ${WHY:-$(oneline "$dir/button-$state.press.stderr")}")
+    fi
+  done
+  core_cmd "$profile" "$dir/a2-hide" layout hide navigator --workbench "$A2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/a2-open" workbench open --target "$A2" --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_read "$dir/a2-shown" "показана область a-feat" "layout get --all" bench_of "$A2" || fatal "условие пункта: $WHY"
+  if press "$dir" move-a2 panel.open "$K_COMMA" command; then
+    wait_ui "$dir/a2-row" "строка левой зоны a-feat — $ZONE_HIDDEN" zone_row zone-left "$ZONE_HIDDEN" ||
+      failures+=("перенос в a-feat: $WHY ($(zone_text zone-left "$dir/a2-row.stdout"))")
+    core_cmd "$profile" "$dir/a2-show" layout show navigator --workbench "$A2" --workspace "$ws" || fatal "$item: $WHY"
+    wait_ui "$dir/a2-row-shown" "строка левой зоны a-feat — $ZONE_SHOWN" zone_row zone-left "$ZONE_SHOWN" ||
+      failures+=("показ левой зоны a-feat: $WHY ($(zone_text zone-left "$dir/a2-row-shown.stdout"))")
+  else
+    failures+=("перенос в a-feat: $WHY")
+  fi
+  core_cmd "$profile" "$dir/a1-open" workbench open --target "$A1" --workspace "$ws" || fatal "$item: $WHY"
+  wait_read "$dir/a1-shown" "показана область a-main" "layout get --all" bench_of "$A1" || fatal "$item: $WHY"
+  press "$dir" move-a1 panel.open "$K_COMMA" command || fatal "$item: возврат панели в a-main: $WHY"
+  wait_read "$dir/a1-data" "панель в a-main" "panel get $SP --all" bench_is "$A1" || fatal "$item: $WHY"
+  core_cmd "$profile" "$dir/to-bottom" panel move "$SP" --zone bottom --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_ui "$dir/at-bottom" "панель внизу" panel_seen "$SP" || fatal "условие пункта: $WHY"
+  to_section "$dir" general || fatal "$item: $WHY"
+  cursor_on "$dir" content zone-bottom || fatal "$item: $WHY"
+  if press "$dir" own-zone list.activate "$K_ENTER"; then
+    wait_read "$dir/own-hidden" "нижняя зона скрыта" "layout get --all" hidden_is bottom true || failures+=("зона панели: $WHY")
+    wait_ui "$dir/own-gone" "панель скрыта вместе с зоной" panel_hidden "$SP" || failures+=("зона панели: $WHY")
+    mode_panel "$dir/own-focus" || fatal "$item: $WHY"
+    [[ "$MODE_PANEL" != "$SP" ]] || failures+=("зона панели: фокус остался у скрытой панели")
+    core_cmd "$profile" "$dir/own-show" layout show bottom --workbench "$A1" --workspace "$ws" || fatal "$item: $WHY"
+    wait_ui "$dir/own-back" "панель снова видна с курсором на «Нижняя зона»" all_of "panel_seen $SP" \
+      "sel_is content zone-bottom" "sel_is sections general" || failures+=("повторный показ: $WHY")
+    wait_data "$dir/own-data" general content zone-bottom || failures+=("повторный показ: $WHY ($(data_text "$dir/own-data.stdout"))")
+  else
+    failures+=("зона панели: $WHY")
+  fi
+  core_cmd "$profile" "$dir/to-center" panel move "$SP" --zone center --workspace "$ws" || fatal "$item: $WHY"
+  wait_ui "$dir/at-center" "панель в центре" panel_seen "$SP" || fatal "$item: $WHY"
+  conclude "$item" "кнопка «${NAV_BUTTON}» — layout.toggle.navigator от button, строка левой зоны «${ZONE_HIDDEN}», затем «${ZONE_SHOWN}»; Cmd-, из a-feat со скрытой левой зоной — строка «${ZONE_HIDDEN}», layout show в a-feat — «${ZONE_SHOWN}»; панель внизу, Enter на «Нижняя зона» — зона скрыта вместе с панелью, фокус ушёл, layout show bottom — панель на «Общих» с курсором на «Нижняя зона»"
+}
+
+# «Оформление» с клавиатуры: каждая из трёх строк и правка файла руками при открытом разделе; тема окна, отметка
+# меню, подсказка кнопки заголовка и радио-кнопка совпадают.
+item_appearance() {
+  local item=appearance dir="$run/appearance" theme
+  failures=()
+  log "== $item"
+  to_section "$dir" appearance || fatal "$item: $WHY"
+  for theme in system light dark; do
+    cursor_on "$dir" content "$theme" || fatal "$item: $WHY"
+    if press "$dir" "pick-$theme" list.activate "$K_ENTER"; then
+      [[ "$OUTCOME" == ok ]] || failures+=("Enter на $theme: отказ $OUTCOME")
+      theme_agrees "$dir" "pick-$theme" "$theme" "Enter на $theme"
+      grep -qx "theme = \"$theme\"" "$file" || failures+=("Enter на $theme: в файле $(oneline "$file")")
+    else
+      failures+=("Enter на $theme: $WHY")
+    fi
+  done
+  put_file "$dir/hand" "$file" $'[appearance]\ntheme = "light"\n\n[workspaces]\ncross_attention = false\n'
+  wait_conf "$dir/hand-conf" "light из файла" values_are light false || failures+=("правка файла: $WHY")
+  theme_agrees "$dir" hand light "правка файла"
+  reset_file "$dir" dark false
+  conclude "$item" "Enter на «Системная тема», «Светлая тема», «Тёмная тема» и правка файла (light): ui.window, отметка «$VIEW_MENU → ${APPEARANCE_MENU}», подсказка кнопки заголовка, радио-кнопка строки и settings.toml совпадают каждый раз"
+}
+
+# / в списке разделов и в содержимом, пустая выдача и «Сбросить фильтр».
+item_filter() {
+  local item=filter dir="$run/filter"
+  failures=()
+  log "== $item"
+  to_section "$dir" general || fatal "$item: $WHY"
+  press "$dir" to-list list.collapse "$K_H" || fatal "$item: $WHY"
+  wait_data "$dir/to-list.data" general list - || fatal "$item: $WHY"
+  if press "$dir" slash-list panel.filter "$K_SLASH"; then
+    wait_read "$dir/list-input" "режим input" "ui mode get" mode_is input || failures+=("/ в списке: $WHY")
+    ui_cmd "$profile" "$dir/list-query" ui filter "Офор" || failures+=("ui filter Офор: $WHY")
+    wait_ui "$dir/list-found" "разделы по «Офор» — appearance" ids_are sections appearance ||
+      failures+=("/ в списке: $WHY ($(list_ids sections "$dir/list-found.stdout"))")
+    to_front "$dir" || fatal "$item: $WHY"
+    key "$dir/keys.log" "$K_ESC" || fatal "$item: Esc не отправлен"
+    wait_ui "$dir/list-cleared" "оба раздела после Esc" ids_are sections "general appearance" ||
+      failures+=("Esc в списке: $WHY ($(list_ids sections "$dir/list-cleared.stdout"))")
+    wait_read "$dir/list-mode" "режим navigation" "ui mode get" mode_is navigation || fatal "$item: $WHY"
+  else
+    failures+=("/ в списке: $WHY")
+  fi
+  cursor_on "$dir" sections general || fatal "$item: $WHY"
+  press "$dir" to-content list.expand "$K_L" || fatal "$item: $WHY"
+  wait_data "$dir/to-content.data" general content - || fatal "$item: $WHY"
+  if press "$dir" slash-content panel.filter "$K_SLASH"; then
+    wait_read "$dir/content-input" "режим input" "ui mode get" mode_is input || failures+=("/ в содержимом: $WHY")
+    type_text "$dir" alpha || failures+=("набор alpha: $(tail -n 1 "$dir/keys.log")")
+    wait_ui "$dir/content-found" "строки по «alpha» — workbench" ids_are content workbench ||
+      failures+=("/ в содержимом: $WHY ($(list_ids content "$dir/content-found.stdout"))")
+    type_text "$dir" zzz || failures+=("набор zzz: $(tail -n 1 "$dir/keys.log")")
+    wait_ui "$dir/content-empty" "«${NOTHING_FOUND}» и «${RESET_FILTER}»" empty_shown || failures+=("пустая выдача: $WHY")
+    printf '%s AXPress «%s»\n' "$(now_ms)" "$RESET_FILTER" >>"$dir/keys.log"
+    if osascript -l JavaScript -e "$AX_BUTTON_JS" "$owner_pid" "$RESET_FILTER" >"$dir/reset.stdout" 2>"$dir/reset.stderr"; then
+      wait_ui "$dir/content-reset" "все строки «Общих» после сброса" all_rows ||
+        failures+=("«${RESET_FILTER}»: $WHY ($(list_ids content "$dir/content-reset.stdout"))")
+    else
+      failures+=("«${RESET_FILTER}» не нажат по AX: $(oneline "$dir/reset.stderr")")
+    fi
+    to_front "$dir" || fatal "$item: $WHY"
+    key "$dir/keys.log" "$K_ESC" || fatal "$item: Esc не отправлен"
+    wait_read "$dir/content-mode" "режим navigation" "ui mode get" mode_is navigation || fatal "$item: $WHY"
+  else
+    failures+=("/ в содержимом: $WHY")
+  fi
+  conclude "$item" "/ в списке — panel.filter от key, режим input, «Офор» (ui filter) — один раздел appearance, Esc — оба раздела; / в содержимом «Общих», «alpha» — строка workbench (подпись alpha / a-main), «alphazzz» — «${NOTHING_FOUND}» с «${RESET_FILTER}», AXPress «${RESET_FILTER}» — пять строк «Общих»"
+}
+
+# Раздел и курсор переживают перезапуск: «Оформление», строка «Светлая тема».
+item_restore() {
+  local item=restore dir="$run/restore"
+  failures=()
+  log "== $item"
+  to_section "$dir" appearance || fatal "$item: $WHY"
+  cursor_on "$dir" content light || fatal "$item: $WHY"
+  wait_data "$dir/before" appearance content light || fatal "$item: $WHY"
+  restart_owner "$dir/restart"
+  wait_ui "$dir/after" "панель на «Оформлении» с курсором на «Светлая тема»" all_of "panel_seen $SP" \
+    "sel_is sections appearance" "sel_is content light" ||
+    failures+=("после перезапуска: $WHY (разделы $(list_sel sections "$dir/after.stdout"), содержимое $(list_sel content "$dir/after.stdout"))")
+  wait_data "$dir/data" appearance content light || failures+=("после перезапуска: $WHY ($(data_text "$dir/data.stdout"))")
+  conclude "$item" "панель $SP на «Оформлении» с курсором на «Светлая тема» (panel get — appearance, content, light); после перезапуска владельца ui.inspect — разделы на appearance, курсор содержимого на light, panel get прежний"
+}
+
 prepare
 preconditions
 setup_main
@@ -1721,6 +2555,15 @@ item_unknown_key
 item_write_keeps_file
 item_write_refused
 item_cross_attention
+item_home_refusal
+item_open
+item_open_again
+item_open_section
+item_general
+item_general_follows
+item_appearance
+item_filter
+item_restore
 item_config_cli
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"

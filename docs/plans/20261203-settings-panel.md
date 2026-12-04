@@ -581,10 +581,15 @@
 **Files:**
 - Modify: `scripts/e2e/settings.sh`
 
-- [ ] пункты `open`, `open-again`, `open-section`, `home-refusal`
-- [ ] пункты `general`, `general-follows`, `appearance`, `filter`, `restore`
-- [ ] прогон `settings.sh`: пункты задачи `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+- [x] пункты `open`, `open-again`, `open-section`, `home-refusal`
+- [x] пункты `general`, `general-follows`, `appearance`, `filter`, `restore`
+- [x] прогон `settings.sh`: пункты задачи `pass`
+- [x] рубеж `make check-fast PKGS="shellio-e2e"`
+- `DONE_STAGE` 4: пункты этапа 4 обязательны, идут после `cross-attention` и до `config-cli`, `home-refusal` первым, пока у второго воркспейса нет области; копия сценария без проверки оконного менеджера (AeroSpace запущен, как в задачах 9 и 10) — код 0, 20 обязательных пунктов `pass`, `zones` — `not_run` этапа 5; рубеж — код 0, 190 тестов ([журнал](journal/20261203-settings-panel.md), «Task 20»)
+- ⚠️ вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — тест каркаса ждал 11 обязательных пунктов, первый прогон рубежа — код 2 (`check-fast-1.log`); теперь 20 и `zones` необязателен; `docs/build.md` — порядок и способы пунктов панели в описании `settings.sh` ([журнал](journal/20261203-settings-panel.md), «Task 20»)
+- ⚠️ сообщение «Рабочая область не открыта» держится в строке статуса: второе сочетание `home-refusal` судит прежде всего его квитанция с отказом ([журнал](journal/20261203-settings-panel.md), «Task 20»)
+- ⚠️ кириллический запрос фильтра списка разделов ставит `ui filter` после `/`: keystroke латинской раскладки кириллицу не набирает; в содержимом запрос «alpha» набирается клавишами и находит строку «Рабочая область» по подписи ([журнал](journal/20261203-settings-panel.md), «Task 20»)
+- ⚠️ «Сбросить фильтр» возвращает строки, но строка фильтра хоста остаётся открытой со старым текстом в режиме `input`; пункт судит критерий матрицы (строки вернулись), расхождение — пункт бэклога `filter-bar-keeps-text-after-view-clears-filter` ([журнал](journal/20261203-settings-panel.md), «Task 20»)
 
 ### Task 21: Рубеж поверхности «Панель в центре»
 
