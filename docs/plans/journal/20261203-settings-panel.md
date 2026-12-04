@@ -190,3 +190,34 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 - `run-3.log` (`target/e2e/settings/20261204-153337-11868/`, копия `result-3.json`) — код 0: 11 пунктов этапа 2 `pass`, 10 пунктов этапов 4 и 5 `not_run`; `codes.sh check` — код 0.
 
 Рубеж: первый `make check-fast PKGS="shellio-e2e"` — код 2 на `cargo fmt --check` (`codes.rs`, `check-fast-1.log`); после `cargo fmt` — `task-9/check-fast.log`.
+
+## Task 10
+
+Итерация 2026-12-04, 15:38–16:20. Сырые данные — `target/runs/20261203-settings-panel/task-10/`: `head` (код — `5bb80f25`, задача 9), `check.log`, `check.times`, `e2e-1.log`, `e2e-1.code`, `e2e-1.start`, копии сценариев `*-nowm.sh` и их журналы `*-1.log`, `navigator-2.log`, `copies.sh`, `copies.times`, `conformance.dir`, ключи сверки `cur.*` разбором `target/runs/20261203-status-line-v2/task-14/keys.py`, сравнение пунктов `cmp.py`. Среда та же, что в задачах 9, 14, 19 и 21 плана `status-line-v2`: AeroSpace запущен (pid 46478), экран — только внешний «Redmi 27 NU» (масштаб 2, 60 Гц), процессы `dndmode --watch` (pid 87411) и `dndmode --style none` (pid 34403). Исполнитель их не останавливает.
+
+### Проверки
+
+- `make check` (15:39:14–15:40:29) — код 0: 2586 тестов пройдено, 0 упавших.
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`, `e2e-1.code` — 2) — бандл собран, `single-instance.sh` — код 0 (`target/e2e/single-instance/20261204-154036-25290/`), `appkit.sh` — ошибка исполнения на предусловии «запущен оконный менеджер AeroSpace» (`target/e2e/appkit/20261204-154111-28756/`), остальные шесть сценариев не запускались — как в базе.
+- Копии `*-nowm.sh` из текущих `scripts/e2e/*.sh` (отличия только абсолютный `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)`), `copies.sh` — копия `status-line-v2` задачи 21 с каталогом `task-10`; по одному под `with-latin-input.sh` на бандле прогона `make e2e` в порядке conformance, keyboard, navigator, settings, appkit, plugins, layout (15:41–16:13), затем повтор navigator (16:12–16:16).
+
+База — копии задачи 21 плана `status-line-v2` в той же среде (журнал `20261203-status-line-v2.md`, «Task 21»; итог — ADR-0037, «Уточнено в `status-line-v2`»). Сравнение — по каждому пункту: статус и причина с нормализованными числами (`cmp.py`), для сверки — ключи и значения расхождений.
+
+### Сверка
+
+`conformance-nowm.sh` (`target/e2e/conformance/20261204-154133-30117/`) — код 1: `pass` 16, `fail` 48, `not_run` 1 (`voiceover-speech`) — статусы всех 65 пунктов как в базе. Ключей расхождения 233 против 321 базы: новых ключей нет, значения всех общих ключей совпали. Ушли 88 пиксельных ключей `icon_mask` светлых ячеек (`light-normal`, `light-high`) под вуалью sheet в `add-scan-results`, `root-taken`, `workbench-new`, `workspace-edit` — по 11 на ячейку; это класс внешнего экрана «вуаль sheet светлых ячеек». `report.json` светлых ячеек этих состояний есть, список `covered` тот же, что в базе: маски судились и совпали; состояния остаются `fail` по `::after` `fill` частей зон (причины пунктов отличаются от базы только этим). Четыре `conform-palette-*` — та же ошибка исполнения «чужое окно … над областью снимка», но окно другое: окно 20 процесса Dock (PID 88702) во весь экран, в базе — окно `dndmode` (PID 87411). Перенятый ключ `workbench-switcher` `zone.center.part.1.tabs.tab.1::after` (`underline`) на месте во всех ячейках. Шаг мира `prefs` (теперь `config set`) и переключение ячеек через `ui.appearance.*` новых расхождений не дали: `cell-override` — `pass`, `unjudged` пуст, `status.*` нет.
+
+### Остальные сценарии
+
+- `settings-nowm.sh` (`target/e2e/settings/20261204-160052-19807/`) — код 0: 11 пунктов этапа 2 `pass` (`persist-appearance`, `hot-reload`, `symlink-file`, `bad-file`, `bad-value`, `unknown-key`, `write-keeps-file`, `write-creates`, `write-refused`, `config-cli`, `cross-attention`), 10 пунктов этапов 4 и 5 — необязательные `not_run`.
+- `keyboard-nowm.sh` (`target/e2e/keyboard/20261204-155242-86513/`) — код 3: 52 `pass`; `not_run` — `palette-latency`, `palette-latency-345` (экран 60 Гц), `exit-chord-hid`, `folder-drop-hid`. Против базы три `fail` щелчков `CGEvent` (`palette-open`, `palette-shadow-click`, `exit-chord-cancel`) стали `pass`; перенятый `palette-latency` — `not_run`, как в базе.
+- `navigator-nowm.sh`, первый прогон (`target/e2e/navigator/20261204-155650-4393/`) — код 3: `workspace-popover` и `home` стали `pass` (в базе — `fail` щелчков), но `nav-cursor` — `fail`: «клавиша cursor-p:…-1: за 5000 мс квитанций UI с номером больше 22 — 0, ожидалось 1»; `keys.log` фиксирует отправленный код 38, квитанций нет. Чтения пункта: `front` — ok, `ui.mode` — режим `navigation` с панелью навигатора, ключевое окно продукта. Правки `navigator.sh` задачами плана (`git diff 44155f5f HEAD`) — заголовок, `prefs_set` и пункты внимания; `nav_focus`, `cursor_to` и `item_nav_cursor` не тронуты, навигатор не правился; повтор всей копии на том же бандле (`navigator-2.log`, `target/e2e/navigator/20261204-161250-45524/`) — код 0: 35 `pass`, `nav-collapse` — необязательный `not_run`. Потерянное нажатие без свидетеля — пункт `.backlog/nav-cursor-key-press-lost-once.md`.
+- `appkit-nowm.sh` (`target/e2e/appkit/20261204-160105-21973/`) — код 3: `fail` — `snapshot-dark`, `contrast-cells`, `appearance-live` (тёмный тон внешнего экрана, медиана #111415 против #101011 — те же причины, что в базе: перенос оформления в файл задачей 7 их не изменил), `tabstrip-regimes`, `key-latency-60`; `list-click-label` стал `pass`.
+- `plugins-nowm.sh` (`target/e2e/plugins/20261204-160452-35351/`) — код 3, статусы и причины как в базе (`demo-snapshot` — `fail` тёмной ячейкой, `voiceover-speech` — `not_run`).
+- `layout-nowm.sh` (`target/e2e/layout/20261204-160847-40812/`) — код 3 против 1 базы: перетаскивания `CGEvent` (`move-drag`, `move-drag-body`, `resize-drag`) прошли, поэтому сценарий дошёл до конца: 19 `pass`, единственный `fail` — `layout-snapshot` тёмной ячейкой (как в базе), `voiceover-speech` и `system-contrast` — необязательные `not_run`.
+- Отказа, которого нет в базе в той же среде, после повтора navigator нет ни в одном сценарии; щелчки и перетаскивания `CGEvent` в этот раз доходили, причина перемены в тех же трёх условиях среды не установлена. Правок продукта задача не делала.
+
+### Исход
+
+- `make check` — код 0.
+- `make e2e`: цель — код 2 на предусловии AeroSpace, сценарии судились копиями по правилу задач `status-line-v2`. Пункты этапа 2 — все 11 `pass`. Перенятые пункты — как в базе или лучше: сверх базы прошли щелчки и перетаскивания `CGEvent`; не судились, как в базе, пиксельные поля внешнего экрана, тёмный тон снимков вне сверки, `palette-latency` (60 Гц), `tabstrip-regimes`, `key-latency-60` — получатель `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md`.
