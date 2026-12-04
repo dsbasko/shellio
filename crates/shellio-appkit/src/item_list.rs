@@ -105,6 +105,13 @@ impl ItemRow {
         self.count.is_some() || self.control.is_some() || !self.actions.is_empty()
     }
 
+    /// Часть справа несёт ключ сверки `.trail`, если в ней не один контрол: `.row-r` прототипа с
+    /// одним переключателем или радио-кнопкой — контейнер без текста, ключ получает только контрол.
+    #[must_use]
+    pub fn trail_keyed(&self) -> bool {
+        self.count.is_some() || !self.actions.is_empty()
+    }
+
     fn has_sub(&self) -> bool {
         self.sub.as_deref().is_some_and(|sub| !sub.is_empty())
     }
@@ -779,7 +786,7 @@ impl ItemRowView {
                 inspect::object_id(self),
                 self.window_frame(trail),
             ),
-            key("trail"),
+            row.trail_keyed().then(|| key("trail")).flatten(),
         ));
         if row.count.is_some() {
             nodes.push(with(
@@ -1341,5 +1348,28 @@ mod tests {
             control_node("r", None, ItemControl::Radio(true)),
             ("r.radio".to_owned(), None)
         );
+    }
+
+    #[test]
+    fn a_lone_control_leaves_the_trail_unkeyed() {
+        let mut row = ItemRow {
+            id: "zone-left".to_owned(),
+            check: None,
+            icon: None,
+            title: "Левая зона".to_owned(),
+            sub: None,
+            count: None,
+            actions: Vec::new(),
+            dim: false,
+            control: Some(ItemControl::Toggle(true)),
+        };
+        assert!(row.has_trail());
+        assert!(!row.trail_keyed());
+        row.control = Some(ItemControl::Radio(false));
+        assert!(!row.trail_keyed());
+        row.count = Some("2".to_owned());
+        assert!(row.trail_keyed());
+        row.control = None;
+        assert!(row.trail_keyed());
     }
 }

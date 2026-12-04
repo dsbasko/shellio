@@ -28,6 +28,12 @@
   if (launchAgent) S.launchAgent = (profile, ...args) => launchAgent({ ...profile, flags: effective(profile, S.project().id), override: profile.override || {} }, ...args);
   const field = (label, options, autofocus = false) => `<label class="form-l">${esc(label)}${K.field(options).replace(autofocus ? '<input' : '<unused', '<input data-autofocus')}</label>`;
   const note = (text) => `<p class="row-s">${esc(text)}</p>`;
+  // Ключ сверки тела `p.geo.ck`: строки обоих списков — `row.<n>` одним счётом сверху вниз через
+  // колонки, переключатель строки — `<строка>.toggle` с ручкой; хвост с ключом строки отдаёт строка.
+  const at = (p, part) => { const body = p.geo && p.geo.ck; return body ? `${body}.${part}` : undefined; };
+  const toggle = (on) => (ck) => K.toggle(on, { ck: ck && `${ck}.toggle` });
+  const label = (text, ck) => `<span${ck ? ` data-ck="${ck}"` : ''}>${text}</span>`;
+  const noRows = (p, title) => { const ck = at(p, 'empty'); return K.empty({ ck, title, actions: K.btn('Сбросить фильтр', { do: 'clearFilter', ck: ck && `${ck}.action.1` }) }); };
   const focusField = (p, bind) => requestAnimationFrame(() => {
     const el = document.querySelector(`[data-panel="${p.id}"] [data-bind="${bind}"]`);
     if (el) { el.focus(); if (el.select) el.select(); }
@@ -50,9 +56,9 @@
       case 'general':
         out = [
           ...(S.wb() ? [{ id: 'workbench', title: 'Рабочая область', sub: `${S.project().title} / ${S.wb().title}`, icon: 'grid', do: 'switchWorkbench' }] : []),
-          ...[['left', 'Левая зона'], ['right', 'Правая зона'], ['bottom', 'Нижняя зона']].map(([zone, title]) => ({ id: `zone-${zone}`, title, sub: S.layout().hidden[zone] ? 'Скрыта' : 'Показана', trail: K.toggle(!S.layout().hidden[zone]), do: 'toggleZone', arg: zone })),
-          { id: 'quit', title: 'Спрашивать при выходе', sub: 'Сессии всегда продолжают работу после выхода', trail: K.toggle(!S.st.prefs.quitSilent), do: 'toggleQuit' },
-          { id: 'cross', title: 'Показывать внимание других воркспейсов', sub: 'Число у переключателя: агент ждёт ответа или упал запуск. Названия только в его списке', trail: K.toggle(S.st.prefs.crossAttention), do: 'toggleCross' },
+          ...[['left', 'Левая зона'], ['right', 'Правая зона'], ['bottom', 'Нижняя зона']].map(([zone, title]) => ({ id: `zone-${zone}`, title, sub: S.layout().hidden[zone] ? 'Скрыта' : 'Показана', trail: toggle(!S.layout().hidden[zone]), do: 'toggleZone', arg: zone })),
+          { id: 'quit', title: 'Спрашивать при выходе', sub: 'Сессии всегда продолжают работу после выхода', trail: toggle(!S.st.prefs.quitSilent), do: 'toggleQuit' },
+          { id: 'cross', title: 'Показывать внимание других воркспейсов', sub: 'Число у переключателя: агент ждёт ответа или упал запуск. Названия только в его списке', trail: toggle(S.st.prefs.crossAttention), do: 'toggleCross' },
           { id: 'keys', title: 'Клавиши навигации', sub: 'Настроить команды и последовательности', icon: 'keys', do: 'section', arg: 'keys' },
         ].filter((r) => !S.st.scene || !ROWS_ABSENT_P18.includes(r.id)); break;
       case 'appearance':
@@ -219,15 +225,16 @@
     S.sheet({ title: 'ghostty.conf', icon: 'file', width: 520, sub: `${terminal.path}. Только чтение.`, body: () => K.field({ bind: 'config', value: terminal.config, rows: 10, mono: true, ro: true }), actions: [{ label: 'Закрыть', kind: 'primary', key: 'Enter' }] });
   }
 
-  function sidebar(p) {
+  // Пустая выдача обоих списков несёт ключ `empty` только в области курсора.
+  function sidebar(p, keyEmpty = true) {
     const list = sectionList(p);
-    return `${K.ctx('Разделы')}${K.scroll(list.map(([id, title, icon]) => K.row({ k: id, title, icon, on: p.state.section === id, quiet: p.state.area !== 'list' || S.focused() !== p, do: 'section', arg: id })).join('') || K.empty({ title: 'Раздел не найден', actions: K.btn('Сбросить фильтр', { do: 'clearFilter' }) }))}`;
+    return `${K.ctx(label('Разделы', at(p, 'toolbar.title')), '', at(p, 'toolbar'))}${K.scroll(list.map(([id, title, icon], i) => K.row({ k: id, ck: at(p, `row.${i + 1}`), title, icon, on: p.state.section === id, quiet: p.state.area !== 'list' || S.focused() !== p, do: 'section', arg: id })).join('') || (keyEmpty ? noRows(p, 'Раздел не найден') : K.empty({ title: 'Раздел не найден', actions: K.btn('Сбросить фильтр', { do: 'clearFilter' }) })))}`;
   }
-  function content(p, geo) {
+  function content(p, geo, first = 0, keyEmpty = true) {
     const [id, title] = section(p);
     const list = rows(p);
     p.state.row = S.clamp(p.state.row, 0, Math.max(0, list.length - 1));
-    const rowHtml = list.map((r, i) => K.row({ k: r.id, title: esc(r.title), sub: r.sub ? esc(r.sub) : '', icon: r.icon, trail: r.trail, on: i === p.state.row && p.state.area === 'content', quiet: S.focused() !== p, do: 'activate', arg: r.id, tall: geo.size !== 'ShortBar' })).join('');
+    const rowHtml = list.map((r, i) => { const ck = at(p, `row.${first + i + 1}`); return K.row({ k: r.id, ck, title: esc(r.title), sub: r.sub ? esc(r.sub) : '', icon: r.icon, trail: typeof r.trail === 'function' ? r.trail(ck) : r.trail, trailCk: typeof r.trail !== 'function', on: i === p.state.row && p.state.area === 'content', quiet: S.focused() !== p, do: 'activate', arg: r.id, tall: geo.size !== 'ShortBar' }); }).join('');
     let before = ''; let after = '';
     if (id === 'appearance') after = `${K.sec('Предпросмотр темы')}${K.pad(`${K.chip('Выбрано', { tone: 'info' })} ${K.chip('В работе', { tone: 'wait' })} ${K.chip('Готово', { tone: 'ok' })}`)}${K.row({ title: 'Строка в фокусе', sub: 'Тема применяется сразу ко всему приложению', on: true, quiet: true })}`;
     if (id === 'agents') before = K.pad('Флаги проекта заменяют глобальные целиком. Пустое переопределение запускает агента без глобальных флагов.');
@@ -242,7 +249,7 @@
       before = K.pad(`${K.kv([['Шрифт', esc(t.font)], ['Размер', `${t.size} пт`], ['История вывода', `${S.fmt.num(t.history / 1000000)} МБ`]])}${note('Параметры терминала читаются из ghostty.conf. Конфигурация в этой панели доступна только для чтения.')}`);
       after = K.pad(K.field({ bind: 'terminalConfig', value: t.config, rows: 4, mono: true, ro: true }));
     }
-    return `${K.ctx(title, geo.size === 'Narrow' ? K.btn('К разделам', { do: 'back', small: true, kind: 'flat' }) : '')}${K.scroll(`${p.state.notice ? K.banner('ok', 'Сохранено', esc(p.state.notice), K.btn('Закрыть', { do: 'dismiss', small: true })) : ''}${before}${rowHtml || K.empty({ title: 'Ничего не найдено', actions: K.btn('Сбросить фильтр', { do: 'clearFilter' }) })}${after}`)}`;
+    return `${K.ctx(label(title, at(p, 'detail.title')), geo.size === 'Narrow' ? K.btn('К разделам', { do: 'back', small: true, kind: 'flat', ck: at(p, 'detail.back') }) : '', at(p, 'detail.toolbar'))}${K.scroll(`${p.state.notice ? K.banner('ok', 'Сохранено', esc(p.state.notice), K.btn('Закрыть', { do: 'dismiss', small: true })) : ''}${before}${rowHtml || (keyEmpty ? noRows(p, 'Ничего не найдено') : K.empty({ title: 'Ничего не найдено', actions: K.btn('Сбросить фильтр', { do: 'clearFilter' }) }))}${after}`, 'set-list')}`;
   }
   function savePrompt(p, checkOnly) {
     const error = promptError(W.settings.promptDraft);
@@ -260,7 +267,11 @@
     view(p, geo) {
       p.state.wide = ['center', 'bottom'].includes(geo.zone) && geo.size !== 'Narrow' && geo.width >= 620;
       const narrow = () => p.state.area === 'list' ? sidebar(p) : content(p, geo);
-      const wide = () => geo.size === 'Narrow' || geo.width < 620 ? narrow() : K.cols([{ w: geo.size === 'Wide' ? '210px' : '180px', html: sidebar(p) }, { html: content(p, geo) }]);
+      const wide = () => {
+        if (geo.size === 'Narrow' || geo.width < 620) return narrow();
+        const both = !sectionList(p).length && !rows(p).length;
+        return K.cols([{ w: geo.size === 'Wide' ? '210px' : '180px', html: sidebar(p, !both || p.state.area === 'list') }, { html: content(p, geo, sectionList(p).length, !both || p.state.area === 'content') }], '', p.geo && p.geo.ck);
+      };
       return K.adapt(geo, { left: narrow, right: narrow, center: wide, bottom: wide });
     },
     onBind(p, name, value) {

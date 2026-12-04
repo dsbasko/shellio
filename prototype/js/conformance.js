@@ -379,7 +379,7 @@
       cause.on = s.on;
       sceneBlockers();
     },
-    // Настройка «Показывать внимание других воркспейсов»: служебная ui prefs продукта.
+    // Настройка «Показывать внимание других воркспейсов»: параметр workspaces.cross_attention продукта.
     cross_attention: (s) => {
       S.setPref('crossAttention', s.on);
     },
@@ -432,7 +432,7 @@
   const MENU_CK = /^(picker|zone\.[a-z]+\.part\.\d+\.menu)$/;
   // Прокручиваемые списки, которые обрезают свои строки по вертикали. Вид с новым прокручиваемым
   // списком добавляет сюда его класс.
-  const CLIP_LISTS = '.pal-list, .pop-b, .sheet-b, .pick-list, .sw-list, .nav-top, .nav-bot, .cat-list';
+  const CLIP_LISTS = '.pal-list, .pop-b, .sheet-b, .pick-list, .sw-list, .nav-top, .nav-bot, .cat-list, .set-list';
 
   const facts = () => {
     const L = S.layout();

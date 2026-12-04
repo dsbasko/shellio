@@ -150,6 +150,7 @@ pub const TEMPLATES: &[&str] = &[
     // Каталог в центре: строка действий с сегментами разделов и кнопками, строка выбора, таблица
     // с заголовками колонок и строками по порядку выдачи; кнопки строки — по порядку в строке.
     "zone.{zone}.part.{n}.body.toolbar",
+    "zone.{zone}.part.{n}.body.toolbar.title",
     "zone.{zone}.part.{n}.body.toolbar.sections",
     "zone.{zone}.part.{n}.body.toolbar.sections.{n}",
     "zone.{zone}.part.{n}.body.toolbar.sections.{n}.label",
@@ -177,7 +178,8 @@ pub const TEMPLATES: &[&str] = &[
     "zone.{zone}.part.{n}.body.table.row.{n}.action.{n}.icon",
     // Каталог сбоку и внизу: компактная кнопка раздела, строки списка по порядку выдачи с флажком
     // и кнопками справа, детали проекта — строка «К списку» с крошкой, пары, кнопки действий,
-    // раздел «Сессии»; линия колонок низа — `body.divider.{n}` обзора.
+    // раздел «Сессии»; линия колонок низа — `body.divider.{n}` обзора. Настройки: подпись строки
+    // контекста разделов `toolbar.title`, строка раздела — подпись `detail.title` и «К разделам».
     "zone.{zone}.part.{n}.body.toolbar.section",
     "zone.{zone}.part.{n}.body.toolbar.section.label",
     "zone.{zone}.part.{n}.body.toolbar.section.key",
@@ -192,8 +194,10 @@ pub const TEMPLATES: &[&str] = &[
     "zone.{zone}.part.{n}.body.list.row.{n}.action.{n}",
     "zone.{zone}.part.{n}.body.list.row.{n}.action.{n}.icon",
     "zone.{zone}.part.{n}.body.detail.toolbar",
+    "zone.{zone}.part.{n}.body.detail.title",
     "zone.{zone}.part.{n}.body.detail.back",
     "zone.{zone}.part.{n}.body.detail.back.icon",
+    "zone.{zone}.part.{n}.body.detail.back.label",
     "zone.{zone}.part.{n}.body.detail.crumbs",
     "zone.{zone}.part.{n}.body.detail.crumbs.{n}",
     "zone.{zone}.part.{n}.body.detail.crumbs.sep.{n}",

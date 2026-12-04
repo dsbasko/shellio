@@ -531,13 +531,19 @@
 - Modify: `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `prototype/js/core/kit.js`, `prototype/js/conformance.js`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-center.json`
 
-- [ ] правки таблицы «Правки прототипа этого плана» с задачей 17
-- [ ] состояние `settings-center` с рецептом, назначение `settings` × центр, списки исключений дополнены
-- [ ] полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 17
-- [ ] дымовой прогон: рецепт `settings-center` исполняется на бандле до снимка
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- [x] правки таблицы «Правки прототипа этого плана» с задачей 17
+- [x] состояние `settings-center` с рецептом, назначение `settings` × центр, списки исключений дополнены
+- [x] полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 17
+- [x] дымовой прогон: рецепт `settings-center` исполняется на бандле до снимка
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- ключи тела от `p.geo.ck` по ключам вида продукта: `toolbar.title`, `detail.title`, `detail.back`, `row.<n>` сквозным счётом с `.toggle` и ручкой, `divider.1`, `empty` области курсора; содержимое — `.set-list` в `CLIP_LISTS`; паспорта — 248 ячеек, у перенятых только штампы; дымовой прогон — рецепт и постусловия выполнены, `unjudged` отчётов ячеек пуст; рубеж с `shellio-appkit plugin-projects` — код 0, 663 теста ([журнал](journal/20261203-settings-panel.md), «Task 17»)
+- ⚠️ ширину тела ≥ 620 и обе колонки схема постусловия рецепта не выражает: их несёт паспорт — тело 936, `divider.1`, `toolbar` и `detail.toolbar` ([журнал](journal/20261203-settings-panel.md), «Task 17»)
+- ⚠️ вне списка файлов: `crates/shellio-conformance/src/keys.rs` (`body.toolbar.title`, `body.detail.title`, `body.detail.back.label`), `crates/shellio-appkit/src/item_list.rs` (`ItemRow::trail_keyed`: часть справа с одним контролом без ключа `.trail`, как `.row-r` с `trailCk: false` — `.trail` без текста роняет съём); `kit.js` не менялся ([журнал](journal/20261203-settings-panel.md), «Task 17»)
 
 ### Task 18: Панель в центре (этап 4): видимый срез «Оформление»
+
+Передача (задаче 21): `conform-settings-center` дымового прогона — `fail` только на весе подписей строк контекста: `toolbar.title` и `detail.title` — 500 (`ContextItem::Text`) против 400 у `K.ctx`, вслед кадр `toolbar.title`; нужна подпись обычного веса в `ContextItem` ([журнал](journal/20261203-settings-panel.md), «Task 17»).
+Передача: ключи раздела «Оформление» в прототипе ещё не заведены — радио-кнопка строки `<строка>.radio` (хвост-функция по образцу `toggle(on)` с `trailCk: false`), пояснение `note.1`, заголовок предпросмотра `section.1`, плашки `chip.<n>`, строка предпросмотра — `row.<n>` сквозным счётом, как в `inspect_keyed` вида.
 
 Передача (из задачи 15): пояснение — `Caption` вида `Note` (`.row-s` в `.pad` 12), блок предпросмотра — `Caption` `Section`, три `Chip` через `CHIP_GAP` 4 (на глаз) и строка `ItemList` под курсором; блок стоит под списком строк и при пустой выдаче скрыт — форма по эталону за задачей 18.
 Передача: строки «Оформление» модели сейчас шлют `Intent::SettingsSet` с `appearance.theme` (тест `appearance_rows_mark_the_chosen_theme`), а ADR-0008 велит обработчик `ui.appearance.set`; выбор пути и тест равенства с ним — за задачей 18. Раздел открывает `Model::SHIPPED.appearance = true`.
@@ -576,6 +582,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 21: Рубеж поверхности «Панель в центре»
+
+Передача (из задачи 17): `conform-settings-center` дымового прогона — `fail` только на весе подписей строк контекста: `toolbar.title` и `detail.title` — 500 (`ContextItem::Text`) против 400 у `K.ctx`, вслед кадр `toolbar.title`; нужна подпись обычного веса в `ContextItem` ([журнал](journal/20261203-settings-panel.md), «Task 17»).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-center`, `settings-appearance`, `settings-filter-empty` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче

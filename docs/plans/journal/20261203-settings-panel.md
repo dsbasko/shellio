@@ -471,3 +471,36 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 ### Рубеж
 
 `target/runs/20261203-settings-panel/task-16/`: `check-fast-1.log` — код 2, `key_actions::tests::open_panel_items_take_the_keys_of_their_actions` ждал, что по умолчанию у пунктов «Открыть панель» клавиш нет; теперь у `panel.open.settings` есть `cmd+,`, тест закрепляет её и считает два пункта с клавишей после правки файла. `check-fast.log` — `make check-fast PKGS="shellio shellio-keymap shellio-appkit shellio-conformance plugin-settings"`, код 0, 1236 тестов; `check-spikes.log` — код 0, 2072 теста (`Cargo.lock` получил зависимость приложения от `plugin-settings`).
+
+## Task 17
+
+### Прототип
+
+- `settings.js`: ключ тела — `p.geo.ck`, как в `projects.js` и `navigator.js`. Строка контекста разделов — `toolbar` с подписью `toolbar.title`, строка раздела — `detail.toolbar` с подписью `detail.title` и кнопкой «К разделам» `detail.back` (`.label` даёт `K.btn`), строки обоих списков — `row.<n>` одним счётом сверху вниз через колонки (в представлении вглубь — с 1), линия колонок — `divider.1` третьим аргументом `K.cols`, пустая выдача — `empty` с `empty.title` и `empty.action.1`. Пустая выдача обоих списков несёт `empty` только в области курсора — правило `inspect_keyed` вида продукта. Переключатель строки получает ключ `<строка>.toggle` с ручкой: хвост строки «Общие» — функция ключа строки (`toggle(on)(ck)`), прежние строки других разделов демо-мира не тронуты.
+- `.row-r` строки с одним переключателем ключа `.trail` не несёт (`trailCk: false`): первый частичный съём (`passports-partial.log`) упал на `row.3.trail` — тип `Text` без значения (`cdp.rs`, `.row-r` без своего текста). Правило съёмщика не менялось: `.body.row.<n>.trail` с текстом у обзора проекта остаётся текстом.
+- `kit.js` не менялся: `K.row`, `K.toggle`, `K.ctx`, `K.cols`, `K.empty` и `K.btn` уже принимают ключи.
+- `conformance.js`: список содержимого настроек — класс `set-list` у `K.scroll` содержимого — в `CLIP_LISTS`; описание шага `cross_attention` называет параметр `workspaces.cross_attention` вместо удалённой `ui prefs`.
+
+### Продукт и ключи
+
+- ⚠️ вне списка файлов: `crates/shellio-conformance/src/keys.rs` — шаблоны `body.toolbar.title`, `body.detail.title`, `body.detail.back.label` (передача задачи 15); `crates/shellio-appkit/src/item_list.rs` — `ItemRow::trail_keyed`: часть справа с одним контролом узел оставляет, ключа `.trail` не получает, как `.row-r` прототипа; тест `a_lone_control_leaves_the_trail_unkeyed`. Строки каталога проектов (число и кнопки) ключ сохраняют.
+
+### Реестр и рецепт
+
+- `settings-center` (P1.8, `layout`, `p17`) после состояний P1.7; назначение `settings` × центр — `recipes = ["settings-center"]`. Списки исключений кнопок окна, начала кнопки воркспейса, тел и значков демо и карточки терминала дополнены; список заглушек статуса панели (кончается `cmdline`) — нет: таблица исключений плана его не называет.
+- Рецепт: `hide_zone right`, `key "Space ,"`. Постусловие — центр `[terminal, demo-native, settings]` с активной третьей, левая и нижняя зоны сцены, фокус центра. Ширину тела и обе колонки схема постусловия (`parts`, `composition`) не выражает: их несёт паспорт — тело 936 точек, `divider.1`, `toolbar` и `detail.toolbar` во всех четырёх ячейках (`passports-partial-2.log`).
+
+### Паспорта
+
+`passports.log` — полный `make passports`, код 0: 248 ячеек, два съёма каждой совпали, набор и `inventory.json` опубликованы. `passport-diff.txt` (сравнение с HEAD без `validity`): у 61 перенятого состояния (244 файла) изменились только штампы, масок значков в изменениях нет; новые — четыре паспорта `settings-center`. Это перечень раздела «Сверка с прототипом» для задачи 17.
+
+### Дымовой прогон
+
+`make bundle` — `bundle.log`, код 0. `smoke-conformance.sh` — копия текущего `scripts/e2e/conformance.sh` с тремя отличиями: абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)` (AeroSpace запущен, как в задаче 10), `STATES=(settings-center)` после цикла реестра. Запуск через `with-latin-input.sh`, `smoke.log`, каталог `target/e2e/conformance/20261204-183842-28111/`; `dndmode --watch` запущен, снимкам окна не помешал.
+
+- Рецепт исполнен на бандле до снимка: «окно 1180×720, шагов рецепта 2, постусловия выполнены». Отчёты ячеек (`conform-settings-center/<ячейка>/2.report.json`): `unjudged` пуст во всех четырёх, недостающего наблюдения нет; `ck-coverage` прогона судит `layout-all-zones`, о ключах настроек он не говорит.
+- `conform-settings-center` — `fail`, 3 расхождения в каждой ячейке: шрифт `toolbar.title` и `detail.title` — 500 у продукта (`ContextItem::Text`, `<b style="font-weight:500">`) против 400 у `K.ctx` прототипа, и вслед кадр `toolbar.title` (56×16 против 54,3×18). Передача задачи 16 это и называла. В `dark-high` ещё три — заливка `zone.bottom.part.1::after` (34 против 39) и маски `zone.bottom.part.1.tabs.tab.1.icon` (0,71) и `.close.icon` (0,36): нижняя зона сцены, не тело настроек. Устранение — задача 21 по правилу «Сверка — в «Рубеже»»: строке контекста нужна подпись обычного веса, вариант `ContextItem` в `shellio-appkit`.
+
+### Рубеж
+
+`check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance shellio-appkit plugin-projects"`, код 0, 663 теста: `shellio-appkit` и его потребитель `ItemRow` `plugin-projects` добавлены за правку `item_list.rs`. `Cargo.lock` не менялся: `make check-spikes` не нужен.
