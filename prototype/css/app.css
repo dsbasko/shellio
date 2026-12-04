@@ -590,7 +590,8 @@ button:focus-visible, [data-tab]:focus-visible { outline: 2px solid var(--nav-li
 .tree:hover .tree-more, .tree.kb .tree-more { display: inline-flex; }
 .tree:hover .flags, .tree.kb .flags, .tree:hover .meta, .tree.kb .meta { margin-left: auto; }
 .tree:hover .flags + .tree-more, .tree.kb .flags + .tree-more, .tree:hover .meta + .tree-more, .tree.kb .meta + .tree-more { margin-left: 0; }
-.tree-more + .tree-more { margin-left: 0; }
+/* Соседние кнопки строки стоят вплотную: промежуток между значками дают их собственные поля, общий промежуток строки снят. */
+.tree-more + .tree-more { margin-left: -7px; }
 /* Значок последней кнопки строки стоит у края содержимого, как отметка: поле 20 заходит в отступ на половину разницы со значком 13. */
 .tree-more:last-child { margin-right: -3.5px; }
 .tree.dim { color: var(--text-3); }

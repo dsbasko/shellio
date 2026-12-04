@@ -336,6 +336,8 @@ fn nav_item(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
         if !(hot || action.pinned) {
             continue;
         }
+        // Соседние кнопки стоят вплотную (`.tree-more + .tree-more`): промежуток между значками
+        // дают их поля, промежуток строки идёт только перед отметкой и текстом.
         if actions.is_empty() {
             right += (NAV_ACTION - NAV_ACTION_ICON) / 2.0;
         }
@@ -344,6 +346,8 @@ fn nav_item(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
             index,
             middle(&band, right, Size::new(NAV_ACTION, NAV_ACTION)),
         ));
+    }
+    if !actions.is_empty() {
         right -= NAV_GAP;
     }
     actions.reverse();
@@ -766,12 +770,14 @@ mod tests {
                 .iter()
                 .map(|(index, slot)| (*index, slot.x))
                 .collect::<Vec<_>>(),
-            [(0, 188.5), (1, 215.5)]
+            [(0, 195.5), (1, 215.5)]
         );
         // Значок последней кнопки (13 в поле 20) кончается у края содержимого, как отметка.
         let last = hot.actions[1].1;
         assert_eq!(last.x + (20.0 + 13.0) / 2.0, 240.0 - 8.0);
-        assert_eq!(hot.trail.unwrap().x, 188.5 - 7.0 - 50.0);
+        // Соседние кнопки стоят вплотную, перед отметкой — промежуток строки.
+        assert_eq!(hot.actions[0].1.x + 20.0, last.x);
+        assert_eq!(hot.trail.unwrap().x, 195.5 - 7.0 - 50.0);
         let ringed = row_plan(&look, &cursor, &[]);
         assert_eq!(ringed.actions, hot.actions);
         assert!(ringed.paint.ring && !ringed.paint.fill);
