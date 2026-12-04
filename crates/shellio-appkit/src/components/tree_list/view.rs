@@ -34,7 +34,7 @@ use objc2_app_kit::{
     NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{NSIndexSet, NSInteger, NSPoint, NSRange, NSRect, NSSize, NSString};
-use shellio_theme::{AppTheme, KeyMode, Srgb8};
+use shellio_theme::{AppTheme, Colors, KeyMode, Srgb8};
 
 use super::model::{
     self, TreeFlag, TreeListError, TreeListIntent, TreeListKey, TreeListState, TreeLook, TreeNode,
@@ -56,6 +56,7 @@ use crate::key_badge::KeyMark;
 use crate::layer;
 use crate::own::{Callback, ComponentId, View};
 use crate::panel_stub::lined_text;
+use crate::pointer::{self, Pointer};
 use crate::runloop;
 use crate::style;
 
@@ -2006,8 +2007,12 @@ impl TreeCell {
         disclosure.id.replace(id.to_owned());
         disclosure.expandable.set(shown.expandable);
         disclosure.expanded.set(expanded);
+        let nav_chevron = shown.style == TreeStyle::Nav && shown.expandable;
         ivars.shown.replace(shown);
         ivars.disclosure.setNeedsDisplay(true);
+        if nav_chevron {
+            ivars.disclosure.track(&theme.colors);
+        }
         self.fit_buttons();
         self.paint(theme);
         self.setNeedsLayout(true);
@@ -2238,6 +2243,9 @@ impl TreeCell {
                 })
                 .map(|(_, slot)| *slot);
             put(button, slot);
+            if slot.is_none() {
+                button.reset_pointer();
+            }
         }
         for (index, button) in titled.iter().enumerate() {
             let slot = plan
@@ -2653,12 +2661,22 @@ impl TreeCell {
                     layer::set_radius(&dot, row_layout::FLAG_DOT / 2.0);
                 });
             }
-            let tint = layer::ns_color(match shown.look.kind {
-                TreeRowKind::Query => colors.text_2,
-                TreeRowKind::Item | TreeRowKind::Section | TreeRowKind::Note => colors.text_3,
-            });
+            // Действия строки — `.tree-more`, действия раздела — `.btn.flat.only`: под указателем
+            // они красятся сами. Сброс фильтра — часть чипа `.nav-filter`, его наведение — у строки.
             for button in ivars.buttons.borrow().iter() {
-                button.setContentTintColor(Some(&tint));
+                match shown.look.kind {
+                    TreeRowKind::Query => {
+                        button.setContentTintColor(Some(&layer::ns_color(colors.text_2)));
+                    }
+                    TreeRowKind::Item | TreeRowKind::Note => button.track(
+                        pointer::tree_more(&colors, colors.text_3),
+                        pointer::TREE_BUTTON_RADIUS,
+                    ),
+                    TreeRowKind::Section => button.track(
+                        pointer::flat_only(&colors, colors.text_3),
+                        theme.metrics.radius.control,
+                    ),
+                }
             }
         }
         let titled = ivars.titled.borrow();
@@ -2756,10 +2774,16 @@ impl NoteButton {
             button_paint(ButtonKind::Plain, ButtonPress::Rest, true, surface, colors)
         };
         self.button.apply_sized(&paint, theme, ButtonSize::Small);
-        if self.spec.link
-            && let Some(fill) = self.button.layer()
-        {
-            layer::without_actions(|| layer::set_radius(&fill, NOTE_LINK_RADIUS));
+        if self.spec.link {
+            if let Some(fill) = self.button.layer() {
+                layer::without_actions(|| layer::set_radius(&fill, NOTE_LINK_RADIUS));
+            }
+            // `.lnk:hover`: под указателем `hover` и `text`.
+            self.button.track_tones(pointer::lnk(colors));
+        } else {
+            // `.btn.small:hover`, `.btn:active` — краской обычной кнопки.
+            self.button
+                .track_pointer_sized(ButtonKind::Plain, ButtonSize::Small, surface, theme);
         }
         for key in &self.keys {
             key.apply_theme(
@@ -2826,6 +2850,8 @@ struct DisclosureIvars {
     /// Цвет значка треугольника стиля `Nav` — цвет текста строки (`currentColor` прототипа). Без
     /// него рисуется прежний треугольник стиля `Plain`.
     ink: Cell<Option<Srgb8>>,
+    /// Указатель над шевроном стиля `Nav` (`.tree-chev:hover`).
+    pointer: Pointer,
 }
 
 define_class!(
@@ -2849,6 +2875,15 @@ define_class!(
             }
             let bounds = self.bounds();
             if let Some(ink) = ivars.ink.get() {
+                if let Some(fill) = ivars.pointer.tone(true).and_then(|tone| tone.fill) {
+                    layer::ns_color(fill).setFill();
+                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                        bounds,
+                        pointer::TREE_BUTTON_RADIUS,
+                        pointer::TREE_BUTTON_RADIUS,
+                    )
+                    .fill();
+                }
                 let slot = row_layout::chevron_slot(Size::new(
                     bounds.size.width,
                     bounds.size.height,
@@ -2892,6 +2927,18 @@ define_class!(
             path.fill();
         }
 
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.set_pointer(ButtonPress::Hover);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_pointer(ButtonPress::Rest);
+        }
+
         // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. Щелчок по треугольнику
         // отдаёт `toggle` и строку не выбирает.
         #[unsafe(method(mouseDown:))]
@@ -2921,8 +2968,25 @@ impl TreeDisclosure {
             expandable: Cell::new(false),
             expanded: Cell::new(false),
             ink: Cell::new(None),
+            pointer: Pointer::default(),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] }
+    }
+
+    /// Шеврон стиля `Nav` следит за указателем: под ним поле шеврона заливается
+    /// (`.tree-chev:hover`). Положение берётся по текущему указателю — ячейку могли взять из
+    /// очереди переиспользования.
+    fn track(&self, colors: &Colors) {
+        self.ivars()
+            .pointer
+            .track(self, pointer::tree_chev(colors), true);
+        self.setNeedsDisplay(true);
+    }
+
+    fn set_pointer(&self, press: ButtonPress) {
+        if self.ivars().pointer.set(press, true).is_some() {
+            self.setNeedsDisplay(true);
+        }
     }
 }

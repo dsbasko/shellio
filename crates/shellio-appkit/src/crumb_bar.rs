@@ -20,7 +20,7 @@ use shellio_theme::AppTheme;
 use crate::app::App;
 use crate::button::{
     BUTTON_BORDER, ButtonKind, ButtonPress, ButtonSize, KEY_GAP, PRIMARY_KEY_MARGIN, PushButton,
-    button_paint, sized_button_width,
+    button_paint, icon_only_tones, sized_button_width,
 };
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
@@ -678,21 +678,20 @@ impl CrumbBar {
                             theme.colors.panel,
                             &theme.colors,
                         );
-                        button.setContentTintColor(Some(&layer::ns_color(theme.colors.text_3)));
                         button.setWantsLayer(true);
                         if let Some(fill) = button.layer() {
                             without_actions(|| {
-                                match paint.fill {
-                                    Some(color) => layer::set_fill(&fill, color),
-                                    None => fill.setBackgroundColor(None),
-                                }
                                 layer::set_line(
                                     &fill,
                                     paint.line.map(|color| (color, theme.metrics.line)),
                                 );
-                                layer::set_radius(&fill, theme.metrics.radius.control);
                             });
                         }
+                        // Заливка и значок — по положению указателя (`.btn:hover`).
+                        button.track(
+                            icon_only_tones(spec.kind, theme.colors.panel, &theme.colors),
+                            theme.metrics.radius.control,
+                        );
                     }
                 }
                 _ => {}
@@ -806,6 +805,7 @@ pub(crate) fn paint_small(
         &theme.colors,
     );
     button.apply_sized(&paint, theme, ButtonSize::Small);
+    button.track_pointer_sized(kind, ButtonSize::Small, theme.colors.panel, theme);
     for mark in keys {
         mark.apply_theme(
             &theme.colors,

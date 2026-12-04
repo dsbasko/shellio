@@ -69,6 +69,7 @@ mod picker_body;
 mod picker_view;
 mod piece;
 mod plate;
+mod pointer;
 mod popover;
 mod popover_rows;
 mod popover_view;

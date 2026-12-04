@@ -46,6 +46,7 @@ use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode, NodeState, Transition, TransitionPath};
 use crate::layer;
 use crate::own::{Callback, ComponentId, View};
+use crate::pointer;
 use crate::runloop;
 
 counter!(LIST_OWNER, Owner, "VirtualList");
@@ -107,6 +108,11 @@ pub(crate) trait RowViews {
     fn show(&self, view: &NSView, row: &Row, selected: bool, theme: &AppTheme);
     /// Рамка и радиус заливки выбора в границах вида строки.
     fn selection(&self, bounds: NSRect) -> (NSRect, f64);
+    /// Строка под указателем заливается `hover` в рамке выбора (`.row:hover`,
+    /// `.tbl tbody tr:hover`). Без неё строка за указателем не следит.
+    fn hover(&self) -> bool {
+        false
+    }
 }
 
 /// Вид ячейки поставщика и номер его строки.
@@ -1073,6 +1079,9 @@ define_class!(
         #[unsafe(method(tableView:didAddRowView:forRow:))]
         fn did_add_row_view(&self, _table: &NSTableView, row: &NSTableRowView, index: NSInteger) {
             self.ivars().owner.call(|model| {
+                if let Some(row) = row.downcast_ref::<ListRow>() {
+                    row.track(model.views.as_ref().is_some_and(|views| views.hover()));
+                }
                 let stale = row
                     .downcast_ref::<ListRow>()
                     .is_some_and(|row| row.ivars().epoch.get() != model.epoch.get());
@@ -1197,6 +1206,10 @@ struct RowIvars {
     owner: Callback<ListModel>,
     /// Эпоха цветов, с которой вид последний раз перекрашен.
     epoch: Cell<u64>,
+    /// Строка следит за указателем: область слежения добавлена.
+    tracking: Cell<bool>,
+    /// Указатель над строкой.
+    hover: Cell<bool>,
 }
 
 define_class!(
@@ -1221,7 +1234,34 @@ define_class!(
         // SAFETY: селектор и аргумент — как у `drawBackgroundInRect:` NSTableRowView: фона у строки
         // нет, под ней видна подложка.
         #[unsafe(method(drawBackgroundInRect:))]
-        fn draw_background(&self, _dirty: NSRect) {}
+        fn draw_background(&self, _dirty: NSRect) {
+            if !self.ivars().hover.get() || self.isSelected() {
+                return;
+            }
+            let Some((theme, Some(views))) = self
+                .ivars()
+                .owner
+                .call(|model| (model.theme.get(), model.views.clone()))
+            else {
+                return;
+            };
+            // Наведение — фон строки под заливкой выбора: выбранная строка держит `sel`.
+            layer::ns_color(theme.colors.hover).setFill();
+            let (rect, radius) = views.selection(self.bounds());
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.set_hover(true);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_hover(false);
+        }
 
         // SAFETY: селектор и аргумент — как у `drawSelectionInRect:` NSTableRowView.
         #[unsafe(method(drawSelectionInRect:))]
@@ -1252,11 +1292,32 @@ impl ListRow {
             _live: LIST_ROW.live(),
             owner,
             epoch: Cell::new(epoch),
+            tracking: Cell::new(false),
+            hover: Cell::new(false),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let row: Retained<ListRow> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         row.setIdentifier(Some(&NSString::from_str(ROW_ID)));
         row
+    }
+
+    /// Строка поставщика с наведением следит за указателем; положение берётся по текущему
+    /// указателю — вид мог уйти в очередь переиспользования под ним.
+    fn track(&self, hover: bool) {
+        if !hover {
+            self.set_hover(false);
+            return;
+        }
+        if !self.ivars().tracking.replace(true) {
+            pointer::add_area(self);
+        }
+        self.set_hover(pointer::inside(self));
+    }
+
+    fn set_hover(&self, hover: bool) {
+        if self.ivars().hover.replace(hover) != hover {
+            self.setNeedsDisplay(true);
+        }
     }
 }
 

@@ -26,6 +26,7 @@ use crate::key_badge::{KEY_SIZE, KeyBadge};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::piece::ns_rect;
+use crate::pointer;
 use crate::popover::Anchor;
 use crate::runloop;
 use crate::style;
@@ -886,6 +887,10 @@ fn paint_toast(views: &ToastViews, tone: Option<ToastTone>, theme: &AppTheme, fo
             without_actions(|| layer::set_radius(&fill, TOAST_BUTTON_RADIUS));
         }
     }
+    // Под указателем действие (`.lnk:hover`) и счётчик (`.toast .toast-n:hover`) берут `hover`
+    // и `text`.
+    views.action.track_tones(pointer::lnk(colors));
+    views.more.track_tones(pointer::toast_n(colors));
 }
 
 /// Поле подписи на месте набора `typeset`; пустое место — поле нулевой ширины, без многоточия.

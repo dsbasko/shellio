@@ -655,6 +655,12 @@ impl SheetRows {
                             colors,
                         );
                         views.button.apply_sized(&paint, &theme, ButtonSize::Small);
+                        views.button.track_pointer_sized(
+                            ButtonKind::Plain,
+                            ButtonSize::Small,
+                            colors.surface,
+                            &theme,
+                        );
                     }
                 }
                 (SheetPart::Option(option), Slot::Option(at)) => {

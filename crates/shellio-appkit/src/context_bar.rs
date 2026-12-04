@@ -18,7 +18,9 @@ use objc2_foundation::{NSAlignmentOptions, NSObject, NSPoint, NSRect, NSSize, NS
 use shellio_theme::AppTheme;
 
 use crate::app::App;
-use crate::button::{BUTTON_BORDER, ButtonPress, ButtonSize, PushButton, button_paint};
+use crate::button::{
+    BUTTON_BORDER, ButtonPress, ButtonSize, PushButton, button_paint, icon_only_tones,
+};
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::crumb_bar::{
@@ -32,6 +34,7 @@ use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::panel_stub::layered;
 use crate::piece::ns_rect;
+use crate::pointer;
 use crate::style;
 
 counter!(CONTEXT_OWNER, Owner, "ContextBar");
@@ -731,15 +734,10 @@ impl ContextBar {
                             set(count, count_font, theme.colors.text_3);
                         }
                         if let Some(fill) = button.layer() {
-                            without_actions(|| {
-                                if segment.on {
-                                    layer::set_fill(&fill, theme.colors.chrome_hi);
-                                } else {
-                                    fill.setBackgroundColor(None);
-                                }
-                                layer::set_radius(&fill, 0.0);
-                            });
+                            without_actions(|| layer::set_radius(&fill, 0.0));
                         }
+                        // `.seg-i:hover`: под указателем фон `chrome-hi` и подпись `text`.
+                        button.track_tones(pointer::seg_i(&theme.colors, segment.on));
                     }
                     for line in separators {
                         if let Some(fill) = line.layer() {
@@ -781,20 +779,20 @@ impl ContextBar {
                         theme.colors.panel,
                         &theme.colors,
                     );
-                    button.setContentTintColor(Some(&layer::ns_color(theme.colors.text_3)));
+                    button.setWantsLayer(true);
                     if let Some(fill) = button.layer() {
                         without_actions(|| {
-                            match paint.fill {
-                                Some(color) => layer::set_fill(&fill, color),
-                                None => fill.setBackgroundColor(None),
-                            }
                             layer::set_line(
                                 &fill,
                                 paint.line.map(|color| (color, theme.metrics.line)),
                             );
-                            layer::set_radius(&fill, theme.metrics.radius.control);
                         });
                     }
+                    // Заливка и значок — по положению указателя (`.btn:hover`).
+                    button.track(
+                        icon_only_tones(spec.kind, theme.colors.panel, &theme.colors),
+                        theme.metrics.radius.control,
+                    );
                 }
                 (item, Part::Button { button, icon, keys }) => {
                     let Some(spec) = item.button() else {

@@ -540,6 +540,7 @@ impl EmptyState {
                 &theme.colors,
             );
             button.apply(&paint, &theme);
+            button.track_pointer(action.kind(), theme.colors.panel, &theme);
             for badge in keys.get(index).into_iter().flatten() {
                 badge.apply_theme(
                     &theme.colors,

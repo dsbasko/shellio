@@ -35,6 +35,7 @@ use crate::layer::{self, without_actions};
 use crate::own::{Callback, Detach, bind_target};
 use crate::panel_stub::{layered, lined_text};
 use crate::piece::place;
+use crate::pointer;
 use crate::popover_rows::{ROW_MARGIN, ROW_PAD_Y};
 use crate::sheet_form::{SheetFormButton, SheetFormIntent};
 use crate::style;
@@ -779,15 +780,10 @@ impl SheetFoldersView {
             };
             set(button.label(), &tab.title, font, color);
             if let Some(fill) = button.layer() {
-                without_actions(|| {
-                    if tab.on {
-                        layer::set_fill(&fill, colors.chrome_hi);
-                    } else {
-                        fill.setBackgroundColor(None);
-                    }
-                    layer::set_radius(&fill, 0.0);
-                });
+                without_actions(|| layer::set_radius(&fill, 0.0));
             }
+            // `.seg-i:hover`: под указателем фон `chrome-hi` и подпись `text`.
+            button.track_tones(pointer::seg_i(colors, tab.on));
         }
         // `.form-l`: `t-sm` весом 500 цветом `text-2` строкой тела.
         let label_ink = layer::ns_color(colors.text_2);
@@ -822,6 +818,7 @@ impl SheetFoldersView {
                 colors,
             );
             button.apply_sized(&paint, &theme, size);
+            button.track_pointer_sized(ButtonKind::Plain, size, colors.surface, &theme);
         };
         paint(&self.field_button, ButtonSize::Regular);
         paint(&self.choose, ButtonSize::Small);

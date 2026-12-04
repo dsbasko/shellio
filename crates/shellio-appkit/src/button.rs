@@ -6,10 +6,10 @@ use std::cell::Cell;
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSControl, NSEvent, NSFont, NSFontWeightMedium, NSFontWeightRegular,
-    NSLineBreakMode, NSResponder, NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSLineBreakMode, NSResponder, NSTextField, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use shellio_theme::{AppTheme, Colors, Srgb8};
@@ -17,6 +17,7 @@ use shellio_theme::{AppTheme, Colors, Srgb8};
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::layer::{self, without_actions};
+use crate::pointer::{self, Tone, Tones};
 use crate::style;
 
 counter!(BUTTON_VIEW, Class, "ShellioButton");
@@ -72,8 +73,9 @@ pub enum ButtonKind {
 }
 
 /// Состояние указателя над кнопкой.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonPress {
+    #[default]
     Rest,
     Hover,
     Pressed,
@@ -146,6 +148,26 @@ pub fn button_paint(
     }
 }
 
+/// Тоны кнопки-значка `.btn.only` вида `kind` на поверхности `surface`: заливка — как у `.btn`
+/// этого вида, значок `text-3` (`.btn.only`), у плоской под указателем — `text`
+/// (`.btn.flat:hover` точнее `.btn.only`).
+pub fn icon_only_tones(kind: ButtonKind, surface: Srgb8, colors: &Colors) -> Tones {
+    let tone = |press: ButtonPress| {
+        let paint = button_paint(kind, press, true, surface, colors);
+        let ink = match (kind, press) {
+            (ButtonKind::Flat, ButtonPress::Hover | ButtonPress::Pressed) => colors.text,
+            (ButtonKind::Primary, _) => paint.text,
+            _ => colors.text_3,
+        };
+        Tone::new(paint.fill, Some(ink))
+    };
+    Tones {
+        rest: tone(ButtonPress::Rest),
+        hover: tone(ButtonPress::Hover),
+        pressed: tone(ButtonPress::Pressed),
+    }
+}
+
 /// Ширина кнопки с набором подписи `title` и клавишей шириной `key`: поля, линии, промежуток до
 /// клавиши, у главной кнопки ещё поле клавиши.
 pub fn button_width(kind: ButtonKind, title: f64, key: Option<f64>) -> f64 {
@@ -181,6 +203,7 @@ pub fn button_label(width: f64, title_width: f64, title_height: f64) -> Frame {
 #[derive(Clone, Copy)]
 struct PointerPaint {
     kind: ButtonKind,
+    size: ButtonSize,
     surface: Srgb8,
     theme: AppTheme,
 }
@@ -197,8 +220,9 @@ pub(crate) struct ButtonIvars {
     _live: Live,
     /// Краска под указателем: `None` — кнопка за указателем не следит.
     pointer: Cell<Option<PointerPaint>>,
-    /// Заливка строки под указателем: `None` — кнопка перекрашивается краской `pointer`.
-    hover_fill: Cell<Option<HoverFill>>,
+    /// Тоны под указателем (`.opt:hover`, `.seg-i:hover`, `.lnk:hover`): заливка слоя и цвет
+    /// подписи; `None` — кнопка перекрашивается краской `pointer`.
+    tones: Cell<Option<Tones>>,
     press: Cell<ButtonPress>,
     /// Подпись кнопки: поле внутри неё, ячейка кнопки подписи не рисует.
     label: Retained<NSTextField>,
@@ -313,7 +337,7 @@ impl PushButton {
         let this = PushButton::alloc(mtm).set_ivars(ButtonIvars {
             _live: BUTTON_VIEW.live(),
             pointer: Cell::new(None),
-            hover_fill: Cell::new(None),
+            tones: Cell::new(None),
             press: Cell::new(ButtonPress::Rest),
             label,
             focusable,
@@ -344,16 +368,41 @@ impl PushButton {
     /// нажатии (`.btn:hover`, `.btn:active`); красит её сразу по текущему положению указателя.
     /// Остальные кнопки за указателем не следят.
     pub(crate) fn track_pointer(&self, kind: ButtonKind, surface: Srgb8, theme: &AppTheme) {
-        let first = self.ivars().pointer.get().is_none() && self.ivars().hover_fill.get().is_none();
+        self.track_pointer_sized(kind, ButtonSize::Regular, surface, theme);
+    }
+
+    /// Как [`PushButton::track_pointer`] для кнопки размера `size`.
+    pub(crate) fn track_pointer_sized(
+        &self,
+        kind: ButtonKind,
+        size: ButtonSize,
+        surface: Srgb8,
+        theme: &AppTheme,
+    ) {
+        let first = self.ivars().pointer.get().is_none() && self.ivars().tones.get().is_none();
         self.ivars().pointer.set(Some(PointerPaint {
             kind,
+            size,
             surface,
             theme: *theme,
         }));
         if first {
             self.add_pointer_area();
         }
+        self.sync_press();
         self.repaint();
+    }
+
+    /// Положение по текущему указателю: кнопка могла появиться прямо под ним. Нажатие не
+    /// сбрасывается — его ведёт `mouseDown:`.
+    fn sync_press(&self) {
+        if self.ivars().press.get() != ButtonPress::Pressed {
+            self.ivars().press.set(if pointer::inside(self) {
+                ButtonPress::Hover
+            } else {
+                ButtonPress::Rest
+            });
+        }
     }
 
     /// Положение указателя забыто: кнопка в покое, пока он снова не войдёт. Скрытие вида
@@ -363,9 +412,9 @@ impl PushButton {
     }
 
     fn set_press(&self, press: ButtonPress) {
-        if let Some(fill) = self.ivars().hover_fill.get() {
+        if let Some(tones) = self.ivars().tones.get() {
             self.ivars().press.set(press);
-            self.paint_hover_fill(fill);
+            self.paint_tones(tones);
             return;
         }
         if self.ivars().pointer.get().is_none() || self.ivars().press.replace(press) == press {
@@ -377,46 +426,41 @@ impl PushButton {
     /// Кнопка-строка следит за указателем и меняет только заливку слоя (`.opt:hover`): `fill`
     /// ставится сразу по текущему положению указателя.
     pub(crate) fn track_hover_fill(&self, fill: HoverFill) {
-        let first = self.ivars().hover_fill.replace(Some(fill)).is_none()
+        self.track_tones(Tones::hover_only(
+            Tone::new(fill.rest, None),
+            Tone::new(Some(fill.hover), None),
+        ));
+    }
+
+    /// Кнопка следит за указателем и красится тонами `tones`: заливка слоя и цвет подписи
+    /// (`None` у цвета — подпись остаётся, как её покрасил владелец). Линию и радиус ставит
+    /// владелец. Тон ставится сразу по текущему положению указателя.
+    pub(crate) fn track_tones(&self, tones: Tones) {
+        let first = self.ivars().tones.replace(Some(tones)).is_none()
             && self.ivars().pointer.get().is_none();
         if first {
             self.add_pointer_area();
         }
-        self.paint_hover_fill(fill);
+        self.sync_press();
+        self.paint_tones(tones);
     }
 
-    fn paint_hover_fill(&self, fill: HoverFill) {
+    fn paint_tones(&self, tones: Tones) {
+        let tone = tones.tone(self.ivars().press.get(), self.isEnabled());
+        if let Some(ink) = tone.ink {
+            self.label().setTextColor(Some(&layer::ns_color(ink)));
+        }
         let Some(layer) = self.layer() else {
             return;
         };
-        // Недоступная кнопка указатель не замечает (`pointer-events: none`).
-        let color = match self.ivars().press.get() {
-            ButtonPress::Hover | ButtonPress::Pressed if self.isEnabled() => Some(fill.hover),
-            ButtonPress::Rest | ButtonPress::Hover | ButtonPress::Pressed => fill.rest,
-        };
-        without_actions(|| match color {
+        without_actions(|| match tone.fill {
             Some(color) => layer::set_fill(&layer, color),
             None => layer.setBackgroundColor(None),
         });
     }
 
     fn add_pointer_area(&self) {
-        let options = NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::ActiveInKeyWindow
-            | NSTrackingAreaOptions::InVisibleRect;
-        let owner: &NSObject = self;
-        // SAFETY: владелец области — сама кнопка, она держит область до освобождения; область
-        // не держит владельца, и после освобождения кнопки события ей не приходят.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                options,
-                Some(owner.as_ref()),
-                None,
-            )
-        };
-        self.addTrackingArea(&area);
+        pointer::add_area(self);
     }
 
     fn repaint(&self) {
@@ -424,7 +468,7 @@ impl PushButton {
             return;
         };
         let colors = &paint.theme.colors;
-        self.apply(
+        self.apply_sized(
             &button_paint(
                 paint.kind,
                 self.ivars().press.get(),
@@ -433,6 +477,7 @@ impl PushButton {
                 colors,
             ),
             &paint.theme,
+            paint.size,
         );
     }
 

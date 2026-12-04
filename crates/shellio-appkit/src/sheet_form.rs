@@ -443,6 +443,12 @@ impl SheetFormView {
                 colors,
             );
             button.apply_sized(&paint, &theme, ButtonSize::Small);
+            button.track_pointer_sized(
+                ButtonKind::Plain,
+                ButtonSize::Small,
+                colors.surface,
+                &theme,
+            );
         }
     }
 

@@ -694,6 +694,10 @@ impl RowViews for ItemRows {
             ROW_RADIUS,
         )
     }
+
+    fn hover(&self) -> bool {
+        true
+    }
 }
 
 /// Список строк на главном потоке. Владелец держит один и переиспользует его.

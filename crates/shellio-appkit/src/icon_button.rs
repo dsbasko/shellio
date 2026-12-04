@@ -1,17 +1,23 @@
 //! Кнопка-значок без рамки: `NSButton` с одной картинкой, AX-именем и подсказкой. Общий контрол
 //! кнопок полосы вкладок и кнопок строк дерева. Краску значка задаёт владелец через
-//! `contentTintColor`.
+//! `contentTintColor` или тонами [`IconButton::track`]: тогда кнопка перекрашивается сама под
+//! указателем (`.ib:hover`, `.tree-more:hover`).
+
+use std::cell::Cell;
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSCellImagePosition, NSControl, NSImageScaling, NSResponder, NSView,
+    NSAccessibility, NSButton, NSCellImagePosition, NSControl, NSEvent, NSImageScaling,
+    NSResponder, NSView,
 };
 use objc2_foundation::{NSRect, NSString};
 
+use crate::button::ButtonPress;
 use crate::counters::{Live, counter};
 use crate::icon;
+use crate::pointer::{self, Pointer, Tone, Tones};
 
 counter!(ICON_BUTTON, Class, "ShellioIconButton");
 
@@ -20,6 +26,10 @@ pub(crate) struct IconButtonIvars {
     /// Кнопка берёт фокус клавиатуры и входит в цикл Tab. Кнопка строки списка его не берёт:
     /// строку и её действия ведут клавиши панели.
     focusable: bool,
+    /// Положение указателя и тоны кнопки, если она за ним следит.
+    pointer: Pointer,
+    /// Скругление заливки под указателем.
+    radius: Cell<f64>,
 }
 
 define_class!(
@@ -50,6 +60,28 @@ define_class!(
         fn mouse_down_can_move_window(&self) -> bool {
             false
         }
+
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Hover, self.isEnabled()));
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Rest, self.isEnabled()));
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. `mouseDown:` NSButton ведёт
+        // нажатие до отпускания и только потом возвращается: всё это время кнопка нажата.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Pressed, self.isEnabled()));
+            // SAFETY: тот же селектор у суперкласса с тем же аргументом.
+            let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            self.repaint(self.ivars().pointer.release(self, self.isEnabled()));
+        }
     }
 );
 
@@ -59,6 +91,8 @@ impl IconButton {
         let this = IconButton::alloc(mtm).set_ivars(IconButtonIvars {
             _live: ICON_BUTTON.live(),
             focusable,
+            pointer: Pointer::default(),
+            radius: Cell::new(0.0),
         });
         // SAFETY: назначенный инициализатор NSButton (через NSControl), ivars уже заданы.
         let button: Retained<IconButton> =
@@ -77,5 +111,25 @@ impl IconButton {
         self.setAccessibilityLabel(Some(&label));
         self.setToolTip(Some(&NSString::from_str(tip)));
         self.setAccessibilityHelp(Some(&NSString::from_str(help)));
+    }
+
+    /// Кнопка сама красится тонами `tones` по положению указателя: заливка со скруглением
+    /// `radius` и цвет значка. Красит её сразу по текущему положению указателя.
+    pub(crate) fn track(&self, tones: Tones, radius: f64) {
+        self.ivars().radius.set(radius);
+        let tone = self.ivars().pointer.track(self, tones, self.isEnabled());
+        self.repaint(Some(tone));
+    }
+
+    /// Положение указателя забыто: кнопка в покое, пока он снова не войдёт. Скрытие вида
+    /// `mouseExited:` не присылает.
+    pub(crate) fn reset_pointer(&self) {
+        self.repaint(self.ivars().pointer.reset(self.isEnabled()));
+    }
+
+    fn repaint(&self, tone: Option<Tone>) {
+        if let Some(tone) = tone {
+            pointer::paint_button(self, tone, self.ivars().radius.get());
+        }
     }
 }

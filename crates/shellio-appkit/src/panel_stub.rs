@@ -951,6 +951,7 @@ impl ExpandStub {
             ),
             &theme,
         );
+        button.track_pointer(ButtonKind::Plain, button_fill, &theme);
         view.place();
         view.setNeedsDisplay(true);
     }

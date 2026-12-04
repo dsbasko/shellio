@@ -22,9 +22,10 @@ use objc2_foundation::{
     NSAlignmentOptions, NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSUserDefaults,
 };
 use objc2_quartz_core::CALayer;
-use shellio_theme::{AppTheme, AppearanceChoice};
+use shellio_theme::{AppTheme, AppearanceChoice, Colors};
 
 use crate::app::App;
+use crate::button::ButtonPress;
 use crate::count_badge::{COUNT_MARGIN, COUNT_SIZE, CountBadge};
 use crate::counters::{Live, counter};
 use crate::icon;
@@ -32,6 +33,7 @@ use crate::inspect::{self, InspectNode, NodeState};
 use crate::key_badge::{KEY_SIZE, KeyBadge};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
+use crate::pointer::{self, Pointer, Tone, Tones};
 use crate::popover::Anchor;
 use crate::runloop;
 use crate::status_line::key_badges;
@@ -73,6 +75,8 @@ pub const ICON_HEIGHT: f64 = 24.0;
 pub const RIGHT_GAP: f64 = 8.0;
 /// Радиус поля поиска и группы зон.
 const FIELD_RADIUS: f64 = 6.0;
+/// Скругление кнопки воркспейса (`.ws-btn { border-radius: 5px }`).
+const WS_RADIUS: f64 = 5.0;
 /// Сторона значка кнопок зон и оформления (`icon(name, 15)` прототипа).
 const BUTTON_ICON: f64 = 15.0;
 /// Сторона шеврона кнопки воркспейса.
@@ -779,24 +783,12 @@ impl ChromeBar {
         let pressed = zone_pressed(&model.state.borrow());
         let parts = self.view.view().ivars();
         for (button, pressed) in parts.zone_buttons.iter().zip(pressed) {
-            let ink = if pressed {
-                theme.colors.text
-            } else {
-                theme.colors.text_3
-            };
-            button.setContentTintColor(Some(&layer::ns_color(ink)));
+            // Кнопки группы без скругления (`.seg .ib { border-radius: 0 }`), рамку скругляет
+            // группа.
+            button.track(pointer::ib(&theme.colors, pressed), 0.0);
             let value = NSNumber::new_bool(pressed);
             // SAFETY: значение переключателя доступности — NSNumber, AppKit его копирует.
             unsafe { button.setAccessibilityValue(Some(&value)) };
-            if let Some(fill) = button.layer() {
-                without_actions(|| {
-                    if pressed {
-                        layer::set_fill(&fill, theme.colors.chrome_hi);
-                    } else {
-                        fill.setBackgroundColor(None);
-                    }
-                });
-            }
         }
     }
 
@@ -806,7 +798,6 @@ impl ChromeBar {
         let parts = view.ivars();
         let colors = &theme.colors;
         let text = layer::ns_color(colors.text);
-        let muted = layer::ns_color(colors.text_3);
         parts.workspace_label.setTextColor(Some(&text));
         // Шеврон приглушён (`.ws-btn svg`), название — цвета текста: значок несёт свой цвет.
         let chevron = icon::colored(
@@ -821,11 +812,13 @@ impl ChromeBar {
         parts
             .workspace_label
             .setFont(Some(&font(theme.metrics.font.body, Weight::Medium)));
-        parts.appearance.setContentTintColor(Some(&muted));
+        parts
+            .appearance
+            .track(pointer::ib(colors, false), pointer::IB_RADIUS);
+        parts.workspace.track(pointer::ws_btn(colors), WS_RADIUS);
         self.style_zone_buttons();
+        parts.search.track(colors);
         let search = parts.search.ivars();
-        search.icon.setContentTintColor(Some(&muted));
-        search.label.setTextColor(Some(&muted));
         search
             .label
             .setFont(Some(&font(theme.metrics.font.body, Weight::Regular)));
@@ -1166,6 +1159,8 @@ struct SearchIvars {
     label: Retained<NSTextField>,
     /// Плашка клавиши (`kbd` прототипа): образец клавиши палитры.
     key: KeyBadge,
+    /// Указатель над полем (`.search:hover`, `.search:active`).
+    pointer: Pointer,
 }
 
 define_class!(
@@ -1196,12 +1191,40 @@ define_class!(
             let Some(theme) = self.ivars().owner.call(|model| model.theme.get()) else {
                 return;
             };
+            let tones = pointer::search(&theme.colors);
+            let tone = self.ivars().pointer.tone(true).unwrap_or(tones.rest);
+            if let Some(ink) = tone.ink {
+                let ink = layer::ns_color(ink);
+                self.ivars().icon.setContentTintColor(Some(&ink));
+                self.ivars().label.setTextColor(Some(&ink));
+            }
             if let Some(layer) = self.layer() {
                 without_actions(|| {
-                    layer::set_fill(&layer, theme.colors.surface);
-                    layer::set_line(&layer, Some((theme.colors.line, 1.0)));
+                    layer::set_fill(&layer, tone.fill.unwrap_or(theme.colors.surface));
+                    layer::set_line(&layer, tone.line.map(|line| (line, 1.0)));
                     layer::set_radius(&layer, FIELD_RADIUS);
                 });
+            }
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.set_pointer(ButtonPress::Hover);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_pointer(ButtonPress::Rest);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseUp:` NSResponder: отпущенное поле под
+        // указателем остаётся наведённым.
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: &NSEvent) {
+            if self.ivars().pointer.release(self, true).is_some() {
+                self.setNeedsDisplay(true);
             }
         }
 
@@ -1216,6 +1239,7 @@ define_class!(
         // и окно не двигает.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: &NSEvent) {
+            self.set_pointer(ButtonPress::Pressed);
             self.press();
         }
 
@@ -1269,6 +1293,7 @@ impl SearchView {
             icon: glass,
             label,
             key,
+            pointer: Pointer::default(),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<SearchView> =
@@ -1283,6 +1308,20 @@ impl SearchView {
         view.setAccessibilityRole(Some(unsafe { NSAccessibilityButtonRole }));
         view.setAccessibilityLabel(Some(&NSString::from_str("Поиск и команды")));
         view
+    }
+
+    /// Поле следит за указателем: под ним меняются линия и подпись (`.search:hover`).
+    fn track(&self, colors: &Colors) {
+        self.ivars()
+            .pointer
+            .track(self, pointer::search(colors), true);
+        self.setNeedsDisplay(true);
+    }
+
+    fn set_pointer(&self, press: ButtonPress) {
+        if self.ivars().pointer.set(press, true).is_some() {
+            self.setNeedsDisplay(true);
+        }
     }
 
     fn press(&self) -> bool {
@@ -1328,6 +1367,10 @@ struct ButtonIvars {
     /// Кнопка получает фокус клавиатуры независимо от системной настройки Full Keyboard Access:
     /// клавиатурный путь заголовка — `Tab` по кнопкам.
     focusable: Cell<bool>,
+    /// Положение указателя и тоны кнопки (`.ib:hover`, `.ws-btn:hover`).
+    pointer: Pointer,
+    /// Скругление заливки кнопки.
+    radius: Cell<f64>,
 }
 
 define_class!(
@@ -1373,6 +1416,28 @@ define_class!(
             let _: () = unsafe { msg_send![super(self), keyDown: event] };
         }
 
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Hover, self.isEnabled()));
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Rest, self.isEnabled()));
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. `mouseDown:` NSButton ведёт
+        // нажатие до отпускания и только потом возвращается: всё это время кнопка нажата.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Pressed, self.isEnabled()));
+            // SAFETY: тот же селектор у суперкласса с тем же аргументом.
+            let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            self.repaint(self.ivars().pointer.release(self, self.isEnabled()));
+        }
+
         // SAFETY: селектор, аргумент и результат — как у `hitTest:` NSView. Название и шеврон
         // внутри кнопки нажатий не получают: адресат — вся кнопка.
         #[unsafe(method(hitTest:))]
@@ -1397,6 +1462,8 @@ impl ChromeButton {
         let this = ChromeButton::alloc(mtm).set_ivars(ButtonIvars {
             _live: CHROME_BUTTON.live(),
             focusable: Cell::new(focusable),
+            pointer: Pointer::default(),
+            radius: Cell::new(0.0),
         });
         // SAFETY: назначенный инициализатор NSButton (через NSControl), ivars уже заданы.
         let button: Retained<ChromeButton> =
@@ -1404,6 +1471,20 @@ impl ChromeButton {
         button.setBordered(false);
         button.setTitle(&NSString::from_str(""));
         button
+    }
+
+    /// Кнопка сама красится тонами `tones` по положению указателя: заливка со скруглением
+    /// `radius` и цвет значка (`None` у цвета — значок несёт свой).
+    fn track(&self, tones: Tones, radius: f64) {
+        self.ivars().radius.set(radius);
+        let tone = self.ivars().pointer.track(self, tones, self.isEnabled());
+        self.repaint(Some(tone));
+    }
+
+    fn repaint(&self, tone: Option<Tone>) {
+        if let Some(tone) = tone {
+            pointer::paint_button(self, tone, self.ivars().radius.get());
+        }
     }
 }
 

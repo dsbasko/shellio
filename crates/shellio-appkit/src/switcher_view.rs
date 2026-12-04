@@ -541,6 +541,12 @@ impl SwitcherBody {
             colors,
         );
         self.restore.apply_sized(&paint, &theme, ButtonSize::Small);
+        self.restore.track_pointer_sized(
+            ButtonKind::Flat,
+            ButtonSize::Small,
+            colors.surface,
+            &theme,
+        );
     }
 
     /// Узлы тела для `ui.inspect` внутри тела поповера `parent`: строка «Сейчас»

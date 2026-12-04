@@ -30,6 +30,7 @@ use crate::overview::{GLYPH, OverviewLines, ROW_GAP, ROW_ICON, overview_row_slot
 use crate::own::{Callback, ComponentId, View};
 use crate::panel_stub::layered;
 use crate::piece::ns_rect;
+use crate::pointer;
 use crate::style;
 
 counter!(ROWS_OWNER, Owner, "PopoverRows");
@@ -328,6 +329,8 @@ struct RowIvars {
     owner: Callback<RowsModel>,
     /// Номер строки в составе: вид строки с этим номером не переходит к другой строке.
     index: usize,
+    /// Указатель над строкой (`.row:hover`).
+    hover: Cell<bool>,
 }
 
 define_class!(
@@ -354,6 +357,18 @@ define_class!(
         fn accessibility_children(&self) -> Option<Retained<NSArray>> {
             Some(NSArray::new())
         }
+
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.set_hover(true);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_hover(false);
+        }
     }
 );
 
@@ -364,12 +379,46 @@ impl RowView {
             _live: ROW_VIEW.live(),
             owner,
             index,
+            hover: Cell::new(false),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<RowView> =
             unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        pointer::add_area(&view);
         Retained::into_super(view)
     }
+
+    fn set_hover(&self, hover: bool) {
+        if self.ivars().hover.replace(hover) == hover {
+            return;
+        }
+        let index = self.ivars().index;
+        self.ivars().owner.call(|model| {
+            let cursor = model.state.borrow().cursor_index() == Some(index);
+            paint_fill(self, cursor, &model.theme.get());
+        });
+    }
+}
+
+/// Заливка строки: курсор — `sel` (`.pop .row.kb`), под указателем — `hover` (`.row:hover`),
+/// иначе прозрачная; радиус строки.
+fn paint_fill(fill: &NSView, cursor: bool, theme: &AppTheme) {
+    let hover = fill
+        .downcast_ref::<RowView>()
+        .is_some_and(|row| row.ivars().hover.get());
+    let Some(layer) = fill.layer() else {
+        return;
+    };
+    without_actions(|| {
+        if cursor {
+            layer::set_fill(&layer, theme.colors.selection);
+        } else if hover {
+            layer::set_fill(&layer, theme.colors.hover);
+        } else {
+            layer.setBackgroundColor(None);
+        }
+        layer::set_radius(&layer, theme.metrics.radius.row);
+    });
 }
 
 impl RowsView {
@@ -469,14 +518,11 @@ impl RowsView {
                     let flipped = flip(key, frame.height);
                     views.key.place(flipped.x, flipped.y);
                 }
-                if let Some(fill) = views.fill.layer() {
-                    if cursor == Some(index) {
-                        layer::set_fill(&fill, theme.colors.selection);
-                    } else {
-                        fill.setBackgroundColor(None);
-                    }
-                    layer::set_radius(&fill, theme.metrics.radius.row);
+                // Строка могла встать прямо под указатель.
+                if let Some(row) = views.fill.downcast_ref::<RowView>() {
+                    row.ivars().hover.set(pointer::inside(row));
                 }
+                paint_fill(&views.fill, cursor == Some(index), &theme);
             }
         });
         parts.placed.replace(layout.rows);

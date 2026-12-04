@@ -39,6 +39,7 @@ use crate::inspect::{self, InspectNode, NodeState, Transition, TransitionPath};
 use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::piece::ns_rect;
+use crate::pointer;
 use crate::runloop;
 
 counter!(STRIP_OWNER, Owner, "TabStrip");
@@ -618,6 +619,9 @@ impl TabStrip {
             .copied()
             .find(|button| matches!(button, StripButton::Split(_)));
         parts.split.setHidden(split.is_none());
+        if split.is_none() {
+            parts.split.reset_pointer();
+        }
         if let Some(split) = split {
             describe(&parts.split, split, split.key(&state.keys));
         }
@@ -714,8 +718,9 @@ impl TabStrip {
         let muted = layer::ns_color(theme.colors.text_3);
         parts.payload.setTextColor(Some(&muted));
         parts.payload.setFont(Some(&payload_font(&theme)));
+        // Кнопки полосы — `.ib.sm`: под указателем светлеют сами.
         for button in [&parts.split, &parts.zoom] {
-            button.setContentTintColor(Some(&muted));
+            button.track(pointer::ib(&theme.colors, false), pointer::IB_RADIUS);
         }
         for tab_view in parts.tabs.borrow().iter() {
             tab_view.ivars().title.setFont(Some(&tab_font(&theme)));

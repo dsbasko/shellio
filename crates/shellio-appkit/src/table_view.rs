@@ -835,6 +835,10 @@ impl RowViews for TableRows {
     fn selection(&self, bounds: NSRect) -> (NSRect, f64) {
         (bounds, 0.0)
     }
+
+    fn hover(&self) -> bool {
+        true
+    }
 }
 
 /// Таблица на главном потоке. Владелец держит одну и переиспользует её.
