@@ -33,10 +33,10 @@ use shellio::scene::{
 };
 use shellio_appkit::{
     App, ButtonKeys, EmptyCard, EmptyNote, EmptyPlate, ExpandStub, FILTER_PLACEHOLDER,
-    FilterGround, Frame, Insets, MainWindow, Menu, MenuEntry, MenuIntent, MenuItem, Pane,
-    PanelView, Plate, Presentation, SheetContent, SplitDirection, SplitDrag, SplitSlot, SplitSpec,
-    SplitView, StubCard, StubIntent, Tab, TabDrag, TabIntent, TabStatus, TabStripState, TextField,
-    TextFieldIntent, TextFieldState, ZoneSide, filter_size,
+    FilterGround, Frame, GripColors, Insets, MainWindow, Menu, MenuEntry, MenuIntent, MenuItem,
+    Pane, PanelView, Plate, Presentation, SheetContent, SplitDirection, SplitDrag, SplitSlot,
+    SplitSpec, SplitView, StubCard, StubIntent, Tab, TabDrag, TabIntent, TabStatus, TabStripState,
+    TextField, TextFieldIntent, TextFieldState, ZoneSide, filter_size,
 };
 use shellio_control::{
     ComponentState, ComponentView, HomePartView, HomeReceiver, ModeReceiver, PanelNodeView,
@@ -718,7 +718,26 @@ impl LayoutUi {
         }
         self.input = panels;
         self.restrip();
+        self.paint_grips();
         true
+    }
+
+    /// Цвета полоски разделителей: под указателем `line-2`, при перетаскивании — цвет фокуса
+    /// (`--focus` прототипа): цвет режима панели с фокусом.
+    fn paint_grips(&self) {
+        let mode = match self.mode_target() {
+            Some((panel, _)) if self.input.contains(&panel) => KeyMode::Input,
+            Some(_) | None => KeyMode::Navigation,
+        };
+        let colors = GripColors {
+            hover: self.theme.colors.line_2,
+            drag: self.theme.mode_color(mode),
+        };
+        self.root.set_grip_colors(colors);
+        self.column.set_grip_colors(colors);
+        for zone in Zone::ALL {
+            self.zones.get(zone).set_grip_colors(colors);
+        }
     }
 
     /// Строки вкладок показанных плиток и развёрнутой панели заново по текущему состоянию.
@@ -1314,6 +1333,7 @@ impl LayoutUi {
         }
         self.note.set_theme(theme);
         self.empty.set_theme(theme);
+        self.paint_grips();
     }
 
     /// Узлы `ui.inspect` раскладки.
@@ -1661,6 +1681,7 @@ impl LayoutUi {
         for zone in Zone::ALL {
             self.zones.get(zone).apply(&spec(splits.zones.get(zone)));
         }
+        self.paint_grips();
         let bench = next.bench.as_ref();
         let zoomed = bench.and_then(|bench| bench.zoomed.as_ref());
         self.root.set_hidden(bench.is_none() || zoomed.is_some());

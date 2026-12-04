@@ -244,7 +244,8 @@ pub use sheet_rows::{
 };
 pub use sheet_view::{Sheet, SheetButton, SheetContent};
 pub use split_view::{
-    Insets, Pane, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, drag_end,
+    GripColors, Insets, Pane, SplitDirection, SplitDrag, SplitSlot, SplitSpec, SplitView, drag_end,
+    grip_line,
 };
 pub use status_line::{
     StatusLine, StatusSlot, StatusToast, ToastFrames, ToastTone, ToastWidths, chip_badges,

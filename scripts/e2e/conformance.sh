@@ -1014,6 +1014,8 @@ conform_snapshot() {
     ui_read "$profile" "$cur.inspect" inspect ||
       fatal "$state $cell: ui.inspect не прочитан: $(oneline "$cur.inspect.stdout")"
     number="$(jv "$cur.window.stdout" ok.ui.window.window_number)" || fatal "$state $cell: в ui.window нет window_number"
+    # Первый снимок уводит указатель: следующий снимок пары подтверждает, что наведение снято.
+    ((n > 1)) || park_pointer "$state $cell" "$cur" "$cur.window.stdout"
     /usr/sbin/screencapture -x -o -l "$number" "$cur.raw.png" >"$cur.capture.log" 2>&1 ||
       fatal "$state $cell: screencapture -l $number отказал: $(oneline "$cur.capture.log")"
     [[ -s "$cur.raw.png" ]] || fatal "$state $cell: screencapture -l $number не записал PNG"
@@ -2559,9 +2561,32 @@ palette_pair() {
   fi
 }
 
+# Указатель уводится за окно владельца (кадр ui.window <window>) событием движения мыши в угол главного экрана
+# вне окна: паспорт снят без наведения, а указатель владельца над окном дал бы заливку :hover в снимке продукта.
+# Событие, а не перенос курсора: перенос не присылает окну mouseExited. Сбой — fatal.
+PARK_JS='function run(argv) {
+  ObjC.import("CoreGraphics");
+  const [x, y, w, h] = argv[0].split(",").map(Number);
+  const screen = $.CGDisplayBounds($.CGMainDisplayID());
+  const sw = screen.size.width, sh = screen.size.height, m = 2;
+  const corners = [[m, sh - m], [sw - m, sh - m], [m, m], [sw - m, m]];
+  const out = corners.find(([cx, cy]) => cx < x || cx >= x + w || cy < y || cy >= y + h);
+  if (!out) throw new Error("все углы экрана под окном");
+  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, $.CGPointMake(out[0], out[1]), $.kCGMouseButtonLeft));
+  return out.join(",");
+}'
+park_pointer() {
+  local what="$1" cur="$2" window="$3" region
+  region="$("$oracle_bin" region --window "$window" 2>"$cur.park.stderr")" ||
+    fatal "$what: область окна для увода указателя не построена: $(oneline "$cur.park.stderr")"
+  osascript -l JavaScript -e "$PARK_JS" "$region" >"$cur.park.stdout" 2>>"$cur.park.stderr" ||
+    fatal "$what: указатель не уведён за окно: $(oneline "$cur.park.stderr")"
+}
+
 # Снимок области окна владельца (кадр ui.window <window>) screencapture -R в sRGB: <cur>.png; сбой — fatal.
 region_capture() {
   local what="$1" cur="$2" window="$3" region
+  park_pointer "$what" "$cur" "$window"
   region="$("$oracle_bin" region --window "$window" 2>"$cur.region.stderr")" ||
     fatal "$what: область снимка не построена: $(oneline "$cur.region.stderr")"
   /usr/sbin/screencapture -x -R "$region" "$cur.raw.png" >"$cur.capture.log" 2>&1 ||

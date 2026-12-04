@@ -23,7 +23,7 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSCellImagePosition, NSControl, NSControlStateValueOff,
-    NSControlStateValueOn, NSEventModifierFlags, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSMenu, NSMenuDelegate, NSMenuItem,
     NSMenuItemValidation, NSResponder, NSView,
 };
 use objc2_foundation::{
@@ -32,11 +32,12 @@ use objc2_foundation::{
 use shellio_theme::AppTheme;
 
 use crate::app::App;
+use crate::button::ButtonPress;
 use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode, NodeState};
-use crate::layer;
 use crate::own::{Callback, ComponentId, View};
 use crate::piece::Piece;
+use crate::pointer::{self, Pointer, Tone};
 
 counter!(MENU_OWNER, Owner, "Menu");
 counter!(MENU_TARGET, Class, "ShellioMenuTarget");
@@ -996,16 +997,24 @@ impl MenuButton {
         self.view.view()
     }
 
+    /// Кнопка «…» — `.ib.sm`: под указателем светлеет сама.
     fn apply_theme(&self) {
         let theme = self.view.rust().theme.get();
-        self.view
-            .view()
-            .setContentTintColor(Some(&layer::ns_color(theme.colors.text_3)));
+        if let Some(button) = self.view.view().downcast_ref::<MenuButtonView>() {
+            let tone = button.ivars().pointer.track(
+                button,
+                pointer::ib(&theme.colors, false),
+                button.isEnabled(),
+            );
+            button.repaint(Some(tone));
+        }
     }
 }
 
 struct ButtonIvars {
     _live: Live,
+    /// Положение указателя и тоны кнопки (`.ib:hover`, `.ib:active`).
+    pointer: Pointer,
 }
 
 define_class!(
@@ -1023,6 +1032,29 @@ define_class!(
         fn mouse_down_can_move_window(&self) -> bool {
             false
         }
+
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Hover, self.isEnabled()));
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Rest, self.isEnabled()));
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseDown:` NSResponder. `mouseDown:` NSButton ведёт
+        // нажатие до отпускания, действие открывает меню и возвращается после его закрытия:
+        // указатель к этому времени мог уйти.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            self.repaint(self.ivars().pointer.set(ButtonPress::Pressed, self.isEnabled()));
+            // SAFETY: тот же селектор у суперкласса с тем же аргументом.
+            let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            self.repaint(self.ivars().pointer.release(self, self.isEnabled()));
+        }
     }
 );
 
@@ -1030,9 +1062,16 @@ impl MenuButtonView {
     fn new(mtm: MainThreadMarker) -> Retained<MenuButtonView> {
         let this = MenuButtonView::alloc(mtm).set_ivars(ButtonIvars {
             _live: MENU_BUTTON.live(),
+            pointer: Pointer::default(),
         });
         // SAFETY: назначенный инициализатор NSButton (через NSControl), ivars уже заданы.
         unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] }
+    }
+
+    fn repaint(&self, tone: Option<Tone>) {
+        if let Some(tone) = tone {
+            pointer::paint_button(self, tone, pointer::IB_RADIUS);
+        }
     }
 }
 

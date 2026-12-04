@@ -27,18 +27,20 @@ use objc2::rc::{self, Retained};
 use objc2::runtime::NSObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSCursor, NSEvent, NSResponder, NSSplitView, NSSplitViewController,
-    NSSplitViewItem, NSView, NSViewController, NSWindowOrderingMode,
+    NSAutoresizingMaskOptions, NSBezierPath, NSCursor, NSEvent, NSResponder, NSSplitView,
+    NSSplitViewController, NSSplitViewItem, NSView, NSViewController, NSWindowOrderingMode,
 };
 use objc2_foundation::{NSInteger, NSRect, NSSize};
+use shellio_theme::Srgb8;
 
 use crate::app::App;
 use crate::chrome_bar::Frame;
 use crate::counters::{Live, counter};
 use crate::inspect::{self, InspectNode};
-use crate::layer::without_actions;
+use crate::layer::{self, without_actions};
 use crate::own::{Callback, ComponentId, View};
 use crate::piece::{Piece, ns_rect};
+use crate::pointer;
 
 counter!(SPLIT_OWNER, Owner, "SplitView");
 counter!(SPLIT_VIEW, Class, "ShellioSplitView");
@@ -159,6 +161,16 @@ struct SplitModel {
     /// Идёт перетаскивание разделителя пользователем.
     dragging: Cell<bool>,
     on_drag: Box<dyn Fn(SplitDrag)>,
+    /// Цвета полоски разделителя под указателем и при перетаскивании; `None` — полоски нет.
+    grip_colors: Cell<Option<GripColors>>,
+}
+
+/// Цвета полоски разделителя (`.sash::after`): под указателем — `line-2` (`.sash:hover::after`),
+/// при перетаскивании — цвет фокуса (`.sash:active::after, .sash.drag::after`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GripColors {
+    pub hover: Srgb8,
+    pub drag: Srgb8,
 }
 
 /// Левая кнопка мыши сейчас нажата.
@@ -195,6 +207,7 @@ impl SplitView {
             direction,
             dragging: Cell::new(false),
             on_drag: Box::new(on_drag),
+            grip_colors: Cell::new(None),
         };
         let view = View::new(&SPLIT_OWNER, model, "SplitView.view", |owner| {
             ShellioSplitView::new(mtm, owner)
@@ -279,6 +292,18 @@ impl SplitView {
             split.layoutSubtreeIfNeeded();
         });
         true
+    }
+
+    /// Цвета полоски разделителей; полоски перерисовываются.
+    pub fn set_grip_colors(&self, colors: GripColors) {
+        if self.view.rust().grip_colors.replace(Some(colors)) == Some(colors) {
+            return;
+        }
+        for entry in self.entries.borrow().iter() {
+            if let Some(grip) = entry.pane.view.ivars().grip.borrow().as_ref() {
+                grip.setNeedsDisplay(true);
+            }
+        }
     }
 
     /// Начало и длина каждого элемента вдоль оси, как их поставил AppKit.
@@ -710,6 +735,23 @@ fn grip_frame(direction: SplitDirection, width: f64, width_of: f64, height_of: f
     }
 }
 
+/// Полоска внутри полосы захвата `width`×`height` (`.sash::after`): у вертикального разделителя
+/// столбцов — 2 точки шириной в 2 точках от края, от 30% до 70% высоты (`.sash.w::after`), у
+/// горизонтального между строками — 2 точки высотой, от 40% до 60% ширины (`.sash.h::after`).
+pub fn grip_line(direction: SplitDirection, width: f64, height: f64) -> Frame {
+    match direction {
+        SplitDirection::Columns => {
+            Frame::new(GRIP_LINE_INSET, height * 0.3, GRIP_LINE, height * 0.4)
+        }
+        SplitDirection::Rows => Frame::new(width * 0.4, GRIP_LINE_INSET, width * 0.2, GRIP_LINE),
+    }
+}
+
+/// Толщина, отступ и скругление полоски разделителя.
+const GRIP_LINE: f64 = 2.0;
+const GRIP_LINE_INSET: f64 = 2.0;
+const GRIP_LINE_RADIUS: f64 = 1.0;
+
 /// Перетаскивание полосы: точка нажатия вдоль оси, следующий показанный элемент и его начало,
 /// границы сдвига — до начала элемента полосы и до конца следующего показанного.
 #[derive(Clone, Copy)]
@@ -736,6 +778,8 @@ struct GripIvars {
     direction: SplitDirection,
     width: Cell<f64>,
     drag: Cell<Option<GripDrag>>,
+    /// Указатель над полосой.
+    hover: Cell<bool>,
 }
 
 define_class!(
@@ -764,6 +808,49 @@ define_class!(
         #[unsafe(method(mouseDownCanMoveWindow))]
         fn mouse_down_can_move_window(&self) -> bool {
             false
+        }
+
+        // SAFETY: селектор и аргумент — как у `drawRect:` NSView. Полоска видна под указателем и
+        // при перетаскивании, в покое прозрачна.
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            let parts = self.ivars();
+            let Some(colors) = parts
+                .split
+                .load()
+                .and_then(|split| split.ivars().owner.call(|model| model.grip_colors.get()))
+                .flatten()
+            else {
+                return;
+            };
+            let color = if parts.drag.get().is_some() {
+                colors.drag
+            } else if parts.hover.get() {
+                colors.hover
+            } else {
+                return;
+            };
+            let size = self.bounds().size;
+            let line = grip_line(parts.direction, size.width, size.height);
+            layer::ns_color(color).setFill();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                ns_rect(line),
+                GRIP_LINE_RADIUS,
+                GRIP_LINE_RADIUS,
+            )
+            .fill();
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseEntered:` NSResponder.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.set_hover(true);
+        }
+
+        // SAFETY: селектор и аргумент — как у `mouseExited:` NSResponder.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_hover(false);
         }
 
         // SAFETY: селектор — как у `resetCursorRects` NSView.
@@ -798,6 +885,7 @@ define_class!(
                 min: previous - start,
                 max: end - start,
             }));
+            self.setNeedsDisplay(true);
             split.ivars().owner.call(|model| model.dragging.set(true));
         }
 
@@ -817,6 +905,8 @@ define_class!(
             let (Some(split), Some(drag)) = (parts.split.load(), parts.drag.take()) else {
                 return;
             };
+            parts.hover.set(pointer::inside(self));
+            self.setNeedsDisplay(true);
             let delta = drag.delta(split.along(event));
             let end = drag_end(parts.divider, drag.start, delta);
             if end.is_none() {
@@ -847,15 +937,37 @@ impl SplitGrip {
             direction,
             width: Cell::new(0.0),
             drag: Cell::new(None),
+            hover: Cell::new(false),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
-        unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] }
+        let grip: Retained<SplitGrip> =
+            unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        pointer::add_area(&grip);
+        grip
+    }
+
+    fn set_hover(&self, hover: bool) {
+        if self.ivars().hover.replace(hover) != hover {
+            self.setNeedsDisplay(true);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grip_line_follows_the_prototype_sash() {
+        assert_eq!(
+            grip_line(SplitDirection::Columns, 6.0, 100.0),
+            Frame::new(2.0, 30.0, 2.0, 40.0)
+        );
+        assert_eq!(
+            grip_line(SplitDirection::Rows, 200.0, 6.0),
+            Frame::new(80.0, 2.0, 40.0, 2.0)
+        );
+    }
 
     #[test]
     fn insets_keep_edges_and_never_go_negative() {
