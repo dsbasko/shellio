@@ -1,0 +1,31 @@
+{
+  "id": 74,
+  "settings": {
+    "version": 3,
+    "values": [
+      {
+        "key": "appearance.theme",
+        "value": "dark",
+        "source": "file"
+      },
+      {
+        "key": "workspaces.cross_attention",
+        "value": false,
+        "source": "default"
+      }
+    ],
+    "diagnostics": [
+      {
+        "line": 4,
+        "kind": "unknown_key",
+        "reason": "неизвестный ключ «colour»",
+        "message": "settings.toml, строка 4: неизвестный ключ «colour» — параметр пропущен"
+      },
+      {
+        "kind": "unreadable",
+        "reason": "ссылка ведёт в никуда",
+        "message": "settings.toml не прочитан: ссылка ведёт в никуда — действуют прежние настройки"
+      }
+    ]
+  }
+}

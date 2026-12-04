@@ -32,7 +32,7 @@ impl fmt::Display for EditError {
                 write!(
                     f,
                     "{key}: значение «{value}» не того вида, ожидается {}",
-                    expected(*key)
+                    key.expected()
                 )
             }
             Self::Conflict { reason, .. } => f.write_str(reason),
@@ -41,13 +41,6 @@ impl fmt::Display for EditError {
 }
 
 impl std::error::Error for EditError {}
-
-fn expected(key: Key) -> &'static str {
-    match key {
-        Key::AppearanceTheme => "system, light или dark",
-        Key::WorkspacesCrossAttention => "true или false",
-    }
-}
 
 fn to_toml(value: Value) -> toml_edit::Value {
     match value {

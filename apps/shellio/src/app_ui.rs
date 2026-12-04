@@ -9,6 +9,7 @@ use std::time::Duration;
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{Unresolved, WindowMode};
 use shellio::owner::{self, Handoff, MirrorSink, Reopen, Ui};
+use shellio::settings_service::SettingsPort;
 use shellio_appkit::{App, Delegate, MainThread, Reopened, Transfer};
 use shellio_control::{Activation, UiGate, UiRefusal, UiReply, UiRequest};
 use shellio_core::{CoreHandle, Delivery, MirrorStep};
@@ -152,6 +153,12 @@ impl Ui for AppUi {
 
     async fn settings(&self, snapshot: Arc<Settings>) {
         self.on_main(move |_| window_ui::set_settings(snapshot))
+            .await;
+    }
+
+    async fn settings_port(&self, port: SettingsPort) {
+        let runtime = tokio::runtime::Handle::current();
+        self.on_main(move |_| window_ui::attach_settings(port, runtime))
             .await;
     }
 

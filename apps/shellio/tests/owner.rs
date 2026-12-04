@@ -31,8 +31,8 @@ use shellio_control::test_support::ManualClock;
 use shellio_control::{
     Activation, Address, Client, ControlError, ControlErrorCode, Exit, HelloReply, KeymapSource,
     KeymapView, Launch, LaunchReceipt, LineReader, OkValue, OwnerState, Ownership, PROTOCOL, Probe,
-    REQUEST_LINE_LIMIT, RequestBody, RequestId, Response, TokioClock, encode_line, lock_path,
-    probe_owner, socket_path,
+    REQUEST_LINE_LIMIT, RequestBody, RequestId, Response, SettingSource, SettingsView, TokioClock,
+    encode_line, lock_path, probe_owner, socket_path,
 };
 use shellio_core::{
     CausesView, Command as CoreCommand, CommandValue, Query, ReplyValue, Revision, TreeScope,
@@ -1627,6 +1627,205 @@ fn shellioctl_keymap_calls_work_without_a_window() {
     }
 }
 
+impl Fixture {
+    fn settings_file(&self) -> PathBuf {
+        self.profile().config_dir().join("settings.toml")
+    }
+
+    fn write_settings(&self, text: &str) {
+        fs::create_dir_all(self.profile().config_dir()).unwrap();
+        fs::write(self.settings_file(), text).unwrap();
+    }
+
+    /// Настройки из ответа `shellioctl config … --json`.
+    fn config(&self, call: &[&str]) -> SettingsView {
+        let mut args = call.to_vec();
+        args.push("--json");
+        let output = self.ctl(&args);
+        assert_eq!(output.status.code(), Some(0), "{call:?}: {output:?}");
+        match Response::parse(text(&output.stdout).trim_end().as_bytes()).unwrap() {
+            Response::Ok {
+                value: OkValue::Settings(view),
+                ..
+            } => view,
+            other => panic!("{call:?}: ожидались настройки, получено {other:?}"),
+        }
+    }
+
+    /// Отказ `shellioctl config … --json`: код выхода 1 и код отказа кадра.
+    fn config_refused(&self, call: &[&str]) -> ControlErrorCode {
+        let mut args = call.to_vec();
+        args.push("--json");
+        let output = self.ctl(&args);
+        assert_eq!(output.status.code(), Some(1), "{call:?}: {output:?}");
+        match Response::parse(text(&output.stdout).trim_end().as_bytes()).unwrap() {
+            Response::Error { error, .. } => error.code(),
+            other => panic!("{call:?}: ожидался отказ, получено {other:?}"),
+        }
+    }
+}
+
+fn setting(view: &SettingsView, key: &str) -> (serde_json::Value, SettingSource) {
+    let setting = view.get(key).unwrap();
+    (setting.value.clone(), setting.source)
+}
+
+/// Следующий снимок потока `config list --follow --json`.
+fn followed_settings(lines: &mut impl BufRead) -> SettingsView {
+    let mut line = String::new();
+    assert_ne!(lines.read_line(&mut line).unwrap(), 0, "поток кончился");
+    match Response::parse(line.trim_end().as_bytes()).unwrap() {
+        Response::Settings { settings, .. } => settings,
+        other => panic!("ожидался кадр настроек, получено {other:?}"),
+    }
+}
+
+/// Настройки у владельца без окна: `shellioctl config list|get|set|reload` отдельным процессом,
+/// запись в файл профиля, отказы на неизвестном параметре, значении не того вида, нечитаемом файле
+/// и ссылке в никуда, поток `--follow`. Доменная ревизия не меняется.
+#[test]
+fn shellioctl_config_calls_work_without_a_window() {
+    let fixture = Fixture::new();
+    let gone = fixture.ctl(&["config", "list", "--json"]);
+    assert_eq!(gone.status.code(), Some(69), "{gone:?}");
+
+    let mut owner = fixture.owner();
+    owner.handled();
+    let start = fixture.revision();
+
+    let defaults = fixture.config(&["config", "list"]);
+    assert_eq!(defaults.version, 1);
+    assert!(defaults.diagnostics.is_empty());
+    assert_eq!(
+        setting(&defaults, "appearance.theme"),
+        (serde_json::json!("system"), SettingSource::Default)
+    );
+    assert_eq!(
+        setting(&defaults, "workspaces.cross_attention"),
+        (serde_json::json!(false), SettingSource::Default)
+    );
+    let plain = fixture.ctl(&["config", "list"]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    assert!(
+        text(&plain.stdout).starts_with("настройки версия 1, параметров 2, диагностика 0\n"),
+        "{plain:?}"
+    );
+    let get = fixture.ctl(&["config", "get", "appearance.theme"]);
+    assert_eq!(
+        (get.status.code(), text(&get.stdout)),
+        (Some(0), "system\n".to_owned())
+    );
+    let unknown = fixture.ctl(&["config", "get", "appearance.colour"]);
+    assert_eq!(unknown.status.code(), Some(1), "{unknown:?}");
+    assert!(
+        text(&unknown.stderr).contains("invalid_argument"),
+        "{unknown:?}"
+    );
+    assert_eq!(
+        fixture.config_refused(&["config", "get", "appearance.colour"]),
+        ControlErrorCode::InvalidArgument
+    );
+    assert!(!fixture.settings_file().exists(), "чтение файл не создаёт");
+
+    // Запись создаёт файл, чтение сразу после ответа видит значение; действующее значение файл не
+    // трогает.
+    let applied = fixture.config(&["config", "set", "workspaces.cross_attention", "true"]);
+    assert_eq!(applied.version, 2);
+    assert_eq!(
+        setting(&applied, "workspaces.cross_attention"),
+        (serde_json::json!(true), SettingSource::File)
+    );
+    assert_eq!(fixture.config(&["config", "list"]), applied);
+    let written = fs::read_to_string(fixture.settings_file()).unwrap();
+    assert!(written.contains("cross_attention = true"), "{written}");
+    assert_eq!(
+        fixture.config(&["config", "set", "workspaces.cross_attention", "true"]),
+        applied
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.settings_file()).unwrap(),
+        written
+    );
+    let get = fixture.ctl(&["config", "get", "workspaces.cross_attention"]);
+    assert_eq!(text(&get.stdout), "true\n");
+
+    for call in [
+        &["config", "set", "appearance.colour", "dark"][..],
+        &["config", "set", "appearance.theme", "sepia"],
+        &["config", "set", "appearance.theme", "true"],
+        &["config", "set", "workspaces.cross_attention", "dark"],
+    ] {
+        assert_eq!(
+            fixture.config_refused(call),
+            ControlErrorCode::InvalidArgument,
+            "{call:?}"
+        );
+    }
+
+    // Нечитаемый файл: значения и версия прежние, диагностика новая, запись — отказ без правки.
+    fixture.write_settings("[appearance\n");
+    let broken = fixture.config(&["config", "reload"]);
+    assert_eq!(broken.version, applied.version);
+    assert_eq!(broken.values, applied.values);
+    assert_eq!(broken.diagnostics.len(), 1, "{:?}", broken.diagnostics);
+    assert_eq!(broken.diagnostics[0].kind, "unreadable");
+    assert_eq!(
+        fixture.config_refused(&["config", "set", "appearance.theme", "dark"]),
+        ControlErrorCode::SettingsUnreadable
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.settings_file()).unwrap(),
+        "[appearance\n"
+    );
+
+    // Ссылка в никуда: запись — отказ, файл по ссылке не создаётся.
+    let nowhere = fixture.profile().config_dir().join("nowhere.toml");
+    fs::remove_file(fixture.settings_file()).unwrap();
+    std::os::unix::fs::symlink(&nowhere, fixture.settings_file()).unwrap();
+    let dangling = fixture.config(&["config", "reload"]);
+    assert_eq!(dangling.diagnostics.len(), 1, "{:?}", dangling.diagnostics);
+    assert_eq!(
+        fixture.config_refused(&["config", "set", "appearance.theme", "dark"]),
+        ControlErrorCode::SettingsWriteFailed
+    );
+    assert!(!nowhere.exists());
+    fs::remove_file(fixture.settings_file()).unwrap();
+
+    // Поток начинается с полного снимка и догоняет запись.
+    let current = fixture.config(&["config", "reload"]);
+    let mut follow = Guard(Some(
+        Command::new(shellioctl())
+            .env_clear()
+            .env("SHELLIO_STATE_DIR", fixture.state())
+            .args(["config", "list", "--follow", "--json"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    let mut lines = BufReader::new(follow.child().stdout.take().unwrap());
+    assert_eq!(followed_settings(&mut lines), current);
+    let dark = fixture.config(&["config", "set", "appearance.theme", "dark"]);
+    let mut seen = followed_settings(&mut lines);
+    while seen != dark {
+        seen = followed_settings(&mut lines);
+    }
+    assert_eq!(
+        fixture.revision(),
+        start,
+        "настройки доменную ревизию не меняют"
+    );
+
+    // Уход владельца кончает поток кадром `owner_leaving`.
+    let (status, rest, stderr) = owner.stop(Signal::TERM);
+    assert_clean_exit(status, &rest, &stderr, "SIGTERM");
+    let mut last = String::new();
+    lines.read_to_string(&mut last).unwrap();
+    let (code, follow_stderr) = follow.wait();
+    assert_eq!(code.code(), Some(75), "{last} {follow_stderr}");
+}
+
 /// Клиент прежнего протокола у владельца: отказ `hello` с поддерживаемой версией, запрос keymap
 /// без приветствия не исполняется.
 #[tokio::test]
@@ -1647,12 +1846,12 @@ async fn previous_protocol_client_is_refused_by_the_owner() {
             .unwrap();
         Response::parse(reader.next_line().await.unwrap().unwrap()).unwrap()
     };
-    assert_eq!(PROTOCOL, 8);
-    let old = serde_json::json!({"id": 1, "hello": {"protocol": 7, "client": "old"}});
+    assert_eq!(PROTOCOL, 9);
+    let old = serde_json::json!({"id": 1, "hello": {"protocol": 8, "client": "old"}});
     match call(old).await {
         Response::Error { error, .. } => {
             assert_eq!(error.code(), ControlErrorCode::ProtocolMismatch);
-            assert_eq!(error.detail("supported"), Some(&serde_json::json!([8])));
+            assert_eq!(error.detail("supported"), Some(&serde_json::json!([9])));
         }
         other => panic!("ожидался protocol_mismatch, получено {other:?}"),
     }

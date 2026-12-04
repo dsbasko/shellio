@@ -30,7 +30,8 @@ pub enum ControlErrorCode {
     NotRunning,
     /// Только клиент: блокировка занята, сокета нет до срока.
     OwnerStarting,
-    /// Только клиент: подключение или ответ не уложились в срок при занятой блокировке.
+    /// Подключение или ответ не уложились в срок при занятой блокировке (клиент); служба настроек
+    /// не ответила до срока или остановлена (сервер).
     Unavailable,
     /// После полной отправки мутации или `launch` истёк срок, оборвалось соединение или пришёл
     /// негодный ответ (клиент); изменяющий запрос `ui` начат, но не закончен к сроку (сервер).
@@ -44,11 +45,18 @@ pub enum ControlErrorCode {
     /// Запрос `ui.cell`, `ui.window.size` или `ui.latency` владельцу, запущенному без явного
     /// `SHELLIO_STATE_DIR`.
     IsolatedProfileOnly,
+    /// `settings.toml` нечитаем: запись его не перезаписывает.
+    SettingsUnreadable,
+    /// `settings.toml` не записан: ошибка ввода-вывода, ссылка в никуда или путь, часть которого —
+    /// не каталог.
+    SettingsWriteFailed,
+    /// Неизвестный параметр настроек или значение не того вида.
+    InvalidArgument,
 }
 
 impl ControlErrorCode {
     /// Все коды.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 18] = [
         Self::HelloRequired,
         Self::ProtocolMismatch,
         Self::MalformedRequest,
@@ -64,6 +72,9 @@ impl ControlErrorCode {
         Self::UiTimeout,
         Self::GalleryOnly,
         Self::IsolatedProfileOnly,
+        Self::SettingsUnreadable,
+        Self::SettingsWriteFailed,
+        Self::InvalidArgument,
     ];
 
     /// Имя кода в JSON.
@@ -84,6 +95,9 @@ impl ControlErrorCode {
             Self::UiTimeout => "ui_timeout",
             Self::GalleryOnly => "gallery_only",
             Self::IsolatedProfileOnly => "isolated_profile_only",
+            Self::SettingsUnreadable => "settings_unreadable",
+            Self::SettingsWriteFailed => "settings_write_failed",
+            Self::InvalidArgument => "invalid_argument",
         }
     }
 
@@ -104,7 +118,10 @@ impl ControlErrorCode {
             | Self::OutcomeUnknown
             | Self::NoUi
             | Self::GalleryOnly
-            | Self::IsolatedProfileOnly => false,
+            | Self::IsolatedProfileOnly
+            | Self::SettingsUnreadable
+            | Self::SettingsWriteFailed
+            | Self::InvalidArgument => false,
         }
     }
 }
@@ -294,6 +311,27 @@ impl ControlError {
         )
     }
 
+    /// `settings.toml` нечитаем по причине `reason`: запись его не перезаписывает.
+    pub fn settings_unreadable(reason: impl fmt::Display) -> Self {
+        Self::plain(
+            ControlErrorCode::SettingsUnreadable,
+            format!("settings.toml не записан: {reason}"),
+        )
+    }
+
+    /// `settings.toml` не записан по причине `reason`.
+    pub fn settings_write_failed(reason: impl fmt::Display) -> Self {
+        Self::plain(
+            ControlErrorCode::SettingsWriteFailed,
+            format!("settings.toml не записан: {reason}"),
+        )
+    }
+
+    /// Неизвестный параметр или значение не того вида; `reason` — что именно.
+    pub fn invalid_argument(reason: impl fmt::Display) -> Self {
+        Self::plain(ControlErrorCode::InvalidArgument, reason.to_string())
+    }
+
     /// Стабильный код.
     pub const fn code(&self) -> ControlErrorCode {
         self.code
@@ -345,6 +383,9 @@ mod tests {
             ("ui_timeout", true),
             ("gallery_only", false),
             ("isolated_profile_only", false),
+            ("settings_unreadable", false),
+            ("settings_write_failed", false),
+            ("invalid_argument", false),
         ];
         assert_eq!(ControlErrorCode::ALL.len(), expected.len());
         for (code, (name, retryable)) in ControlErrorCode::ALL.into_iter().zip(expected) {
@@ -421,6 +462,18 @@ mod tests {
             (
                 ControlError::isolated_profile_only(),
                 ControlErrorCode::IsolatedProfileOnly,
+            ),
+            (
+                ControlError::settings_unreadable("строка 1"),
+                ControlErrorCode::SettingsUnreadable,
+            ),
+            (
+                ControlError::settings_write_failed("ссылка ведёт в никуда"),
+                ControlErrorCode::SettingsWriteFailed,
+            ),
+            (
+                ControlError::invalid_argument("неизвестный параметр «x»"),
+                ControlErrorCode::InvalidArgument,
             ),
         ];
         assert_eq!(cases.len(), ControlErrorCode::ALL.len());

@@ -10,8 +10,8 @@ use std::io::{self, Write};
 use shellio_control::{
     Activation, AxisSource, ClientError, ComponentState, ComponentView, Contrast, ControlError,
     Exit, GalleryView, HelloReply, InspectView, IntentKind, KeymapView, LaunchReceipt, Lightness,
-    Motion, OkValue, OwnerState, ReceiptsView, Rect, Response, StatsView, TabRegime, UiReply,
-    WindowView, encode_line,
+    Motion, OkValue, OwnerState, ReceiptsView, Rect, Response, SettingsView, StatsView, TabRegime,
+    UiReply, WindowView, encode_line,
 };
 use shellio_control::{
     CmdlineRunView, HistoryView, HomeReceiver, InputJournalView, ModeReceiver, ModeView,
@@ -98,6 +98,34 @@ impl Printer {
         }
     }
 
+    /// `config get`: значение параметра `key` из ответа `query.settings`. Неизвестный параметр —
+    /// отказ `invalid_argument`, как у `config set`; отказ сервера печатается как есть.
+    pub fn setting(&self, frame: &Response, key: &str) -> Exit {
+        let Response::Ok {
+            value: OkValue::Settings(view),
+            ..
+        } = frame
+        else {
+            return self.frame(frame);
+        };
+        let Some(setting) = view.get(key) else {
+            let error =
+                ControlError::invalid_argument(format_args!("неизвестный параметр «{key}»"));
+            return self.client_error(&ClientError::Control(error));
+        };
+        if self.json {
+            return self.frame(frame);
+        }
+        let value = match &setting.value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        match write_stdout(&format!("{value}\n")) {
+            Ok(()) => Exit::Success,
+            Err(error) => failure(format_args!("вывод не записан: {error}")),
+        }
+    }
+
     /// Напечатать отказ клиента и вернуть код выхода по нему.
     pub fn client_error(&self, error: &ClientError) -> Exit {
         match error {
@@ -146,12 +174,14 @@ fn text(frame: &Response) -> Text {
             OkValue::Launch(receipt) => receipt_text(receipt),
             OkValue::Ui(reply) => ui_text(reply),
             OkValue::Keymap(view) => keymap_text(view),
+            OkValue::Settings(view) => settings_text(view),
         }),
         Response::Snapshot { snapshot, .. } => {
             Text::Out(format!("снимок: ревизия {}\n", snapshot.revision.0))
         }
         Response::Event { event, .. } => Text::Out(event_text(event)),
         Response::Keymap { keymap, .. } => Text::Out(keymap_text(keymap)),
+        Response::Settings { settings, .. } => Text::Out(settings_text(settings)),
         Response::Reset { snapshot, .. } => Text::Out(format!(
             "сброс: подписка отстала, снимок на ревизии {}\n",
             snapshot.revision.0
@@ -190,6 +220,31 @@ fn keymap_text(view: &KeymapView) -> String {
         lines.push(format!("  ! {}", diagnostic.message));
     }
     lines.join("\n")
+}
+
+/// Настройки: версия, параметры по одному с источником, затем диагностика последнего разбора.
+fn settings_text(view: &SettingsView) -> String {
+    let mut lines = vec![format!(
+        "настройки версия {}, параметров {}, диагностика {}",
+        view.version,
+        view.values.len(),
+        view.diagnostics.len()
+    )];
+    for setting in &view.values {
+        let value = match &setting.value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        lines.push(format!(
+            "  {} = {value}  [{}]",
+            setting.key,
+            setting.source.as_str()
+        ));
+    }
+    for diagnostic in &view.diagnostics {
+        lines.push(format!("  ! {}", diagnostic.message));
+    }
+    lines.join("\n") + "\n"
 }
 
 fn hello_text(hello: &HelloReply) -> String {
@@ -1786,6 +1841,48 @@ mod tests {
         let frame = Response::Keymap {
             id: RequestId(2),
             keymap: view,
+        };
+        assert_eq!(out(&frame), expected);
+    }
+
+    #[test]
+    fn settings_text_lists_values_with_sources_and_diagnostics() {
+        use shellio_control::{SettingSource, SettingView, SettingsDiagnostic};
+
+        let view = SettingsView {
+            version: 3,
+            values: vec![
+                SettingView {
+                    key: "appearance.theme".into(),
+                    value: serde_json::json!("dark"),
+                    source: SettingSource::File,
+                },
+                SettingView {
+                    key: "workspaces.cross_attention".into(),
+                    value: serde_json::json!(false),
+                    source: SettingSource::Default,
+                },
+            ],
+            diagnostics: vec![SettingsDiagnostic {
+                line: Some(4),
+                kind: "unknown_key".into(),
+                reason: "неизвестный ключ «colour»".into(),
+                message: "settings.toml, строка 4: неизвестный ключ «colour» — параметр пропущен"
+                    .into(),
+            }],
+        };
+        let expected = "настройки версия 3, параметров 2, диагностика 1\n  \
+                        appearance.theme = dark  [file]\n  \
+                        workspaces.cross_attention = false  [default]\n  \
+                        ! settings.toml, строка 4: неизвестный ключ «colour» — параметр пропущен\n";
+        let reply = Response::Ok {
+            id: RequestId(2),
+            value: OkValue::Settings(view.clone()),
+        };
+        assert_eq!(out(&reply), expected);
+        let frame = Response::Settings {
+            id: RequestId(2),
+            settings: view,
         };
         assert_eq!(out(&frame), expected);
     }

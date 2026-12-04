@@ -16,6 +16,7 @@ use shellio_core::{
 
 use crate::error::ControlError;
 use crate::keymap::{KeymapRequest, KeymapView};
+use crate::settings::{SettingsRequest, SettingsView};
 use crate::ui::{UiReply, UiRequest};
 
 /// Версия протокола, которую говорят сервер и клиент этой сборки. Версия 2 добавила в снимок
@@ -27,9 +28,11 @@ use crate::ui::{UiReply, UiRequest};
 /// проектов, порядок воркспейсов и их дельты, чтения `query.catalog` и `query.causes`, запросы
 /// `catalog` и `causes` (ADR-0007, «Уточнено в P1.7 (планирование)»):
 /// версия 8 — поверхности каталога: служебная `gallery.sheet` и следующие запросы плана
-/// `navigator-panel` (ADR-0007, «Уточнено в P1.7 (планирование): навигатор», «Протокол»):
-/// смешанные версии расходятся на `hello`.
-pub const PROTOCOL: u32 = 8;
+/// `navigator-panel` (ADR-0007, «Уточнено в P1.7 (планирование): навигатор», «Протокол»),
+/// версия 9 — запрос `settings`, кадр подписки настроек и отказы `settings_unreadable`,
+/// `settings_write_failed`, `invalid_argument` (ADR-0007, «Уточнено в P1.8 (планирование):
+/// настройки»): смешанные версии расходятся на `hello`.
+pub const PROTOCOL: u32 = 9;
 
 /// Номер запроса. Ответ несёт номер своего запроса, кадры подписки — номер `subscribe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -69,6 +72,8 @@ pub enum RequestBody {
     Ui(UiRequest),
     /// Запрос к службе keymap владельца (P1.6): без ядра и без главного потока.
     Keymap(KeymapRequest),
+    /// Запрос к службе настроек владельца (P1.8): без ядра.
+    Settings(SettingsRequest),
     /// Служебный запрос снимков порядка выбора (P1.7): владелец снимков — соединение.
     Catalog(CatalogRequest),
     /// Служебный запрос причин (P1.7): только у владельца с явным каталогом состояния.
@@ -130,6 +135,7 @@ impl RequestBody {
             Self::Launch(_) => "launch",
             Self::Ui(_) => "ui",
             Self::Keymap(_) => "keymap",
+            Self::Settings(_) => "settings",
             Self::Catalog(_) => "catalog",
             Self::Causes(_) => "causes",
         }
@@ -197,6 +203,8 @@ struct WireRequest {
     #[serde(default, deserialize_with = "present")]
     keymap: Option<KeymapRequest>,
     #[serde(default, deserialize_with = "present")]
+    settings: Option<SettingsRequest>,
+    #[serde(default, deserialize_with = "present")]
     catalog: Option<CatalogRequest>,
     #[serde(default, deserialize_with = "present")]
     causes: Option<CausesRequest>,
@@ -205,7 +213,7 @@ struct WireRequest {
 }
 
 const REQUEST_KINDS: &str =
-    "hello, command, query, events_since, subscribe, launch, ui, keymap, catalog, causes";
+    "hello, command, query, events_since, subscribe, launch, ui, keymap, settings, catalog, causes";
 
 /// У вида `kind` поля `scope` нет.
 fn without_scope(kind: &str, scope: Option<TreeScope>) -> Result<(), ControlError> {
@@ -238,6 +246,7 @@ impl WireRequest {
             launch,
             ui,
             keymap,
+            settings,
             catalog,
             causes,
             scope,
@@ -251,6 +260,7 @@ impl WireRequest {
             launch.is_some(),
             ui.is_some(),
             keymap.is_some(),
+            settings.is_some(),
             catalog.is_some(),
             causes.is_some(),
         ]
@@ -286,6 +296,9 @@ impl WireRequest {
         } else if let Some(keymap) = keymap {
             without_scope("keymap", scope)?;
             Ok(RequestBody::Keymap(keymap))
+        } else if let Some(settings) = settings {
+            without_scope("settings", scope)?;
+            Ok(RequestBody::Settings(settings))
         } else if let Some(catalog) = catalog {
             without_scope("catalog", scope)?;
             Ok(RequestBody::Catalog(catalog))
@@ -387,6 +400,7 @@ impl Serialize for Request {
             RequestBody::Launch(launch) => map.serialize_entry(kind, launch)?,
             RequestBody::Ui(ui) => map.serialize_entry(kind, ui)?,
             RequestBody::Keymap(keymap) => map.serialize_entry(kind, keymap)?,
+            RequestBody::Settings(settings) => map.serialize_entry(kind, settings)?,
             RequestBody::Catalog(catalog) => map.serialize_entry(kind, catalog)?,
             RequestBody::Causes(causes) => map.serialize_entry(kind, causes)?,
         }
@@ -417,6 +431,11 @@ pub enum Response {
     Reset { id: RequestId, snapshot: Snapshot },
     /// Кадр подписки keymap: полная таблица.
     Keymap { id: RequestId, keymap: KeymapView },
+    /// Кадр подписки настроек: полный снимок.
+    Settings {
+        id: RequestId,
+        settings: SettingsView,
+    },
 }
 
 impl Response {
@@ -429,7 +448,8 @@ impl Response {
             | Self::Snapshot { id, .. }
             | Self::Event { id, .. }
             | Self::Reset { id, .. }
-            | Self::Keymap { id, .. } => Some(*id),
+            | Self::Keymap { id, .. }
+            | Self::Settings { id, .. } => Some(*id),
         }
     }
 
@@ -451,6 +471,7 @@ impl Serialize for Response {
             Self::Event { event, .. } => map.serialize_entry("event", event)?,
             Self::Reset { snapshot, .. } => map.serialize_entry("reset", snapshot)?,
             Self::Keymap { keymap, .. } => map.serialize_entry("keymap", keymap)?,
+            Self::Settings { settings, .. } => map.serialize_entry("settings", settings)?,
         }
         map.end()
     }
@@ -477,6 +498,8 @@ struct WireResponse {
     reset: Option<Snapshot>,
     #[serde(default, deserialize_with = "present")]
     keymap: Option<KeymapView>,
+    #[serde(default, deserialize_with = "present")]
+    settings: Option<SettingsView>,
 }
 
 impl TryFrom<WireResponse> for Response {
@@ -492,6 +515,7 @@ impl TryFrom<WireResponse> for Response {
             event,
             reset,
             keymap,
+            settings,
         } = wire;
         let kinds = [
             ok.is_some(),
@@ -501,6 +525,7 @@ impl TryFrom<WireResponse> for Response {
             event.is_some(),
             reset.is_some(),
             keymap.is_some(),
+            settings.is_some(),
         ]
         .into_iter()
         .filter(|present| *present)
@@ -524,18 +549,20 @@ impl TryFrom<WireResponse> for Response {
             Ok(Self::Reset { id, snapshot })
         } else if let Some(keymap) = keymap {
             Ok(Self::Keymap { id, keymap })
+        } else if let Some(settings) = settings {
+            Ok(Self::Settings { id, settings })
         } else {
             Err(
                 "нет вида ответа, ожидается одно из: ok, core_error, error, snapshot, event, \
-                 reset, keymap"
+                 reset, keymap, settings"
                     .to_owned(),
             )
         }
     }
 }
 
-/// Значение успешного ответа. `Reply` и `EventsSince` идут как есть, `hello`, `launch`, `ui` и
-/// `keymap` — под своим ключом.
+/// Значение успешного ответа. `Reply` и `EventsSince` идут как есть, `hello`, `launch`, `ui`,
+/// `keymap` и `settings` — под своим ключом.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(from = "WireOk")]
 pub enum OkValue {
@@ -551,6 +578,8 @@ pub enum OkValue {
     Ui(UiReply),
     /// Ответ `query.keymap` и `keymap.reload`: действующая таблица.
     Keymap(KeymapView),
+    /// Ответ `query.settings`, `settings.set` и `settings.reload`: действующие настройки.
+    Settings(SettingsView),
 }
 
 impl Serialize for OkValue {
@@ -562,6 +591,7 @@ impl Serialize for OkValue {
             Self::Launch(receipt) => keyed(serializer, "launch", receipt),
             Self::Ui(reply) => keyed(serializer, "ui", reply),
             Self::Keymap(view) => keyed(serializer, "keymap", view),
+            Self::Settings(view) => keyed(serializer, "settings", view),
         }
     }
 }
@@ -593,6 +623,7 @@ enum KeyedOk {
     Launch(LaunchReceipt),
     Ui(UiReply),
     Keymap(KeymapView),
+    Settings(SettingsView),
 }
 
 impl From<WireOk> for OkValue {
@@ -602,6 +633,7 @@ impl From<WireOk> for OkValue {
             WireOk::Keyed(KeyedOk::Launch(receipt)) => Self::Launch(receipt),
             WireOk::Keyed(KeyedOk::Ui(reply)) => Self::Ui(reply),
             WireOk::Keyed(KeyedOk::Keymap(view)) => Self::Keymap(view),
+            WireOk::Keyed(KeyedOk::Settings(view)) => Self::Settings(view),
             WireOk::Reply(reply) => Self::Reply(reply),
             WireOk::EventsSince(since) => Self::EventsSince(since),
         }

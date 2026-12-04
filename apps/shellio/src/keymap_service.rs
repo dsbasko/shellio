@@ -99,11 +99,13 @@ enum HostArgs {
     Command,
     /// Обязательный номер воркспейса с единицы: `{index}`.
     WorkspaceIndex,
+    /// Обязательное изменение настроек: `{key, value}`.
+    Settings,
 }
 
 /// Действия хоста с именем keymap (ADR-0007 и ADR-0010, «Уточнено в P1.6 (планирование)» и
 /// «Уточнено в P1.7 (планирование)»). Имена `panel.open.<plugin>` строятся по реестру.
-const HOST_ACTIONS: [(&str, HostArgs); 82] = [
+const HOST_ACTIONS: [(&str, HostArgs); 84] = [
     ("app.quit", HostArgs::None),
     ("cmdline.open", HostArgs::None),
     ("folder.open", HostArgs::Command),
@@ -165,6 +167,8 @@ const HOST_ACTIONS: [(&str, HostArgs); 82] = [
     ("project.scan", HostArgs::Command),
     ("project.show", HostArgs::Command),
     ("projects.manage", HostArgs::None),
+    ("settings.reload", HostArgs::None),
+    ("settings.set", HostArgs::Settings),
     ("tab.next", HostArgs::None),
     ("tab.prev", HostArgs::None),
     ("tab.select", HostArgs::TabIndex),
@@ -242,6 +246,7 @@ fn host_args(name: &str, rule: HostArgs, args: Option<&Value>) -> Result<(), Str
                 _ => Err("index — номер вкладки с единицы".to_owned()),
             }
         }
+        (HostArgs::Settings, args) => crate::key_actions::settings_set(args).map(drop),
         (HostArgs::PanelTarget, args) => {
             let args = args.ok_or_else(|| "нужен panel".to_owned())?;
             only_keys(args, &["panel"])?;
@@ -603,6 +608,14 @@ mod tests {
 
         assert_eq!(check("layout.zoom", None), Ok(()));
         assert_eq!(check("keymap.reload", None), Ok(()));
+        assert_eq!(check("settings.reload", None), Ok(()));
+        assert_eq!(
+            check(
+                "settings.set",
+                Some(json!({"key": "workspaces.cross_attention", "value": true}))
+            ),
+            Ok(())
+        );
         assert_eq!(check("layout.split", None), Ok(()));
         assert_eq!(
             check("layout.split", Some(json!({"axis": "stack"}))),
@@ -620,6 +633,21 @@ mod tests {
             ("panel.filter", Some(json!({"text": 1}))),
             ("panel.select", None),
             ("panel.open.demo-list", Some(json!({}))),
+            ("settings.reload", Some(json!({}))),
+            ("settings.set", None),
+            ("settings.set", Some(json!({"key": "appearance.theme"}))),
+            (
+                "settings.set",
+                Some(json!({"key": "appearance.colour", "value": "dark"})),
+            ),
+            (
+                "settings.set",
+                Some(json!({"key": "appearance.theme", "value": "sepia"})),
+            ),
+            (
+                "settings.set",
+                Some(json!({"key": "appearance.theme", "value": "dark", "x": 1})),
+            ),
         ] {
             assert!(
                 matches!(check(action, args.clone()), Err(ActionError::Args(_))),

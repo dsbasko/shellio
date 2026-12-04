@@ -103,6 +103,14 @@ impl Key {
         }
     }
 
+    /// Какие значения принимает параметр: текст отказа и диагностики.
+    pub fn expected(self) -> &'static str {
+        match self {
+            Self::AppearanceTheme => "system, light или dark",
+            Self::WorkspacesCrossAttention => "true или false",
+        }
+    }
+
     pub fn default_value(self) -> Value {
         match self {
             Self::AppearanceTheme => Value::Theme(Theme::default()),

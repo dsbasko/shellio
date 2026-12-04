@@ -1,0 +1,6 @@
+{
+  "code": "settings_unreadable",
+  "message": "settings.toml не записан: файл не прочитан: строка 2: нет значения",
+  "retryable": false,
+  "details": {}
+}

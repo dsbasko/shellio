@@ -1,0 +1,6 @@
+{
+  "code": "settings_write_failed",
+  "message": "settings.toml не записан: ссылка ведёт в никуда",
+  "retryable": false,
+  "details": {}
+}

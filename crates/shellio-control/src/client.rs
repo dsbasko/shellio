@@ -23,6 +23,7 @@ use crate::codec::{LineError, LineReader, REQUEST_LINE_LIMIT, RESPONSE_LINE_LIMI
 use crate::error::{ControlError, ControlErrorCode};
 use crate::instance::{Probe, probe_owner, socket_path};
 use crate::keymap::KeymapRequest;
+use crate::settings::SettingsRequest;
 use crate::ui::UiRequest;
 use crate::wire::{
     Hello, OkValue, OwnerState, PROTOCOL, Request, RequestBody, RequestId, Response,
@@ -81,7 +82,10 @@ impl Exit {
             | ControlErrorCode::ScopeUnsupported
             | ControlErrorCode::NoUi
             | ControlErrorCode::GalleryOnly
-            | ControlErrorCode::IsolatedProfileOnly => Self::Failure,
+            | ControlErrorCode::IsolatedProfileOnly
+            | ControlErrorCode::SettingsUnreadable
+            | ControlErrorCode::SettingsWriteFailed
+            | ControlErrorCode::InvalidArgument => Self::Failure,
         }
     }
 
@@ -106,7 +110,8 @@ impl Exit {
             | Response::Snapshot { .. }
             | Response::Event { .. }
             | Response::Reset { .. }
-            | Response::Keymap { .. } => Self::Success,
+            | Response::Keymap { .. }
+            | Response::Settings { .. } => Self::Success,
             Response::CoreError { error, .. } => Self::of_core(error.code()),
             Response::Error { error, .. } => Self::of_control(error.code()),
         }
@@ -321,6 +326,7 @@ enum Expect {
     /// Ответ `ui` того же запроса.
     Ui(UiRequest),
     Keymap,
+    Settings,
 }
 
 impl Expect {
@@ -332,11 +338,15 @@ impl Expect {
             OkValue::Launch(_) => matches!(self, Self::Launch),
             OkValue::Ui(reply) => match self {
                 Self::Ui(request) => request.answered_by(reply),
-                Self::Hello | Self::Reply | Self::EventsSince | Self::Launch | Self::Keymap => {
-                    false
-                }
+                Self::Hello
+                | Self::Reply
+                | Self::EventsSince
+                | Self::Launch
+                | Self::Keymap
+                | Self::Settings => false,
             },
             OkValue::Keymap(_) => matches!(self, Self::Keymap),
+            OkValue::Settings(_) => matches!(self, Self::Settings),
         }
     }
 }
@@ -351,7 +361,8 @@ fn answer(id: RequestId, expect: Expect, frame: Response) -> Result<Response, Re
         Response::Snapshot { .. }
         | Response::Event { .. }
         | Response::Reset { .. }
-        | Response::Keymap { .. } => false,
+        | Response::Keymap { .. }
+        | Response::Settings { .. } => false,
     };
     if fits {
         Ok(frame)
@@ -360,11 +371,13 @@ fn answer(id: RequestId, expect: Expect, frame: Response) -> Result<Response, Re
     }
 }
 
-/// Какой поток несёт подписка: события ядра или таблицы keymap. Чужие кадры поток отклоняет.
+/// Какой поток несёт подписка: события ядра, таблицы keymap или снимки настроек. Чужие кадры
+/// поток отклоняет.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stream {
     Events,
     Keymap,
+    Settings,
 }
 
 /// Кадр потока подписки `id`: первый — снимок, дальше события и `reset`; отказ ядра или
@@ -382,7 +395,8 @@ fn stream_frame(
             events && !first && *got == id
         }
         // Каждый кадр подписки keymap — полная таблица, первый и следующие одного вида.
-        Response::Keymap { id: got, .. } => !events && *got == id,
+        Response::Keymap { id: got, .. } => stream == Stream::Keymap && *got == id,
+        Response::Settings { id: got, .. } => stream == Stream::Settings && *got == id,
         Response::CoreError { id: got, .. } => *got == id,
         Response::Error { id: got, .. } => got.is_none_or(|got| got == id),
         Response::Ok { .. } => false,
@@ -474,9 +488,15 @@ impl<C: Clock> Session<C> {
                 (Expect::Keymap, false)
             }
             // Снимок порядка не хранится и ревизии не даёт: исход повторяем.
+            // Запись значения повторяема: то же значение даёт тот же файл и тот же снимок.
+            RequestBody::Settings(
+                SettingsRequest::Query | SettingsRequest::Reload | SettingsRequest::Set { .. },
+            ) => (Expect::Settings, false),
             RequestBody::Catalog(_) => (Expect::Reply, false),
             RequestBody::Causes(_) => (Expect::Reply, true),
-            RequestBody::Subscribe | RequestBody::Keymap(KeymapRequest::Subscribe) => {
+            RequestBody::Subscribe
+            | RequestBody::Keymap(KeymapRequest::Subscribe)
+            | RequestBody::Settings(SettingsRequest::Subscribe) => {
                 return Err(ClientError::Failed(
                     "подписка идёт через Session::subscribe".to_owned(),
                 ));
@@ -511,11 +531,18 @@ impl<C: Clock> Session<C> {
         self.open_stream(Stream::Keymap).await
     }
 
+    /// Подписка настроек: первый кадр с полным снимком ждётся до срока, дальше поток идёт без
+    /// срока.
+    pub async fn subscribe_settings(self) -> Result<Subscription, ClientError> {
+        self.open_stream(Stream::Settings).await
+    }
+
     async fn open_stream(mut self, stream: Stream) -> Result<Subscription, ClientError> {
         let id = self.next_id();
         let body = match stream {
             Stream::Events => RequestBody::Subscribe,
             Stream::Keymap => RequestBody::Keymap(KeymapRequest::Subscribe),
+            Stream::Settings => RequestBody::Settings(SettingsRequest::Subscribe),
         };
         self.send(&Request { id, body }).await?;
         let first = self
@@ -583,7 +610,7 @@ pub struct Subscription {
 
 impl Subscription {
     /// Следующий кадр: сначала снимок, затем события и `reset`; у подписки keymap — полные
-    /// таблицы. Отказ ядра или транспорта,
+    /// таблицы, у подписки настроек — полные снимки. Отказ ядра или транспорта,
     /// в том числе `owner_leaving`, — последний кадр потока. Обрыв без него — повторяемый
     /// `unavailable`.
     pub async fn next(&mut self) -> Result<Response, ClientError> {
@@ -659,6 +686,11 @@ impl<C: Clock + Clone> Client<C> {
     /// Подписка keymap: срок действует до первого кадра.
     pub async fn subscribe_keymap(&self) -> Result<Subscription, ClientError> {
         self.open_stream(Stream::Keymap).await
+    }
+
+    /// Подписка настроек: срок действует до первого кадра.
+    pub async fn subscribe_settings(&self) -> Result<Subscription, ClientError> {
+        self.open_stream(Stream::Settings).await
     }
 
     async fn open_stream(&self, stream: Stream) -> Result<Subscription, ClientError> {
@@ -752,6 +784,9 @@ mod tests {
             (ControlErrorCode::UiTimeout, 75),
             (ControlErrorCode::GalleryOnly, 1),
             (ControlErrorCode::IsolatedProfileOnly, 1),
+            (ControlErrorCode::SettingsUnreadable, 1),
+            (ControlErrorCode::SettingsWriteFailed, 1),
+            (ControlErrorCode::InvalidArgument, 1),
         ];
         assert_eq!(expected.len(), ControlErrorCode::ALL.len());
         for (code, exit) in expected {

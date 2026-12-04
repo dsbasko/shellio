@@ -37,7 +37,7 @@ use shellio::history::{History, Jump};
 use shellio::home::{self, HomeRequest, HomeSheet, HomeTicket, KeyTarget, Manage};
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::intents::{self, HostIntent, Routed};
-use shellio::key_actions::{self, KeyAction};
+use shellio::key_actions::{self, KeyAction, SettingsAction};
 use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, WindowMode};
@@ -53,6 +53,7 @@ use shellio::receipts::{Ending, Ring, Sent};
 use shellio::restore_sheet::{self, RestorePrompt};
 use shellio::scene::{self, SplitId, ViewportGate};
 use shellio::search;
+use shellio::settings_service::SettingsPort;
 use shellio::switcher::{self, Column, Switcher};
 use shellio::which_titles;
 use shellio::workbench_form;
@@ -141,6 +142,10 @@ thread_local! {
         const { RefCell::new(None) };
     /// Действующие настройки: целый снимок службы настроек, заменяется одной доставкой.
     static SETTINGS: RefCell<Option<Arc<Settings>>> = const { RefCell::new(None) };
+    /// Порт службы настроек и runtime его задач: действия `settings.set` и `settings.reload` с
+    /// клавиши.
+    static SETTINGS_PORT: RefCell<Option<(SettingsPort, tokio::runtime::Handle)>> =
+        const { RefCell::new(None) };
     /// Номер последнего показанного сообщения строки статуса. Ячейка своя: обработчик монитора
     /// читает его, не заимствуя окно.
     static STATUS_SERIAL: Cell<u64> = const { Cell::new(0) };
@@ -3685,6 +3690,12 @@ fn run_action_with(
                 not_applicable();
             }
         }
+        KeyAction::Settings(action) => {
+            let tag = source.map(|source| Sent::action(name, source));
+            if !change_settings(action, tag) {
+                not_applicable();
+            }
+        }
         KeyAction::Catalog(Some(command)) => {
             let sent = source.map(|source| Sent::command(name, &command, source));
             send_ui(app, command, sent);
@@ -3725,6 +3736,32 @@ fn reload_keymap(done: impl FnOnce() + Send + 'static) -> bool {
         defer(move |_| {
             set_keymap(table.current());
             done();
+        });
+    });
+    true
+}
+
+/// Изменить или перечитать настройки через службу, не дожидаясь её на главном потоке: тот же порт,
+/// что у `settings.set` и `settings.reload` CLI. Отказ показывает строка статуса. `false` — порта
+/// службы нет, действие не выполнялось.
+fn change_settings(action: SettingsAction, tag: Option<Sent>) -> bool {
+    let Some((port, runtime)) = SETTINGS_PORT.with(|slot| slot.borrow().clone()) else {
+        return false;
+    };
+    runtime.spawn(async move {
+        let outcome = match action {
+            SettingsAction::Set(key, value) => port.set(key, value).await.map(drop),
+            SettingsAction::Reload => {
+                port.reload().await;
+                Ok(())
+            }
+        };
+        defer(move |_| match outcome {
+            Ok(()) => note_receipt(tag, Ending::Done),
+            Err(error) => {
+                with_window(|owner| owner.show_status(Some(&error.message())));
+                note_receipt(tag, Ending::NotApplicable);
+            }
         });
     });
     true
@@ -3937,6 +3974,11 @@ pub fn set_keymap(snapshot: Arc<KeymapSnapshot>) {
             owner.bump();
         }
     });
+}
+
+/// Порт службы настроек: ставится до первого снимка настроек.
+pub fn attach_settings(port: SettingsPort, runtime: tokio::runtime::Handle) {
+    SETTINGS_PORT.with(|slot| *slot.borrow_mut() = Some((port, runtime)));
 }
 
 /// Новый снимок настроек от службы: первый приходит до публикации сокета и до первого показа окна.

@@ -48,6 +48,9 @@ use shellio_control::{
 use shellio_control::{
     NotificationOutcome, NotificationRunView, NotificationTone, NotificationView, NotificationsView,
 };
+use shellio_control::{
+    SettingSource, SettingView, SettingsDiagnostic, SettingsRequest, SettingsView,
+};
 use shellio_core::test_support::{
     ManualClock as CoreClock, MemoryPersist, SequentialIds, registry,
 };
@@ -214,6 +217,10 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Keymap(KeymapRequest::Query) => "request.keymap.query",
         RequestBody::Keymap(KeymapRequest::Reload) => "request.keymap.reload",
         RequestBody::Keymap(KeymapRequest::Subscribe) => "request.keymap.subscribe",
+        RequestBody::Settings(SettingsRequest::Query) => "request.settings.query",
+        RequestBody::Settings(SettingsRequest::Set { .. }) => "request.settings.set",
+        RequestBody::Settings(SettingsRequest::Reload) => "request.settings.reload",
+        RequestBody::Settings(SettingsRequest::Subscribe) => "request.settings.subscribe",
         RequestBody::Catalog(CatalogRequest::SnapshotOpen { .. }) => {
             "request.catalog.snapshot_open"
         }
@@ -805,6 +812,17 @@ fn requests() -> Vec<Request> {
             53,
             RequestBody::Causes(CausesRequest::Clear { id: "c1".into() }),
         ),
+        // P1.8, задача 6: запросы службы настроек.
+        request(71, RequestBody::Settings(SettingsRequest::Query)),
+        request(
+            72,
+            RequestBody::Settings(SettingsRequest::Set {
+                key: "appearance.theme".into(),
+                value: json!("dark"),
+            }),
+        ),
+        request(73, RequestBody::Settings(SettingsRequest::Reload)),
+        request(74, RequestBody::Settings(SettingsRequest::Subscribe)),
     ])
     .collect()
 }
@@ -884,6 +902,10 @@ fn response_golden(response: &Response) -> &'static str {
             value: OkValue::Keymap(_),
             ..
         } => "response.ok.keymap",
+        Response::Ok {
+            value: OkValue::Settings(_),
+            ..
+        } => "response.ok.settings",
         Response::Ok {
             value: OkValue::Ui(reply),
             ..
@@ -989,6 +1011,7 @@ fn response_golden(response: &Response) -> &'static str {
         Response::Event { .. } => "response.event",
         Response::Reset { .. } => "response.reset",
         Response::Keymap { .. } => "response.keymap",
+        Response::Settings { .. } => "response.settings",
     }
 }
 
@@ -1342,7 +1365,49 @@ fn responses() -> Result<Vec<Response>, String> {
             id: RequestId(47),
             keymap: keymap_view(),
         },
+        // P1.8, задача 6: ответ `settings.set` и кадр подписки настроек.
+        ok(72, OkValue::Settings(settings_view())),
+        Response::Settings {
+            id: RequestId(74),
+            settings: settings_view(),
+        },
     ])
+}
+
+/// Снимок эталона: значение файла, значение по умолчанию и обе формы диагностики.
+fn settings_view() -> SettingsView {
+    SettingsView {
+        version: 3,
+        values: vec![
+            SettingView {
+                key: "appearance.theme".into(),
+                value: json!("dark"),
+                source: SettingSource::File,
+            },
+            SettingView {
+                key: "workspaces.cross_attention".into(),
+                value: json!(false),
+                source: SettingSource::Default,
+            },
+        ],
+        diagnostics: vec![
+            SettingsDiagnostic {
+                line: Some(4),
+                kind: "unknown_key".into(),
+                reason: "неизвестный ключ «colour»".into(),
+                message: "settings.toml, строка 4: неизвестный ключ «colour» — параметр пропущен"
+                    .into(),
+            },
+            SettingsDiagnostic {
+                line: None,
+                kind: "unreadable".into(),
+                reason: "ссылка ведёт в никуда".into(),
+                message: "settings.toml не прочитан: ссылка ведёт в никуда — действуют прежние \
+                          настройки"
+                    .into(),
+            },
+        ],
+    }
 }
 
 /// Таблица эталона: строка по умолчанию с `args`, строка файла и обе формы диагностики.
@@ -2476,6 +2541,15 @@ fn error_sample(code: ControlErrorCode) -> ControlError {
         ControlErrorCode::UiTimeout => ControlError::ui_timeout(UI_TIMEOUT),
         ControlErrorCode::GalleryOnly => ControlError::gallery_only(),
         ControlErrorCode::IsolatedProfileOnly => ControlError::isolated_profile_only(),
+        ControlErrorCode::SettingsUnreadable => {
+            ControlError::settings_unreadable("файл не прочитан: строка 2: нет значения")
+        }
+        ControlErrorCode::SettingsWriteFailed => {
+            ControlError::settings_write_failed("ссылка ведёт в никуда")
+        }
+        ControlErrorCode::InvalidArgument => {
+            ControlError::invalid_argument("неизвестный параметр «appearance.colour»")
+        }
     }
 }
 
@@ -2525,6 +2599,10 @@ fn request_golden_names_follow_frame_keys() {
             }
             RequestBody::Keymap(keymap) => {
                 let suffix = keymap.name().replace("keymap", "");
+                assert_eq!(name, format!("{kind}.{}", suffix.trim_matches('.')));
+            }
+            RequestBody::Settings(settings) => {
+                let suffix = settings.name().replace("settings", "");
                 assert_eq!(name, format!("{kind}.{}", suffix.trim_matches('.')));
             }
             RequestBody::Catalog(catalog) => {
@@ -2662,7 +2740,7 @@ fn assert_malformed(line: &str, id: Option<u64>, reason: &str) {
     assert_rejected(line, ControlErrorCode::MalformedRequest, id, reason);
 }
 
-const HELLO: &str = r#"{"protocol":8,"client":"test"}"#;
+const HELLO: &str = r#"{"protocol":9,"client":"test"}"#;
 const ID: &str = "00000000-0000-0000-0000-000000000001";
 
 #[test]
@@ -2673,7 +2751,7 @@ fn extra_field_is_malformed_and_keeps_id() {
         "unknown field `extra`",
     );
     assert_malformed(
-        r#"{"id":1,"hello":{"protocol":8,"client":"test","extra":1}}"#,
+        r#"{"id":1,"hello":{"protocol":9,"client":"test","extra":1}}"#,
         Some(1),
         "unknown field `extra`",
     );
@@ -3427,7 +3505,7 @@ fn assert_response_rejected(line: &str, reason: &str) {
     }
 }
 
-const HELLO_REPLY: &str = r#"{"protocol":8,"server":"0.1.0","pid":1,"owner":"ready"}"#;
+const HELLO_REPLY: &str = r#"{"protocol":9,"server":"0.1.0","pid":1,"owner":"ready"}"#;
 const LEAVING: &str = r#"{"code":"owner_leaving","message":"","retryable":true,"details":{}}"#;
 
 #[test]
@@ -3462,8 +3540,8 @@ fn ok_value_is_strict() {
     for ok in [
         r#"{"status":{}}"#.to_owned(),
         format!(r#"{{"hello":{HELLO_REPLY},"extra":1}}"#),
-        r#"{"hello":{"protocol":8,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#.to_owned(),
-        r#"{"hello":{"protocol":8,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
+        r#"{"hello":{"protocol":9,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#.to_owned(),
+        r#"{"hello":{"protocol":9,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
         r#"{"launch":{"activation":"requested","refused":[{"arg":"x","reason":"busy"}]}}"#
             .to_owned(),
         r#"{"launch":{"activation":"done","refused":[]}}"#.to_owned(),

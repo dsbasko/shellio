@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use shellio_control::{
     Address, AddressError, CausesRequest, Client, ClientError, Exit, KeymapRequest, RequestBody,
-    Response, SOCKET_VAR, Subscription, TokioClock,
+    Response, SOCKET_VAR, SettingsRequest, Subscription, TokioClock,
 };
 use shellio_core::{CausesFile, Query};
 use shellio_store::Profile;
@@ -67,6 +67,19 @@ async fn execute(client: &Client<TokioClock>, action: Action, printer: Printer) 
             return follow(client.subscribe_keymap().await, printer).await;
         }
         Action::Keymap(request) => RequestBody::Keymap(request),
+        Action::Settings(SettingsRequest::Subscribe) => {
+            return follow(client.subscribe_settings().await, printer).await;
+        }
+        Action::Settings(request) => RequestBody::Settings(request),
+        Action::SettingsGet(key) => {
+            let read = client
+                .call(RequestBody::Settings(SettingsRequest::Query))
+                .await;
+            return match read {
+                Ok(frame) => printer.setting(&frame, &key),
+                Err(error) => printer.client_error(&error),
+            };
+        }
         Action::Status => RequestBody::Query(Query::Status {}),
         Action::Tree(scope) => RequestBody::Query(Query::Tree { scope }),
         Action::Layout { scope, workbench } => {
@@ -121,7 +134,8 @@ async fn follow(opened: Result<Subscription, ClientError>, printer: Printer) -> 
             Response::Snapshot { .. }
             | Response::Event { .. }
             | Response::Reset { .. }
-            | Response::Keymap { .. } => true,
+            | Response::Keymap { .. }
+            | Response::Settings { .. } => true,
             Response::Ok { .. } | Response::CoreError { .. } | Response::Error { .. } => false,
         };
         let exit = printer.frame(&frame);

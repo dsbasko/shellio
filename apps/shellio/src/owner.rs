@@ -25,8 +25,8 @@ use std::time::Duration;
 use shellio_control::{
     Activation, ClientError, Clock, ControlErrorCode, Exit, Expired, InstanceError, Launch,
     LaunchHandler, LaunchReceipt, OkValue, OwnerState, Ownership, RefusedArg, RequestBody,
-    Response, Server, ServerConfig, Session, TokioClock, UiGate, UiHandler, UiRefusal, UiReply,
-    UiRequest, socket_path,
+    Response, Server, ServerConfig, Session, SettingsHandler, SettingsRefusal, SettingsView,
+    TokioClock, UiGate, UiHandler, UiRefusal, UiReply, UiRequest, socket_path,
 };
 use shellio_core::{
     CauseProvider, Core, CoreHandle, Delivery, Event, FsRootResolver, MirrorStep, SystemClock,
@@ -44,7 +44,7 @@ use crate::causes_fixture;
 use crate::keymap_service::{Actions, KeymapPort, KeymapService, KeymapSnapshot};
 use crate::launch::{self, Outgoing, Run, WindowMode};
 use crate::plugins;
-use crate::settings_service::SettingsService;
+use crate::settings_service::{self, SettingsPort, SettingsService};
 
 /// Срок второго запуска: подключение, `hello` и отправка `launch`.
 pub const SECOND_LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -90,6 +90,10 @@ pub trait Ui: MirrorSink {
     /// Действующие настройки для главного потока: первый снимок — до публикации сокета, дальше
     /// каждый новый снимок службы настроек целиком. Возвращается после вызова.
     fn settings(&self, snapshot: Arc<Settings>) -> impl Future<Output = ()> + Send;
+
+    /// Порт службы настроек для главного потока: действия `settings.set` и `settings.reload` с
+    /// клавиши идут через него. Возвращается после вызова.
+    fn settings_port(&self, port: SettingsPort) -> impl Future<Output = ()> + Send;
 
     /// Выполняет активацию на главном потоке и возвращается после вызова.
     fn activate(&self) -> impl Future<Output = Activation> + Send;
@@ -408,7 +412,8 @@ fn describe(frame: &Response) -> String {
         | Response::Snapshot { .. }
         | Response::Event { .. }
         | Response::Reset { .. }
-        | Response::Keymap { .. } => serde_json::to_string(frame).unwrap_or_default(),
+        | Response::Keymap { .. }
+        | Response::Settings { .. } => serde_json::to_string(frame).unwrap_or_default(),
     }
 }
 
@@ -766,9 +771,10 @@ async fn serve<U: Ui>(
         Ok(settings) => settings,
         Err(reason) => return abort(core, ownership, reason).await,
     };
-    let _settings_feed = {
+    ui.settings_port(settings.port()).await;
+    let (settings_control, _settings_feed) = {
         let ui = Arc::clone(&ui);
-        feed_snapshots(settings.port().subscribe(), move |snapshot| {
+        SettingsControl::feed(settings.port(), move |snapshot| {
             let ui = Arc::clone(&ui);
             async move { ui.settings(snapshot).await }
         })
@@ -789,7 +795,7 @@ async fn serve<U: Ui>(
         ui: Arc::clone(&ui),
         core: core.clone(),
     };
-    let server = match Server::start_with_keymap(
+    let server = match Server::start_with_services(
         &Handle::current(),
         listener,
         core.clone(),
@@ -799,6 +805,7 @@ async fn serve<U: Ui>(
             explicit,
         },
         keymap.port(),
+        settings_control,
         TokioClock,
         ServerConfig {
             explicit,
@@ -853,6 +860,86 @@ async fn start_settings(profile: &Profile) -> Result<SettingsService, String> {
     SettingsService::start(&Handle::current(), profile.config_dir().to_owned(), true)
         .await
         .map_err(|reason| format!("служба настроек не запущена: {reason}"))
+}
+
+/// Порт службы настроек для сервера управления (правило «Ответ после применения»): изменение и
+/// перечитывание отвечают, когда главный поток применил действующий снимок. Применённый снимок
+/// отмечает единственный путь доставки — задача [`SettingsControl::feed`], поэтому более новый
+/// снимок не перекрывается старым.
+#[derive(Clone, Debug)]
+pub struct SettingsControl {
+    port: SettingsPort,
+    applied: watch::Receiver<Arc<Settings>>,
+}
+
+impl SettingsControl {
+    /// Доставлять снимки службы порта `port` главному потоку через `deliver` (как
+    /// [`feed_snapshots`]) и отмечать применённые: первый снимок доставлен до возврата. Задача
+    /// доставки заканчивается вместе со службой.
+    pub async fn feed<F, Fut>(port: SettingsPort, deliver: F) -> (Self, JoinHandle<()>)
+    where
+        F: Fn(Arc<Settings>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send,
+    {
+        let (mark, applied) = watch::channel(port.current());
+        let mark = Arc::new(mark);
+        let deliver = Arc::new(deliver);
+        let feed = feed_snapshots(port.subscribe(), move |snapshot: Arc<Settings>| {
+            let deliver = Arc::clone(&deliver);
+            let mark = Arc::clone(&mark);
+            async move {
+                deliver(Arc::clone(&snapshot)).await;
+                mark.send_replace(snapshot);
+            }
+        })
+        .await;
+        (Self { port, applied }, feed)
+    }
+
+    /// Действующий снимок после того, как главный поток его применил. Задача доставки ушла —
+    /// применять больше некому: действует снимок службы.
+    pub async fn applied(&self) -> Arc<Settings> {
+        let mut applied = self.applied.clone();
+        let port = &self.port;
+        match applied
+            .wait_for(|seen| Arc::ptr_eq(seen, &port.current()))
+            .await
+        {
+            Ok(seen) => Arc::clone(&seen),
+            Err(_) => port.current(),
+        }
+    }
+}
+
+impl SettingsHandler for SettingsControl {
+    type Snapshot = Settings;
+
+    fn view(snapshot: &Settings) -> SettingsView {
+        settings_service::view_of(snapshot)
+    }
+
+    fn watch(&self) -> watch::Receiver<Arc<Settings>> {
+        self.port.subscribe()
+    }
+
+    async fn reload(&self) -> Arc<Settings> {
+        self.port.reload().await;
+        self.applied().await
+    }
+
+    async fn set(
+        &self,
+        key: String,
+        value: serde_json::Value,
+    ) -> Result<Arc<Settings>, SettingsRefusal> {
+        let (key, value) =
+            settings_service::parse_set(&key, &value).map_err(|error| error.refusal())?;
+        self.port
+            .set(key, value)
+            .await
+            .map_err(|error| error.refusal())?;
+        Ok(self.applied().await)
+    }
 }
 
 /// Передавать снимки службы (таблицы keymap, настроек) получателю `deliver`: действующий снимок
@@ -977,6 +1064,83 @@ mod tests {
         drop(publish);
         feed.await.unwrap();
         assert!(versions.recv().await.is_none());
+    }
+
+    /// Правило «Ответ после применения»: `settings.set` и `settings.reload` сервера отвечают только
+    /// после того, как доставка главному потоку применила действующий снимок, и отвечают им.
+    #[tokio::test]
+    async fn settings_answer_after_the_main_thread_applied_the_snapshot() {
+        use shellio_settings::Theme;
+
+        let dir = tempfile::tempdir().unwrap();
+        let service = SettingsService::start(&Handle::current(), dir.path().join("config"), false)
+            .await
+            .unwrap();
+        let applied: Arc<std::sync::Mutex<Vec<Arc<Settings>>>> = Arc::default();
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
+        let (entered, mut deliveries) = tokio::sync::mpsc::unbounded_channel();
+        let (control, _feed) = {
+            let (applied, gate) = (Arc::clone(&applied), Arc::clone(&gate));
+            SettingsControl::feed(service.port(), move |snapshot| {
+                let (applied, gate, entered) =
+                    (Arc::clone(&applied), Arc::clone(&gate), entered.clone());
+                async move {
+                    let _ = entered.send(());
+                    gate.acquire().await.unwrap().forget();
+                    applied.lock().unwrap().push(snapshot);
+                }
+            })
+            .await
+        };
+        deliveries.recv().await.unwrap();
+
+        let task = tokio::spawn({
+            let control = control.clone();
+            async move {
+                control
+                    .set("appearance.theme".to_owned(), serde_json::json!("dark"))
+                    .await
+            }
+        });
+        // Доставка нового снимка начата и задержана: ответа ещё нет.
+        deliveries.recv().await.unwrap();
+        assert!(!task.is_finished());
+        gate.add_permits(1);
+        let answer = task.await.unwrap().unwrap();
+        assert_eq!(answer.theme(), Theme::Dark);
+        assert!(Arc::ptr_eq(
+            applied.lock().unwrap().last().unwrap(),
+            &answer
+        ));
+
+        // Действующее значение и перечитывание без правки отвечают тем же применённым снимком.
+        let same = control
+            .set("appearance.theme".to_owned(), serde_json::json!("dark"))
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&same, &answer));
+        assert!(Arc::ptr_eq(&control.reload().await, &answer));
+
+        for (key, value) in [
+            ("nobody.knows", serde_json::json!(true)),
+            ("appearance.theme", serde_json::json!("sepia")),
+            ("appearance.theme", serde_json::json!(true)),
+            ("workspaces.cross_attention", serde_json::json!("true")),
+        ] {
+            let refused = control.set(key.to_owned(), value.clone()).await;
+            assert!(
+                matches!(refused, Err(SettingsRefusal::InvalidArgument(_))),
+                "{key} {value}: {refused:?}"
+            );
+        }
+        let view = SettingsControl::view(&*control.reload().await);
+        let theme = view.get("appearance.theme").unwrap();
+        assert_eq!(theme.value, serde_json::json!("dark"));
+        assert_eq!(theme.source, shellio_control::SettingSource::File);
+        assert_eq!(
+            view.get("workspaces.cross_attention").unwrap().source,
+            shellio_control::SettingSource::Default
+        );
     }
 
     /// `ui.cell`, `ui.window.size`, `ui.latency` и `ui.move_lock` принимает только владелец с
@@ -1279,6 +1443,10 @@ mod tests {
         }
 
         fn settings(&self, _snapshot: Arc<Settings>) -> impl Future<Output = ()> + Send {
+            std::future::ready(())
+        }
+
+        fn settings_port(&self, _port: SettingsPort) -> impl Future<Output = ()> + Send {
             std::future::ready(())
         }
 

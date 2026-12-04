@@ -13,8 +13,11 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use shellio_control::{
+    SettingSource, SettingView, SettingsDiagnostic, SettingsRefusal, SettingsView,
+};
 use shellio_core::AppearanceChoice;
-use shellio_settings::{EditError, Key, Settings, Theme, Value};
+use shellio_settings::{Diagnostic, EditError, Key, Settings, Source, Theme, Value};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::spawn_blocking;
@@ -72,6 +75,76 @@ impl SettingsError {
     /// Сообщение строки статуса. Путь к файлу в него не входит.
     pub fn message(&self) -> String {
         format!("{SETTINGS_FILE} не записан: {}", self.reason())
+    }
+
+    /// Отказ для сервера управления.
+    pub fn refusal(self) -> SettingsRefusal {
+        match self {
+            Self::Unreadable(reason) => SettingsRefusal::Unreadable(reason),
+            Self::WriteFailed(reason) => SettingsRefusal::WriteFailed(reason),
+            Self::InvalidArgument(reason) => SettingsRefusal::InvalidArgument(reason),
+            Self::Unavailable => SettingsRefusal::Unavailable(self.reason().to_owned()),
+        }
+    }
+}
+
+/// Параметр и значение `settings.set` из полного имени и значения JSON: значение — значение TOML
+/// своего параметра. Неизвестный параметр и значение не того вида — `invalid_argument`.
+pub fn parse_set(name: &str, value: &serde_json::Value) -> Result<(Key, Value), SettingsError> {
+    let key = Key::parse(name)
+        .ok_or_else(|| SettingsError::InvalidArgument(format!("неизвестный параметр «{name}»")))?;
+    let parsed = match value {
+        serde_json::Value::Bool(on) => Some(Value::Bool(*on)),
+        serde_json::Value::String(text) => Theme::parse(text).map(Value::Theme),
+        _ => None,
+    };
+    match parsed {
+        Some(parsed) if key.accepts(parsed) => Ok((key, parsed)),
+        _ => {
+            let shown = match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            Err(SettingsError::InvalidArgument(format!(
+                "{key}: значение «{shown}» не того вида, ожидается {}",
+                key.expected()
+            )))
+        }
+    }
+}
+
+/// Представление снимка для провода управления: параметры в порядке модели.
+pub fn view_of(settings: &Settings) -> SettingsView {
+    SettingsView {
+        version: settings.version(),
+        values: Key::ALL
+            .into_iter()
+            .map(|key| SettingView {
+                key: key.name().to_owned(),
+                value: match settings.value(key) {
+                    Value::Theme(theme) => serde_json::Value::from(theme.as_str()),
+                    Value::Bool(on) => serde_json::Value::Bool(on),
+                },
+                source: match settings.source(key) {
+                    Source::Default => SettingSource::Default,
+                    Source::File => SettingSource::File,
+                },
+            })
+            .collect(),
+        diagnostics: settings.diagnostics().iter().map(diagnostic_view).collect(),
+    }
+}
+
+fn diagnostic_view(diagnostic: &Diagnostic) -> SettingsDiagnostic {
+    let kind = serde_json::to_value(diagnostic.kind)
+        .ok()
+        .and_then(|kind| kind.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    SettingsDiagnostic {
+        line: diagnostic.line,
+        kind,
+        reason: diagnostic.reason.clone(),
+        message: diagnostic.message(),
     }
 }
 

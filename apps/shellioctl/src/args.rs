@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 use shellio_control::{
     CLI_TIMEOUT, CellContrast, CellMotion, Contrast, GalleryCommand, GalleryFocus, GalleryStrip,
-    KeymapRequest, Lightness, Motion, PaletteCategory, TreeMutation, UiRequest,
+    KeymapRequest, Lightness, Motion, PaletteCategory, SettingsRequest, TreeMutation, UiRequest,
 };
 use shellio_core::{
     AddFormTab, AppearanceChoice, Command, HistoryStep, ListAction, ModeAction, OverlayKind,
@@ -80,6 +80,10 @@ pub const USAGE: &str = "\
   plugin list
   keymap list [--follow]
   keymap reload
+  config list [--follow]
+  config get <параметр>
+  config set <параметр> <значение>
+  config reload
   events --since <курсор> --all
   events --follow --all
   ui window
@@ -168,6 +172,12 @@ panel open открывает панель плагина по правилу е
 keymap list — действующая таблица клавиш с диагностикой последнего разбора keymap.toml, с --follow
 — поток полных таблиц на каждое изменение. keymap reload применяет keymap.toml сейчас и печатает
 таблицу после применения. Окна оба вызова не требуют.
+config list — действующие настройки settings.toml с источником каждого значения и диагностикой
+последнего разбора, с --follow — поток полных снимков на каждое изменение. config get печатает
+значение одного параметра, config set записывает его в settings.toml и печатает применённые
+настройки, config reload применяет settings.toml сейчас. Значение — значение TOML параметра:
+system, light или dark у appearance.theme, true или false у workspaces.cross_attention. Неизвестный
+параметр и значение не того вида — отказ invalid_argument. Окна вызовы не требуют.
 ui receipts — служебное чтение тестов: квитанции действий, исполненных в окне клавишей, пунктом
 меню или кнопкой, с номером больше --after.
 ui cell — служебный вход тестов: контраст и движение окна владельца с явным SHELLIO_STATE_DIR;
@@ -244,6 +254,10 @@ pub enum Action {
     Ui(UiRequest),
     /// Запрос к службе keymap владельца; `keymap.subscribe` — поток до закрытия.
     Keymap(KeymapRequest),
+    /// Запрос к службе настроек владельца; `settings.subscribe` — поток до закрытия.
+    Settings(SettingsRequest),
+    /// `config get`: `query.settings` и значение одного параметра из ответа.
+    SettingsGet(String),
     /// Чтение ядра без своего вызова-обёртки: `query.catalog`, `query.causes`.
     Read(Query),
     /// `causes.set`: файл причин читает и проверяет сам вызов.
@@ -735,6 +749,16 @@ fn absolute_path(
 }
 
 /// Ровно `N` операндов вызова `call`.
+/// Значение `config set`: `true` и `false` — логическое значение TOML, остальное — строка. Подходит
+/// ли значение параметру, решает владелец.
+fn setting_value(text: &str) -> Value {
+    match text {
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
+        _ => Value::String(text.to_owned()),
+    }
+}
+
 fn operands<const N: usize>(call: &str, operands: &[String]) -> Result<[String; N], Usage> {
     <[String; N]>::try_from(operands.to_vec()).map_err(|_| {
         usage(format!(
@@ -800,6 +824,7 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                     | "panel"
                     | "plugin"
                     | "keymap"
+                    | "config"
                     | "ui"
                     | "window"
                     | "app"
@@ -1500,6 +1525,33 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
             given.only(call, &[])?;
             operands::<0>(call, rest)?;
             Ok(Action::Keymap(KeymapRequest::Reload))
+        }
+        "config list" => {
+            given.only(call, &[Flag::Follow])?;
+            operands::<0>(call, rest)?;
+            Ok(Action::Settings(if given.has(Flag::Follow) {
+                SettingsRequest::Subscribe
+            } else {
+                SettingsRequest::Query
+            }))
+        }
+        "config get" => {
+            given.only(call, &[])?;
+            let [key] = operands(call, rest)?;
+            Ok(Action::SettingsGet(key))
+        }
+        "config set" => {
+            given.only(call, &[])?;
+            let [key, value] = operands(call, rest)?;
+            Ok(Action::Settings(SettingsRequest::Set {
+                key,
+                value: setting_value(&value),
+            }))
+        }
+        "config reload" => {
+            given.only(call, &[])?;
+            operands::<0>(call, rest)?;
+            Ok(Action::Settings(SettingsRequest::Reload))
         }
         "events" => {
             given.only(call, &[Flag::Since, Flag::Follow, Flag::All])?;
@@ -2390,6 +2442,72 @@ mod tests {
             action_of(&["app", "quit"]),
             Action::Ui(UiRequest::Command(UiCommand::AppQuit))
         );
+    }
+
+    #[test]
+    fn config_calls_take_no_scope_and_pass_values_to_the_owner() {
+        assert_eq!(
+            action_of(&["config", "list"]),
+            Action::Settings(SettingsRequest::Query)
+        );
+        assert_eq!(
+            action_of(&["--json", "config", "list", "--follow"]),
+            Action::Settings(SettingsRequest::Subscribe)
+        );
+        assert_eq!(
+            action_of(&["config", "get", "appearance.theme"]),
+            Action::SettingsGet("appearance.theme".to_owned())
+        );
+        assert_eq!(
+            action_of(&["config", "reload"]),
+            Action::Settings(SettingsRequest::Reload)
+        );
+        let set = |key: &str, value: Value| {
+            Action::Settings(SettingsRequest::Set {
+                key: key.to_owned(),
+                value,
+            })
+        };
+        assert_eq!(
+            action_of(&["config", "set", "workspaces.cross_attention", "true"]),
+            set("workspaces.cross_attention", Value::Bool(true))
+        );
+        assert_eq!(
+            action_of(&["config", "set", "workspaces.cross_attention", "false"]),
+            set("workspaces.cross_attention", Value::Bool(false))
+        );
+        assert_eq!(
+            action_of(&["config", "set", "appearance.theme", "dark"]),
+            set("appearance.theme", Value::String("dark".to_owned()))
+        );
+        // Неизвестный параметр и значение не того вида судит владелец.
+        assert_eq!(
+            action_of(&["config", "set", "nobody.knows", "sepia"]),
+            set("nobody.knows", Value::String("sepia".to_owned()))
+        );
+        let flagged = run(&["--json", "config", "list", "--timeout", "50"]);
+        assert!(flagged.json);
+        assert_eq!(flagged.action, Action::Settings(SettingsRequest::Query));
+        for (args, reason) in [
+            (&["config"][..], "не указано действие"),
+            (&["config", "drop"], "неизвестный вызов"),
+            (&["config", "list", "extra"], "операндов"),
+            (&["config", "list", "--all"], "не применим"),
+            (&["config", "get"], "операндов"),
+            (&["config", "get", "a.b", "c"], "операндов"),
+            (&["config", "get", "a.b", "--follow"], "не применим"),
+            (&["config", "set", "appearance.theme"], "операндов"),
+            (&["config", "set", "a.b", "c", "d"], "операндов"),
+            (
+                &["config", "set", "a.b", "c", "--workspace", WORK],
+                "не применим",
+            ),
+            (&["config", "reload", "now"], "операндов"),
+            (&["config", "reload", "--follow"], "не применим"),
+        ] {
+            let message = refused(args);
+            assert!(message.contains(reason), "{args:?}: {message}");
+        }
     }
 
     #[test]

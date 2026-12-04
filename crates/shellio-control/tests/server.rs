@@ -452,7 +452,7 @@ async fn hello_must_come_first() -> TestResult {
     assert_eq!(
         reply,
         json!({"id": 4, "ok": {"hello": {
-            "protocol": 8, "server": SERVER, "pid": PID, "owner": "ready"
+            "protocol": 9, "server": SERVER, "pid": PID, "owner": "ready"
         }}})
     );
     let again = peer.call_value(&hello(5)).await?;
@@ -472,11 +472,11 @@ async fn protocol_mismatch_keeps_connection_without_greeting() -> TestResult {
     let fixture = Fixture::start().await?;
     let mut peer = fixture.connect().await?;
 
-    assert_eq!(PROTOCOL, 8);
-    let wrong = json!({"id": 1, "hello": {"protocol": 7, "client": "test"}}).to_string();
+    assert_eq!(PROTOCOL, 9);
+    let wrong = json!({"id": 1, "hello": {"protocol": 8, "client": "test"}}).to_string();
     let error = control_error(Some(1), peer.call(&wrong).await?)?;
     assert_eq!(error.code(), ControlErrorCode::ProtocolMismatch);
-    assert_eq!(error.detail("supported"), Some(&json!([8])));
+    assert_eq!(error.detail("supported"), Some(&json!([9])));
 
     let created = json!({"id": 5, "command": {"cmd": "workspace.create", "title": "Работа"},
         "scope": "all"});
@@ -508,7 +508,7 @@ async fn protocol_mismatch_keeps_connection_without_greeting() -> TestResult {
 async fn request_of_exactly_limit_is_served() -> TestResult {
     let fixture = Fixture::start().await?;
     let mut peer = fixture.connect().await?;
-    let head = r#"{"id":1,"hello":{"protocol":8,"client":""#;
+    let head = r#"{"id":1,"hello":{"protocol":9,"client":""#;
     let tail = r#""}}"#;
     let padding = "a".repeat(REQUEST_LINE_LIMIT - head.len() - tail.len());
     let line = format!("{head}{padding}{tail}");

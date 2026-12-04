@@ -11,6 +11,7 @@ mod error;
 mod instance;
 mod keymap;
 mod server;
+mod settings;
 mod ui;
 mod wire;
 
@@ -30,6 +31,10 @@ pub use keymap::{
     WithoutKeymap,
 };
 pub use server::{LaunchHandler, SHUTDOWN_GRACE, Server, ServerConfig, UiHandler, WithoutUi};
+pub use settings::{
+    SETTINGS_TIMEOUT, SettingSource, SettingView, SettingsDiagnostic, SettingsHandler,
+    SettingsRefusal, SettingsRequest, SettingsView, WithoutSettings,
+};
 pub use ui::{
     Accepted, AnimationPath, AnimationRecord, Axis, AxisSource, BodiesBuiltView, CellContrast,
     CellMotion, CellView, ChromeView, ClassAliveView, CmdlineOutcome, CmdlineRunView,

@@ -17,6 +17,9 @@
 //! Запрос `keymap` отвечает порт [`KeymapHandler`] службы keymap владельца: без ядра и без главного
 //! потока. Подписка keymap — свой поток полных таблиц: первая сразу, дальше последняя на каждое
 //! изменение.
+//!
+//! Запрос `settings` отвечает порт [`SettingsHandler`] службы настроек владельца тем же образом.
+//! Изменение и перечитывание ждут порт до срока [`SETTINGS_TIMEOUT`]: по сроку — `unavailable`.
 
 use std::future::{Future, pending, ready};
 use std::io;
@@ -41,6 +44,10 @@ use crate::codec::{LineError, LineReader, REQUEST_LINE_LIMIT, encode_line};
 use crate::error::{ControlError, ControlErrorCode};
 use crate::instance::admit_peer;
 use crate::keymap::{KeymapHandler, KeymapRequest, KeymapView, WithoutKeymap};
+use crate::settings::{
+    SETTINGS_TIMEOUT, SettingsHandler, SettingsRefusal, SettingsRequest, SettingsView,
+    WithoutSettings,
+};
 use crate::ui::{UI_TIMEOUT, UiGate, UiRefusal, UiReply, UiRequest};
 use crate::wire::{
     CatalogRequest, CausesRequest, Hello, HelloReply, Launch, LaunchReceipt, OkValue, OwnerState,
@@ -120,13 +127,14 @@ pub struct Server<
     L: LaunchHandler,
     U: UiHandler = WithoutUi,
     K: KeymapHandler = WithoutKeymap,
+    S: SettingsHandler = WithoutSettings,
 > {
-    shared: Arc<Shared<C, L, U, K>>,
+    shared: Arc<Shared<C, L, U, K, S>>,
     accept: Option<JoinHandle<()>>,
 }
 
-impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> std::fmt::Debug
-    for Server<C, L, U, K>
+impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHandler> std::fmt::Debug
+    for Server<C, L, U, K, S>
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Server")
@@ -139,18 +147,19 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> std::fmt::Debug
 /// Состояние допуска: `None` — владелец готов, `Some` — уходит, со сроком шагов завершения.
 type Leaving<D> = watch::Sender<Option<D>>;
 
-struct Shared<C: Clock, L, U, K> {
+struct Shared<C: Clock, L, U, K, S> {
     core: CoreHandle,
     launcher: L,
     ui: U,
     keymap: K,
+    settings: S,
     clock: C,
     config: ServerConfig,
     leaving: Leaving<C::Deadline>,
     hooks: hooks::ServerHooks,
 }
 
-impl<C: Clock, L, U, K> Shared<C, L, U, K> {
+impl<C: Clock, L, U, K, S> Shared<C, L, U, K, S> {
     fn is_leaving(&self) -> bool {
         self.leaving.borrow().is_some()
     }
@@ -211,10 +220,8 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler> Server<C, L, U> {
 }
 
 impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Server<C, L, U, K> {
-    /// Запустить сервер на `runtime` над слушателем `listener`, например из
-    /// [`crate::Ownership::publish`]. Слушатель переводится в неблокирующий режим. Запросы
-    /// `launch` идут обработчику `launcher`, запросы `ui` — порту `ui`, запросы `keymap` — порту
-    /// `keymap`.
+    /// [`Server::start_with_services`] без службы настроек: запрос `settings` отвечает пустым
+    /// снимком, изменение — `unavailable`.
     #[allow(clippy::too_many_arguments)]
     pub fn start_with_keymap(
         runtime: &Handle,
@@ -223,6 +230,39 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Server<C, L, U,
         launcher: L,
         ui: U,
         keymap: K,
+        clock: C,
+        config: ServerConfig,
+    ) -> io::Result<Self> {
+        Self::start_with_services(
+            runtime,
+            listener,
+            core,
+            launcher,
+            ui,
+            keymap,
+            WithoutSettings::default(),
+            clock,
+            config,
+        )
+    }
+}
+
+impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHandler>
+    Server<C, L, U, K, S>
+{
+    /// Запустить сервер на `runtime` над слушателем `listener`, например из
+    /// [`crate::Ownership::publish`]. Слушатель переводится в неблокирующий режим. Запросы
+    /// `launch` идут обработчику `launcher`, запросы `ui` — порту `ui`, запросы `keymap` — порту
+    /// `keymap`, запросы `settings` — порту `settings`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_services(
+        runtime: &Handle,
+        listener: StdUnixListener,
+        core: CoreHandle,
+        launcher: L,
+        ui: U,
+        keymap: K,
+        settings: S,
         clock: C,
         config: ServerConfig,
     ) -> io::Result<Self> {
@@ -236,6 +276,7 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Server<C, L, U,
             launcher,
             ui,
             keymap,
+            settings,
             clock,
             config,
             leaving: watch::Sender::new(None),
@@ -285,7 +326,9 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Server<C, L, U,
     }
 }
 
-impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Drop for Server<C, L, U, K> {
+impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHandler> Drop
+    for Server<C, L, U, K, S>
+{
     fn drop(&mut self) {
         if self.accept.is_some() {
             self.leave();
@@ -303,8 +346,8 @@ fn rethrow(joined: Result<(), JoinError>) {
 }
 
 /// Цикл приёма до `leaving`, затем ожидание конца всех соединений.
-async fn accept<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler>(
-    shared: Arc<Shared<C, L, U, K>>,
+async fn accept<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHandler>(
+    shared: Arc<Shared<C, L, U, K, S>>,
     listener: UnixListener,
 ) {
     let mut leaving = shared.leaving.subscribe();
@@ -375,7 +418,10 @@ const fn names_request_kind(code: ControlErrorCode) -> bool {
         | ControlErrorCode::NoUi
         | ControlErrorCode::UiTimeout
         | ControlErrorCode::GalleryOnly
-        | ControlErrorCode::IsolatedProfileOnly => false,
+        | ControlErrorCode::IsolatedProfileOnly
+        | ControlErrorCode::SettingsUnreadable
+        | ControlErrorCode::SettingsWriteFailed
+        | ControlErrorCode::InvalidArgument => false,
     }
 }
 
@@ -384,12 +430,22 @@ fn table<S: AsRef<KeymapView>>(snapshot: &Arc<S>) -> KeymapView {
     S::as_ref(snapshot).clone()
 }
 
+/// Отказ службы настроек как ошибка транспорта.
+fn settings_error(refusal: SettingsRefusal) -> ControlError {
+    match refusal {
+        SettingsRefusal::Unreadable(reason) => ControlError::settings_unreadable(reason),
+        SettingsRefusal::WriteFailed(reason) => ControlError::settings_write_failed(reason),
+        SettingsRefusal::InvalidArgument(reason) => ControlError::invalid_argument(reason),
+        SettingsRefusal::Unavailable(reason) => ControlError::unavailable(reason),
+    }
+}
+
 fn transport_error(id: Option<RequestId>, error: ControlError) -> Response {
     Response::Error { id, error }
 }
 
-struct Connection<C: Clock, L, U, K> {
-    shared: Arc<Shared<C, L, U, K>>,
+struct Connection<C: Clock, L, U, K, S> {
+    shared: Arc<Shared<C, L, U, K, S>>,
     reader: LineReader<BufReader<OwnedReadHalf>>,
     writer: OwnedWriteHalf,
     leaving: watch::Receiver<Option<C::Deadline>>,
@@ -400,8 +456,10 @@ struct Connection<C: Clock, L, U, K> {
     snapshots: bool,
 }
 
-impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Connection<C, L, U, K> {
-    fn new(shared: Arc<Shared<C, L, U, K>>, stream: UnixStream) -> Self {
+impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHandler>
+    Connection<C, L, U, K, S>
+{
+    fn new(shared: Arc<Shared<C, L, U, K, S>>, stream: UnixStream) -> Self {
         let (reader, writer) = stream.into_split();
         let leaving = shared.leaving.subscribe();
         let owner = shared.core.snapshot_owner();
@@ -521,6 +579,23 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Connection<C, L
                 self.keymap_reply(id, table(&applied)).await
             }
             RequestBody::Keymap(KeymapRequest::Subscribe) => self.keymap_stream(id).await,
+            RequestBody::Settings(SettingsRequest::Query) => {
+                let view = S::view(&self.shared.settings.watch().borrow());
+                self.settings_reply(id, Ok(view)).await
+            }
+            RequestBody::Settings(SettingsRequest::Reload) => {
+                let settings = &self.shared.settings;
+                let applied = self
+                    .settings_within(async { Ok(settings.reload().await) })
+                    .await;
+                self.settings_reply(id, applied).await
+            }
+            RequestBody::Settings(SettingsRequest::Set { key, value }) => {
+                let settings = &self.shared.settings;
+                let applied = self.settings_within(settings.set(key, value)).await;
+                self.settings_reply(id, applied).await
+            }
+            RequestBody::Settings(SettingsRequest::Subscribe) => self.settings_stream(id).await,
             RequestBody::Catalog(request) => {
                 let result = match request {
                     CatalogRequest::SnapshotOpen { scope, workspace } => {
@@ -583,6 +658,65 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler> Connection<C, L
             value: OkValue::Keymap(view),
         })
         .await
+    }
+
+    /// Ответ порта настроек до срока [`SETTINGS_TIMEOUT`]: по сроку — `unavailable`.
+    async fn settings_within<F>(&self, answer: F) -> Result<SettingsView, ControlError>
+    where
+        F: Future<Output = Result<Arc<S::Snapshot>, SettingsRefusal>> + Send,
+    {
+        let deadline = self.shared.clock.deadline(SETTINGS_TIMEOUT);
+        match self.shared.clock.within(deadline, answer).await {
+            Ok(Ok(applied)) => Ok(S::view(&applied)),
+            Ok(Err(refusal)) => Err(settings_error(refusal)),
+            Err(Expired) => Err(ControlError::unavailable(format_args!(
+                "служба настроек не ответила за {} мс",
+                SETTINGS_TIMEOUT.as_millis()
+            ))),
+        }
+    }
+
+    async fn settings_reply(
+        &mut self,
+        id: RequestId,
+        result: Result<SettingsView, ControlError>,
+    ) -> Result<(), Hangup> {
+        self.shared.hooks.before_reply().await;
+        let response = match result {
+            Ok(view) => Response::Ok {
+                id,
+                value: OkValue::Settings(view),
+            },
+            Err(error) => transport_error(Some(id), error),
+        };
+        self.send(&response).await
+    }
+
+    /// Поток подписки настроек до закрытия: как поток keymap, кадр — полный снимок.
+    async fn settings_stream(&mut self, id: RequestId) -> Result<(), Hangup> {
+        let mut snapshots = self.shared.settings.watch();
+        loop {
+            let settings = S::view(&snapshots.borrow_and_update());
+            self.send(&Response::Settings { id, settings }).await?;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = wait_leaving(&mut self.leaving) => {
+                        self.send(&transport_error(Some(id), ControlError::owner_leaving()))
+                            .await?;
+                        return Err(Hangup);
+                    }
+                    input = self.reader.next_line() => match input {
+                        Ok(Some(_)) => {}
+                        Ok(None) | Err(_) => return Err(Hangup),
+                    },
+                    changed = snapshots.changed() => match changed {
+                        Ok(()) => break,
+                        Err(_) => return Err(Hangup),
+                    },
+                }
+            }
+        }
     }
 
     /// Поток подписки keymap до закрытия. Получатель заводится раньше первого кадра, поэтому
@@ -829,8 +963,8 @@ pub(crate) mod hooks {
             Gate::arm(&self.admission)
         }
 
-        /// Следующий ответ команды, чтения, `events_since`, `launch`, `ui` или `keymap` остановится после
-        /// квитанции ядра или порта и до записи, пока его не отпустят.
+        /// Следующий ответ команды, чтения, `events_since`, `launch`, `ui`, `keymap` или `settings`
+        /// остановится после квитанции ядра или порта и до записи, пока его не отпустят.
         pub fn hold_next_reply(&self) -> Hold {
             Gate::arm(&self.reply)
         }

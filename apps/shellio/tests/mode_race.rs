@@ -22,6 +22,7 @@ use shellio::owner::{
     self, ActivationHandoff, Claim, Handoff, HandoffOutcome, MirrorSink, Reopen,
     SECOND_LAUNCH_TIMEOUT, Second, Ui,
 };
+use shellio::settings_service::SettingsPort;
 use shellio_control::{
     Activation, Address, Axis, AxisSource, Client, ColorSpaceView, Contrast, Launch, Lightness,
     Motion, OkValue, Rect, RefuseReason, RequestBody, Response, TokioClock, UiGate, UiRefusal,
@@ -88,6 +89,10 @@ impl Ui for RaceUi {
 
     fn settings(&self, snapshot: Arc<Settings>) -> impl Future<Output = ()> + Send {
         *self.settings.lock().unwrap() = Some(snapshot);
+        ready(())
+    }
+
+    fn settings_port(&self, _port: SettingsPort) -> impl Future<Output = ()> + Send {
         ready(())
     }
 

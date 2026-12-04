@@ -1,0 +1,6 @@
+{
+  "code": "invalid_argument",
+  "message": "неизвестный параметр «appearance.colour»",
+  "retryable": false,
+  "details": {}
+}

@@ -12,10 +12,18 @@ use shellio_core::{Command, PanelId, ResizeStep, SplitAxis, State, UiCommand, Wo
 use shellio_keymap::{Chord, Context, Keymap, Mods, Sequence};
 use shellio_layout::Direction;
 use shellio_plugin_api::Registry;
+use shellio_settings::{Key, Value as SettingValue};
 
 use crate::scene::{self, PanelMenuItem, Scene};
+use crate::settings_service;
 
 const PANEL_OPEN: &str = "panel.open.";
+
+/// Изменение параметра настроек: `args` обязательны.
+pub const SETTINGS_SET: &str = "settings.set";
+
+/// Перечитывание `settings.toml`.
+pub const SETTINGS_RELOAD: &str = "settings.reload";
 
 /// Воркспейс по номеру: `Cmd-1`…`Cmd-9` (ADR-0010, «Уточнено в P1.7 (планирование)»).
 pub const WORKSPACE_INDEX: &str = "workspace.focus.index";
@@ -67,6 +75,39 @@ pub enum LayoutAction {
     Select(PanelId),
 }
 
+/// Действие службы настроек (ADR-0007, «Уточнено в P1.8 (планирование): настройки»): тот же порт,
+/// что у запросов `settings.set` и `settings.reload`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsAction {
+    /// `settings.set {key, value}`.
+    Set(Key, SettingValue),
+    /// `settings.reload`.
+    Reload,
+}
+
+/// Изменение `settings.set` по `args` привязки: обязательные поля `key` и `value`, значение — значение
+/// TOML параметра.
+pub fn settings_set(args: Option<&Value>) -> Result<SettingsAction, String> {
+    let Some(args) = args else {
+        return Err("нужны key и value".to_owned());
+    };
+    let Some(object) = args.as_object() else {
+        return Err("аргументы — таблица".to_owned());
+    };
+    if let Some(extra) = object
+        .keys()
+        .find(|name| !matches!(name.as_str(), "key" | "value"))
+    {
+        return Err(format!("лишнее поле «{extra}»"));
+    }
+    let (Some(Value::String(key)), Some(value)) = (object.get("key"), object.get("value")) else {
+        return Err("key — имя параметра, value — его значение".to_owned());
+    };
+    settings_service::parse_set(key, value)
+        .map(|(key, value)| SettingsAction::Set(key, value))
+        .map_err(|error| error.reason().to_owned())
+}
+
 /// Путь исполнения действия keymap.
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyAction {
@@ -89,6 +130,8 @@ pub enum KeyAction {
     },
     /// `keymap.reload`: служба читает файл заново.
     Reload,
+    /// `settings.set` и `settings.reload`: служба настроек.
+    Settings(SettingsAction),
     /// Действие каталога: команда ядра из `args` привязки, тот же обработчик, что у CLI. Без
     /// `args` цель даёт вид панели (план `navigator-panel`), до него действовать не на что.
     Catalog(Option<Command>),
@@ -243,6 +286,12 @@ pub fn recognize(
     let plain = |action: KeyAction| Some(no_args(args).map(|()| action));
     if name == "keymap.reload" {
         return plain(KeyAction::Reload);
+    }
+    if name == SETTINGS_RELOAD {
+        return plain(KeyAction::Settings(SettingsAction::Reload));
+    }
+    if name == SETTINGS_SET {
+        return Some(settings_set(args).map(KeyAction::Settings));
     }
     if let Some(plugin) = name.strip_prefix(PANEL_OPEN) {
         let known = registry
@@ -433,6 +482,7 @@ mod tests {
             "tab.select" => Some(json!({ "index": 2 })),
             "panel.select" => Some(json!({ "panel": "00000000-0000-0000-0000-000000000009" })),
             WORKSPACE_INDEX => Some(json!({ "index": 2 })),
+            SETTINGS_SET => Some(json!({ "key": "appearance.theme", "value": "dark" })),
             _ => None,
         }
     }
@@ -664,6 +714,63 @@ mod tests {
                     }
                 );
             }
+        }
+    }
+
+    #[test]
+    fn settings_actions_take_the_service_path() {
+        use shellio_settings::Theme;
+
+        let registry = registry();
+        assert_eq!(
+            known(
+                &registry,
+                SETTINGS_SET,
+                Some(json!({ "key": "appearance.theme", "value": "light" }))
+            ),
+            KeyAction::Settings(SettingsAction::Set(
+                Key::AppearanceTheme,
+                SettingValue::Theme(Theme::Light)
+            ))
+        );
+        assert_eq!(
+            known(
+                &registry,
+                SETTINGS_SET,
+                Some(json!({ "key": "workspaces.cross_attention", "value": true }))
+            ),
+            KeyAction::Settings(SettingsAction::Set(
+                Key::WorkspacesCrossAttention,
+                SettingValue::Bool(true)
+            ))
+        );
+        assert_eq!(
+            known(&registry, SETTINGS_RELOAD, None),
+            KeyAction::Settings(SettingsAction::Reload)
+        );
+        for (name, args) in [
+            (SETTINGS_SET, None),
+            (SETTINGS_SET, Some(json!([]))),
+            (SETTINGS_SET, Some(json!({ "key": "appearance.theme" }))),
+            (SETTINGS_SET, Some(json!({ "key": 1, "value": true }))),
+            (
+                SETTINGS_SET,
+                Some(json!({ "key": "nobody.knows", "value": true })),
+            ),
+            (
+                SETTINGS_SET,
+                Some(json!({ "key": "appearance.theme", "value": true })),
+            ),
+            (
+                SETTINGS_SET,
+                Some(json!({ "key": "appearance.theme", "value": "dark", "x": 1 })),
+            ),
+            (SETTINGS_RELOAD, Some(json!({}))),
+        ] {
+            assert!(
+                matches!(recognize(&registry, name, args.as_ref()), Some(Err(_))),
+                "{name} {args:?}"
+            );
         }
     }
 

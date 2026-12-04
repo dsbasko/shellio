@@ -43,8 +43,14 @@ pub const HOST_NAMESPACES: &[&str] = &[
 /// Имена команд хоста внутри пространств имён плагинов (ADR-0008, «Уточнено в P1.7
 /// (планирование): навигатор», «Имена хоста»): пространство плагина остаётся открытым для его
 /// действий, а это точное имя плагин объявить не может. Тест ядра принимает имя хоста вне
-/// [`HOST_NAMESPACES`], только если оно есть в этом списке.
-pub const HOST_NAMES_IN_PLUGIN_NAMESPACES: &[&str] = &["projects.manage"];
+/// [`HOST_NAMESPACES`], только если оно есть в этом списке. Запросы службы настроек (P1.8) лежат в
+/// пространстве плагина `settings`.
+pub const HOST_NAMES_IN_PLUGIN_NAMESPACES: &[&str] = &[
+    "projects.manage",
+    "settings.reload",
+    "settings.set",
+    "settings.subscribe",
+];
 
 /// Наибольшая длина названия плагина в символах: правило названия панели в ядре.
 pub const TITLE_MAX_CHARS: usize = 200;

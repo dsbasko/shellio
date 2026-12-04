@@ -1753,6 +1753,10 @@ mod tests {
                 include_str!("../../shellio-control/src/keymap.rs"),
                 "keymap.reload",
             ),
+            (
+                include_str!("../../shellio-control/src/settings.rs"),
+                "settings.set",
+            ),
         ];
         for (source, known) in sources {
             let names = host_names(source);

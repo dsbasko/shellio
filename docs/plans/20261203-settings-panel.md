@@ -342,15 +342,19 @@
 **Files:**
 - Modify: `crates/shellio-control/src/` (вид запроса `settings`, `client.rs`, `server.rs`, `wire.rs`), `crates/shellio-control/tests/wire.rs`, `apps/shellio/src/owner.rs`, `apps/shellioctl/src/args.rs`, `apps/shellioctl/src/main.rs`, `apps/shellioctl/src/output.rs`, `apps/shellio/src/keymap_service.rs` (имена действий хоста)
 
-- [ ] вид запроса `settings`: `query.settings`, `settings.set`, `settings.reload`, `settings.subscribe` с потоком кадров; ответ и кадр по разделу «Команды, чтения и CLI»; отказы `settings_unreadable`, `settings_write_failed`, `invalid_argument`
-- [ ] `shellioctl config list [--json] [--follow]`, `config get`, `config set`, `config reload`; имена keymap `settings.set` с проверкой `args` и `settings.reload`
-- [ ] версия протокола и эталоны провода
-- [ ] тесты: запросы через настоящий сокет при закрытом окне, подписка, CLI отдельным процессом, отказы
-- [ ] рубеж `make check-fast PKGS="shellio-control shellioctl shellio"`
+- [x] вид запроса `settings`: `query.settings`, `settings.set`, `settings.reload`, `settings.subscribe` с потоком кадров; ответ и кадр по разделу «Команды, чтения и CLI»; отказы `settings_unreadable`, `settings_write_failed`, `invalid_argument`
+- [x] `shellioctl config list [--json] [--follow]`, `config get`, `config set`, `config reload`; имена keymap `settings.set` с проверкой `args` и `settings.reload`
+- [x] версия протокола и эталоны провода
+- [x] тесты: запросы через настоящий сокет при закрытом окне, подписка, CLI отдельным процессом, отказы
+- [x] рубеж `make check-fast PKGS="shellio-control shellioctl shellio"`
+- `crates/shellio-control/src/settings.rs`, порт сервера `SettingsHandler` (`Server::start_with_services`), `PROTOCOL` 9; владелец — `owner::SettingsControl` с ответом после доставки снимка главному потоку; рубеж с `shellio-settings shellio-plugin-api shellio-core` — код 0, 1299 тестов ([журнал](journal/20261203-settings-panel.md), «Task 6»)
+- ⚠️ `config get` неизвестного параметра — отказ `invalid_argument` самого CLI по ответу `query.settings`, код выхода 1, как у `config set`; текст `get` — только значение ([журнал](journal/20261203-settings-panel.md), «Task 6»)
+- ⚠️ `settings.set`, `settings.reload`, `settings.subscribe` лежат в пространстве плагина `settings`: добавлены в `HOST_NAMES_IN_PLUGIN_NAMESPACES`, тест ядра читает `settings.rs` управления ([журнал](journal/20261203-settings-panel.md), «Task 6»)
+- ⚠️ порт службы передан главному потоку здесь (`Ui::settings_port`): клавиши `settings.set` и `settings.reload` исполняются через него ([журнал](journal/20261203-settings-panel.md), «Task 6»)
 
 ### Task 7: Хранение (этап 2): оформление из файла
 
-Передача: окно хранит снимок в ячейке `SETTINGS` (`window_ui::set_settings`), но не применяет его; порт службы главному потоку не передан — нужен вход `Ui` по образцу `keymap_port`. Цикл — `Change::CycleTheme`. «Ответ после применения» по `Settings::version()` не построить: снимок без смены значений версию не меняет.
+Передача: окно хранит снимок в ячейке `SETTINGS` (`window_ui::set_settings`), но не применяет его; порт службы уже в окне (`SETTINGS_PORT`, `window_ui::change_settings`). Цикл — `Change::CycleTheme`. «Ответ после применения» по `Settings::version()` не построить; образец — `owner::SettingsControl::applied`: ответ ждёт, пока доставка главному потоку отметит действующий снимок службы. Это только путь сокета: `change_settings` пишет квитанцию после публикации, а не после применения в окне — для клавиши, меню и кнопки квитанция должна идти за применением, как у `reload_keymap` (снимок из `port.current()` на главном потоке перед `done`).
 
 **Files:**
 - Modify: `apps/shellio/src/window_ui.rs`, `apps/shellio/src/app_ui.rs`, `apps/shellio/src/owner.rs`
