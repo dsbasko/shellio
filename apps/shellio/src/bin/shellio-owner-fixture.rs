@@ -15,8 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, Mode, WindowMode};
-use shellio::owner::{self, Handoff, MirrorSink, Reopen, Ui};
-use shellio::settings_service::SettingsPort;
+use shellio::owner::{self, Handoff, MirrorSink, Reopen, SettingsControl, Ui};
 use shellio_control::{Activation, Exit, UiGate, UiRefusal, UiReply, UiRequest};
 use shellio_core::{CoreHandle, Delivery, Mirror, MirrorStep};
 use shellio_settings::Settings;
@@ -78,7 +77,7 @@ impl Ui for NoUi {
         ready(())
     }
 
-    fn settings_port(&self, _port: SettingsPort) -> impl Future<Output = ()> + Send {
+    fn settings_control(&self, _control: SettingsControl) -> impl Future<Output = ()> + Send {
         ready(())
     }
 

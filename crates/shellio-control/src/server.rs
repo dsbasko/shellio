@@ -440,6 +440,17 @@ fn settings_error(refusal: SettingsRefusal) -> ControlError {
     }
 }
 
+/// Отказ обработчика `ui` как ошибка транспорта.
+fn ui_error(refusal: UiRefusal) -> ControlError {
+    match refusal {
+        UiRefusal::NoUi => ControlError::no_ui(),
+        UiRefusal::GalleryOnly => ControlError::gallery_only(),
+        UiRefusal::IsolatedProfileOnly => ControlError::isolated_profile_only(),
+        UiRefusal::CoreBusy => ControlError::ui_timeout(UI_TIMEOUT),
+        UiRefusal::Settings(refusal) => settings_error(refusal),
+    }
+}
+
 fn transport_error(id: Option<RequestId>, error: ControlError) -> Response {
     Response::Error { id, error }
 }
@@ -764,10 +775,7 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHand
             .await;
         match handled {
             Ok(Ok(reply)) => Ok(reply),
-            Ok(Err(UiRefusal::NoUi)) => Err(ControlError::no_ui()),
-            Ok(Err(UiRefusal::GalleryOnly)) => Err(ControlError::gallery_only()),
-            Ok(Err(UiRefusal::IsolatedProfileOnly)) => Err(ControlError::isolated_profile_only()),
-            Ok(Err(UiRefusal::CoreBusy)) => Err(ControlError::ui_timeout(UI_TIMEOUT)),
+            Ok(Err(refusal)) => Err(ui_error(refusal)),
             Err(Expired) if !gate.cancel() && mutation => {
                 Err(ControlError::outcome_unknown(format_args!(
                     "{} начат на главном потоке и не закончен за {} мс",
@@ -1051,5 +1059,30 @@ mod hooks {
         ) -> Result<Event, RecvError> {
             events.recv().await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Отказ записи `ui.appearance.*` вызывающий получает тем же кодом, что `settings.set`.
+    #[test]
+    fn ui_settings_refusal_keeps_the_settings_code() {
+        for (refusal, code) in [
+            (
+                SettingsRefusal::Unreadable("x".to_owned()),
+                ControlErrorCode::SettingsUnreadable,
+            ),
+            (
+                SettingsRefusal::WriteFailed("x".to_owned()),
+                ControlErrorCode::SettingsWriteFailed,
+            ),
+        ] {
+            let error = ui_error(UiRefusal::Settings(refusal.clone()));
+            assert_eq!(error.code(), code);
+            assert_eq!(error, settings_error(refusal));
+        }
+        assert_eq!(ui_error(UiRefusal::NoUi).code(), ControlErrorCode::NoUi);
     }
 }

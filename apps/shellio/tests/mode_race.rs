@@ -20,9 +20,8 @@ use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, Mode, Run, WindowMode};
 use shellio::owner::{
     self, ActivationHandoff, Claim, Handoff, HandoffOutcome, MirrorSink, Reopen,
-    SECOND_LAUNCH_TIMEOUT, Second, Ui,
+    SECOND_LAUNCH_TIMEOUT, Second, SettingsControl, Ui,
 };
-use shellio::settings_service::SettingsPort;
 use shellio_control::{
     Activation, Address, Axis, AxisSource, Client, ColorSpaceView, Contrast, Launch, Lightness,
     Motion, OkValue, Rect, RefuseReason, RequestBody, Response, TokioClock, UiGate, UiRefusal,
@@ -92,7 +91,7 @@ impl Ui for RaceUi {
         ready(())
     }
 
-    fn settings_port(&self, _port: SettingsPort) -> impl Future<Output = ()> + Send {
+    fn settings_control(&self, _control: SettingsControl) -> impl Future<Output = ()> + Send {
         ready(())
     }
 

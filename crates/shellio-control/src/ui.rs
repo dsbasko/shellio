@@ -2778,7 +2778,7 @@ pub struct ClassAliveView {
 }
 
 /// Отказ обработчика `ui`. Срок и неизвестный исход ставит сервер.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiRefusal {
     /// UI нет: тестовый владелец или главный поток больше не выполняет работу.
     NoUi,
@@ -2788,6 +2788,8 @@ pub enum UiRefusal {
     IsolatedProfileOnly,
     /// Очередь ядра занята или закрыта: запрос, которому нужно ядро, не начинался и повторяем.
     CoreBusy,
+    /// `ui.appearance.*`: служба настроек отказала в записи, настройки и файл прежние.
+    Settings(crate::SettingsRefusal),
 }
 
 const QUEUED: u8 = 0;

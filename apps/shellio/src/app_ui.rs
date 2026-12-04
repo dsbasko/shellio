@@ -8,8 +8,7 @@ use std::time::Duration;
 
 use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
 use shellio::launch::{Unresolved, WindowMode};
-use shellio::owner::{self, Handoff, MirrorSink, Reopen, Ui};
-use shellio::settings_service::SettingsPort;
+use shellio::owner::{self, Handoff, MirrorSink, Reopen, SettingsControl, Ui};
 use shellio_appkit::{App, Delegate, MainThread, Reopened, Transfer};
 use shellio_control::{Activation, UiGate, UiRefusal, UiReply, UiRequest};
 use shellio_core::{CoreHandle, Delivery, MirrorStep};
@@ -156,9 +155,9 @@ impl Ui for AppUi {
             .await;
     }
 
-    async fn settings_port(&self, port: SettingsPort) {
+    async fn settings_control(&self, control: SettingsControl) {
         let runtime = tokio::runtime::Handle::current();
-        self.on_main(move |_| window_ui::attach_settings(port, runtime))
+        self.on_main(move |_| window_ui::attach_settings(control, runtime))
             .await;
     }
 
@@ -185,6 +184,20 @@ impl Ui for AppUi {
 
     async fn ui_request(&self, request: UiRequest, gate: UiGate) -> Result<UiReply, UiRefusal> {
         let main = self.main;
+        // `ui.appearance.*` отвечает после применения снимка службы настроек: главный поток только
+        // отдаёт изменение службе, ответ приходит из её задачи.
+        if let UiRequest::Command(command) = request
+            && window_ui::appearance_change(command).is_some()
+        {
+            let answer = gated(
+                move |job| main.exec(move |app| job(app)),
+                gate,
+                move |_| window_ui::request_appearance(command),
+            )
+            .await
+            .unwrap_or(Err(UiRefusal::NoUi))?;
+            return answer.await.unwrap_or(Err(UiRefusal::NoUi));
+        }
         gated(
             move |job| main.exec(move |app| job(app)),
             gate,

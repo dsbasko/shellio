@@ -53,7 +53,7 @@ use shellio::receipts::{Ending, Ring, Sent};
 use shellio::restore_sheet::{self, RestorePrompt};
 use shellio::scene::{self, SplitId, ViewportGate};
 use shellio::search;
-use shellio::settings_service::SettingsPort;
+use shellio::settings_service::{Change as SettingsChange, SettingsError};
 use shellio::switcher::{self, Column, Switcher};
 use shellio::which_titles;
 use shellio::workbench_form;
@@ -103,7 +103,7 @@ use shellio_keymap::{
 };
 use shellio_plugin_api::{AddTab, CatalogContext, CatalogPage, PageRequest, Refusal};
 use shellio_plugin_view::{Answer, Handled, PanelRequest, SheetEvent, ViewIntent};
-use shellio_settings::Settings;
+use shellio_settings::{Key as SettingKey, Settings, Theme as SettingTheme, Value as SettingValue};
 use shellio_theme::AppearanceChoice as ThemeChoice;
 use shellio_theme::{Appearance, Contrast, KeyMode, Motion, Overrides, Source};
 
@@ -142,9 +142,10 @@ thread_local! {
         const { RefCell::new(None) };
     /// Действующие настройки: целый снимок службы настроек, заменяется одной доставкой.
     static SETTINGS: RefCell<Option<Arc<Settings>>> = const { RefCell::new(None) };
-    /// Порт службы настроек и runtime его задач: действия `settings.set` и `settings.reload` с
-    /// клавиши.
-    static SETTINGS_PORT: RefCell<Option<(SettingsPort, tokio::runtime::Handle)>> =
+    /// Сообщение ошибки `settings.toml`, показанное последним снимком: исправный снимок убирает его.
+    static SETTINGS_NOTE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Служба настроек и runtime её задач: `settings.*` и `ui.appearance.*` окна.
+    static SETTINGS_CONTROL: RefCell<Option<(owner::SettingsControl, tokio::runtime::Handle)>> =
         const { RefCell::new(None) };
     /// Номер последнего показанного сообщения строки статуса. Ячейка своя: обработчик монитора
     /// читает его, не заимствуя окно.
@@ -1663,9 +1664,6 @@ impl OwnerWindow {
     /// снимок: его сообщение показывается заново; иначе — только то, что ещё не показано (снимок
     /// пришёл раньше строки статуса). `true` — строка изменилась.
     fn show_keymap_note(&self, fresh: bool) -> bool {
-        let Some(status) = &self.status else {
-            return false;
-        };
         let note = KEYMAP.with(|slot| {
             let snapshot = slot.borrow().clone()?;
             snapshot
@@ -1674,8 +1672,35 @@ impl OwnerWindow {
                 .first()
                 .map(Diagnostic::message)
         });
+        self.show_file_note(&KEYMAP_NOTE, note, fresh)
+    }
+
+    /// Сообщение ошибки `settings.toml` по диагностике действующего снимка настроек: то же правило,
+    /// что у [`Self::show_keymap_note`] (правило плана «Сообщения строки статуса»).
+    fn show_settings_note(&self, fresh: bool) -> bool {
+        let note = SETTINGS.with(|slot| {
+            let snapshot = slot.borrow().clone()?;
+            snapshot
+                .diagnostics()
+                .first()
+                .map(shellio_settings::Diagnostic::message)
+        });
+        self.show_file_note(&SETTINGS_NOTE, note, fresh)
+    }
+
+    /// Сообщение файла конфигурации `note` в строке статуса; `last` — ячейка сообщения этого файла,
+    /// показанного прошлым снимком. Исправный снимок убирает только своё прежнее сообщение.
+    fn show_file_note(
+        &self,
+        last: &'static std::thread::LocalKey<RefCell<Option<String>>>,
+        note: Option<String>,
+        fresh: bool,
+    ) -> bool {
+        let Some(status) = &self.status else {
+            return false;
+        };
         let shown = status.message();
-        let previous = KEYMAP_NOTE.with(|slot| slot.replace(note.clone()));
+        let previous = last.with(|slot| slot.replace(note.clone()));
         match note {
             Some(note) if note != shown && (fresh || previous.as_ref() != Some(&note)) => {
                 mark_status();
@@ -1742,9 +1767,11 @@ impl OwnerWindow {
     /// и пункты меню «Вид» по сцене.
     fn render_layout(&mut self, app: &App) {
         let viewport = self.content_viewport();
-        // Снимок keymap мог прийти раньше окна: клавиши кнопок и сообщение его диагностики
-        // берутся из него при первой раскладке.
+        // Снимки keymap и настроек могли прийти раньше окна или застать его занятым: клавиши
+        // кнопок, выбор оформления и сообщения диагностики берутся из них при раскладке.
         self.show_keymap_note(false);
+        self.apply_settings();
+        self.show_settings_note(false);
         let Some(layout) = self.layout.as_mut() else {
             return;
         };
@@ -1858,6 +1885,22 @@ impl OwnerWindow {
             overrides.gallery_motion = state.motion;
         }
         overrides
+    }
+
+    /// Выбор оформления из действующего снимка настроек: единственный путь смены выбора. `true` —
+    /// выбор сменился.
+    fn apply_settings(&mut self) -> bool {
+        let Some(theme) =
+            SETTINGS.with(|slot| slot.borrow().as_ref().map(|settings| settings.theme()))
+        else {
+            return false;
+        };
+        let choice = choice_of_theme(theme);
+        if choice == self.choice {
+            return false;
+        }
+        self.set_choice(choice);
+        true
     }
 
     fn set_choice(&mut self, choice: AppearanceChoice) {
@@ -3741,30 +3784,128 @@ fn reload_keymap(done: impl FnOnce() + Send + 'static) -> bool {
     true
 }
 
-/// Изменить или перечитать настройки через службу, не дожидаясь её на главном потоке: тот же порт,
-/// что у `settings.set` и `settings.reload` CLI. Отказ показывает строка статуса. `false` — порта
-/// службы нет, действие не выполнялось.
-fn change_settings(action: SettingsAction, tag: Option<Sent>) -> bool {
-    let Some((port, runtime)) = SETTINGS_PORT.with(|slot| slot.borrow().clone()) else {
+/// Задание службе настроек из окна.
+enum SettingsJob {
+    Change(SettingsChange),
+    Reload,
+}
+
+/// Отдать задание службе настроек, не дожидаясь её на главном потоке: та же служба, что у
+/// `settings.set` и `settings.reload` CLI. `done` вызывается в очереди главного потока после того,
+/// как главный поток применил действующий снимок (правило «Ответ после применения»). `false` —
+/// службы нет, задание не отдано.
+fn submit_settings(
+    job: SettingsJob,
+    done: impl FnOnce(Result<(), SettingsError>) + Send + 'static,
+) -> bool {
+    let Some((control, runtime)) = SETTINGS_CONTROL.with(|slot| slot.borrow().clone()) else {
         return false;
     };
     runtime.spawn(async move {
-        let outcome = match action {
-            SettingsAction::Set(key, value) => port.set(key, value).await.map(drop),
-            SettingsAction::Reload => {
-                port.reload().await;
+        let outcome = match job {
+            SettingsJob::Change(change) => control.change(change).await.map(drop),
+            SettingsJob::Reload => {
+                control.reload_applied().await;
                 Ok(())
             }
         };
-        defer(move |_| match outcome {
-            Ok(()) => note_receipt(tag, Ending::Done),
-            Err(error) => {
-                with_window(|owner| owner.show_status(Some(&error.message())));
-                note_receipt(tag, Ending::NotApplicable);
-            }
+        defer(move |_| {
+            // Доставка снимка могла застать окно занятым: выбор берётся из ячейки ещё раз.
+            with_window(OwnerWindow::apply_settings);
+            done(outcome);
         });
     });
     true
+}
+
+/// Квитанция действия настроек из интерфейса. Отказ записи показывает строка статуса, действие не
+/// подействовало. Сообщение отказа уходит со следующим исправным снимком, как сообщение файла.
+fn settings_ending(outcome: &Result<(), SettingsError>) -> Ending<'static> {
+    match outcome {
+        Ok(()) => Ending::Done,
+        Err(error) => {
+            let message = error.message();
+            with_window(|owner| owner.show_status(Some(&message)));
+            SETTINGS_NOTE.with(|slot| slot.replace(Some(message)));
+            Ending::NotApplicable
+        }
+    }
+}
+
+/// Изменить или перечитать настройки клавишей. `false` — службы нет, действие не выполнялось.
+fn change_settings(action: SettingsAction, tag: Option<Sent>) -> bool {
+    let job = match action {
+        SettingsAction::Set(key, value) => SettingsJob::Change(SettingsChange::Set(key, value)),
+        SettingsAction::Reload => SettingsJob::Reload,
+    };
+    submit_settings(job, move |outcome| {
+        note_receipt(tag, settings_ending(&outcome));
+    })
+}
+
+/// Изменение настроек действия оформления; `None` — действие не про оформление.
+pub fn appearance_change(command: UiCommand) -> Option<SettingsChange> {
+    match command {
+        UiCommand::AppearanceSet(choice) => Some(SettingsChange::Set(
+            SettingKey::AppearanceTheme,
+            SettingValue::Theme(theme_of_choice(choice)),
+        )),
+        UiCommand::AppearanceCycle => Some(SettingsChange::CycleTheme),
+        UiCommand::WindowClose
+        | UiCommand::AppQuit
+        | UiCommand::LayoutToggle(_)
+        | UiCommand::List(_)
+        | UiCommand::PanelFilter
+        | UiCommand::Mode(_)
+        | UiCommand::History(_)
+        | UiCommand::OverlayOpen(_)
+        | UiCommand::NotificationsOpen
+        | UiCommand::ProjectsManage
+        | UiCommand::WorkspacePopover
+        | UiCommand::ProjectPicker
+        | UiCommand::ProjectAddForm
+        | UiCommand::WorkbenchSwitcher
+        | UiCommand::WorkbenchNew => None,
+    }
+}
+
+/// `ui.appearance.*` меню, кнопки заголовка и клавиши: изменение уходит службе настроек, окно
+/// меняется только её снимком, квитанция — после его применения.
+fn on_appearance(command: UiCommand, source: Option<ReceiptSource>) {
+    let tag = source.map(|source| Sent::action(command.keymap_name(), source));
+    let submitted = appearance_change(command).is_some_and(|change| {
+        let tag = tag.clone();
+        submit_settings(SettingsJob::Change(change), move |outcome| {
+            note_receipt(tag, settings_ending(&outcome));
+        })
+    });
+    if !submitted {
+        note_receipt(tag, Ending::NotApplicable);
+    }
+}
+
+/// Ответ `ui.appearance.*` управляющего API: изменение уходит службе настроек, квитанция
+/// `accepted` приходит в канал после того, как главный поток применил снимок (правило «Ответ
+/// после применения»). Отказ записи получает вызывающий, оформление прежнее. Без окна — `no_ui`
+/// до изменения.
+pub fn request_appearance(
+    command: UiCommand,
+) -> Result<tokio::sync::oneshot::Receiver<Result<UiReply, UiRefusal>>, UiRefusal> {
+    with_window(|_| ()).ok_or(UiRefusal::NoUi)?;
+    let change = appearance_change(command).ok_or(UiRefusal::NoUi)?;
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    let submitted = submit_settings(SettingsJob::Change(change), move |outcome| {
+        let answer = match outcome {
+            Ok(()) => with_window(|owner| owner.accepted(command)).ok_or(UiRefusal::NoUi),
+            Err(error) => Err(UiRefusal::Settings(error.refusal())),
+        };
+        let _ = reply.send(answer);
+    });
+    if submitted {
+        Ok(answer)
+    } else {
+        Err(UiRefusal::NoUi)
+    }
 }
 
 /// Новое окно владельца: смена ячейки и намерения заголовка уходят в очередь главного потока.
@@ -3976,14 +4117,21 @@ pub fn set_keymap(snapshot: Arc<KeymapSnapshot>) {
     });
 }
 
-/// Порт службы настроек: ставится до первого снимка настроек.
-pub fn attach_settings(port: SettingsPort, runtime: tokio::runtime::Handle) {
-    SETTINGS_PORT.with(|slot| *slot.borrow_mut() = Some((port, runtime)));
+/// Служба настроек для действий окна: ставится до публикации сокета.
+pub fn attach_settings(control: owner::SettingsControl, runtime: tokio::runtime::Handle) {
+    SETTINGS_CONTROL.with(|slot| *slot.borrow_mut() = Some((control, runtime)));
 }
 
 /// Новый снимок настроек от службы: первый приходит до публикации сокета и до первого показа окна.
+/// Окно применяет выбор оформления и сообщение диагностики файла.
 pub fn set_settings(snapshot: Arc<Settings>) {
     SETTINGS.with(|slot| *slot.borrow_mut() = Some(snapshot));
+    with_window(|owner| {
+        let chosen = owner.apply_settings();
+        if owner.show_settings_note(true) && !chosen {
+            owner.bump();
+        }
+    });
 }
 
 /// Эквиваленты пунктов главного меню из действующей таблицы: постоянные пункты и пункты «Открыть
@@ -4860,14 +5008,7 @@ pub fn handle(app: &App, command: UiCommand, source: Option<ReceiptSource>) {
             done();
             app.terminate();
         }
-        UiCommand::AppearanceSet(choice) => {
-            with_window(|owner| owner.set_choice(choice));
-            done();
-        }
-        UiCommand::AppearanceCycle => {
-            with_window(|owner| owner.set_choice(owner.choice.next()));
-            done();
-        }
+        UiCommand::AppearanceSet(_) | UiCommand::AppearanceCycle => on_appearance(command, source),
         UiCommand::LayoutToggle(target) => on_toggle(app, target, source),
         UiCommand::List(action) => on_list(action, source),
         UiCommand::PanelFilter => on_filter(app, None, source),
@@ -8530,6 +8671,24 @@ fn theme_choice(choice: AppearanceChoice) -> ThemeChoice {
     }
 }
 
+/// Значение `appearance.theme` выбора оформления.
+fn theme_of_choice(choice: AppearanceChoice) -> SettingTheme {
+    match choice {
+        AppearanceChoice::System => SettingTheme::System,
+        AppearanceChoice::Light => SettingTheme::Light,
+        AppearanceChoice::Dark => SettingTheme::Dark,
+    }
+}
+
+/// Выбор оформления значения `appearance.theme`.
+fn choice_of_theme(theme: SettingTheme) -> AppearanceChoice {
+    match theme {
+        SettingTheme::System => AppearanceChoice::System,
+        SettingTheme::Light => AppearanceChoice::Light,
+        SettingTheme::Dark => AppearanceChoice::Dark,
+    }
+}
+
 fn core_choice(choice: ThemeChoice) -> AppearanceChoice {
     match choice {
         ThemeChoice::System => AppearanceChoice::System,
@@ -9012,6 +9171,37 @@ mod tests {
                 command_of(MenuAction::Appearance(theme_choice(choice))),
                 Some(UiCommand::AppearanceSet(choice))
             );
+        }
+    }
+
+    /// Меню, кнопка заголовка, клавиша и CLI оформления сводятся к одному изменению службы
+    /// настроек; остальные действия интерфейса настроек не трогают.
+    #[test]
+    fn every_appearance_entry_gives_one_settings_change() {
+        for choice in AppearanceChoice::ALL {
+            let theme = theme_of_choice(choice);
+            assert_eq!(choice_of_theme(theme), choice);
+            let set = Some(SettingsChange::Set(
+                SettingKey::AppearanceTheme,
+                SettingValue::Theme(theme),
+            ));
+            let menu = command_of(MenuAction::Appearance(theme_choice(choice))).unwrap();
+            let key =
+                UiCommand::from_keymap_name(&format!("ui.appearance.{}", theme.as_str())).unwrap();
+            for command in [menu, key, UiCommand::AppearanceSet(choice)] {
+                assert_eq!(appearance_change(command), set, "{command:?}");
+            }
+        }
+        let cycle = UiCommand::from_keymap_name("ui.appearance.cycle").unwrap();
+        assert_eq!(cycle, UiCommand::AppearanceCycle);
+        assert_eq!(appearance_change(cycle), Some(SettingsChange::CycleTheme));
+        for command in [
+            UiCommand::WindowClose,
+            UiCommand::AppQuit,
+            UiCommand::PanelFilter,
+            UiCommand::WorkbenchSwitcher,
+        ] {
+            assert_eq!(appearance_change(command), None, "{command:?}");
         }
     }
 

@@ -44,7 +44,7 @@ use crate::causes_fixture;
 use crate::keymap_service::{Actions, KeymapPort, KeymapService, KeymapSnapshot};
 use crate::launch::{self, Outgoing, Run, WindowMode};
 use crate::plugins;
-use crate::settings_service::{self, SettingsPort, SettingsService};
+use crate::settings_service::{self, Change, SettingsError, SettingsPort, SettingsService};
 
 /// Срок второго запуска: подключение, `hello` и отправка `launch`.
 pub const SECOND_LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -91,9 +91,10 @@ pub trait Ui: MirrorSink {
     /// каждый новый снимок службы настроек целиком. Возвращается после вызова.
     fn settings(&self, snapshot: Arc<Settings>) -> impl Future<Output = ()> + Send;
 
-    /// Порт службы настроек для главного потока: действия `settings.set` и `settings.reload` с
-    /// клавиши идут через него. Возвращается после вызова.
-    fn settings_port(&self, port: SettingsPort) -> impl Future<Output = ()> + Send;
+    /// Служба настроек для главного потока: `settings.set`, `settings.reload` и `ui.appearance.*`
+    /// меню, кнопки, клавиши и CLI идут через неё и заканчиваются после применения снимка.
+    /// Возвращается после вызова.
+    fn settings_control(&self, control: SettingsControl) -> impl Future<Output = ()> + Send;
 
     /// Выполняет активацию на главном потоке и возвращается после вызова.
     fn activate(&self) -> impl Future<Output = Activation> + Send;
@@ -771,7 +772,6 @@ async fn serve<U: Ui>(
         Ok(settings) => settings,
         Err(reason) => return abort(core, ownership, reason).await,
     };
-    ui.settings_port(settings.port()).await;
     let (settings_control, _settings_feed) = {
         let ui = Arc::clone(&ui);
         SettingsControl::feed(settings.port(), move |snapshot| {
@@ -780,6 +780,7 @@ async fn serve<U: Ui>(
         })
         .await
     };
+    ui.settings_control(settings_control.clone()).await;
 
     let (ownership, published) = blocking(move || {
         let mut ownership = ownership;
@@ -896,6 +897,19 @@ impl SettingsControl {
         (Self { port, applied }, feed)
     }
 
+    /// Записать изменение и вернуть снимок после того, как главный поток его применил. Отказ
+    /// оставляет настройки прежними и отвечает сразу.
+    pub async fn change(&self, change: Change) -> Result<Arc<Settings>, SettingsError> {
+        self.port.change(change).await?;
+        Ok(self.applied().await)
+    }
+
+    /// Перечитать `settings.toml` и вернуть снимок после того, как главный поток его применил.
+    pub async fn reload_applied(&self) -> Arc<Settings> {
+        self.port.reload().await;
+        self.applied().await
+    }
+
     /// Действующий снимок после того, как главный поток его применил. Задача доставки ушла —
     /// применять больше некому: действует снимок службы.
     pub async fn applied(&self) -> Arc<Settings> {
@@ -923,8 +937,7 @@ impl SettingsHandler for SettingsControl {
     }
 
     async fn reload(&self) -> Arc<Settings> {
-        self.port.reload().await;
-        self.applied().await
+        self.reload_applied().await
     }
 
     async fn set(
@@ -934,11 +947,9 @@ impl SettingsHandler for SettingsControl {
     ) -> Result<Arc<Settings>, SettingsRefusal> {
         let (key, value) =
             settings_service::parse_set(&key, &value).map_err(|error| error.refusal())?;
-        self.port
-            .set(key, value)
+        self.change(Change::Set(key, value))
             .await
-            .map_err(|error| error.refusal())?;
-        Ok(self.applied().await)
+            .map_err(SettingsError::refusal)
     }
 }
 
@@ -1141,6 +1152,146 @@ mod tests {
             view.get("workspaces.cross_attention").unwrap().source,
             shellio_control::SettingSource::Default
         );
+    }
+
+    /// Служба настроек с файлом `text` (если есть) и доставкой главному потоку, которую держит
+    /// семафор `gate`: каждая доставка сообщает о начале в `entered` и пишет снимок в `applied`.
+    async fn gated_control(
+        dir: &std::path::Path,
+        text: Option<&str>,
+    ) -> (
+        SettingsService,
+        SettingsControl,
+        Arc<std::sync::Mutex<Vec<Arc<Settings>>>>,
+        Arc<tokio::sync::Semaphore>,
+        tokio::sync::mpsc::UnboundedReceiver<()>,
+    ) {
+        let config = dir.join("config");
+        if let Some(text) = text {
+            std::fs::create_dir_all(&config).unwrap();
+            std::fs::write(config.join(shellio_settings::FILE_NAME), text).unwrap();
+        }
+        let service = SettingsService::start(&Handle::current(), config, false)
+            .await
+            .unwrap();
+        let applied: Arc<std::sync::Mutex<Vec<Arc<Settings>>>> = Arc::default();
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
+        let (entered, deliveries) = tokio::sync::mpsc::unbounded_channel();
+        let (control, _feed) = {
+            let (applied, gate) = (Arc::clone(&applied), Arc::clone(&gate));
+            SettingsControl::feed(service.port(), move |snapshot| {
+                let (applied, gate, entered) =
+                    (Arc::clone(&applied), Arc::clone(&gate), entered.clone());
+                async move {
+                    let _ = entered.send(());
+                    gate.acquire().await.unwrap().forget();
+                    applied.lock().unwrap().push(snapshot);
+                }
+            })
+            .await
+        };
+        (service, control, applied, gate, deliveries)
+    }
+
+    fn file_of(dir: &std::path::Path) -> std::path::PathBuf {
+        dir.join("config").join(shellio_settings::FILE_NAME)
+    }
+
+    /// Выбор оформления из окна (`ui.appearance.set` и `ui.appearance.cycle`) — одна запись
+    /// файла и ответ после того, как главный поток применил снимок; выбор действующего значения
+    /// файл не трогает и отвечает применённым снимком.
+    #[tokio::test]
+    async fn appearance_change_writes_once_and_answers_after_application() {
+        use std::os::unix::fs::MetadataExt;
+
+        use shellio_settings::{Key, Theme, Value};
+
+        let dir = tempfile::tempdir().unwrap();
+        let text = "# своё\n[appearance]\ntheme = \"light\"\n";
+        let (_service, control, applied, gate, mut deliveries) =
+            gated_control(dir.path(), Some(text)).await;
+        // Старт с сохранённым выбором: первый снимок доставлен до возврата.
+        deliveries.recv().await.unwrap();
+        assert_eq!(applied.lock().unwrap()[0].theme(), Theme::Light);
+        let file = file_of(dir.path());
+        let inode = |file: &std::path::Path| std::fs::metadata(file).unwrap().ino();
+
+        let mut seen = inode(&file);
+        for (change, theme) in [
+            (Change::CycleTheme, Theme::Dark),
+            (
+                Change::Set(Key::AppearanceTheme, Value::Theme(Theme::System)),
+                Theme::System,
+            ),
+            (Change::CycleTheme, Theme::Light),
+        ] {
+            let task = tokio::spawn({
+                let control = control.clone();
+                async move { control.change(change).await }
+            });
+            // Доставка начата и задержана: ответа ещё нет, файл уже записан один раз.
+            deliveries.recv().await.unwrap();
+            assert!(!task.is_finished(), "{change:?}");
+            gate.add_permits(1);
+            let answer = task.await.unwrap().unwrap();
+            assert_eq!(answer.theme(), theme);
+            assert!(Arc::ptr_eq(
+                applied.lock().unwrap().last().unwrap(),
+                &answer
+            ));
+            let written = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(
+                written,
+                format!("# своё\n[appearance]\ntheme = \"{}\"\n", theme.as_str())
+            );
+            assert_ne!(inode(&file), seen, "{change:?}: файл не переписан");
+            seen = inode(&file);
+        }
+
+        let before = applied.lock().unwrap().len();
+        let same = control
+            .change(Change::Set(
+                Key::AppearanceTheme,
+                Value::Theme(Theme::Light),
+            ))
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&same, applied.lock().unwrap().last().unwrap()));
+        assert_eq!(
+            inode(&file),
+            seen,
+            "выбор действующего значения переписал файл"
+        );
+        assert_eq!(applied.lock().unwrap().len(), before);
+        assert!(deliveries.try_recv().is_err());
+    }
+
+    /// Отказ записи оставляет оформление и файл прежними, ответ приходит сразу с причиной для
+    /// строки статуса.
+    #[tokio::test]
+    async fn refused_appearance_change_keeps_the_choice() {
+        use shellio_settings::Theme;
+
+        let dir = tempfile::tempdir().unwrap();
+        let text = "[appearance]\ntheme = \"dark\"\n[[[\n";
+        let (_service, control, applied, _gate, mut deliveries) =
+            gated_control(dir.path(), Some(text)).await;
+        deliveries.recv().await.unwrap();
+        let first = Arc::clone(&applied.lock().unwrap()[0]);
+        assert_eq!(first.theme(), Theme::System, "нечитаемый файл на старте");
+        assert!(!first.diagnostics().is_empty());
+
+        let refused = control.change(Change::CycleTheme).await.unwrap_err();
+        assert_eq!(refused.code(), "settings_unreadable");
+        assert!(
+            refused.message().starts_with("settings.toml не записан: "),
+            "{}",
+            refused.message()
+        );
+        assert_eq!(std::fs::read_to_string(file_of(dir.path())).unwrap(), text);
+        assert!(Arc::ptr_eq(&control.applied().await, &first));
+        assert_eq!(applied.lock().unwrap().len(), 1);
+        assert!(deliveries.try_recv().is_err());
     }
 
     /// `ui.cell`, `ui.window.size`, `ui.latency` и `ui.move_lock` принимает только владелец с
@@ -1446,7 +1597,7 @@ mod tests {
             std::future::ready(())
         }
 
-        fn settings_port(&self, _port: SettingsPort) -> impl Future<Output = ()> + Send {
+        fn settings_control(&self, _control: SettingsControl) -> impl Future<Output = ()> + Send {
             std::future::ready(())
         }
 
