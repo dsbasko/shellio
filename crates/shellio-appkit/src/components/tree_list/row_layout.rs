@@ -328,11 +328,16 @@ fn nav_item(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
         x += NAV_ICON + NAV_GAP;
         slot
     });
+    // Значок последней кнопки стоит у края содержимого, как отметка: поле кнопки заходит в отступ
+    // на половину разницы со значком (`.tree-more:last-child`).
     let mut right = input.width - NAV_PAD;
     let mut actions = Vec::new();
     for (index, action) in look.actions.iter().enumerate().rev() {
         if !(hot || action.pinned) {
             continue;
+        }
+        if actions.is_empty() {
+            right += (NAV_ACTION - NAV_ACTION_ICON) / 2.0;
         }
         right -= NAV_ACTION;
         actions.push((
@@ -420,7 +425,10 @@ fn section(look: &TreeLook, input: &TreeRowInput) -> TreeRowPlan {
         if !(input.hover || action.pinned) {
             continue;
         }
-        if !actions.is_empty() {
+        // Значок последней кнопки раздела стоит у края содержимого (`.sect-a .ib.sm:last-child`).
+        if actions.is_empty() {
+            right += (SECTION_ACTION - NAV_ACTION_ICON) / 2.0;
+        } else {
             right -= SECTION_ACTION_GAP;
         }
         right -= SECTION_ACTION;
@@ -758,9 +766,12 @@ mod tests {
                 .iter()
                 .map(|(index, slot)| (*index, slot.x))
                 .collect::<Vec<_>>(),
-            [(0, 185.0), (1, 212.0)]
+            [(0, 188.5), (1, 215.5)]
         );
-        assert_eq!(hot.trail.unwrap().x, 185.0 - 7.0 - 50.0);
+        // Значок последней кнопки (13 в поле 20) кончается у края содержимого, как отметка.
+        let last = hot.actions[1].1;
+        assert_eq!(last.x + (20.0 + 13.0) / 2.0, 240.0 - 8.0);
+        assert_eq!(hot.trail.unwrap().x, 188.5 - 7.0 - 50.0);
         let ringed = row_plan(&look, &cursor, &[]);
         assert_eq!(ringed.actions, hot.actions);
         assert!(ringed.paint.ring && !ringed.paint.fill);
@@ -778,7 +789,7 @@ mod tests {
         assert_eq!(plan.actions.len(), 1);
         assert_eq!(plan.actions[0].0, 1);
         let trail = plan.trail.unwrap();
-        assert_eq!(trail.x, 150.0 - 8.0 - 20.0 - 7.0 - 50.0);
+        assert_eq!(trail.x, 150.0 - 8.0 + 3.5 - 20.0 - 7.0 - 50.0);
         assert_eq!(plan.text.width, trail.x - 7.0 - 48.0);
     }
 
@@ -820,7 +831,9 @@ mod tests {
         assert_eq!((plan.text.x, plan.text.y), (8.0, 14.0 + 3.0));
         assert_eq!(plan.sub.unwrap().x, 8.0 + 60.0 + 6.0);
         assert_eq!(plan.actions.len(), 1);
-        assert_eq!(plan.actions[0].1.x, 240.0 - 8.0 - 22.0);
+        assert_eq!(plan.actions[0].1.x, 240.0 - 8.0 + 4.5 - 22.0);
+        // Значок кнопки раздела (13 в поле 22) кончается у края содержимого, как у строки.
+        assert_eq!(plan.actions[0].1.x + (22.0 + 13.0) / 2.0, 240.0 - 8.0);
         assert_eq!(plan.paint, TreeRowPaint::default());
 
         let leading = TreeRowInput {
@@ -847,7 +860,7 @@ mod tests {
                 .iter()
                 .map(|(index, slot)| (*index, slot.x))
                 .collect::<Vec<_>>(),
-            [(0, 186.0), (1, 210.0)]
+            [(0, 190.5), (1, 214.5)]
         );
     }
 

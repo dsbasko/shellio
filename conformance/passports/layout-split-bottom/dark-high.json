@@ -874,7 +874,7 @@
       "frame": {
         "h": 22.000000,
         "w": 22.000000,
-        "x": 200.000000,
+        "x": 204.500000,
         "y": 47.750000
       },
       "kind": "control",
@@ -900,7 +900,7 @@
       "frame": {
         "h": 13.000000,
         "w": 13.000000,
-        "x": 204.500000,
+        "x": 209.000000,
         "y": 52.250000
       },
       "icon": {
@@ -3066,7 +3066,7 @@
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "b6485be4d3f62d47228ac84b6092d6aac6cacca8197b0b9da3d2343413609751",
+    "prototype": "46e6177a66fec16b9137b0541ac99ffd0292f99e77fe41cb15afd6c8d0972a8e",
     "recipe": "055793ce24d7dcc3c36357d1b39c0cbc070cd89e9dcdb6a7aac6d6a0ea2f4b05",
     "scene": "9d1e670a5d2566b45151f218bd87f719d4c81c8b40327f374740972e5ead627d",
     "schema": 9

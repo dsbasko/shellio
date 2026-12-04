@@ -114,6 +114,8 @@ kbd + kbd { margin-left: 3px; }
 .sect .sub { min-width: 0; overflow: hidden; color: var(--text-2); font-weight: 500; letter-spacing: 0; text-overflow: ellipsis; text-transform: none; white-space: nowrap; }
 .sect-a { margin-left: auto; display: none; gap: 2px; }
 .sect:hover .sect-a, .sect-a.on { display: flex; }
+/* Значок последней кнопки раздела стоит у края содержимого, как отметка строки: поле 22 заходит в отступ на половину разницы со значком 13. */
+.sect-a .btn:last-child { margin-right: -4.5px; }
 .sess { display: flex; align-items: center; gap: 8px; height: 28px; width: 100%; padding: 0 8px; border-radius: 5px; color: var(--text-2); white-space: nowrap; }
 .sess:hover { background: var(--hover); color: var(--text); }
 .sess:active { background: var(--chrome-press); }
@@ -589,6 +591,8 @@ button:focus-visible, [data-tab]:focus-visible { outline: 2px solid var(--nav-li
 .tree:hover .flags, .tree.kb .flags, .tree:hover .meta, .tree.kb .meta { margin-left: auto; }
 .tree:hover .flags + .tree-more, .tree.kb .flags + .tree-more, .tree:hover .meta + .tree-more, .tree.kb .meta + .tree-more { margin-left: 0; }
 .tree-more + .tree-more { margin-left: 0; }
+/* Значок последней кнопки строки стоит у края содержимого, как отметка: поле 20 заходит в отступ на половину разницы со значком 13. */
+.tree-more:last-child { margin-right: -3.5px; }
 .tree.dim { color: var(--text-3); }
 .tree-edit { background: var(--surface); box-shadow: inset 0 0 0 1px var(--focus); }
 .tree-rn { flex: 1; min-width: 0; height: 22px; padding: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; user-select: text; -webkit-user-select: text; }
