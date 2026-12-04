@@ -747,3 +747,34 @@ AeroSpace запущен, исполнитель его не выключает 
 ### Рубеж
 
 `check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance"`, код 0, 149 тестов. Код продукта и `Cargo.lock` не менялись: `make check-spikes` не нужен.
+
+## Task 23
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-settings-panel/task-23/`: `head` (код — `51c53bf9`, задача 22), `passports.log`, `bundle.log`, `smoke-conformance.sh`, `smoke.log`, `check-fast.log`. Среда та же, что в задаче 22: встроенный экран, AeroSpace (pid 46478), `dndmode --watch` (pid 87411) и `dndmode --style none` (pid 34403).
+
+### Реестр и рецепты
+
+- `settings-right` и `settings-bottom` (P1.8, `layout`, `p17`) за `settings-left-content`; назначения `settings` × правая — `recipes = ["settings-right"]`, × низ — `recipes = ["settings-bottom"]`; те же пять списков исключений, что в задаче 22 (кнопки окна, начало кнопки воркспейса, тела и значки демо, карточка терминала), дополнены обоими состояниями.
+- Рецепт `settings-right`: `key "Space ,"`, `move` центра, часть 1, `settings` → правая, `focus` правой части 1, `key "j"`, `key "l"`. Образец — `projects-right`: перенос в правую зону без `new_part` кладёт вкладку в её часть 1 (`[demo-list, terminal, settings]`, `active: 3`), `focus` закрепляет, что `j` и `l` уходят в панель настроек. Вглубь `j` ставит курсор на «Оформление», `l` открывает раздел. Центр после переноса — `[terminal, demo-native]`, `active: 2`, как в задаче 22. Правая зона не скрывается: она и есть место панели.
+- Рецепт `settings-bottom`: `hide_zone right` по правилу «Широкие состояния», `key "Space ,"`, `move` центра, часть 1, `settings` → низ, `focus` нижней части 1. Перенос без `new_part` кладёт вкладку в часть 1 низа (`[terminal, settings]`, `active: 2`). Постусловие — состав и фокус; ширина тела и обе колонки проверены по паспорту (ниже), как у `settings-center`: поля ширины у постусловий рецепта нет (`recipe.rs`, `Postconditions`).
+- Постусловия обоих рецептов прошли с первого съёма.
+
+### Паспорта
+
+`passports.log` — `make passports STATES="settings-right settings-bottom"`, код 0: восемь ячеек, два съёма каждой совпали, набор и инвентарь опубликованы; `git status` — перенятые паспорта и `inventory.json` не менялись.
+
+- `settings-right`, тело правой части 1 — 370×606 на `x` 803: `detail.toolbar`, `detail.title` «Оформление», `detail.back` «К разделам»; `row.1`…`row.3` «Системная тема», «Светлая тема», «Тёмная тема» высотой 28 со значком и `.radio`; `note.1`, `section.1.title` «Предпросмотр темы», `chip.1`…`chip.3`, `row.4` «Строка в фокусе» высотой 36. Колонки разделов нет — представление вглубь.
+- `settings-bottom`, тело нижней части 1 — 936×200 на `x` 237 (не меньше 620): `toolbar` «Разделы» и `row.1`, `row.2` колонкой 180, `divider.1`, `detail.toolbar` «Общие» и `row.3`…`row.7` шириной 747 — разделы и содержимое рядом. Часть высотой 236 — класс `ShortBar` (порог 240, `prototype/js/core/shell.js:193`): строки содержимого 36 — две строки текста без высокой строки (у `settings-left-content` те же строки — 42), строки разделов 26. Последняя строка «Показывать внимание других воркспейсов» обрезана краем тела, как и в прототипе.
+
+### Дымовой прогон
+
+`make bundle` — `bundle.log`, код 0. `smoke-conformance.sh` — копия текущего `scripts/e2e/conformance.sh` с теми же тремя отличиями, что в задаче 22 (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`, `STATES=(settings-right settings-bottom)`). Запуск через `with-latin-input.sh`, `smoke.log`, код 3, каталог `target/e2e/conformance/20261205-000528-94953/`.
+
+- Рецепты исполнены на бандле до снимка: «шагов рецепта 5» и «4», «постусловия выполнены».
+- `conform-settings-bottom` — `pass` в четырёх ячейках: `mismatches`, `unjudged` и `covered` пусты.
+- `conform-settings-right` — `fail` в четырёх ячейках только на радиусе `chip.1`…`chip.3`: 999 паспорта против 10 продукта, `unjudged` и `covered` пусты. Это то же расхождение, что у `conform-settings-appearance` (задачи 21 и 21.1): блок предпросмотра один и тот же. Продукт и паспорт не менялись — исполнителю пересъём ради пункта запрещён, решение за владельцем по пункту `.backlog/settings-chip-radius-999-fails-conformance.md`, в который добавлен паспорт `settings-right`.
+- Снимки `dark-normal` просмотрены: справа «Оформление» вглубь с «К разделам», радио-кнопками, пояснением, плашками и строкой в фокусе; внизу колонка разделов и «Общие» с переключателями рядом.
+
+### Рубеж
+
+`check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance"`, код 0, 149 тестов. Код продукта и `Cargo.lock` не менялись: `make check-spikes` не нужен.

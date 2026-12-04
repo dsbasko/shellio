@@ -629,9 +629,11 @@
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-right.json`, `conformance/recipes/settings-bottom.json`
 
-- [ ] состояния `settings-right` и `settings-bottom` с рецептами, назначения `settings` × правая и × низ; `make passports STATES="settings-right settings-bottom"`
-- [ ] дымовой прогон: рецепты исполняются на бандле до снимка
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- ⚠️ рецепты по образцу `projects-right` и `projects-bottom`: перенос без `new_part` в часть 1 зоны и `focus` её; `settings-bottom` начинает с `hide_zone right` по правилу «Широкие состояния» — тело 936 точек, колонки рядом, часть 236 — `ShortBar`, строки обычной высоты; `plugins/settings/src/` не менялся ([журнал](journal/20261203-settings-panel.md), «Task 23»)
+- ⚠️ `conform-settings-right` дымового прогона — `fail` только на радиусе `chip.1`…`chip.3` 999 против 10, как `conform-settings-appearance`: тот же блок предпросмотра; продукт и паспорт не менялись, паспорт добавлен в пункт `.backlog/settings-chip-radius-999-fails-conformance.md` — решение владельца, передача задаче 25 ([журнал](journal/20261203-settings-panel.md), «Task 23»)
+- [x] состояния `settings-right` и `settings-bottom` с рецептами, назначения `settings` × правая и × низ; `make passports STATES="settings-right settings-bottom"`
+- [x] дымовой прогон: рецепты исполняются на бандле до снимка (постусловия выполнены; `conform-settings-bottom` — `pass` в четырёх ячейках, `conform-settings-right` — `fail` только на радиусе плашек, `unjudged` пуст у обоих)
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
 
 ### Task 24: Панель в зонах (этап 5): пункт `zones`
 
@@ -645,6 +647,7 @@
 ### Task 25: Рубеж поверхности «Панель в зонах»
 
 Передача (из задачи 21.1): `conform-settings-appearance` — `fail` радиуса плашек `chip.1`…`chip.3` (999 паспорта против 10 продукта), два варианта слоя в продукте его не устранили; ждёт решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](journal/20261203-settings-panel.md), «Task 21.1»).
+Передача (из задачи 23): то же расхождение радиуса у `conform-settings-right` — блок предпросмотра «Оформления» в правой зоне; `conform-settings-bottom` дымового прогона — `pass` ([журнал](journal/20261203-settings-panel.md), «Task 23»).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2, 4 и 5 и `conform-*` семи новых состояний `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче
