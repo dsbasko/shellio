@@ -2070,15 +2070,16 @@ step_key() {
   }
 }
 
-# Курсор списка панели на строку клавишами j и k: cursor_on <каталог> <sections|content> <строка>. Иначе WHY.
+# Курсор списка панели на строку клавишами j и k: cursor_on <каталог> <sections|content> <строка> [строки]. Порядок
+# строк — видимые строки ui.inspect или, если задан, список строк через пробел (низкий список видит не все). Иначе WHY.
 cursor_on() {
-  local dir="$1" list="$2" want="$3" step=0 ids sel i_sel i_want next
+  local dir="$1" list="$2" want="$3" fixed="${4:-}" step=0 ids sel i_sel i_want next
   ui_read "$profile" "$dir/cursor-$list-$want" inspect || {
     WHY="ui.inspect не прочитан"
     return 1
   }
   while :; do
-    ids="$(list_ids "$list" "$dir/cursor-$list-$want.stdout")"
+    ids="${fixed:-$(list_ids "$list" "$dir/cursor-$list-$want.stdout")}"
     sel="$(list_sel "$list" "$dir/cursor-$list-$want.stdout")"
     [[ "$sel" != "$want" ]] || return 0
     i_sel="$(index_of "$ids" "$sel")"
@@ -2669,10 +2670,11 @@ stub_text() {
 
 # Панель в месте последнего wait_part с клавиатуры: класс и вариант ui.inspect как в query.layout; l — содержимое
 # «Общих», Enter на «Показывать внимание…» дважды — true и false в config list и переключателе, h — разделы;
-# представление по зоне и ширине после l и после h. zone_pass <метка>; итог — в SEEN, расхождение — в failures.
+# представление по зоне и ширине после l и после h; «Оформление» — Enter на «Светлая тема» и «Тёмная тема», выбор в
+# config list и радио-кнопке. zone_pass <метка>; итог — в SEEN, расхождение — в failures.
 SEEN=""
 zone_pass() {
-  local label="$1" dir="$run/zones/$1" want variant flag
+  local label="$1" dir="$run/zones/$1" want variant flag theme
   mkdir -p "$dir"
   want="$(face_want "$P_ZONE" "$P_SIZE" "$P_W")"
   variant="$(variant_want "$P_ZONE" "$P_SIZE")"
@@ -2705,6 +2707,21 @@ zone_pass() {
       failures+=("$label: h: $WHY ($(face_text "$dir/h.stdout"))")
   else
     failures+=("$label: h: $WHY")
+  fi
+  if to_section "$dir" appearance; then
+    for theme in light dark; do
+      if cursor_on "$dir" content "$theme" "system light dark" &&
+        press "$dir" "pick-$theme" list.activate "$K_ENTER"; then
+        wait_conf "$dir/pick-$theme.conf" "theme $theme" values_are "$theme" false ||
+          failures+=("$label: Enter на $theme: $WHY")
+        wait_ui "$dir/pick-$theme.radio" "радио-кнопка $theme" radio_only "$theme" ||
+          failures+=("$label: Enter на $theme: $WHY ($(radio_text "$dir/pick-$theme.radio.stdout"))")
+      else
+        failures+=("$label: Enter на $theme: $WHY")
+      fi
+    done
+  else
+    failures+=("$label: l к «Оформлению»: $WHY")
   fi
   SEEN="${SEEN:+$SEEN; }$label — $P_ZONE $P_SIZE ${P_W}×${P_H}, $want ($variant)"
   log "$item: $label — $P_ZONE $P_SIZE ${P_W}×${P_H}, $want ($variant), расхождений всего ${#failures[@]}"
@@ -2798,7 +2815,7 @@ item_zones() {
 
   core_cmd "$profile" "$dir/to-center" panel move "$SP" --zone center --workspace "$ws" || fatal "$item: $WHY"
   wait_part "$dir/center-back" center "$REV" || fatal "$item: $WHY"
-  conclude "$item" "по query.layout и ui.inspect: $SEEN; в каждом месте класс и вариант ui.inspect как в query.layout, l — «Общие» в содержимом, Enter на «Показывать внимание…» — cross_attention true и false, h — разделы; Ctrl-w z на заглушке — layout.zoom от key, панель развёрнута без заглушки, второй Ctrl-w z вернул заглушку"
+  conclude "$item" "по query.layout и ui.inspect: $SEEN; в каждом месте класс и вариант ui.inspect как в query.layout, l — «Общие» в содержимом, Enter на «Показывать внимание…» — cross_attention true и false, h — разделы, Enter на «Светлая тема» и «Тёмная тема» «Оформления» — выбор в config list и радио-кнопке; Ctrl-w z на заглушке — layout.zoom от key, панель развёрнута без заглушки, второй Ctrl-w z вернул заглушку"
 }
 
 prepare

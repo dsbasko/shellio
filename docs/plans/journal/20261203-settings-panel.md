@@ -781,7 +781,7 @@ AeroSpace запущен, исполнитель его не выключает 
 
 ## Task 24
 
-Итерация 2026-12-05. Сырые данные — `target/runs/20261203-settings-panel/task-24/`: `head` (`7e9ebf03`), `make-copies.py` (копии сценария), `settings-nowm.sh` и `zones-dev.sh`, отладочные прогоны `dev-1.log`…`dev-3.log`, полный прогон `settings-1.log`, рубеж `check-fast-1.log` (до последних правок сценария) и `check-fast.log`. Среда та же, что в задаче 23: встроенный экран, AeroSpace (pid 46478), `dndmode --watch` и `dndmode --style none`. Бандл — `make bundle` задачи 23 (00:05): продукт не менялся с коммита задачи 21 (`git diff --stat 37b29406 HEAD -- crates plugins apps Cargo.lock` пуст).
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-settings-panel/task-24/`: `head` (`7e9ebf03`), `make-copies.py` (копии сценария), `settings-nowm.sh` и `zones-dev.sh`, отладочные прогоны `dev-1.log`…`dev-3.log`, полные прогоны `settings-1.log`…`settings-3.log`, рубежи `check-fast-1.log`…`check-fast-3.log` и `check-fast.log`. Среда та же, что в задаче 23: встроенный экран, AeroSpace (pid 46478), `dndmode --watch` и `dndmode --style none`. Бандл — `make bundle` задачи 23 (00:05): продукт не менялся с коммита задачи 21 (`git diff --stat 37b29406 HEAD -- crates plugins apps Cargo.lock` пуст).
 
 ### Пункт
 
@@ -795,7 +795,7 @@ AeroSpace запущен, исполнитель его не выключает 
 6. терминал справа закрыт, `panel move --zone bottom` — 936×200 `short_bar`, вариант `bar`, колонки;
 7. панель возвращена в центр.
 
-В каждом месте (кроме заглушки) — класс и вариант `ui.inspect` как ждёт таблица плагина для класса `query.layout`, `l` открывает «Общие» (`panel get` — `content`), `Enter` на «Показывать внимание других воркспейсов» дважды — `cross_attention` true и false в `config list` и переключатель вслед, `h` — разделы (`panel get` — `list`); представление проверено после `l` и после `h`. Файл в конце — тот же `dark` и `false`, который ждёт `config-cli`.
+В каждом месте (кроме заглушки) — класс и вариант `ui.inspect` как ждёт таблица плагина для класса `query.layout`, `l` открывает «Общие» (`panel get` — `content`), `Enter` на «Показывать внимание других воркспейсов» дважды — `cross_attention` true и false в `config list` и переключатель вслед, `h` — разделы (`panel get` — `list`); представление проверено после `l` и после `h`. Затем «Оформление»: `Enter` на «Светлая тема» и «Тёмная тема» — выбор в `config list` и радио-кнопка только у выбранной строки. Файл в конце — тот же `dark` и `false`, который ждёт `config-cli`. Порядок строк темы `cursor_on` берёт из списка `system light dark`: низкий список показывает не все строки, а курсор идёт клавишами `j` и `k` по `selected`.
 
 ### Отладка
 
@@ -805,6 +805,8 @@ AeroSpace запущен, исполнитель его не выключает 
 
 ### Прогон и рубеж
 
-- `settings-1.log`: полная копия `settings-nowm.sh` (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`) через `with-latin-input.sh` — код 0, все 21 пункт `pass`, `zones` — 15 с, каталог `target/e2e/settings/20261205-001852-12849/`.
+- `settings-1.log`: полная копия `settings-nowm.sh` (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`) через `with-latin-input.sh` без шага «Оформления» — код 0, все 21 пункт `pass`, `zones` — 15 с, каталог `target/e2e/settings/20261205-001852-12849/`.
+- Шаг «Оформления» добавлен, чтобы «действия разделов с клавиатуры в каждой зоне» покрывали оба раздела. `settings-2.log` (`target/e2e/settings/20261205-002403-23505/`): внизу `cursor_on` не нашёл строк `light` и `dark` среди видимых. `ui.inspect` внизу (`zones/bottom/cursor-content-light.stdout`): `content` — `VirtualList` 755×14 на `y` 185, `count` 3, `max_offset` 64, видима одна строка `system`; над ним `note` 755×38, `preview.title` 755×30, плашки и `preview.row` 755×36 — неподвижно. У прототипа строки, пояснение (`note.1`), «Предпросмотр темы», плашки и «Строка в фокусе» стоят в одном `K.scroll` (`prototype/js/plugins/settings.js:241`, `:255`) и прокручиваются вместе. Состояния прототипа для «Оформления» внизу нет, поэтому сверка этого не видела.
+- `settings-3.log` (`target/e2e/settings/20261205-002624-36420/`, код 3): с порядком строк из списка выбор внизу дошёл до `config list` (`light`, затем `dark`), но радио-кнопок строк `system` и `dark` (затем `light`) в окне нет — список показывает одну строку. `zones` — `fail` только внизу на радио-кнопках, остальные 20 пунктов `pass`. Пункт не ослаблялся: панель обязана быть удобной в каждой зоне, а одна строка из трёх — нет. Исправление в продукте — задача 25.
 - Вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — тест каркаса ждал 20 обязательных пунктов и `zones` необязательным; `docs/build.md` — описание пункта `zones` в абзаце `settings.sh`.
-- `check-fast.log` — `make check-fast PKGS="shellio-e2e"` после последних правок сценария, код 0, 190 тестов.
+- `check-fast.log` — `make check-fast PKGS="shellio-e2e"` после последних правок сценария, код 0, 190 тестов (`check-fast-1.log`…`check-fast-3.log` — прогоны после промежуточных правок, все код 0).
