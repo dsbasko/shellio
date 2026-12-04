@@ -127,6 +127,20 @@ fn ground(zone: Zone) -> FilterGround {
     }
 }
 
+/// Подложка тела в зоне: колонка навигатора плоская и красится фоном окна (`.panel.flat` без
+/// заливки над `--chrome`), плитка остальных зон — цветом панели.
+fn root_spec(zone: Zone) -> SurfaceSpec {
+    SurfaceSpec {
+        fill: match ground(zone) {
+            FilterGround::Column => SurfaceFill::Chrome,
+            FilterGround::Plate => SurfaceFill::Panel,
+        },
+        line: false,
+        radius: SurfaceRadius::None,
+        layer: FocusLayer::Plain,
+    }
+}
+
 /// Показан ли курсор клавиатуры: панель с фокусом, последний ввод окна — клавиатура, и ввод не
 /// держит строка фильтра (`focused && St.kbNav` и `.tree.kb` прототипа).
 fn cursor_shown(focused: bool, keyboard: bool, typing: bool) -> bool {
@@ -382,16 +396,7 @@ struct TreeView {
 
 impl TreeView {
     fn new(ctx: &ViewCtx<'_>, lists: Rc<RefCell<Lists>>) -> TreeView {
-        let root = Surface::new(
-            ctx.app,
-            ctx.theme,
-            SurfaceSpec {
-                fill: SurfaceFill::Panel,
-                line: false,
-                radius: SurfaceRadius::None,
-                layer: FocusLayer::Plain,
-            },
-        );
+        let root = Surface::new(ctx.app, ctx.theme, root_spec(Zone::Center));
         let screen = Screen::new(&mut lists.borrow_mut(), ctx.projections.clone());
         let app = *ctx.app;
         let shared = Rc::new_cyclic(|weak: &Weak<Shared>| {
@@ -518,6 +523,7 @@ impl PluginView for TreeView {
     fn adapt(&mut self, geometry: &Geometry, presentation: &Presentation) {
         self.shared.size.set((geometry.width, geometry.height));
         let ground = ground(geometry.zone);
+        self.shared.root.set_spec(root_spec(geometry.zone));
         self.shared.tree.set_ground(ground);
         self.shared.bottom.set_ground(ground);
         self.shared.screen.borrow_mut().set_pane(
@@ -691,6 +697,22 @@ mod tests {
         assert_eq!(ground(Zone::Left), FilterGround::Column);
         for zone in [Zone::Right, Zone::Center, Zone::Bottom] {
             assert_eq!(ground(zone), FilterGround::Plate, "{zone:?}");
+        }
+    }
+
+    #[test]
+    fn body_takes_the_window_fill_in_the_column_and_the_panel_fill_elsewhere() {
+        assert_eq!(root_spec(Zone::Left).fill, SurfaceFill::Chrome);
+        for zone in [Zone::Right, Zone::Center, Zone::Bottom] {
+            assert_eq!(root_spec(zone).fill, SurfaceFill::Panel, "{zone:?}");
+        }
+        for zone in [Zone::Left, Zone::Right, Zone::Center, Zone::Bottom] {
+            let spec = root_spec(zone);
+            assert_eq!(
+                (spec.line, spec.radius, spec.layer),
+                (false, SurfaceRadius::None, FocusLayer::Plain),
+                "{zone:?}"
+            );
         }
     }
 

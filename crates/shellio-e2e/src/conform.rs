@@ -574,6 +574,13 @@ impl Judge<'_> {
         }
     }
 
+    /// Часть — колонка навигатора: её тело в продукте — [`COLUMN_BODY`].
+    fn column(&self, ck: &str) -> bool {
+        self.product
+            .keyed(&format!("{ck}.body"))
+            .is_some_and(|n| n.class == COLUMN_BODY)
+    }
+
     fn passport_element(&self, ck: &str) -> Option<&Element> {
         self.passport.elements.iter().find(|e| e.ck == ck)
     }
@@ -803,7 +810,14 @@ impl Judge<'_> {
             | Judgement::ByFrames
             | Judgement::ByChildren
             | Judgement::NotDrawn
-            | Judgement::RingAsLine => self.color(ck, Field::Fill, element.fill, style.fill),
+            | Judgement::RingAsLine => {
+                self.color(ck, Field::Fill, element.fill, style.fill);
+                // Фон колонки навигатора на экране рисует тело панели — вид без ключа поверх
+                // плоского контейнера, чью заливку несёт узел: видимый фон судит и снимок.
+                if element.fill.is_some_and(|fill| fill.a >= 1.0) && self.column(ck) {
+                    self.snapshot(ck, Field::Fill, SnapshotKind::Region);
+                }
+            }
         }
         match fields::judgement(element, Field::Shadow) {
             Judgement::RingAsLine => {

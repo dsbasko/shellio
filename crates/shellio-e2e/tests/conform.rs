@@ -2151,6 +2151,53 @@ fn part_veil_under_the_sheet_is_judged_with_the_scrim_share() {
     assert_eq!(flagged(&undimmed), parts);
 }
 
+/// Фон колонки навигатора судит и снимок: заливку узла части несёт плоский контейнер, а на
+/// экране фон рисует тело панели без ключа. Тело цвета панели над фоном окна — расхождение
+/// заливки, фон окна — нет; у части без тела колонки заливка снимком не судится.
+#[test]
+fn navigator_column_fill_is_judged_by_the_snapshot() {
+    let state = "navigator-left";
+    let part = "zone.left.part.1";
+    let checked = |report: &Report| {
+        report
+            .snapshot
+            .iter()
+            .any(|c| c.ck == part && c.field == Field::Fill && c.kind == SnapshotKind::Region)
+    };
+    let flagged = |staged: &Staged| {
+        staged
+            .mismatches
+            .iter()
+            .any(|m| m.ck == part && m.field == Field::Fill)
+    };
+    for cell in CELLS {
+        let passport = passport(state, cell);
+        let fill = element(&passport, part)
+            .fill
+            .unwrap_or_else(|| panic!("{cell}: у части нет заливки"));
+        let window = [fill.r, fill.g, fill.b];
+        let plate = window.map(|c| if c > 127 { c - 40 } else { c + 40 });
+        let plain = mirror(&passport);
+        let (report, staged) = staged_in(state, &passport, &plain, plate);
+        assert!(!checked(&report), "{cell}");
+        assert!(!flagged(&staged), "{cell}");
+        let mut column = plain.clone();
+        for n in column["components"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("узлы"))
+        {
+            if n["ck"].as_str() == Some(&format!("{part}.body")) {
+                n["class"] = json!("ColumnBody");
+            }
+        }
+        let (report, staged) = staged_in(state, &passport, &column, window);
+        assert!(checked(&report), "{cell}");
+        assert!(!flagged(&staged), "{cell}: {:#?}", staged.mismatches);
+        let (_, staged) = staged_in(state, &passport, &column, plate);
+        assert!(flagged(&staged), "{cell}");
+    }
+}
+
 /// Закрытие поля снимка: плашка и вид закрытия или `None`, если поле не закрыто.
 fn cover_of(staged: &Staged, (ck, field): (&str, Field)) -> Option<(String, Cover)> {
     staged
