@@ -666,3 +666,28 @@ AeroSpace запущен, исполнитель его не выключает 
 - `check-fast-1.log` — код 2: `codes::settings_scenario_writes_result_json_without_a_bundle` ждал 11 обязательных пунктов. Тест (вне списка файлов) теперь ждёт 20 и необязательный `zones`.
 - `check-fast.log` — `make check-fast PKGS="shellio-e2e"`, код 0, 190 тестов.
 
+## Task 21
+
+Итерация 2026-12-04, 22:48–23:10. Сырые данные — `target/runs/20261203-settings-panel/task-21/`: `head` (код — `dbaf707c`, задача 20), `bundle.log`, `smoke-conformance.sh`, `smoke.log`, `smoke.dir`, `check.log`. Среда та же, что в задаче 10: AeroSpace (pid 46478), внешний экран, `dndmode --watch` (pid 87411) и `dndmode --style none` (pid 34403).
+
+### Правки продукта
+
+- Вес подписей строки контекста (передача задачи 17). `ContextItem::Text` получил поле `strong`: `true` — вес 500 (`<b style="font-weight:500">`, «Выбрано: N» каталога проектов), `false` — обычный вес шрифта `body` (`<span>` в `K.ctx`). Строки контекста настроек (`title_bar`) — `strong: false`. Отвергнут новый вариант `ContextItem::Label`: разборы частей в `context_bar.rs` (узлы `ui.inspect` и раскладка) кончаются `_ => {}`, и вариант без своей ветки молча потерял бы узел и кадр. Проверка `strong: false` у обеих строк контекста добавлена в тест `side_zone_goes_deep_from_the_list_to_the_content` (`plugins/settings/src/view/tests.rs`).
+- Радиус `Chip` (передача задачи 18) не устранён. Первая попытка — токен `--r-pill` (999) без `.min(CHIP_HEIGHT / 2)`, как у плашки категории палитры (`command_palette/view.rs:880`, паспорт `palette-tab-narrowed` — 999). Первый дымовой прогон дал `pass`, но на снимке (`20261204-230017-30111/conform-settings-appearance/*/2.png`) плашек нет вовсе: `layer::set_radius` включает `masksToBounds`, и слой с радиусом больше половины стороны не рисует ни подложку, ни подпись; сверка этого не видит — радиус и кадры читает `ui.inspect`, заливка плашки по снимку не судится. Приведение возвращено, плашки видны (`20261204-230553-39478/`, второй прогон). Отвергнуто: приведение пиксельного радиуса к половине стороны в съёмщике `cdp.rs` (как уже сделано для процентов) — меняет паспорта `settings-appearance` и `palette-tab-narrowed`, а пересъём ради прохождения пункта плану запрещён; радиус 999 в `ui.inspect` при нарисованных 10 — чтение не того, что на экране. Передача — задаче 21.1; плашка палитры — пункт `.backlog/palette-category-pill-radius-999-may-hide-badge.md`.
+- Ширина `Chip` (передача задачи 18). Подпись набирается `style::typeset_text` — с парным кернингом шрифта, как в браузере, — вместо `spaced_text(…, 0.0)`, который кернинг снимал; `Chip::width` больше не округляет вверх. Замер и отрисовка идут по одной строке, поэтому обрезки задачи 11 нет: `truncated` подписей плашек в прогоне — `false`. Пункт `.backlog/crumb-chip-width-measured-with-kerning.md` о плашках строки крошек остаётся.
+- Пустое состояние (передача задачи 19). `EmptyCard.icon` — `Option<&'static str>`: `None` — значка нет, узла `.icon` нет, `empty_layout` (новый аргумент `icon`) не отводит место значку, заголовок стоит от поля блока. Новая чистая `empty_block_height(icon, line, hint, rows)` даёт высоту блока; `empty_layout` считает ею же. Плагин `settings`: карточки без значка (константа `EMPTY_ICON` удалена), `Heights.empty` = `empty_block_height(false, body, None, 1)` = 90, обе пустые выдачи — место этой высоты от верха под строкой контекста (`min` с местом). Каталог проектов и пустая рабочая область — `Some(значок)`, вид прежний. Тесты: `block_without_an_icon_starts_with_the_title` (90, заголовок на 16, кнопка на 48; с значком и пояснением — 158, как у пустой рабочей области), пустая выдача в `empty_results_show_their_card_with_the_plain_clear_button`.
+
+Файлы вне списка задачи (у задачи «Рубеж» списка нет): `crates/shellio-appkit/src/{context_bar,chip,empty_state,lib}.rs`, `plugins/settings/src/view.rs` и тесты, `plugins/projects/src/view.rs`, `apps/shellio/src/empty_workbench.rs`. Прототип, реестр, паспорта и `crates/shellio-conformance` не менялись.
+
+### Проверки
+
+- `cargo clippy` пакетов `shellio-appkit`, `plugin-settings`, `plugin-projects`, `shellio` — без предупреждений; тесты `shellio-appkit`, `plugin-settings`, `plugin-projects` — код 0.
+- `make bundle` — `bundle.log`, код 0.
+- Дымовой прогон 1 — копия `smoke-conformance.sh` задачи 19 с `STATES=(settings-center settings-appearance settings-filter-empty)`, под `with-latin-input.sh`, `smoke.log`, код 0, каталог `target/e2e/conformance/20261204-230017-30111/`: все три `pass` в четырёх ячейках, расхождений нижней зоны сцены в `dark-high` (задачи 17 и 18) нет; но у `settings-appearance` плашки на снимке пропали (радиус 999, см. выше). Пустая выдача на снимке `settings-filter-empty` — заголовок и кнопка под строкой контекста, место ниже блока — фон тела.
+- `make bundle` после возврата приведения радиуса — `bundle-2.log`, код 0. Дымовой прогон 2 — `smoke-2-conformance.sh` с `STATES=(settings-appearance)`, `smoke-2.log`, код 3, каталог `target/e2e/conformance/20261204-230553-39478/`: `conform-settings-appearance` — `fail`, по 3 расхождения в ячейке, только радиус `chip.1`…`chip.3` 999 против 10; кадры плашек и подписей после набора с кернингом — в допуске, плашки на снимке видны.
+- `make check` (23:01–23:03) — `check.log`, код 0, 2666 тестов; прогон шёл с радиусом 999, возврат приведения — та же строка, что до задачи, тесты `chip` после него — код 0.
+
+### Деление
+
+Полный `make e2e` при запущенном AeroSpace судится копиями восьми сценариев; в задаче 10 копии шли 32 минуты, `settings.sh` с тех пор вырос с 11 до 20 обязательных пунктов. К 23:10 до конца итерации оставалось меньше 45 минут, а фоновая работа смену итерации не переживает. Остаток — задача 21.1.
+

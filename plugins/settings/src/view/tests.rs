@@ -135,7 +135,13 @@ fn side_zone_goes_deep_from_the_list_to_the_content() {
     );
     // Узкая плитка: «К разделам» — плоская малая кнопка строки раздела.
     let bar = face.content_bar();
-    assert_eq!(bar.left.len(), 1);
+    // Подписи строк контекста — обычного веса, как `<span>` в `K.ctx` прототипа.
+    for title in [&face.sections_bar().left, &bar.left] {
+        assert!(
+            matches!(title.as_slice(), [ContextItem::Text { strong: false, .. }]),
+            "{title:?}"
+        );
+    }
     let [ContextItem::Named { key, button }] = bar.right.as_slice() else {
         panic!("справа одна кнопка «К разделам»: {:?}", bar.right);
     };
@@ -343,21 +349,24 @@ fn empty_results_show_their_card_with_the_plain_clear_button() {
     let (face, placed) = frames_at(&filtered, &at);
     assert!(face.sections.is_empty() && face.rows.is_empty());
     assert_eq!(placed.sections, None);
+    // Пустая выдача — место высотой блока от верха под строкой контекста, как `.empty` в
+    // прокрутке (паспорт `settings-filter-empty`: 755×90 на `y` строки контекста + 34).
+    let block = Heights::of(LINES, &face).empty;
+    assert_eq!(block, 90.0);
     assert_eq!(
         placed.sections_empty,
-        Some(Frame::new(
-            0.0,
-            CONTEXT_HEIGHT,
-            SECTIONS_COLUMN,
-            600.0 - CONTEXT_HEIGHT
-        ))
+        Some(Frame::new(0.0, CONTEXT_HEIGHT, SECTIONS_COLUMN, block))
     );
-    assert!(placed.content_empty.is_some());
+    let content = placed.content_empty.unwrap();
+    assert_eq!((content.y, content.height), (CONTEXT_HEIGHT, block));
     assert_eq!(placed.content, None);
+    let (_, low) = frames_at(&filtered, &geometry(Zone::Bottom, 900.0, 100.0));
+    assert_eq!(low.content_empty.unwrap().height, 100.0 - CONTEXT_HEIGHT);
     for (card, title) in [
         (sections_empty_card(), NO_SECTION),
         (content_empty_card(), NO_ROWS),
     ] {
+        assert_eq!(card.icon, None);
         assert_eq!(card.title, title);
         assert_eq!(card.hint, "");
         let [action] = card.actions.as_slice() else {

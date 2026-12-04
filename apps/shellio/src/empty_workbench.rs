@@ -98,7 +98,7 @@ pub fn card(keymap: Option<&Keymap>) -> EmptyCard {
         })
         .collect();
     EmptyCard {
-        icon: ICON,
+        icon: Some(ICON),
         title: TITLE.to_owned(),
         hint: HINT.to_owned(),
         actions,
@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn card_lists_three_actions_with_the_keys_of_the_prototype() {
         let card = card(Some(&defaults()));
-        assert_eq!((card.icon, card.title.as_str()), (ICON, TITLE));
+        assert_eq!((card.icon, card.title.as_str()), (Some(ICON), TITLE));
         assert_eq!(card.hint, HINT);
         let titles: Vec<&str> = card.actions.iter().map(|a| a.title.as_str()).collect();
         assert_eq!(titles, ["Терминал", "Агент", "nvim"]);

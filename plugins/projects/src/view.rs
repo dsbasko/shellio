@@ -285,6 +285,7 @@ pub fn bar_state(face: &Face) -> (ContextBarState, BarKey) {
                     ContextItem::Text {
                         key: "count".to_owned(),
                         text: format!("Выбрано: {selected}"),
+                        strong: true,
                     },
                     ContextItem::Button(bar_button(
                         "clear",
@@ -521,7 +522,7 @@ pub fn detail_state(face: &Face) -> FactSheetState {
 /// Карточка пустого состояния.
 fn empty_card(blank: &Blank) -> EmptyCard {
     EmptyCard {
-        icon: blank.icon,
+        icon: Some(blank.icon),
         title: blank.title.to_owned(),
         hint: blank.hint.to_owned(),
         actions: blank
@@ -1828,7 +1829,8 @@ mod tests {
             state.left[0],
             ContextItem::Text {
                 key: "count".into(),
-                text: "Выбрано: 2".into()
+                text: "Выбрано: 2".into(),
+                strong: true,
             }
         );
         assert_eq!(button_ids(&state.left)[0].1, "Снять выбор");

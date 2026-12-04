@@ -91,12 +91,11 @@ impl Chip {
         &self.plate
     }
 
-    /// Ширина плашки по набору подписи, округлённая вверх до целой точки. Набор меряется по той
-    /// строке, которую рисует поле: интервал `NSKern` 0 выключает кернинг шрифта, и строка без
-    /// атрибутов была бы уже нарисованной.
+    /// Ширина плашки по набору подписи без округления, как у `.chip` прототипа. Набор меряется
+    /// по той строке, которую рисует поле: с парным кернингом шрифта, как в браузере.
     #[must_use]
     pub fn width(&self) -> f64 {
-        crumb_bar::chip_width(self.field.attributedStringValue().size().width).ceil()
+        crumb_bar::chip_width(self.field.attributedStringValue().size().width)
     }
 
     #[must_use]
@@ -167,10 +166,11 @@ impl Chip {
         self.field.setFont(Some(&font));
         self.field.setTextColor(Some(&color));
         self.field
-            .setAttributedStringValue(&style::spaced_text(&text, &font, &color, 0.0));
+            .setAttributedStringValue(&style::typeset_text(&text, &font, &color, 0.0));
         if let Some(fill) = self.plate.layer() {
             without_actions(|| {
                 layer::set_fill(&fill, paint.fill);
+                // Слой с обрезкой по краю и радиусом больше половины высоты плашку не рисует.
                 layer::set_radius(&fill, theme.metrics.radius.pill.min(CHIP_HEIGHT / 2.0));
             });
         }

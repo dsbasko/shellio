@@ -19,7 +19,7 @@ use shellio_appkit::{
     ContextBar, ContextBarIntent, ContextBarState, ContextItem, EmptyAction, EmptyCard, EmptyKeyed,
     EmptyState, FocusLayer, Frame, InspectNode, ItemControl, ItemIntent, ItemList, ItemListState,
     ItemRow, OverviewLines, Piece, RowHeight, Rule, Surface, SurfaceFill, SurfaceRadius,
-    SurfaceSpec, caption_height, item_list_row_height,
+    SurfaceSpec, caption_height, empty_block_height, item_list_row_height,
 };
 use shellio_layout::{Geometry, SizeClass};
 use shellio_plugin_api::{Presentation, Projections, SettingsProjection, ZonesProjection};
@@ -54,8 +54,6 @@ pub const PREVIEW_PAD: f64 = 12.0;
 pub const CHIP_GAP: f64 = 3.585_937_5;
 /// Отступ заголовка `.sec` сверху (`margin-top: 4px`).
 pub const SECTION_MARGIN: f64 = 4.0;
-/// Значок пустой выдачи фильтра.
-const EMPTY_ICON: &str = "filter";
 /// Id кнопки «К разделам» строки раздела.
 const BACK_BUTTON: &str = "back";
 
@@ -396,7 +394,7 @@ fn item_row(row: &Row) -> ItemRow {
 
 fn empty_card(title: &str) -> EmptyCard {
     EmptyCard {
-        icon: EMPTY_ICON,
+        icon: None,
         title: title.to_owned(),
         hint: String::new(),
         actions: vec![EmptyAction {
@@ -426,6 +424,7 @@ fn title_bar(label: &str, right: Vec<ContextItem>) -> ContextBarState {
         left: vec![ContextItem::Text {
             key: "title".to_owned(),
             text: label.to_owned(),
+            strong: false,
         }],
         right,
     }
@@ -562,6 +561,8 @@ pub struct Heights {
     pub preview_row: f64,
     pub note: f64,
     pub section: f64,
+    /// Пустая выдача: блок без значка и пояснения с одной кнопкой «Сбросить фильтр».
+    pub empty: f64,
 }
 
 impl Heights {
@@ -573,6 +574,7 @@ impl Heights {
             preview_row: item_list_row_height(lines, preview_state().height),
             note: caption_height(CaptionKind::Note, lines.caption),
             section: caption_height(CaptionKind::Section, lines.caption),
+            empty: empty_block_height(false, lines.body, None, 1),
         }
     }
 
@@ -636,11 +638,11 @@ pub fn frames(face: &Face, heights: Heights, width: f64, height: f64) -> Frames 
     let mut frames = Frames::default();
     if face.shows_sections() {
         frames.sections_bar = Some(Frame::new(0.0, 0.0, column, bar));
-        let under = Some(Frame::new(0.0, bar, column, room));
+        // Пустая выдача стоит от верха места своей высотой, как `.empty` в прокрутке прототипа.
         if face.sections.is_empty() {
-            frames.sections_empty = under;
+            frames.sections_empty = Some(Frame::new(0.0, bar, column, heights.empty.min(room)));
         } else {
-            frames.sections = under;
+            frames.sections = Some(Frame::new(0.0, bar, column, room));
         }
     }
     if face.layout.columns.is_some() {
@@ -650,7 +652,12 @@ pub fn frames(face: &Face, heights: Heights, width: f64, height: f64) -> Frames 
         let content_width = width - content_x;
         frames.content_bar = Some(Frame::new(content_x, 0.0, content_width, bar));
         if face.rows.is_empty() {
-            frames.content_empty = Some(Frame::new(content_x, bar, content_width, room));
+            frames.content_empty = Some(Frame::new(
+                content_x,
+                bar,
+                content_width,
+                heights.empty.min(room),
+            ));
         } else if face.extras() {
             #[expect(clippy::cast_precision_loss, reason = "строк раздела единицы")]
             let rows = face.rows.len() as f64 * heights.content_row;

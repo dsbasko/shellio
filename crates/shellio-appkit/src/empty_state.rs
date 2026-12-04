@@ -99,8 +99,8 @@ impl EmptyAction {
 /// Что показывает пустое состояние.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmptyCard {
-    /// Имя значка набора прототипа.
-    pub icon: &'static str,
+    /// Имя значка набора прототипа; `None` — значка нет (`K.empty` без `icon`).
+    pub icon: Option<&'static str>,
     pub title: String,
     /// Пояснение под заголовком; пустое — строки нет.
     pub hint: String,
@@ -112,7 +112,8 @@ pub struct EmptyCard {
 pub struct EmptyFrames {
     /// Блок с полями: по центру места.
     pub block: Frame,
-    pub icon: Frame,
+    /// Значок; `None` — карточка без значка.
+    pub icon: Option<Frame>,
     pub title: Frame,
     pub hint: Option<Frame>,
     /// Кнопки по порядку действий.
@@ -131,14 +132,29 @@ pub fn empty_action_width(kind: ButtonKind, title: f64, keys: &[f64]) -> f64 {
     button_width(kind, title, keys)
 }
 
+/// Высота блока с полями: значок, если он есть, заголовок высотой строки `line`, пояснение высотой
+/// `hint` и `rows` рядов кнопок. Место такой высоты ставит блок от своего верха, как `.empty` в
+/// прокрутке прототипа.
+pub fn empty_block_height(icon: bool, line: f64, hint: Option<f64>, rows: usize) -> f64 {
+    let icon_height = if icon { ICON + ICON_MARGIN + GAP } else { 0.0 };
+    let rows_height = match rows {
+        0 => 0.0,
+        count => {
+            ACTIONS_MARGIN + GAP + BUTTON_HEIGHT * count as f64 + ACTIONS_GAP * (count - 1) as f64
+        }
+    };
+    2.0 * PAD + icon_height + line + hint.map_or(0.0, |height| GAP + height) + rows_height
+}
+
 /// Раскладка пустого состояния в месте `width`×`height`: блок по ширине самой широкой части с
-/// полями стоит по центру места, части — друг под другом по центру блока. `title` — ширина набора
-/// заголовка, `line` — высота его строки, `hint` — ширина и высота набора пояснения не шире
-/// [`empty_hint_limit`], `actions` — ширины кнопок. Кнопки, которым нет места в ряду, переходят в
-/// следующий ряд.
+/// полями стоит по центру места, части — друг под другом по центру блока. `icon` — есть ли значок,
+/// `title` — ширина набора заголовка, `line` — высота его строки, `hint` — ширина и высота набора
+/// пояснения не шире [`empty_hint_limit`], `actions` — ширины кнопок. Кнопки, которым нет места в
+/// ряду, переходят в следующий ряд.
 pub fn empty_layout(
     width: f64,
     height: f64,
+    icon: bool,
     title: f64,
     line: f64,
     hint: Option<(f64, f64)>,
@@ -167,16 +183,13 @@ pub fn empty_layout(
     let content = rows
         .iter()
         .map(|row| span(row))
-        .chain([ICON, title, hint.map_or(0.0, |(width, _)| width)])
+        .chain([
+            if icon { ICON } else { 0.0 },
+            title,
+            hint.map_or(0.0, |(width, _)| width),
+        ])
         .fold(0.0, f64::max);
-    let rows_height = match rows.len() {
-        0 => 0.0,
-        count => {
-            ACTIONS_MARGIN + GAP + BUTTON_HEIGHT * count as f64 + ACTIONS_GAP * (count - 1) as f64
-        }
-    };
-    let hint_height = hint.map_or(0.0, |(_, height)| GAP + height);
-    let block_height = 2.0 * PAD + ICON + ICON_MARGIN + GAP + line + hint_height + rows_height;
+    let block_height = empty_block_height(icon, line, hint.map(|(_, height)| height), rows.len());
     let block = Frame::new(
         (width - content - 2.0 * PAD) / 2.0,
         (height - block_height) / 2.0,
@@ -184,10 +197,10 @@ pub fn empty_layout(
         block_height,
     );
     let centered = |part: f64| block.x + (block.width - part) / 2.0;
-    let icon = Frame::new(centered(ICON), block.y + PAD, ICON, ICON);
+    let icon = icon.then(|| Frame::new(centered(ICON), block.y + PAD, ICON, ICON));
     let title = Frame::new(
         centered(title),
-        icon.y + ICON + ICON_MARGIN + GAP,
+        icon.map_or(block.y + PAD, |icon| icon.y + ICON + ICON_MARGIN + GAP),
         title,
         line,
     );
@@ -390,10 +403,9 @@ impl EmptyState {
             inspect::frame_of(view.convertRect_toView(ns_rect(parts.block.get()), None)),
         );
         frame.facts.visible &= root.facts.visible;
-        let mut nodes = vec![
-            root,
-            keyed(frame, ""),
-            keyed(
+        let mut nodes = vec![root, keyed(frame, "")];
+        if let Some(name) = card.icon {
+            nodes.push(keyed(
                 inspect::node(
                     &format!("{block}.icon"),
                     "Icon",
@@ -402,19 +414,19 @@ impl EmptyState {
                     None,
                     None,
                 )
-                .with_icon(card.icon, ICON, tint),
+                .with_icon(name, ICON, tint),
                 "icon",
+            ));
+        }
+        nodes.push(keyed(
+            inspect::typeset_node(
+                &format!("{block}.title"),
+                "EmptyTitle",
+                &block,
+                &parts.title,
             ),
-            keyed(
-                inspect::typeset_node(
-                    &format!("{block}.title"),
-                    "EmptyTitle",
-                    &block,
-                    &parts.title,
-                ),
-                "title",
-            ),
-        ];
+            "title",
+        ));
         if !parts.hint.isHidden() {
             nodes.push(keyed(
                 inspect::typeset_node(&format!("{block}.hint"), "EmptyHint", &block, &parts.hint),
@@ -493,9 +505,12 @@ impl EmptyState {
         let card = model.card.borrow();
         let parts = view.ivars();
         let description = NSString::from_str(&card.title);
-        parts
-            .icon
-            .setImage(icon::image(card.icon, ICON, &description).as_deref());
+        parts.icon.setImage(
+            card.icon
+                .and_then(|name| icon::image(name, ICON, &description))
+                .as_deref(),
+        );
+        parts.icon.setHidden(card.icon.is_none());
         parts
             .icon
             .setContentTintColor(Some(&layer::ns_color(theme.colors.text_3)));
@@ -868,9 +883,14 @@ impl EmptyView {
                 empty_action_width(kind(index), title.width, &keys)
             })
             .collect();
+        let has_icon = parts
+            .owner
+            .call(|model| model.card.borrow().icon.is_some())
+            .unwrap_or(false);
         let frames = empty_layout(
             size.width,
             size.height,
+            has_icon,
             width_of(&parts.title),
             line.0,
             hint,
@@ -884,7 +904,9 @@ impl EmptyView {
             )
         };
         parts.block.set(frames.block);
-        parts.icon.setFrame(aligned(frames.icon));
+        if let Some(icon) = frames.icon {
+            parts.icon.setFrame(aligned(icon));
+        }
         parts
             .title
             .setFrame(style::label_field_rect(self, frames.title));
@@ -975,6 +997,7 @@ mod tests {
         let frames = empty_layout(
             936.0,
             640.0,
+            true,
             147.953_125,
             18.0,
             Some((320.0, 32.0)),
@@ -988,7 +1011,13 @@ mod tests {
             441.773_437_5,
             158.0
         ));
-        assert!(near(frames.icon, 693.992_188 - x, 304.0 - y, 22.0, 22.0));
+        assert!(near(
+            frames.icon.unwrap(),
+            693.992_188 - x,
+            304.0 - y,
+            22.0,
+            22.0
+        ));
         assert!(near(
             frames.title,
             631.019_531 - x,
@@ -1030,13 +1059,31 @@ mod tests {
     /// полей.
     #[test]
     fn block_shrinks_to_its_parts_and_the_hint_keeps_its_limit() {
-        let frames = empty_layout(400.0, 200.0, 100.0, 18.0, None, &[]);
+        let frames = empty_layout(400.0, 200.0, true, 100.0, 18.0, None, &[]);
         assert_eq!(frames.block, Frame::new(134.0, 59.0, 132.0, 82.0));
         assert_eq!(frames.hint, None);
         assert!(frames.actions.is_empty());
         assert_eq!(empty_hint_limit(936.0), 320.0);
         assert_eq!(empty_hint_limit(200.0), 168.0);
         assert_eq!(empty_hint_limit(10.0), 0.0);
+    }
+
+    /// Паспорт `settings-filter-empty`: место высотой блока 755×90 под строкой контекста, блок
+    /// без значка от верха места, заголовок через поле 16, кнопка через промежутки 4 и 10.
+    #[test]
+    fn block_without_an_icon_starts_with_the_title() {
+        let height = empty_block_height(false, 18.0, None, 1);
+        assert_eq!(height, 90.0);
+        let frames = empty_layout(755.0, height, false, 120.0, 18.0, None, &[110.0]);
+        assert_eq!(frames.icon, None);
+        assert_eq!(frames.block.y, 0.0);
+        assert_eq!(frames.block.height, 90.0);
+        assert_eq!(frames.title.y, 16.0);
+        assert_eq!(frames.actions[0].y, 48.0);
+        assert_eq!(
+            empty_block_height(true, 18.0, Some(32.0), 1),
+            frames.block.height + 22.0 + 6.0 + 4.0 + 4.0 + 32.0
+        );
     }
 
     /// Пояснение пустого каталога Home (300,8 точки) при пределе 320 набирается одной строкой без
@@ -1053,7 +1100,7 @@ mod tests {
     /// стоят по центру блока.
     #[test]
     fn actions_wrap_into_rows_of_the_place_width() {
-        let frames = empty_layout(240.0, 300.0, 100.0, 18.0, None, &[100.0, 100.0, 60.0]);
+        let frames = empty_layout(240.0, 300.0, true, 100.0, 18.0, None, &[100.0, 100.0, 60.0]);
         assert_eq!(frames.block.width, 238.0);
         assert_eq!(
             frames.block.height,

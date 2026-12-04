@@ -93,8 +93,13 @@ pub struct Segment {
 pub enum ContextItem {
     /// Сегменты `K.seg`; `key` — имя группы в узлах и ключах сверки.
     Segments { key: String, items: Vec<Segment> },
-    /// Подпись весом 500 (`<b style="font-weight:500">`); `key` — её имя.
-    Text { key: String, text: String },
+    /// Подпись цвета `text`; `key` — её имя. `strong` — вес 500 (`<b style="font-weight:500">`),
+    /// иначе обычный вес (`<span>`).
+    Text {
+        key: String,
+        text: String,
+        strong: bool,
+    },
     /// Малая кнопка `.btn.small`; с пустой подписью — кнопка-значок `.btn.only` 22×22.
     Button(BarButton),
     /// Кнопка со своим ключом сверки `<основа>.<key>` вне счёта `button.<n>`: компактная кнопка
@@ -745,8 +750,12 @@ impl ContextBar {
                         }
                     }
                 }
-                (ContextItem::Text { .. }, Part::Text(field)) => {
-                    set(field, &strong, theme.colors.text);
+                (ContextItem::Text { strong: heavy, .. }, Part::Text(field)) => {
+                    set(
+                        field,
+                        if *heavy { &strong } else { &body },
+                        theme.colors.text,
+                    );
                 }
                 (
                     ContextItem::Crumbs { .. },

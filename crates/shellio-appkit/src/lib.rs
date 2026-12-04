@@ -179,7 +179,7 @@ pub use crumb_bar::{
 pub use display_ticks::DisplayTicks;
 pub use empty_state::{
     EmptyAction, EmptyCard, EmptyFrames, EmptyKeyed, EmptyPlate, EmptyState, empty_action_width,
-    empty_hint_limit, empty_layout,
+    empty_block_height, empty_hint_limit, empty_layout,
 };
 pub use fact_sheet::{
     FACT_PAD, Fact, FactSheet, FactSheetFrames, FactSheetIntent, FactSheetState, fact_sheet_layout,
