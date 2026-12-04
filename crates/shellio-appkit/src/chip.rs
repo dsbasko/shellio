@@ -120,6 +120,13 @@ impl Chip {
         self.paint();
     }
 
+    /// Прячет или показывает плашку без неявных анимаций.
+    pub fn set_hidden(&self, hidden: bool) {
+        if self.plate.isHidden() != hidden {
+            without_actions(|| self.plate.setHidden(hidden));
+        }
+    }
+
     /// Узлы `ui.inspect`: плашка `<id>` и подпись `<id>.label`; с ключом `ck` — ключи сверки
     /// `<ck>` и `<ck>.label`.
     #[must_use]

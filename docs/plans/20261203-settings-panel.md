@@ -491,13 +491,19 @@
 **Files:**
 - Modify: `plugins/settings/src/view.rs`, `plugins/settings/src/lib.rs`
 
-- [ ] вид из компонентов `shellio-appkit`: строка контекста с «К разделам», список разделов, список содержимого, колонки с разделителем, пояснение, блок предпросмотра, пустое состояние; представления по зоне без пересоздания строк; «К разделам» (плоская маленькая кнопка) и «Сбросить фильтр» — общие кнопки с их тонами наведения и нажатия
-- [ ] ввод: движения списка хоста, `l`, `Enter`, `h`, фильтр, намерения строк; `inspect_keyed` с ключами тела
-- [ ] тесты раскладки трёх представлений, намерений и узлов чтения; «К разделам» и «Сбросить фильтр» собраны вариантами общей кнопки (плоская маленькая и обычная), тоны покоя, наведения и нажатия которых проверяют тесты `PushButton` (`crates/shellio-appkit/src/button.rs`), — тест вида проверяет выбранный вариант; плагин ещё не зарегистрирован
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-appkit shellio"`
+- [x] вид из компонентов `shellio-appkit`: строка контекста с «К разделам», список разделов, список содержимого, колонки с разделителем, пояснение, блок предпросмотра, пустое состояние; представления по зоне без пересоздания строк; «К разделам» (плоская маленькая кнопка) и «Сбросить фильтр» — общие кнопки с их тонами наведения и нажатия
+- [x] ввод: движения списка хоста, `l`, `Enter`, `h`, фильтр, намерения строк; `inspect_keyed` с ключами тела
+- [x] тесты раскладки трёх представлений, намерений и узлов чтения; «К разделам» и «Сбросить фильтр» собраны вариантами общей кнопки (плоская маленькая и обычная), тоны покоя, наведения и нажатия которых проверяют тесты `PushButton` (`crates/shellio-appkit/src/button.rs`), — тест вида проверяет выбранный вариант; плагин ещё не зарегистрирован
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-appkit shellio"` — код 0, 1053 теста; `make check-spikes` — код 0 (`Cargo.lock` получил зависимость `shellio-appkit` плагина)
+- чистое ядро `Screen` (курсор `Shown` по образцу `demo-list`, фильтр вида, запросы `Out::Cursor`/`Out::Ask`), `Face` и `frames` — кадры колонок совпадают с регионами `Model::adapt`; компоненты строятся один раз, перенос меняет кадры; нажатие контрола — намерение своей строки без движения курсора; 21 тест вида ([журнал](journal/20261203-settings-panel.md), «Task 15»)
+- ⚠️ «К разделам» — только в классе `Narrow`, как `settings.js` (`geo.size === 'Narrow'`), а не во всяком представлении вглубь из правила «Представления»: эталон — прототип (ADR-0037), назад везде ведёт `h` ([журнал](journal/20261203-settings-panel.md), «Task 15»)
+- ⚠️ пояснение и заголовок предпросмотра — новый `shellio_appkit::Caption` (`.sec` и `.row-s` в `.pad`): компонента текста тела панели не было, сырые `objc2` в плагине запрещены; ключи `toolbar.title`, `detail.title`, `detail.back.label` вне шаблонов `keys.rs` — согласует задача 17 ([журнал](journal/20261203-settings-panel.md), «Task 15»)
+- ⚠️ вне списка файлов: `plugins/settings/Cargo.toml`, `Cargo.lock` (отсюда `make check-spikes`), `crates/shellio-appkit/src/{caption,lib,piece,chip}.rs` (`Chip::set_hidden`); первый прогон рубежа — код 2 на `cargo fmt --check` ([журнал](journal/20261203-settings-panel.md), «Task 15»)
+- ⚠️ на окне ничего не наблюдалось: плагин не зарегистрирован, дымового прогона нет; передача задачам 16 и 17 ([журнал](journal/20261203-settings-panel.md), «Task 15»)
 
 ### Task 16: Панель в центре (этап 4): регистрация, клавиши и меню
 
+Передача (из задач 12 и 15): щелчок и `AXPress` контрола, наведение на строку с контролом и переход переключателя на окне не наблюдались — первый дымовой прогон с зарегистрированным плагином; переход играет, только если `ItemList::set_state` отдаёт строке тот же `ItemRowView`.
 Передача: временных исключений два — `UNREGISTERED` в `apps/shellio/tests/model_imports.rs` и в `apps/shellio/tests/dependency_graph.rs` (проверка «приложение доходит до плагина»); регистрация убирает оба. Запись — `plugin_settings::entry()` (`Model::SHIPPED`), фабрика — `plugin_settings::view::factory()`.
 
 **Files:**
@@ -512,6 +518,8 @@
 
 ### Task 17: Панель в центре (этап 4): видимый срез «Общие»
 
+Передача: ключи тела вида — `toolbar` (`toolbar.title`), `detail.toolbar` (`detail.title`, `detail.back`), `row.<n>` сквозным счётом через колонки, `divider.1`, `empty`; `toolbar.title`, `detail.title` и `detail.back.label` в `keys.rs` нет. Подпись строки контекста — `ContextItem::Text` весом 500, у `K.ctx('Разделы')` вес обычный.
+
 **Files:**
 - Modify: `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `prototype/js/core/kit.js`, `prototype/js/conformance.js`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-center.json`
@@ -524,6 +532,7 @@
 
 ### Task 18: Панель в центре (этап 4): видимый срез «Оформление»
 
+Передача (из задачи 15): пояснение — `Caption` вида `Note` (`.row-s` в `.pad` 12), блок предпросмотра — `Caption` `Section`, три `Chip` через `CHIP_GAP` 4 (на глаз) и строка `ItemList` под курсором; блок стоит под списком строк и при пустой выдаче скрыт — форма по эталону за задачей 18.
 Передача: строки «Оформление» модели сейчас шлют `Intent::SettingsSet` с `appearance.theme` (тест `appearance_rows_mark_the_chosen_theme`), а ADR-0008 велит обработчик `ui.appearance.set`; выбор пути и тест равенства с ним — за задачей 18. Раздел открывает `Model::SHIPPED.appearance = true`.
 
 **Files:**
@@ -536,6 +545,8 @@
 - [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
 
 ### Task 19: Панель в центре (этап 4): пустая выдача фильтра
+
+Передача (из задачи 15): `EmptyState` всегда рисует значок (вид взял `filter`), у `K.empty` настроек прототипа значка нет.
 
 **Files:**
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`

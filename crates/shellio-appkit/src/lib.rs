@@ -36,6 +36,7 @@
 mod app;
 mod button;
 mod calibration;
+mod caption;
 mod check_box;
 mod chip;
 mod chrome_bar;
@@ -105,6 +106,7 @@ pub use calibration::{
     CalibrationFigure, CalibrationIcon, CalibrationOp, CalibrationShape, CalibrationSheet,
     CalibrationSpec, CalibrationText,
 };
+pub use caption::{Caption, CaptionKind, NOTE_PAD, caption_height};
 pub use check_box::{
     CHECK_SIDE, CheckBox, CheckGlyph, CheckPaint, CheckState, check_glyph_frames, check_paint,
 };

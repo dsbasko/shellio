@@ -8,6 +8,7 @@ use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize};
 
 use crate::calibration::CalibrationSheet;
+use crate::caption::Caption;
 use crate::chip::Chip;
 use crate::chrome_bar::Frame;
 use crate::components::menu::MenuButton;
@@ -71,6 +72,7 @@ pub enum Piece<'a> {
     Toggle(&'a Toggle),
     Radio(&'a Radio),
     Chip(&'a Chip),
+    Caption(&'a Caption),
 }
 
 impl Piece<'_> {
@@ -107,6 +109,7 @@ impl Piece<'_> {
             Piece::Toggle(toggle) => toggle.ns_view(),
             Piece::Radio(radio) => radio.ns_view(),
             Piece::Chip(chip) => chip.ns_view(),
+            Piece::Caption(caption) => caption.ns_view(),
         }
     }
 }
@@ -294,6 +297,12 @@ impl<'a> From<&'a Radio> for Piece<'a> {
 impl<'a> From<&'a Chip> for Piece<'a> {
     fn from(chip: &'a Chip) -> Self {
         Piece::Chip(chip)
+    }
+}
+
+impl<'a> From<&'a Caption> for Piece<'a> {
+    fn from(caption: &'a Caption) -> Self {
+        Piece::Caption(caption)
     }
 }
 
