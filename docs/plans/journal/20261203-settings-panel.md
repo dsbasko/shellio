@@ -877,3 +877,22 @@ AeroSpace запущен, исполнитель его не выключает 
 ### Рубеж
 
 `check-fast.log` — `make check-fast PKGS="shellio"`, код 0: `fmt` и `clippy` всего workspace прошли, тесты пакета — 574 пройдено, 0 упавших.
+
+## Task 27
+
+Итерация 2026-12-05, 01:24–02:10. Сырые данные — `target/runs/20261203-settings-panel/task-27/`: `head` (`cb32faf4`), `check.log`, `check.code`, `e2e-1.log`, `e2e-1.code`, `e2e-1.start`, `make-copies.py` и копии `*-nowm.sh`, `copies.sh`, `copies.times`, журналы копий `*-1.log`, `cmp.py`, `dirs.txt`. Среда та же, что в задачах 21.1–26: встроенный экран, AeroSpace (pid 46478), `dndmode --watch`. Продукт не менялся с коммита задачи 25.
+
+### Прогоны
+
+- `check.log` — `make check`, код 0, 2667 тестов, ни одного `failed`.
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`, код 2): бандл без пересборки, `single-instance.sh` — код 0 (`target/e2e/single-instance/20261205-012913-29189/`), `appkit.sh` — код 1 на предусловии «запущен оконный менеджер AeroSpace», остальные не запускались — как в задачах 10, 21.1 и 25.
+- Копии `*-nowm.sh` сделаны `make-copies.py` задачи 25 и побайтно совпали с её копиями: сценарии `scripts/e2e/` с задачи 25 не менялись. Копии шли по одной под `with-latin-input.sh` одним фоновым запуском `copies.sh` из оболочки инструмента; терминал-предок (agterm) найден, отказа предусловия, как у отсоединённого запуска задачи 25, не было.
+- Сравнение `cmp.py` с копиями задачи 25 (журнал, «Task 25»): ни одного расхождения статуса и ни одного расхождения причины не-`pass` пунктов ни в одном сценарии.
+  - `settings-nowm.sh` (`target/e2e/settings/20261205-013000-33735/`) — код 0, 21 обязательный пункт `pass`.
+  - `conformance-nowm.sh` (`target/e2e/conformance/20261205-013124-43701/`) — код 1: 72 пункта, `pass` 64, `fail` 7, `not_run` 1 (`voiceover-speech`). `conform-settings-appearance` и `conform-settings-right` — `fail` только `radius` `chip.1`…`chip.3` 999 против 10 в четырёх ячейках; `conform-workbench-switcher` — перенятый `fail` ADR-0037; четыре `conform-palette-*` — та же ошибка исполнения окном 20 процесса Dock (PID 88702).
+  - `keyboard-nowm.sh` (`target/e2e/keyboard/20261205-014258-6149/`) — код 3: перенятый `fail` ADR-0037 `palette-latency`, необязательные `not_run` `exit-chord-hid`, `folder-drop-hid`.
+  - `navigator-nowm.sh`, `appkit-nowm.sh`, `plugins-nowm.sh`, `layout-nowm.sh` — код 0; каталоги — `dirs.txt`.
+
+### Вывод
+
+Формальный рубеж не выполнен по двум причинам, обе известны и не новы: `make e2e` не доходит до сценариев при запущенном AeroSpace, а `conform-settings-appearance` и `conform-settings-right` падают на радиусе плашек до решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md`. Остальное — `pass` или перенятые исходы базы предусловий; против задачи 25 изменений нет.

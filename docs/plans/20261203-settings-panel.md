@@ -677,10 +677,13 @@
 
 Передача (из задачи 26): продукт не менялся с коммита задачи 25; `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек до решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md`. При запущенном AeroSpace `make e2e` кончается кодом 2 на предусловии, сценарии судятся копиями (`target/runs/20261203-settings-panel/task-25/copies.sh`) ([журнал](journal/20261203-settings-panel.md), «Task 25»).
 
-- [ ] `make check`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: все обязательные пункты восьми сценариев `pass` по правилу готовности предусловий
+- ⚠️ вердикт `make e2e` — по копиям сценариев без проверки оконных менеджеров, как в задачах 10, 21.1 и 25: AeroSpace запущен, цель кончается кодом 2 на предусловии `appkit.sh`; продукт не правился, радиус `Chip` ждёт решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](journal/20261203-settings-panel.md), «Task 27»)
+- [x] `make check` — код 0, 2667 тестов
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: все обязательные пункты восьми сценариев `pass` по правилу готовности предусловий (условие не выполнено: цель — код 2 на предусловии AeroSpace, `single-instance.sh` — код 0; копии: `settings.sh` — код 0, 21 пункт `pass`; `conformance.sh` — код 1, `conform-settings-appearance` и `conform-settings-right` — `fail` только радиуса `chip.1`…`chip.3` 999 против 10, остальные не-`pass` перенятые; `keyboard.sh` — код 3 перенятым `palette-latency`; `navigator.sh`, `appkit.sh`, `plugins.sh`, `layout.sh` — код 0; статусы и причины всех пунктов — как в задаче 25; пути — в журнале)
 
 ### Task 28: [Final] Итог в ADR и перенос плана
+
+Передача (из задачи 27): формальный рубеж не выполнен — `make e2e` кончается кодом 2 на предусловии AeroSpace, по копиям `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек до решения владельца, остальное как в задаче 25; это отрицательный вывод итога в ADR-0037 и ADR-0021 ([журнал](journal/20261203-settings-panel.md), «Task 27»).
 
 **Files:**
 - Modify: `docs/adr/0018-storage-and-config.md`, `docs/adr/0007-control-api.md`, `docs/adr/0008-plugin-system.md`, `docs/adr/0010-input-and-navigation.md`, `docs/adr/0021-testing.md`, `docs/adr/0025-workspaces-and-project-catalog.md`, `docs/adr/0037-prototype-conformance.md`, `docs/adr/README.md`, `docs/phase-1-shell.md`
