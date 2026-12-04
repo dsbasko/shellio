@@ -1,12 +1,13 @@
 //! Список строк `.row` прототипа (`K.row`, `app.css:232`) с частями: флажок слева (`lead`), знак
 //! 16 со значком 15 (`.row-g`), название и подпись под ним столбиком (`.row-m`), справа (`.row-r`)
-//! число и кнопки-значки через 6. Строка — поле 4 по краям, отступ 8, промежуток 8, заливка
-//! курсора `sel` с радиусом 5; бледная строка (`.row.dim`) красит `text-3` только название.
+//! число, переключатель или радио-кнопка и кнопки-значки через 6. Строка — поле 4 по краям, отступ
+//! 8, промежуток 8, заливка курсора `sel` с радиусом 5; бледная строка (`.row.dim`) красит `text-3`
+//! только название; высокая строка (`.row.tall`) — отступ 5 сверху и снизу.
 //!
-//! Чистая часть — высота [`item_row_height`] и места частей [`item_row_slots`]; вид — поставщик
-//! видов [`RowViews`] списка [`VirtualList`]: курсор, прокрутка и переиспользование видов
-//! остаются у списка. Щелчок и `AXPress` флажка и кнопок строки отдают свои намерения и строку не
-//! выбирают.
+//! Чистая часть — высота [`item_list_row_height`] и места частей [`item_row_slots`]; вид —
+//! поставщик видов [`RowViews`] списка [`VirtualList`]: курсор, прокрутка, переиспользование видов
+//! и наведение остаются у списка. Щелчок и `AXPress` флажка, переключателя, радио-кнопки и кнопок
+//! строки отдают свои намерения и строку не выбирают.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -21,7 +22,7 @@ use objc2_app_kit::{
     NSFont, NSFontWeightRegular, NSImageView, NSLineBreakMode, NSResponder, NSTextField, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use shellio_theme::{AppTheme, Srgb8};
+use shellio_theme::{AppTheme, Appearance, Cell as ThemeCell, Contrast, Motion, Srgb8};
 
 use crate::app::App;
 use crate::check_box::{CHECK_SIDE, CheckBox, CheckState};
@@ -35,9 +36,11 @@ use crate::inspect::{self, InspectNode};
 use crate::layer::{self, without_actions};
 use crate::overview::{GLYPH, OverviewLines, ROW_GAP, ROW_ICON};
 use crate::popover_rows::{ROW_MARGIN, ROW_PAD_Y};
+use crate::radio::{RADIO_SIDE, Radio};
 use crate::sheet_rows::lines;
 use crate::style;
 use crate::table_model::{TABLE_ACTION, TABLE_ACTION_ICON, TableAction};
+use crate::toggle::{TOGGLE_SIZE, Toggle};
 
 counter!(ITEM_ROW, Class, "ShellioItemRow");
 
@@ -45,6 +48,8 @@ counter!(ITEM_ROW, Class, "ShellioItemRow");
 const ROW_VIEW: &str = "shellio.items.row";
 /// Отступ строки слева и справа (`.row { padding: 2px 8px }`).
 const ROW_PAD_X: f64 = 8.0;
+/// Отступ высокой строки сверху и снизу (`.row.tall { padding: 5px 8px }`).
+const TALL_PAD_Y: f64 = 5.0;
 /// Промежуток частей справа (`.row-r { gap: 6px }`).
 const TRAIL_GAP: f64 = 6.0;
 /// Радиус строки и её заливки курсора (`.row { border-radius: 5px }`).
@@ -70,17 +75,57 @@ pub struct ItemRow {
     pub actions: Vec<TableAction>,
     /// Бледная строка (`.row.dim`): название цветом `text-3`.
     pub dim: bool,
+    /// Переключатель или радио-кнопка справа между числом и кнопками; `None` — их нет.
+    pub control: Option<ItemControl>,
+}
+
+/// Контрол справа в строке: переключатель (`K.toggle`) или радио-кнопка (`K.radio`) с состоянием.
+/// Нажатие контрола — намерение [`ItemIntent::Toggle`] строки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ItemControl {
+    Toggle(bool),
+    Radio(bool),
+}
+
+impl ItemControl {
+    /// Ширина и высота контрола.
+    #[must_use]
+    pub fn size(self) -> (f64, f64) {
+        match self {
+            ItemControl::Toggle(_) => TOGGLE_SIZE,
+            ItemControl::Radio(_) => (RADIO_SIDE, RADIO_SIDE),
+        }
+    }
 }
 
 impl ItemRow {
-    /// Справа что-то есть: число или кнопки (`.row-r` с ключом `.trail`).
+    /// Справа что-то есть: число, контрол или кнопки (`.row-r` с ключом `.trail`).
     #[must_use]
     pub fn has_trail(&self) -> bool {
-        self.count.is_some() || !self.actions.is_empty()
+        self.count.is_some() || self.control.is_some() || !self.actions.is_empty()
     }
 
     fn has_sub(&self) -> bool {
         self.sub.as_deref().is_some_and(|sub| !sub.is_empty())
+    }
+}
+
+/// Высота строк списка — выбор владельца: одна на весь список.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RowHeight {
+    /// Высокие строки (`.row.tall`).
+    pub tall: bool,
+    /// Место под строку подписи.
+    pub sub: bool,
+}
+
+impl Default for RowHeight {
+    /// Обычные строки с подписью: высота списков до высоких строк.
+    fn default() -> RowHeight {
+        RowHeight {
+            tall: false,
+            sub: true,
+        }
     }
 }
 
@@ -92,6 +137,7 @@ pub struct ItemListState {
     pub rows: Vec<ItemRow>,
     /// Строка под курсором (`.row.on`).
     pub selected: Option<String>,
+    pub height: RowHeight,
 }
 
 /// Намерение списка. Вызывается на главном потоке изнутри AppKit.
@@ -107,14 +153,42 @@ pub enum ItemIntent {
     Check { id: String },
     /// Кнопка строки `row` с id `action`.
     Action { row: String, action: String },
+    /// Переключатель или радио-кнопка строки.
+    Toggle { id: String },
+}
+
+/// Намерение нажатия контрола строки `shown`: у строки без контрола (вид уже переиспользован)
+/// намерения нет.
+#[must_use]
+pub fn control_intent(shown: Option<&ItemRow>) -> Option<ItemIntent> {
+    shown
+        .filter(|row| row.control.is_some())
+        .map(|row| ItemIntent::Toggle { id: row.id.clone() })
+}
+
+/// Id и ключ сверки узла контрола строки `id` с ключом `ck`: `<id>.toggle` и `<ck>.toggle` или
+/// `<id>.radio` и `<ck>.radio` — от строки, не от части справа, как `K.toggle` и `K.radio`.
+fn control_node(id: &str, ck: Option<&str>, control: ItemControl) -> (String, Option<String>) {
+    let part = match control {
+        ItemControl::Toggle(_) => "toggle",
+        ItemControl::Radio(_) => "radio",
+    };
+    (format!("{id}.{part}"), ck.map(|ck| format!("{ck}.{part}")))
 }
 
 /// Высота строки при межстрочных интервалах `lines`: не меньше `--row`, строка с подписью выше на
 /// строку подписи (`.row { min-height: var(--row); padding: 2px 8px }`).
 #[must_use]
 pub fn item_row_height(lines: OverviewLines, sub: bool) -> f64 {
-    let text = lines.body + if sub { lines.caption } else { 0.0 };
-    (2.0 * ROW_PAD_Y + text).max(lines.row)
+    item_list_row_height(lines, RowHeight { tall: false, sub })
+}
+
+/// Высота строк списка `height`: высокая строка — с отступом 5 вместо 2, не меньше `--row`.
+#[must_use]
+pub fn item_list_row_height(lines: OverviewLines, height: RowHeight) -> f64 {
+    let pad = if height.tall { TALL_PAD_Y } else { ROW_PAD_Y };
+    let text = lines.body + if height.sub { lines.caption } else { 0.0 };
+    (2.0 * pad + text).max(lines.row)
 }
 
 /// Места частей строки в точках вида строки с началом сверху слева.
@@ -127,15 +201,17 @@ pub struct ItemSlots {
     pub glyph: Option<Frame>,
     pub title: Frame,
     pub sub: Option<Frame>,
-    /// Часть справа `.row-r`: число и кнопки.
+    /// Часть справа `.row-r`: число, контрол и кнопки.
     pub trail: Option<Frame>,
     pub count: Option<Frame>,
+    /// Переключатель или радио-кнопка.
+    pub control: Option<Frame>,
     pub actions: Vec<Frame>,
 }
 
 /// Части строки `row` в виде шириной `width` и высотой `height`: флажок, знак, столбик названия и
-/// подписи по середине высоты, справа число шириной `count` и кнопки через 6 у правого поля; всё
-/// по середине высоты (`align-items: center`).
+/// подписи по середине высоты, справа число шириной `count`, контрол и кнопки через 6 у правого
+/// поля; всё по середине высоты (`align-items: center`).
 #[must_use]
 pub fn item_row_slots(
     (width, height): (f64, f64),
@@ -157,27 +233,31 @@ pub fn item_row_slots(
         frame
     });
     let end = width - ROW_MARGIN - ROW_PAD_X;
-    let mut widths: Vec<f64> = Vec::new();
+    let control = row.control.map(ItemControl::size);
+    // Ширина и высота частей справа по порядку: число, контрол, кнопки.
+    let mut parts: Vec<(f64, f64)> = Vec::new();
     if row.count.is_some() {
-        widths.push(count);
+        parts.push((count, lines.body));
     }
-    widths.extend(row.actions.iter().map(|_| TABLE_ACTION));
-    let (trail, count_frame, actions) = if widths.is_empty() {
-        (None, None, Vec::new())
+    parts.extend(control);
+    parts.extend(row.actions.iter().map(|_| (TABLE_ACTION, TABLE_ACTION)));
+    let (trail, count_frame, control_frame, actions) = if parts.is_empty() {
+        (None, None, None, Vec::new())
     } else {
-        let gaps = TRAIL_GAP * (widths.len() - 1) as f64;
-        let trail_width = widths.iter().sum::<f64>() + gaps;
-        let trail_height = if row.actions.is_empty() {
-            lines.body
-        } else {
-            TABLE_ACTION.max(if row.count.is_some() { lines.body } else { 0.0 })
-        };
+        let gaps = TRAIL_GAP * (parts.len() - 1) as f64;
+        let trail_width = parts.iter().map(|(width, _)| width).sum::<f64>() + gaps;
+        let trail_height = parts.iter().map(|(_, height)| *height).fold(0.0, f64::max);
         let start = (end - trail_width).max(x);
         let trail = Frame::new(start, middle(trail_height), trail_width, trail_height);
         let mut at = start;
         let count_frame = row.count.as_ref().map(|_| {
             let frame = Frame::new(at, middle(lines.body), count, lines.body);
             at += count + TRAIL_GAP;
+            frame
+        });
+        let control_frame = control.map(|(width, height)| {
+            let frame = Frame::new(at, middle(height), width, height);
+            at += width + TRAIL_GAP;
             frame
         });
         let actions = row
@@ -189,7 +269,7 @@ pub fn item_row_slots(
                 frame
             })
             .collect();
-        (Some(trail), count_frame, actions)
+        (Some(trail), count_frame, control_frame, actions)
     };
     let main_end = trail.map_or(end, |trail| trail.x - ROW_GAP);
     let main = (main_end - x).max(0.0);
@@ -204,6 +284,7 @@ pub fn item_row_slots(
         sub: sub.then(|| Frame::new(x, top + lines.body, main, lines.caption)),
         trail,
         count: count_frame,
+        control: control_frame,
         actions,
     }
 }
@@ -216,16 +297,24 @@ pub fn item_row_revision(row: &ItemRow) -> u64 {
     hasher.finish()
 }
 
-/// Строки списка по состоянию: id строки, название для чтений и ревизия содержимого.
+/// Строки списка по состоянию: id строки, название для чтений и ревизия содержимого. Смена высоты
+/// строк меняет ревизию каждой строки: список перезагружает их вместе с высотой.
 #[must_use]
 pub fn item_list_state(state: &ItemListState) -> ListState {
+    let height = state.height;
     ListState {
         label: state.label.clone(),
         rows: state
             .rows
             .iter()
             .map(|row| Row {
-                content: item_row_revision(row),
+                content: if height == RowHeight::default() {
+                    item_row_revision(row)
+                } else {
+                    let mut hasher = DefaultHasher::new();
+                    (row, height).hash(&mut hasher);
+                    hasher.finish()
+                },
                 ..Row::new(&row.id, &row.title)
             })
             .collect(),
@@ -236,6 +325,9 @@ pub fn item_list_state(state: &ItemListState) -> ListState {
 /// Часть списка, которую читают виды строк.
 struct ItemShared {
     theme: Cell<AppTheme>,
+    /// Движение для перехода переключателей.
+    motion: Cell<Motion>,
+    height: Cell<RowHeight>,
     /// Строки по id с номером в выдаче: номер — ключ сверки строки.
     rows: RefCell<HashMap<String, (usize, ItemRow)>>,
     on_intent: Box<dyn Fn(ItemIntent)>,
@@ -298,9 +390,12 @@ struct RowIvars {
     shared: Weak<ItemShared>,
     /// Id показанной строки: его читают нажатия флажка и кнопок переиспользованного вида.
     id: Rc<RefCell<String>>,
-    /// Номер строки в выдаче и её содержимое.
-    shown: RefCell<Option<(usize, ItemRow)>>,
+    /// Номер строки в выдаче и её содержимое: его читает нажатие контрола.
+    shown: Rc<RefCell<Option<(usize, ItemRow)>>>,
     check: CheckBox,
+    /// Один переключатель и одна радио-кнопка на вид: строка показывает нужный, другой скрыт.
+    toggle: Toggle,
+    radio: Radio,
     icon: Retained<NSImageView>,
     title: Retained<NSTextField>,
     sub: Retained<NSTextField>,
@@ -361,7 +456,12 @@ define_class!(
 );
 
 impl ItemRowView {
-    fn new(mtm: MainThreadMarker, shared: Weak<ItemShared>) -> Retained<ItemRowView> {
+    fn new(
+        mtm: MainThreadMarker,
+        shared: Weak<ItemShared>,
+        theme: &AppTheme,
+        motion: Motion,
+    ) -> Retained<ItemRowView> {
         let id = Rc::new(RefCell::new(String::new()));
         let check = CheckBox::new(mtm, CHECK_LABEL);
         let pressed = Rc::clone(&id);
@@ -373,12 +473,30 @@ impl ItemRowView {
                 });
             }
         });
+        let shown: Rc<RefCell<Option<(usize, ItemRow)>>> = Rc::default();
+        let app = App::at(mtm);
+        let toggle = Toggle::new(&app, theme, motion, "", false);
+        let radio = Radio::new(&app, theme, "", false);
+        let press = |shown: &Rc<RefCell<Option<(usize, ItemRow)>>>| {
+            let shown = Rc::clone(shown);
+            let owner = shared.clone();
+            move || {
+                let intent = control_intent(shown.borrow().as_ref().map(|(_, row)| row));
+                if let (Some(intent), Some(shared)) = (intent, owner.upgrade()) {
+                    shared.intent(intent);
+                }
+            }
+        };
+        toggle.on_press(press(&shown));
+        radio.on_press(press(&shown));
         let this = ItemRowView::alloc(mtm).set_ivars(RowIvars {
             _live: ITEM_ROW.live(),
             shared,
             id,
-            shown: RefCell::new(None),
+            shown,
             check,
+            toggle,
+            radio,
             icon: NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::ZERO),
             title: label(mtm),
             sub: label(mtm),
@@ -390,6 +508,8 @@ impl ItemRowView {
             unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         let ivars = view.ivars();
         view.addSubview(ivars.check.view());
+        view.addSubview(ivars.toggle.ns_view());
+        view.addSubview(ivars.radio.ns_view());
         view.addSubview(&ivars.icon);
         for field in [&ivars.title, &ivars.sub, &ivars.count] {
             view.addSubview(field);
@@ -418,10 +538,17 @@ impl ItemRowView {
         }
     }
 
-    fn show(&self, index: usize, row: &ItemRow, theme: &AppTheme) {
+    fn show(&self, index: usize, row: &ItemRow, theme: &AppTheme, motion: Motion) {
         self.fit(row.actions.len());
         let ivars = self.ivars();
         row.id.clone_into(&mut ivars.id.borrow_mut());
+        let before = ivars
+            .shown
+            .borrow()
+            .as_ref()
+            .and_then(|(_, shown)| (shown.id == row.id).then_some(shown.control))
+            .flatten();
+        self.show_control(row, before, theme, motion);
         let colors = &theme.colors;
         let sizes = &theme.metrics.font;
         ivars.check.view().setHidden(row.check.is_none());
@@ -474,6 +601,43 @@ impl ItemRowView {
         self.place();
     }
 
+    /// Контрол строки: переход переключателя идёт, только если вид показывает ту же строку с тем
+    /// же контролом (`before`); переиспользованный под другую строку вид встаёт сразу.
+    fn show_control(
+        &self,
+        row: &ItemRow,
+        before: Option<ItemControl>,
+        theme: &AppTheme,
+        motion: Motion,
+    ) {
+        let ivars = self.ivars();
+        let (toggle, radio) = (&ivars.toggle, &ivars.radio);
+        toggle.set_theme(theme);
+        toggle.set_motion(motion);
+        radio.set_theme(theme);
+        toggle
+            .ns_view()
+            .setHidden(!matches!(row.control, Some(ItemControl::Toggle(_))));
+        radio
+            .ns_view()
+            .setHidden(!matches!(row.control, Some(ItemControl::Radio(_))));
+        match row.control {
+            Some(ItemControl::Toggle(on)) => {
+                toggle.set_label(&row.title);
+                if matches!(before, Some(ItemControl::Toggle(_))) {
+                    toggle.set_on(on);
+                } else {
+                    toggle.set_on_now(on);
+                }
+            }
+            Some(ItemControl::Radio(on)) => {
+                radio.set_label(&row.title);
+                radio.set_on(on);
+            }
+            None => {}
+        }
+    }
+
     fn slots(&self) -> Option<ItemSlots> {
         let ivars = self.ivars();
         let shown = ivars.shown.borrow();
@@ -511,6 +675,10 @@ impl ItemRowView {
             if let Some(count) = slots.count {
                 place_text(self, &ivars.count, count);
             }
+            if let Some(control) = slots.control {
+                ivars.toggle.ns_view().setFrame(control.rect());
+                ivars.radio.ns_view().setFrame(control.rect());
+            }
             for (button, frame) in ivars.buttons.borrow().iter().zip(&slots.actions) {
                 button.setFrame(frame.rect());
             }
@@ -524,8 +692,9 @@ impl ItemRowView {
 
     /// Узлы строки под списком `parent`: строка `<id>` — прямоугольник `.row`, флажок `.check`,
     /// значок `.icon`, название `.label`, подпись `.sub`, часть справа `.trail` с числом
-    /// `.sessions` и кнопками `.action.<id кнопки>`. С ключом `ck` части получают ключи сверки
-    /// `K.row`: кнопки нумеруются по порядку.
+    /// `.sessions`, переключателем `.toggle` и его ручкой `.toggle.knob` или радио-кнопкой
+    /// `.radio` и кнопками `.action.<id кнопки>`. С ключом `ck` части получают ключи сверки
+    /// `K.row`: кнопки нумеруются по порядку, ключи контрола — от ключа строки, не части справа.
     fn nodes(
         &self,
         id: &str,
@@ -618,6 +787,22 @@ impl ItemRowView {
                 key("sessions"),
             ));
         }
+        if let Some(control) = row.control {
+            let (control_id, control_key) = control_node(id, ck, control);
+            let parent = Some(trail_id.as_str());
+            match control {
+                ItemControl::Toggle(_) => nodes.extend(ivars.toggle.inspect_keyed(
+                    &control_id,
+                    parent,
+                    control_key.as_deref(),
+                )),
+                ItemControl::Radio(_) => nodes.push(ivars.radio.inspect_keyed(
+                    &control_id,
+                    parent,
+                    control_key.as_deref(),
+                )),
+            }
+        }
         for (n, (button, action)) in ivars.buttons.borrow().iter().zip(&row.actions).enumerate() {
             let tint = button
                 .contentTintColor()
@@ -658,7 +843,7 @@ struct ItemRows {
 impl RowViews for ItemRows {
     fn heights(&self) -> (f64, f64) {
         let height = self.shared.upgrade().map_or(0.0, |shared| {
-            item_row_height(lines(&shared.theme.get()), true)
+            item_list_row_height(lines(&shared.theme.get()), shared.height.get())
         });
         (height, height)
     }
@@ -668,7 +853,14 @@ impl RowViews for ItemRows {
     }
 
     fn make(&self, mtm: MainThreadMarker, _row: &Row) -> Retained<NSView> {
-        Retained::into_super(ItemRowView::new(mtm, self.shared.clone()))
+        let (theme, motion) = self.shared.upgrade().map_or_else(
+            || {
+                let cell = ThemeCell::new(Appearance::Light, Contrast::Normal);
+                (AppTheme::for_cell(cell), Motion::Reduced)
+            },
+            |shared| (shared.theme.get(), shared.motion.get()),
+        );
+        Retained::into_super(ItemRowView::new(mtm, self.shared.clone(), &theme, motion))
     }
 
     fn show(&self, view: &NSView, row: &Row, _selected: bool, theme: &AppTheme) {
@@ -678,7 +870,7 @@ impl RowViews for ItemRows {
             return;
         };
         if let Some((index, spec)) = shared.rows.borrow().get(&row.id) {
-            view.show(*index, spec, theme);
+            view.show(*index, spec, theme, shared.motion.get());
         }
     }
 
@@ -712,6 +904,8 @@ impl ItemList {
     pub fn new(app: &App, theme: &AppTheme, on_intent: impl Fn(ItemIntent) + 'static) -> ItemList {
         let shared = Rc::new(ItemShared {
             theme: Cell::new(*theme),
+            motion: Cell::new(Motion::Reduced),
+            height: Cell::new(RowHeight::default()),
             rows: RefCell::new(HashMap::new()),
             on_intent: Box::new(on_intent),
         });
@@ -738,10 +932,10 @@ impl ItemList {
         ItemList { list, shared }
     }
 
-    /// Высота строки по теме: шаг страницы владельца.
+    /// Высота строки по теме и высоте строк состояния: шаг страницы владельца.
     #[must_use]
     pub fn row_height(&self) -> f64 {
-        item_row_height(lines(&self.shared.theme.get()), true)
+        item_list_row_height(lines(&self.shared.theme.get()), self.shared.height.get())
     }
 
     #[must_use]
@@ -754,11 +948,14 @@ impl ItemList {
             label: list.label,
             rows: ordered.into_iter().map(|(_, row)| row.clone()).collect(),
             selected: list.selected,
+            height: self.shared.height.get(),
         }
     }
 
-    /// Новое состояние: набор строк меняется до списка — список показывает строки по нему.
+    /// Новое состояние: набор строк и высота меняются до списка — список показывает строки по
+    /// ним.
     pub fn set_state(&self, state: &ItemListState) {
+        self.shared.height.set(state.height);
         self.shared.rows.replace(
             state
                 .rows
@@ -777,6 +974,19 @@ impl ItemList {
         }
         self.shared.theme.set(*theme);
         let _ = self.list.set_theme(theme);
+    }
+
+    /// Движение для перехода переключателей строк; до первого вызова перехода нет. При `Reduced`
+    /// идущие переходы снимаются.
+    pub fn set_motion(&self, motion: Motion) {
+        if self.shared.motion.replace(motion) == motion {
+            return;
+        }
+        for (_, view) in self.list.shown_views() {
+            if let Some(view) = view.downcast_ref::<ItemRowView>() {
+                view.ivars().toggle.set_motion(motion);
+            }
+        }
     }
 
     /// Прячет список или показывает его снова.
@@ -849,6 +1059,22 @@ mod tests {
             count: None,
             actions: actions.iter().map(|id| action(id)).collect(),
             dim: false,
+            control: None,
+        }
+    }
+
+    /// Строка раздела настроек: значок, название, подпись и контрол справа.
+    fn control_row(control: ItemControl, sub: bool) -> ItemRow {
+        ItemRow {
+            id: "zone-left".to_owned(),
+            check: None,
+            icon: Some("sliders".to_owned()),
+            title: "Левая зона".to_owned(),
+            sub: sub.then(|| "Показана".to_owned()),
+            count: None,
+            actions: Vec::new(),
+            dim: false,
+            control: Some(control),
         }
     }
 
@@ -921,6 +1147,7 @@ mod tests {
             label: "Все проекты".to_owned(),
             rows: vec![row(&["more"])],
             selected: Some("a".to_owned()),
+            height: RowHeight::default(),
         };
         let list = item_list_state(&state);
         assert_eq!(list.label, "Все проекты");
@@ -939,5 +1166,180 @@ mod tests {
         assert_ne!(item_row_revision(&dim), base);
         assert_ne!(item_row_revision(&row(&["plus", "more"])), base);
         assert_eq!(item_row_revision(&row(&["more"])), base);
+    }
+
+    /// Высокая строка (`.row.tall`, отступ 5): с подписью 5 + 18 + 14 + 5 = 42, без подписи 28;
+    /// обычная — 36 и 26; список по умолчанию — обычные строки с подписью, как до высоких строк.
+    #[test]
+    fn tall_rows_take_five_points_above_and_below() {
+        let height = |tall, sub| item_list_row_height(LINES, RowHeight { tall, sub });
+        assert_eq!(height(true, true), 42.0);
+        assert_eq!(height(true, false), 28.0);
+        assert_eq!(height(false, true), 36.0);
+        assert_eq!(height(false, false), 26.0);
+        assert_eq!(
+            item_list_row_height(LINES, RowHeight::default()),
+            item_row_height(LINES, true)
+        );
+        assert_eq!(ItemListState::default().height, RowHeight::default());
+    }
+
+    /// Переключатель 30×18 у правого отступа по середине высокой строки 42; столбик текста
+    /// кончается за 8 до него.
+    #[test]
+    fn toggle_sits_at_the_right_padding_in_a_tall_row() {
+        let row = control_row(ItemControl::Toggle(true), true);
+        assert!(row.has_trail());
+        let slots = item_row_slots((300.0, 42.0), LINES, &row, 0.0);
+        assert_eq!(slots.check, None);
+        assert_eq!(slots.glyph, Some(Frame::new(12.0, 13.0, 16.0, 16.0)));
+        assert_eq!(slots.trail, Some(Frame::new(258.0, 12.0, 30.0, 18.0)));
+        assert_eq!(slots.control, Some(Frame::new(258.0, 12.0, 30.0, 18.0)));
+        assert_eq!(slots.count, None);
+        assert!(slots.actions.is_empty());
+        assert_eq!(slots.title, Frame::new(36.0, 5.0, 214.0, 18.0));
+        assert_eq!(slots.sub, Some(Frame::new(36.0, 23.0, 214.0, 14.0)));
+    }
+
+    /// Радио-кнопка 14 у правого отступа по середине высокой строки без подписи 28.
+    #[test]
+    fn radio_sits_at_the_right_padding_in_a_tall_row() {
+        let row = control_row(ItemControl::Radio(false), false);
+        let slots = item_row_slots((300.0, 28.0), LINES, &row, 0.0);
+        assert_eq!(slots.trail, Some(Frame::new(274.0, 7.0, 14.0, 14.0)));
+        assert_eq!(slots.control, Some(Frame::new(274.0, 7.0, 14.0, 14.0)));
+        assert_eq!(slots.title, Frame::new(36.0, 5.0, 230.0, 18.0));
+        assert_eq!(slots.sub, None);
+    }
+
+    /// Справа по порядку: число, контрол, кнопки через 6; часть справа высотой с самую высокую.
+    #[test]
+    fn control_stands_between_the_count_and_the_buttons() {
+        let row = ItemRow {
+            count: Some("3".to_owned()),
+            actions: vec![action("more")],
+            ..control_row(ItemControl::Toggle(false), true)
+        };
+        let slots = item_row_slots((300.0, 36.0), LINES, &row, 7.0);
+        // 7 + 6 + 30 + 6 + 22 = 71 до 288.
+        assert_eq!(slots.trail, Some(Frame::new(217.0, 7.0, 71.0, 22.0)));
+        assert_eq!(slots.count, Some(Frame::new(217.0, 9.0, 7.0, 18.0)));
+        assert_eq!(slots.control, Some(Frame::new(230.0, 9.0, 30.0, 18.0)));
+        assert_eq!(slots.actions, [Frame::new(266.0, 7.0, 22.0, 22.0)]);
+    }
+
+    /// Строки без контрола места под него не берут: кадры прежних списков не меняются.
+    #[test]
+    fn rows_without_a_control_keep_their_frames() {
+        let slots = item_row_slots((300.0, 36.0), LINES, &row(&["more"]), 0.0);
+        assert_eq!(slots.control, None);
+        assert_eq!(slots.trail, Some(Frame::new(266.0, 7.0, 22.0, 22.0)));
+        assert_eq!(slots.title, Frame::new(58.0, 2.0, 200.0, 18.0));
+    }
+
+    /// Нажатие контрола — намерение переключения показанной строки; вид, переиспользованный под
+    /// строку без контрола, и пустой вид намерения не дают.
+    #[test]
+    fn control_press_toggles_the_shown_row() {
+        for control in [ItemControl::Toggle(false), ItemControl::Radio(true)] {
+            assert_eq!(
+                control_intent(Some(&control_row(control, true))),
+                Some(ItemIntent::Toggle {
+                    id: "zone-left".to_owned()
+                })
+            );
+        }
+        assert_eq!(control_intent(Some(&row(&["more"]))), None);
+        assert_eq!(control_intent(None), None);
+    }
+
+    /// Строка с переключателем в покое не залита, под указателем — `hover`, выбранная — `sel`
+    /// и под указателем тоже: тон строки от контрола справа не зависит.
+    #[test]
+    fn row_with_a_control_keeps_the_row_tones() {
+        use crate::components::virtual_list::{RowTone, row_tone};
+        use shellio_theme::{Appearance, Cell as ThemeCell, Contrast};
+
+        assert!(
+            ItemRows {
+                shared: Weak::new()
+            }
+            .hover()
+        );
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let colors = AppTheme::for_cell(ThemeCell::new(appearance, Contrast::Normal)).colors;
+            assert_eq!(row_tone(false, false).fill(&colors), None);
+            assert_eq!(row_tone(true, false).fill(&colors), Some(colors.hover));
+            assert_eq!(row_tone(false, true).fill(&colors), Some(colors.selection));
+            assert_eq!(row_tone(true, true), RowTone::Selected);
+            assert_ne!(colors.hover, colors.selection);
+        }
+    }
+
+    /// Смена состояния контрола и высоты строк меняет ревизию строки; у списка по умолчанию
+    /// ревизия — прежняя ревизия содержимого строки.
+    #[test]
+    fn rows_reload_when_the_control_or_the_height_changes() {
+        let on = control_row(ItemControl::Toggle(true), true);
+        let off = control_row(ItemControl::Toggle(false), true);
+        assert_ne!(item_row_revision(&on), item_row_revision(&off));
+        let radio = control_row(ItemControl::Radio(true), true);
+        assert_ne!(item_row_revision(&on), item_row_revision(&radio));
+        let state = |height| ItemListState {
+            label: "Общие".to_owned(),
+            rows: vec![on.clone()],
+            selected: None,
+            height,
+        };
+        let regular = item_list_state(&state(RowHeight::default()));
+        assert_eq!(regular.rows[0].content, item_row_revision(&on));
+        let tall = item_list_state(&state(RowHeight {
+            tall: true,
+            sub: true,
+        }));
+        assert_ne!(tall.rows[0].content, regular.rows[0].content);
+    }
+
+    /// Узлы контрола: переключатель `<ck>.toggle` с ручкой `<ck>.toggle.knob`, радио-кнопка
+    /// `<ck>.radio` — шаблоны ключей строки тела `zone.{zone}.part.{n}.body.row.{n}`.
+    #[test]
+    fn control_nodes_take_the_row_keys() {
+        use crate::radio::radio_keys;
+        use crate::toggle::toggle_keys;
+
+        let row_ck = "zone.center.part.1.body.row.4";
+        let (id, ck) = control_node("s.row.zone-left", Some(row_ck), ItemControl::Toggle(true));
+        let keys = toggle_keys(&id, ck.as_deref());
+        let pairs: Vec<(&str, &str, Option<&str>)> = keys
+            .iter()
+            .map(|key| (key.id.as_str(), key.class, key.ck.as_deref()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                (
+                    "s.row.zone-left.toggle",
+                    "Toggle",
+                    Some("zone.center.part.1.body.row.4.toggle")
+                ),
+                (
+                    "s.row.zone-left.toggle.knob",
+                    "ToggleKnob",
+                    Some("zone.center.part.1.body.row.4.toggle.knob")
+                ),
+            ]
+        );
+        let (id, ck) = control_node("s.row.dark", Some(row_ck), ItemControl::Radio(false));
+        let keys = radio_keys(&id, ck.as_deref());
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].id, "s.row.dark.radio");
+        assert_eq!(
+            keys[0].ck.as_deref(),
+            Some("zone.center.part.1.body.row.4.radio")
+        );
+        assert_eq!(
+            control_node("r", None, ItemControl::Radio(true)),
+            ("r.radio".to_owned(), None)
+        );
     }
 }

@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use objc2::rc::Retained;
-use objc2_app_kit::{NSAccessibilityRadioButtonRole, NSView};
+use objc2_app_kit::{NSAccessibility, NSAccessibilityRadioButtonRole, NSView};
 use shellio_theme::{AppTheme, Colors, Srgb8};
 
 use crate::app::App;
@@ -77,6 +77,12 @@ impl Radio {
         if self.on.replace(on) != on {
             self.paint();
         }
+    }
+
+    /// AX-имя: у переиспользованного вида оно меняется вместе с содержимым.
+    pub(crate) fn set_label(&self, label: &str) {
+        self.plate
+            .setAccessibilityLabel(Some(&objc2_foundation::NSString::from_str(label)));
     }
 
     pub fn set_theme(&self, theme: &AppTheme) {

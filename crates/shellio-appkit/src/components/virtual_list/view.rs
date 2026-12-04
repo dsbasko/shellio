@@ -35,7 +35,7 @@ use objc2_foundation::{
     NSRunLoopCommonModes, NSSize, NSString,
 };
 use objc2_quartz_core::CADisplayLink;
-use shellio_theme::AppTheme;
+use shellio_theme::{AppTheme, Colors, Srgb8};
 
 use super::model::{
     self, KeyPress, ListError, ListIntent, ListKey, ListOp, ListState, PressLog, Row, RowDiff,
@@ -1194,6 +1194,34 @@ impl ListSource {
     }
 }
 
+/// Тон строки поставщика: покой, наведение (`.row:hover`) или выбор (`.row.on`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowTone {
+    Rest,
+    Hover,
+    Selected,
+}
+
+impl RowTone {
+    /// Заливка тона: в покое её нет.
+    pub(crate) fn fill(self, colors: &Colors) -> Option<Srgb8> {
+        match self {
+            RowTone::Rest => None,
+            RowTone::Hover => Some(colors.hover),
+            RowTone::Selected => Some(colors.selection),
+        }
+    }
+}
+
+/// Тон строки под указателем `hover` и выбранной `selected`: выбор сильнее наведения.
+pub(crate) fn row_tone(hover: bool, selected: bool) -> RowTone {
+    match (selected, hover) {
+        (true, _) => RowTone::Selected,
+        (false, true) => RowTone::Hover,
+        (false, false) => RowTone::Rest,
+    }
+}
+
 /// Вид из очереди переиспользования таблицы по идентификатору.
 fn reuse<T: objc2::DowncastTarget>(table: &NSTableView, identifier: &str) -> Option<Retained<T>> {
     // SAFETY: владельца у вида нет (`None`), таблица отдаёт вид из своей очереди или `nil`.
@@ -1235,7 +1263,7 @@ define_class!(
         // нет, под ней видна подложка.
         #[unsafe(method(drawBackgroundInRect:))]
         fn draw_background(&self, _dirty: NSRect) {
-            if !self.ivars().hover.get() || self.isSelected() {
+            if row_tone(self.ivars().hover.get(), self.isSelected()) != RowTone::Hover {
                 return;
             }
             let Some((theme, Some(views))) = self
@@ -1246,7 +1274,10 @@ define_class!(
                 return;
             };
             // Наведение — фон строки под заливкой выбора: выбранная строка держит `sel`.
-            layer::ns_color(theme.colors.hover).setFill();
+            let Some(fill) = RowTone::Hover.fill(&theme.colors) else {
+                return;
+            };
+            layer::ns_color(fill).setFill();
             let (rect, radius) = views.selection(self.bounds());
             NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
         }
@@ -1273,7 +1304,10 @@ define_class!(
             else {
                 return;
             };
-            layer::ns_color(theme.colors.selection).setFill();
+            let Some(fill) = RowTone::Selected.fill(&theme.colors) else {
+                return;
+            };
+            layer::ns_color(fill).setFill();
             match views {
                 Some(views) => {
                     let (rect, radius) = views.selection(self.bounds());

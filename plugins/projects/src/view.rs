@@ -13,7 +13,7 @@ use shellio_appkit::{
     BarButton, ButtonKind, CheckState, ContextBar, ContextBarIntent, ContextBarState, ContextItem,
     DataTable, EmptyAction, EmptyCard, EmptyKeyed, EmptyState, Fact, FactSheet, FactSheetIntent,
     FactSheetState, FocusLayer, Frame, InspectNode, ItemIntent, ItemList, ItemListState, ItemRow,
-    ListIntent, Piece, Rule, Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
+    ListIntent, Piece, RowHeight, Rule, Segment, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
     TABLE_HEAD_HEIGHT, TABLE_ROW_HEIGHT, TableAction, TableCell, TableColumn, TableHead,
     TableIntent, TableRow, TableState,
 };
@@ -428,6 +428,7 @@ pub fn list_item(line: &Line) -> ItemRow {
         count: None,
         actions: row_actions(line),
         dim: line.dim,
+        control: None,
     }
 }
 
@@ -651,6 +652,7 @@ impl Shared {
             label: MANIFEST.title.to_owned(),
             rows: list_items(&face),
             selected: cursor,
+            height: RowHeight::default(),
         });
         self.detail.set_state(detail_state(&face));
         if let Some(table) = table_state(&face) {
@@ -838,6 +840,8 @@ impl Shared {
             ItemIntent::Cancel => return self.list_intent(&ListIntent::Cancel),
             ItemIntent::Check { id } => self.screen.borrow_mut().check_row(&id),
             ItemIntent::Action { row, action } => self.row_action(&row, &action),
+            // Строки каталога без переключателя и радио-кнопки: намерения контрола у них нет.
+            ItemIntent::Toggle { .. } => return,
         };
         self.run(acted);
     }

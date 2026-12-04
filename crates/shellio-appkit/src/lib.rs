@@ -189,8 +189,9 @@ pub use inspect::{
     TransitionPath, ViewFacts, WindowFacts, ck, into_parent,
 };
 pub use item_list::{
-    ItemIntent, ItemList, ItemListState, ItemRow, ItemSlots, item_list_state, item_row_height,
-    item_row_revision, item_row_slots,
+    ItemControl, ItemIntent, ItemList, ItemListState, ItemRow, ItemSlots, RowHeight,
+    control_intent, item_list_row_height, item_list_state, item_row_height, item_row_revision,
+    item_row_slots,
 };
 pub use key_monitor::{
     KeyFocus, KeyMods, KeyMonitor, KeyResponder, KeyStroke, MonitorEvent, Verdict,

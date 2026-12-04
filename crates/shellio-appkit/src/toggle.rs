@@ -276,6 +276,20 @@ impl Toggle {
         }
     }
 
+    /// Состояние сразу, без перехода: вид, переиспользованный под другое содержимое, не
+    /// показывает чужую смену.
+    pub(crate) fn set_on_now(&self, on: bool) {
+        self.on.set(on);
+        self.stop();
+        self.paint();
+    }
+
+    /// AX-имя: у переиспользованного вида оно меняется вместе с содержимым.
+    pub(crate) fn set_label(&self, label: &str) {
+        self.plate
+            .setAccessibilityLabel(Some(&NSString::from_str(label)));
+    }
+
     pub fn set_theme(&self, theme: &AppTheme) {
         self.theme.set(*theme);
         self.paint();
