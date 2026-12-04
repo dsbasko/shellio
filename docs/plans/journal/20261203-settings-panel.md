@@ -221,3 +221,44 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 
 - `make check` — код 0.
 - `make e2e`: цель — код 2 на предусловии AeroSpace, сценарии судились копиями по правилу задач `status-line-v2`. Пункты этапа 2 — все 11 `pass`. Перенятые пункты — как в базе или лучше: сверх базы прошли щелчки и перетаскивания `CGEvent`; не судились, как в базе, пиксельные поля внешнего экрана, тёмный тон снимков вне сверки, `palette-latency` (60 Гц), `tabstrip-regimes`, `key-latency-60` — получатель `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md`.
+
+## Task 11
+
+Итерация 2026-12-04. Сырые данные — `target/runs/20261203-settings-panel/task-11/`.
+
+### Компоненты
+
+- `Toggle` (`crates/shellio-appkit/src/toggle.rs`): дорожка 30×18 с радиусом 9, `chrome-press` / `nav-chip`, ручка 14 цветом `nav-ink` в 2 от края, у включённого — сдвиг 12 (`toggle_paint`, `toggle_knob_frame`). Конечное состояние ставится сразу под `without_actions`, переход идёт поверх явными анимациями, как прокрутка полосы вкладок (`tab_strip/view.rs`): ручка — `transform.translation.x` от прежнего места к нулю, дорожка — вид `fade` прежнего цвета под ручкой, его `opacity` 1 → 0; длительность и кривая — `AppTheme::motion(Normal)`. Правило перехода — `toggle_animates`: только при смене состояния и `Motion::Normal`; `set_motion(Reduced)` снимает идущие анимации. Анимировать `backgroundColor` слоя напрямую не стал: значение `CGColor` в `fromValue` требует моста CF → `AnyObject`, а гаснущий вид обходится числами `NSNumber`; стиль узла дорожки при этом сразу называет новый цвет.
+- `Radio` (`radio.rs`): круг 14, линия 1,25 `text-3`, выбранная — 4,5 `nav-chip` без заливки (`radio_line`), перехода нет, как у `.radio`.
+- `Chip` (`chip.rs`): высота 20, поля 7, радиус `pill` (не больше 10), кегль `small`; тоны `Plain` (`.chip`), `Info`, `Wait`, `Ok`, `Err` по парам токенов `status_*_tint` и `accent_nav_line` / `status_warn` / `status_ok` / `status_error` (`chip_paint`). Подложку, подпись и место подписи даёт общий код плашки строки крошек (`crumb_bar::new_chip`, `name_chip`, `chip_width`, `place_chip`); сам `crumb_bar.rs` не менялся. Ширина — `chip_width` от `attributedStringValue().size()` поля, округлённая вверх: замер `chip_typeset_width` по строке без атрибутов идёт с кернингом шрифта, а поле рисует `spaced_text` с `NSKern` 0, то есть без кернинга и шире (ниже, «Дымовой прогон»).
+- Нажатие: общий класс `ShellioPressPlate` (`toggle.rs`) — щелчок и `AXPress` зовут функцию владельца; без неё `mouseDown:` уходит суперклассу, то есть строке под контролом (задаче 12 это нужно для намерения строки). `CheckBox` устроен так же, но глотает щелчок без функции — для флажка таблицы это верно, для контрола в строке нет.
+- AX: `Toggle` — роль `AXCheckBox` с подролью `AXSwitch`, значение 0/1; `Radio` — `AXRadioButton`, значение 0/1; `Chip` — `AXStaticText`, значение — подпись, поле подписи не отдельный элемент. Узлы: `Toggle` + `ToggleKnob` (`<ck>`, `<ck>.knob`), `Radio` (`<ck>`), `Chip` + `Label` (`<ck>`, `<ck>.label`); у переключателя и радио `facts.selected`.
+
+### Ключи
+
+- Шаблоны `zone.{zone}.part.{n}.body.row.{n}.toggle`, `.toggle.knob`, `.radio` (строка тела панели, куда задача 12 ставит контрол); плашка тела — прежние `body.chip`, `body.chip.{n}` с `.label`.
+- `cdp::kind_of`: правило «радио, переключатель и ручка — плитки» распространено с выбора тела sheet на строку тела (`switch_owner`). Файла `cdp.rs` нет в списке задачи, но без него новые ключи прототипа получили бы вид `Text` вместо `Plate`.
+
+### Галерея
+
+- Новая страница галереи — новый запрос провода `gallery.*` (как `gallery.calibration`): `shellio-control`, `shellioctl`, версия протокола и эталоны; их нет в задаче, а провод план меняет только в задачах 6 и 8. Поэтому контролы — участок существующей сцены компонентов: `Layout::controls` под приёмником ввода в подложке с фокусом, 372×46 (ряд переключателей и радио высотой 18, зазор 8, ряд пяти плашек высотой 20). «Обе темы» — существующее переопределение `gallery theme`; `Controls::set_theme` получает и движение. Участок держится дальше 4 точек от соседей и участков оракула `appkit-expect` (тест `controls_stay_clear_of_their_neighbours_and_the_oracle_regions`).
+
+### Дымовой прогон
+
+`make bundle`, владелец `--gallery` через `open -n` с временным `SHELLIO_STATE_DIR` (`/tmp/shellio-e2e.task11.*`, удалён), `gallery cell light|dark normal`, `ui inspect`, снимок `screencapture -l` окна; остановка — `SIGTERM` PID из `ui.window`.
+
+- Первый прогон (`inspect-*.json`, `gallery-dark.png`): 16 узлов контролов в обеих темах, заливки и линии — токены ячейки (светлая `info-tint` #E3E9F1, тёмная #262D36 и т. д.), роли `AXCheckBox` и `AXRadioButton`, `selected` по фикстуре, `animation_keys` 0. Подпись «Готово» нарисована «Готов»: `truncated: true` у `gallery.chip.ok.label`.
+- Второй (`inspect2-*.json`): ширина округлена вверх — подпись всё ещё обрезана; причина — замер с кернингом против рисунка без него (выше). Та же разница у плашек строки крошек — `.backlog/crumb-chip-width-measured-with-kerning.md`.
+- Третий (`inspect3-*.json`, `gallery3-{light,dark}-crop.png`): обрезанных подписей нет в обеих темах.
+
+Переход переключателя на живом окне не наблюдался: у контролов галереи нет функции нажатия (намерение галереи — новый вид записи `IntentKind` провода). Правило перехода закрывает тест `toggle_animates`, путь `set_motion(Reduced)` снимает анимации по их ключам.
+
+Освобождение (`rebuild-*.json`, `stats.json`): три `gallery rebuild` подряд — прежние деревья 1–3 по 265 наблюдаемых объектов, живых 0; `ShellioPressPlate` создано 16, освобождено 12 — живы четыре контрола текущего дерева. Тот же счёт ведёт пункт циклов `appkit.sh`.
+
+### Узлы
+
+Состав узлов — чистые функции `toggle_keys`, `radio_keys`, `chip_keys` поверх `PartKey::parts` (`toggle.rs`): корень `<id>` с ключом `<ck>`, части `<id>.<суффикс>` с ключами `<ck>.<суффикс>`; `inspect_keyed` каждого компонента строит узлы по ним. Тесты закрывают оба варианта — с ключом и без: галерея зовёт `inspect_keyed` без ключа, путь с ключом в продукте первой исполнит задача 12.
+
+### Рубеж
+
+`check-fast.log` — первый прогон до правки ширины плашки, код 0 (1088 тестов); `check-fast-2.log` — после неё, код 0 (1088); `check-fast-3.log` — после выноса состава узлов, код 0 (1091 тест).

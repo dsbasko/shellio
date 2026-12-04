@@ -415,12 +415,20 @@
 - Create: `crates/shellio-appkit/src/toggle.rs`, `crates/shellio-appkit/src/radio.rs`, `crates/shellio-appkit/src/chip.rs`
 - Modify: `crates/shellio-appkit/src/lib.rs`, `apps/shellio/src/gallery.rs`, `apps/shellio/src/gallery_ui.rs`, `crates/shellio-conformance/src/keys.rs`
 
-- [ ] `Toggle` 30×18 с ручкой 14, `Radio` 14, `Chip` с тонами `info`, `wait`, `ok`, `err` по `prototype/css/app.css:258`–`:274` на токенах темы; состояния включён и выключен, Reduce Motion без перехода, AX-роль и значение; своего тона наведения и нажатия у `Toggle` и `Radio` нет, как в прототипе
-- [ ] узлы `ui.inspect` с кадром, стилем и шаблонами ключей (`<ck>.knob` у ручки, `<ck>.label` у плашки); страница галереи с тремя компонентами в обеих темах
-- [ ] тесты раскладки, узлов чтения и ключей
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio-conformance shellio"`
+- [x] `Toggle` 30×18 с ручкой 14, `Radio` 14, `Chip` с тонами `info`, `wait`, `ok`, `err` по `prototype/css/app.css:258`–`:274` на токенах темы; состояния включён и выключен, Reduce Motion без перехода, AX-роль и значение; своего тона наведения и нажатия у `Toggle` и `Radio` нет, как в прототипе
+- [x] узлы `ui.inspect` с кадром, стилем и шаблонами ключей (`<ck>.knob` у ручки, `<ck>.label` у плашки); страница галереи с тремя компонентами в обеих темах
+- [x] тесты раскладки, узлов чтения и ключей
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio-conformance shellio"`
+- `Toggle`, `Radio`, `Chip` с общей подложкой нажатия `ShellioPressPlate` (без функции нажатия щелчок уходит виду под контролом), ключи `body.row.{n}.toggle|toggle.knob|radio`; состав узлов — чистые `toggle_keys`, `radio_keys`, `chip_keys` с тестами; рубеж — код 0, 1091 тест; дымовой прогон галереи в обеих темах, прежние деревья после `gallery rebuild` освобождены ([журнал](journal/20261203-settings-panel.md), «Task 11»)
+- ⚠️ контролы галереи — участок сцены компонентов под приёмником ввода, не отдельная страница: страница — новый запрос провода `gallery.*`, а провод план меняет только в задачах 6 и 8 ([журнал](journal/20261203-settings-panel.md), «Task 11»)
+- ⚠️ переход переключателя на окне не наблюдался: у контролов галереи нет нажатия, `set_on` в продукте первой зовёт задача 12; «Reduce Motion без перехода» закрыт тестом правила `toggle_animates` ([журнал](journal/20261203-settings-panel.md), «Task 11»)
+- ⚠️ вне списка файлов: `crates/shellio-appkit/src/piece.rs` (размещение новых компонентов в подложке) и `crates/shellio-conformance/src/cdp.rs` (радио, переключатель и ручка строки тела — плитки, как у выбора sheet); ширина `Chip` меряется по рисуемой строке без кернинга, та же ошибка плашек строки крошек — `.backlog/crumb-chip-width-measured-with-kerning.md`; повтор отрисовки контролов выбором sheet — `.backlog/sheet-option-controls-duplicate-toggle-and-radio.md` ([журнал](journal/20261203-settings-panel.md), «Task 11»)
 
 ### Task 12: Компоненты (этап 3): строка с переключателем и радио-кнопкой
+
+Передача: `shellio_appkit::{Toggle, Radio}` — `new(app, theme, …, label, on)`, `set_on`, `set_theme`, `set_motion` (у `Toggle`), `on_press`; размеры `TOGGLE_SIZE`, `RADIO_SIDE`. Узлы — `inspect_keyed(id, parent, ck)`: `Toggle` даёт `<ck>` и `<ck>.knob`, `Radio` — `<ck>`; шаблоны ключей строки — `zone.{zone}.part.{n}.body.row.{n}.toggle`, `.toggle.knob`, `.radio`.
+Передача: без `on_press` щелчок по контролу уходит строке (`mouseDown:` суперкласса) — намерение переключения строки можно вести от строки `ItemList`, не от контрола; на окне это не проверено.
+Передача: `Toggle::set_on` в продукте ещё никто не звал — задача 12 первой видит переход на окне; чтение `animation_keys` сразу после смены гонится со 150 мс анимации, наблюдению нужен записанный путь перехода, как `Transition` полосы вкладок.
 
 **Files:**
 - Modify: `crates/shellio-appkit/src/item_list.rs`, `crates/shellio-appkit/src/lib.rs`, потребители `ItemRow` в `plugins/` и `apps/shellio/src/`

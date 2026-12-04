@@ -64,6 +64,9 @@ pub mod ids {
     /// Подложка приёмника ввода и сам приёмник.
     pub const INPUT_PLATE: &str = "gallery.input.plate";
     pub const INPUT: &str = "gallery.input";
+    /// Переключатели выключенный и включённый, радио-кнопки невыбранная и выбранная.
+    pub const TOGGLES: [&str; 2] = ["gallery.toggle.off", "gallery.toggle.on"];
+    pub const RADIOS: [&str; 2] = ["gallery.radio.off", "gallery.radio.on"];
 
     /// Идентификатор полосы вкладок.
     pub const fn strip(strip: shellio_control::GalleryStrip) -> &'static str {
@@ -75,6 +78,15 @@ pub mod ids {
         }
     }
 }
+
+/// Плашки галереи по порядку тонов: без тона, `info`, `wait`, `ok`, `err` — id и подпись.
+pub const CHIPS: [(&str, &str); 5] = [
+    ("gallery.chip.plain", "Убран"),
+    ("gallery.chip.info", "Сведения"),
+    ("gallery.chip.wait", "Ожидание"),
+    ("gallery.chip.ok", "Готово"),
+    ("gallery.chip.err", "Ошибка"),
+];
 
 /// Фикстура поля ввода.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -956,6 +968,11 @@ pub const INPUT_HEIGHT: f64 = 48.0;
 /// её участком фона, правая часть остаётся дереву той же высоты.
 pub const LIST_WIDTH: f64 = 260.0;
 pub const LIST_VISIBLE: f64 = 16.0;
+/// Участок контролов под приёмником ввода: ряд переключателей и радио-кнопок высотой 18, зазор
+/// [`CONTROLS_GAP`] и ряд плашек высотой 20. Ширина — ширина полос подложки.
+pub const CONTROLS_HEIGHT: f64 = 18.0 + CONTROLS_GAP + 20.0;
+/// Зазор между контролами участка по обеим осям.
+pub const CONTROLS_GAP: f64 = 8.0;
 
 /// Раскладка галереи в содержимом окна. Маркер, подложки и полосы `half` и `wide` — в
 /// координатах содержимого, поле, кнопка «…», полосы `side` и `center` и приёмник ввода — в
@@ -969,6 +986,8 @@ pub struct Layout {
     pub menu: Rect,
     /// Приёмник ввода под полосой `center`.
     pub input: Rect,
+    /// Переключатели, радио-кнопки и плашки под приёмником ввода.
+    pub controls: Rect,
     /// Полосы вкладок в порядке [`GalleryStrip::ALL`].
     pub strips: [Rect; 4],
     /// Список и дерево в координатах подложки без фокуса.
@@ -1027,6 +1046,7 @@ pub fn layout(
     let side = Rect::new(PAD, field.bottom() + PAD, STRIP_NARROW, tabbar);
     let center = Rect::new(PAD, side.bottom() + PAD, STRIP_NARROW, tabbar);
     let input = Rect::new(PAD, center.bottom() + PAD, FIELD_WIDTH, INPUT_HEIGHT);
+    let controls = Rect::new(PAD, input.bottom() + PAD, STRIP_NARROW, CONTROLS_HEIGHT);
     let wide = Rect::new(focus.x, focus.bottom() + PAD, STRIP_WIDE, tabbar);
     let half = Rect::new(focus.x, wide.bottom() + PAD, STRIP_HALF, tabbar);
     let list = Rect::new(PAD, PAD, LIST_WIDTH, LIST_VISIBLE * row);
@@ -1044,6 +1064,7 @@ pub fn layout(
         field,
         menu,
         input,
+        controls,
         strips: [side, center, half, wide],
         list,
         tree,
@@ -1492,6 +1513,44 @@ mod tests {
             assert!(!around.intersects(&rect), "приёмник и {name}");
         }
         assert!(layout.input.width > 0.0 && layout.input.height > 0.0);
+    }
+
+    /// Участок контролов лежит в подложке с фокусом под приёмником ввода и держится дальше 4 точек
+    /// от поля, кнопки «…», полос подложки, приёмника и участков оракула (`scripts/e2e/appkit-expect`).
+    #[test]
+    fn controls_stay_clear_of_their_neighbours_and_the_oracle_regions() {
+        let layout = layout(1180.0, 720.0, 40.0, 32.0, 34.0, 26.0);
+        let inner = Rect::new(0.0, 0.0, layout.focus.width, layout.focus.height);
+        assert!(inner.contains(&layout.controls), "участок в подложке");
+        let around = Rect::new(
+            layout.controls.x - 4.0,
+            layout.controls.y - 4.0,
+            layout.controls.width + 8.0,
+            layout.controls.height + 8.0,
+        );
+        let neighbours = [
+            ("поле", layout.field),
+            ("кнопка «…»", layout.menu),
+            ("side", layout.strip(GalleryStrip::Side)),
+            ("center", layout.strip(GalleryStrip::Center)),
+            ("приёмник", layout.input),
+            ("фон подложки", Rect::new(24.0, 460.0, 120.0, 48.0)),
+            (
+                "фон поля",
+                Rect::new(layout.field.x + 180.0, layout.field.y + 8.0, 88.0, 16.0),
+            ),
+        ];
+        for (name, rect) in neighbours {
+            assert!(!around.intersects(&rect), "участок и {name}");
+        }
+        assert_eq!(layout.controls.height, 46.0, "ряды 18 и 20 с зазором 8");
+        let ids: BTreeSet<&str> = ids::TOGGLES
+            .iter()
+            .chain(&ids::RADIOS)
+            .copied()
+            .chain(CHIPS.iter().map(|(id, _)| *id))
+            .collect();
+        assert_eq!(ids.len(), 9, "id контролов уникальны");
     }
 
     #[test]

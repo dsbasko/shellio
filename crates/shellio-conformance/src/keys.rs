@@ -228,6 +228,10 @@ pub const TEMPLATES: &[&str] = &[
     "zone.{zone}.part.{n}.body.row.{n}.action.{n}",
     "zone.{zone}.part.{n}.body.row.{n}.action.{n}.icon",
     "zone.{zone}.part.{n}.body.row.{n}.input",
+    // Переключатель строки с ручкой и радио-кнопка строки (`K.toggle`, `K.radio`).
+    "zone.{zone}.part.{n}.body.row.{n}.toggle",
+    "zone.{zone}.part.{n}.body.row.{n}.toggle.knob",
+    "zone.{zone}.part.{n}.body.row.{n}.radio",
     // Обзор проекта в центре: название с плашкой и кнопкой, поле имени, строка под названием,
     // линии колонок, заметки и части строк; заголовки и строки — счёт списка выше, сквозной через
     // колонки.
@@ -959,6 +963,42 @@ mod tests {
         }
         assert!(check_key("sheet.body.content.section.1").is_err());
         assert!(check_key("sheet.body.content.opt.1.key").is_err());
+    }
+
+    /// Переключатель строки тела с ручкой `<ck>.knob`, радио-кнопка строки и плашка тела с подписью
+    /// `<ck>.label` — плитки без своего текста, подпись — текст.
+    #[test]
+    fn body_row_switch_and_chip_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        for (tag, key, kind) in [
+            (
+                "span",
+                "zone.center.part.1.body.row.4.toggle",
+                ElementKind::Plate,
+            ),
+            (
+                "i",
+                "zone.center.part.1.body.row.4.toggle.knob",
+                ElementKind::Plate,
+            ),
+            (
+                "span",
+                "zone.right.part.2.body.row.1.radio",
+                ElementKind::Plate,
+            ),
+            ("span", "zone.center.part.1.body.chip.2", ElementKind::Plate),
+            (
+                "span",
+                "zone.center.part.1.body.chip.2.label",
+                ElementKind::Text,
+            ),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{tag} {key}");
+        }
+        assert!(check_key("zone.center.part.1.body.row.4.radio.knob").is_err());
+        assert!(check_key("zone.center.part.1.body.row.4.toggle.label").is_err());
     }
 
     #[test]

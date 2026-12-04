@@ -13,13 +13,14 @@ use shellio::gallery::{
     StripZone, TabAction, TreeAction, TreeFixture, ids,
 };
 use shellio_appkit::{
-    App, ButtonKind, CalibrationSheet, FocusLayer, Frame, GenerationMarker, InspectNode, KeySink,
-    KeySinkEvent, ListIntent, ListKey, ListState, LoopMonitor, MainWindow, MenuButton, MenuEntry,
-    MenuIntent, MenuItem, MenuKey, Piece, PopoverAnchor, PopoverContent, PopoverRow, Presentation,
-    Row, SheetBodyContent, SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius,
-    SurfaceSpec, Tab, TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent,
-    TextFieldState, Transition, TreeList, TreeListIntent, TreeListState, TreeNode, ViewWatch,
-    VirtualList, ZoneSide, text_field_height,
+    App, ButtonKind, CHIP_HEIGHT, CalibrationSheet, Chip, ChipTone, FocusLayer, Frame,
+    GenerationMarker, InspectNode, KeySink, KeySinkEvent, ListIntent, ListKey, ListState,
+    LoopMonitor, MainWindow, MenuButton, MenuEntry, MenuIntent, MenuItem, MenuKey, Piece,
+    PopoverAnchor, PopoverContent, PopoverRow, Presentation, RADIO_SIDE, Radio, Row,
+    SheetBodyContent, SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
+    TOGGLE_SIZE, Tab, TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent,
+    TextFieldState, Toggle, Transition, TreeList, TreeListIntent, TreeListState, TreeNode,
+    ViewWatch, VirtualList, ZoneSide, text_field_height,
 };
 use shellio_control::{
     ClassAliveView, GalleryFocus, GalleryStrip, GalleryTreeView, KeyLatencyView, KeyPressView,
@@ -37,6 +38,7 @@ const RETIRED_TREES: usize = 64;
 struct Tree {
     number: u64,
     // Порядок полей — порядок освобождения: сначала содержимое подложки.
+    controls: Controls,
     /// Полосы вкладок в порядке [`GalleryStrip::ALL`].
     strips: Vec<(GalleryStrip, TabStrip)>,
     list: VirtualList,
@@ -50,6 +52,100 @@ struct Tree {
     plain: Surface,
     marker: GenerationMarker,
     watch: ViewWatch,
+}
+
+/// Переключатели, радио-кнопки и плашки галереи по фикстурам [`ids::TOGGLES`], [`ids::RADIOS`] и
+/// [`gallery::CHIPS`]: выключенный и включённый, невыбранная и выбранная, плашки всех тонов.
+struct Controls {
+    toggles: [Toggle; 2],
+    radios: [Radio; 2],
+    chips: Vec<Chip>,
+}
+
+/// Тоны плашек в порядке [`gallery::CHIPS`].
+const CHIP_TONES: [ChipTone; 5] = [
+    ChipTone::Plain,
+    ChipTone::Info,
+    ChipTone::Wait,
+    ChipTone::Ok,
+    ChipTone::Err,
+];
+
+impl Controls {
+    fn new(app: &App, theme: &AppTheme, motion: Motion) -> Controls {
+        Controls {
+            toggles: [false, true]
+                .map(|on| Toggle::new(app, theme, motion, "Переключатель галереи", on)),
+            radios: [false, true].map(|on| Radio::new(app, theme, "Радио-кнопка галереи", on)),
+            chips: gallery::CHIPS
+                .iter()
+                .zip(CHIP_TONES)
+                .map(|((_, text), tone)| Chip::new(app, theme, text, tone))
+                .collect(),
+        }
+    }
+
+    /// Ставит контролы в подложку `surface` в участок `area` её точек: переключатели и
+    /// радио-кнопки в ряд высотой переключателя, под ним плашки по ширине подписей.
+    fn place(&self, surface: &Surface, area: gallery::Rect) {
+        let (toggle_width, toggle_height) = TOGGLE_SIZE;
+        let mut x = area.x;
+        for toggle in &self.toggles {
+            surface.place(toggle, Frame::new(x, area.y, toggle_width, toggle_height));
+            x += toggle_width + gallery::CONTROLS_GAP;
+        }
+        let radio_y = area.y + ((toggle_height - RADIO_SIDE) / 2.0).round();
+        for radio in &self.radios {
+            surface.place(radio, Frame::new(x, radio_y, RADIO_SIDE, RADIO_SIDE));
+            x += RADIO_SIDE + gallery::CONTROLS_GAP;
+        }
+        let chip_y = area.y + toggle_height + gallery::CONTROLS_GAP;
+        let mut x = area.x;
+        for chip in &self.chips {
+            let width = chip.width();
+            surface.place(chip, Frame::new(x, chip_y, width, CHIP_HEIGHT));
+            x += width + gallery::CONTROLS_GAP;
+        }
+    }
+
+    fn watch(&self, watch: &mut ViewWatch) {
+        for toggle in &self.toggles {
+            watch.watch(Piece::from(toggle));
+        }
+        for radio in &self.radios {
+            watch.watch(Piece::from(radio));
+        }
+        for chip in &self.chips {
+            watch.watch(Piece::from(chip));
+        }
+    }
+
+    fn set_theme(&self, theme: &AppTheme, motion: Motion) {
+        for toggle in &self.toggles {
+            toggle.set_motion(motion);
+            toggle.set_theme(theme);
+        }
+        for radio in &self.radios {
+            radio.set_theme(theme);
+        }
+        for chip in &self.chips {
+            chip.set_theme(theme);
+        }
+    }
+
+    fn inspect(&self, parent: &str) -> Vec<InspectNode> {
+        let mut nodes = Vec::new();
+        for (toggle, id) in self.toggles.iter().zip(ids::TOGGLES) {
+            nodes.extend(toggle.inspect_keyed(id, Some(parent), None));
+        }
+        for (radio, id) in self.radios.iter().zip(ids::RADIOS) {
+            nodes.push(radio.inspect_keyed(id, Some(parent), None));
+        }
+        for (chip, (id, _)) in self.chips.iter().zip(gallery::CHIPS) {
+            nodes.extend(chip.inspect_keyed(id, Some(parent), None));
+        }
+        nodes
+    }
 }
 
 /// Связь приёмника ввода с главным потоком. Все три вызова идут изнутри AppKit или при занятом
@@ -339,7 +435,10 @@ impl GalleryUi {
             }
         };
         plain.place(&tree_list, frame(layout.tree));
+        let controls = Controls::new(app, &theme, selection.motion);
+        controls.place(&focus, layout.controls);
         let mut watch = ViewWatch::new();
+        controls.watch(&mut watch);
         for piece in [
             Piece::from(&marker),
             Piece::from(&focus),
@@ -354,6 +453,7 @@ impl GalleryUi {
         }
         self.tree = Some(Tree {
             number: self.model.tree(),
+            controls,
             strips,
             list,
             tree_list,
@@ -419,6 +519,7 @@ impl GalleryUi {
         tree.field.set_theme(theme);
         tree.menu.set_theme(theme);
         tree.sink_plate.set_theme(theme);
+        tree.controls.set_theme(theme, motion);
         let mut transitions = vec![
             (ids::LIST, tree.list.set_theme(theme)),
             (ids::TREE, tree.tree_list.set_theme(theme)),
@@ -727,6 +828,7 @@ impl GalleryUi {
                 .inspect(ids::INPUT_PLATE, Some(ids::SURFACE_FOCUS)),
         );
         nodes.extend(tree.sink.inspect(ids::INPUT, Some(ids::INPUT_PLATE)));
+        nodes.extend(tree.controls.inspect(ids::SURFACE_FOCUS));
         nodes.extend(tree.plain.inspect(ids::SURFACE_PLAIN, None));
         nodes.extend(tree.list.inspect(ids::LIST, Some(ids::SURFACE_PLAIN)));
         nodes.extend(tree.tree_list.inspect(ids::TREE, Some(ids::SURFACE_PLAIN)));

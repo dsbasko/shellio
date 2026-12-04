@@ -37,6 +37,7 @@ mod app;
 mod button;
 mod calibration;
 mod check_box;
+mod chip;
 mod chrome_bar;
 mod command_line;
 mod command_palette;
@@ -74,6 +75,7 @@ mod popover;
 mod popover_rows;
 mod popover_view;
 mod press;
+mod radio;
 mod rule;
 mod runloop;
 mod sheet;
@@ -90,6 +92,7 @@ mod switcher_view;
 mod table_model;
 mod table_view;
 mod theme_cell;
+mod toggle;
 mod which_key;
 mod window;
 
@@ -105,6 +108,7 @@ pub use calibration::{
 pub use check_box::{
     CHECK_SIDE, CheckBox, CheckGlyph, CheckPaint, CheckState, check_glyph_frames, check_paint,
 };
+pub use chip::{CHIP_HEIGHT, Chip, ChipPaint, ChipTone, chip_paint};
 pub use chrome_bar::{
     ChromeBar, ChromeIntent, ChromeLayout, ChromeState, Frame, NO_WORKSPACE, ZoneButton, shorten,
     zone_button, zone_pressed,
@@ -221,6 +225,7 @@ pub use popover_rows::{
 };
 pub use popover_view::{Popover, PopoverContent, PopoverHint, PopoverMeterGroup};
 pub use press::Pressable;
+pub use radio::{RADIO_SIDE, Radio, radio_line};
 pub use rule::Rule;
 pub use runloop::{
     DrawMark, ITERATION_BUDGET_MS, IterationStats, LoopMonitor, LoopStats, MonitorError, now,
@@ -273,5 +278,8 @@ pub use table_model::{
 };
 pub use table_view::{DataTable, TableIntent, TableState, table_list_state, table_row_revision};
 pub use theme_cell::{CellObserver, SystemInputs, ThemeSelection};
+pub use toggle::{
+    TOGGLE_KNOB, TOGGLE_SIZE, Toggle, TogglePaint, toggle_animates, toggle_knob_frame, toggle_paint,
+};
 pub use which_key::{WhichKey, WhichKeyItem, WhichKeyState};
 pub use window::{DEFAULT_TITLE, MainWindow, Startup, WINDOW_HEIGHT, WINDOW_WIDTH};

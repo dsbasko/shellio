@@ -61,6 +61,11 @@ pub fn parse_color(text: &str) -> Option<Rgba> {
     }
 }
 
+/// Ключ лежит в выборе тела sheet или в строке тела панели: там бывают радио и переключатель.
+fn switch_owner(ck: &str) -> bool {
+    ck.starts_with("sheet.body.content.opt.") || ck.contains(".body.row.")
+}
+
 /// Тип элемента по тегу и ключу.
 pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
     if ck.ends_with("::before") || ck.ends_with("::after") {
@@ -93,15 +98,12 @@ pub fn kind_of(tag: &str, ck: &str) -> ElementKind {
         "span" if ck.contains(".body.") && (last == "chip" || numbered(".chip.")) => {
             ElementKind::Plate
         }
-        // Радио выбора тела sheet (`.radio`) — круг с линией без своего текста.
-        "span" if ck.starts_with("sheet.body.content.opt.") && last == "radio" => {
-            ElementKind::Plate
-        }
-        // Переключатель выбора тела sheet (`.toggle`) и его ручка (`i`) — плитки без своего текста.
-        "span" if ck.starts_with("sheet.body.content.opt.") && last == "toggle" => {
-            ElementKind::Plate
-        }
-        "i" if ck.starts_with("sheet.body.content.opt.") && last == "knob" => ElementKind::Plate,
+        // Радио выбора тела sheet и строки тела (`.radio`) — круг с линией без своего текста.
+        "span" if switch_owner(ck) && last == "radio" => ElementKind::Plate,
+        // Переключатель выбора тела sheet и строки тела (`.toggle`) и его ручка (`i`) — плитки без
+        // своего текста.
+        "span" if switch_owner(ck) && last == "toggle" => ElementKind::Plate,
+        "i" if switch_owner(ck) && last == "knob" => ElementKind::Plate,
         // Флажок строки выбора проектов (`.check`) — плитка с рамкой и радиусом, знак — без ключа.
         "span" if ck.starts_with("chrome.picker.row.") && last == "check" => ElementKind::Plate,
         // Строка крошек, точка статуса строки тела и правая часть строки списка каталога (число

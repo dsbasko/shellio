@@ -8,6 +8,7 @@ use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize};
 
 use crate::calibration::CalibrationSheet;
+use crate::chip::Chip;
 use crate::chrome_bar::Frame;
 use crate::components::menu::MenuButton;
 use crate::components::tab_strip::TabStrip;
@@ -26,12 +27,14 @@ use crate::panel_stub::{EmptyNote, ExpandStub, NeutralCard, PanelView};
 use crate::picker_view::PickerBody;
 use crate::plate::Plate;
 use crate::popover_rows::PopoverRows;
+use crate::radio::Radio;
 use crate::rule::Rule;
 use crate::split_view::{Pane, SplitView};
 use crate::status_line::StatusLine;
 use crate::surface::Surface;
 use crate::switcher_view::SwitcherBody;
 use crate::table_view::DataTable;
+use crate::toggle::Toggle;
 use crate::window::MainWindow;
 
 /// Компонент, который можно разместить в окне или в подложке.
@@ -65,6 +68,9 @@ pub enum Piece<'a> {
     Status(&'a StatusLine),
     Calibration(&'a CalibrationSheet),
     KeySink(&'a KeySink),
+    Toggle(&'a Toggle),
+    Radio(&'a Radio),
+    Chip(&'a Chip),
 }
 
 impl Piece<'_> {
@@ -98,6 +104,9 @@ impl Piece<'_> {
             Piece::SwitcherBody(body) => body.ns_view(),
             Piece::Status(line) => line.ns_view(),
             Piece::KeySink(sink) => sink.ns_view(),
+            Piece::Toggle(toggle) => toggle.ns_view(),
+            Piece::Radio(radio) => radio.ns_view(),
+            Piece::Chip(chip) => chip.ns_view(),
         }
     }
 }
@@ -267,6 +276,24 @@ impl<'a> From<&'a DataTable> for Piece<'a> {
 impl<'a> From<&'a EmptyState> for Piece<'a> {
     fn from(empty: &'a EmptyState) -> Self {
         Piece::Empty(empty)
+    }
+}
+
+impl<'a> From<&'a Toggle> for Piece<'a> {
+    fn from(toggle: &'a Toggle) -> Self {
+        Piece::Toggle(toggle)
+    }
+}
+
+impl<'a> From<&'a Radio> for Piece<'a> {
+    fn from(radio: &'a Radio) -> Self {
+        Piece::Radio(radio)
+    }
+}
+
+impl<'a> From<&'a Chip> for Piece<'a> {
+    fn from(chip: &'a Chip) -> Self {
+        Piece::Chip(chip)
     }
 }
 
