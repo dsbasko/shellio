@@ -272,11 +272,12 @@
 - Modify: `docs/adr/0018-storage-and-config.md`, `docs/adr/0007-control-api.md`, `docs/adr/0008-plugin-system.md`, `docs/adr/0010-input-and-navigation.md`, `docs/adr/0025-workspaces-and-project-catalog.md`, `docs/adr/0037-prototype-conformance.md`, `docs/adr/0021-testing.md`, `docs/adr/README.md`, `docs/phase-1-shell.md`, `docs/architecture.md`
 - Create: `docs/plans/journal/20261203-settings-panel.md`
 
-- [ ] проверить предусловия плана: `status-line-v2` в `completed/`, `make check` — код 0, рабочее дерево чистое; невыполненное — ⚠️ и план не начинается
-- [ ] разделы «Уточнено в P1.8 (планирование): настройки»: ADR-0018 — формат и место `settings.toml`, один источник, диагностика, запись и её предел, файл-ссылка, служба и общее наблюдение; ADR-0007 — вид запроса `settings`, команды, CLI `config`, отказы, удаление `ui.prefs`, ответ после применения, версия протокола; ADR-0025 — хранение настройки внимания
-- [ ] ADR-0008 — плагин `settings` в списке плагинов, проекции настроек и зон, новые намерения закрытого списка; ADR-0010 — `<leader>,` и `Cmd-,`, отказ на главной воркспейса; ADR-0037 — таблица мира сцены для разделов настроек, состояния, правки прототипа и исключения этого плана; ADR-0021 — восьмой сценарий `settings.sh`
-- [ ] `docs/phase-1-shell.md`: P1.8 выполняется двумя планами со ссылками, ответы планирования на открытые вопросы шага; `docs/architecture.md`: `crates/shellio-settings` и `plugins/settings`; строки индекса `docs/adr/README.md`
-- [ ] рубеж `make check-fast PKGS="shellio-conformance"`
+- [x] проверить предусловия плана: `status-line-v2` в `completed/`, `make check` — код 0, рабочее дерево чистое; невыполненное — ⚠️ и план не начинается
+- [x] разделы «Уточнено в P1.8 (планирование): настройки»: ADR-0018 — формат и место `settings.toml`, один источник, диагностика, запись и её предел, файл-ссылка, служба и общее наблюдение; ADR-0007 — вид запроса `settings`, команды, CLI `config`, отказы, удаление `ui.prefs`, ответ после применения, версия протокола; ADR-0025 — хранение настройки внимания
+- [x] ADR-0008 — плагин `settings` в списке плагинов, проекции настроек и зон, новые намерения закрытого списка; ADR-0010 — `<leader>,` и `Cmd-,`, отказ на главной воркспейса; ADR-0037 — таблица мира сцены для разделов настроек, состояния, правки прототипа и исключения этого плана; ADR-0021 — восьмой сценарий `settings.sh`
+- [x] `docs/phase-1-shell.md`: P1.8 выполняется двумя планами со ссылками, ответы планирования на открытые вопросы шага; `docs/architecture.md`: `crates/shellio-settings` и `plugins/settings`; строки индекса `docs/adr/README.md`
+- [x] рубеж `make check-fast PKGS="shellio-conformance"`
+- предусловия выполнены: `make check` на `44155f5f` — код 0, дерево чистое; разделы ADR записаны по плану без новых решений ([журнал](journal/20261203-settings-panel.md), «Task 1»)
 
 ### Task 2: Хранение (этап 2): модель и разбор
 

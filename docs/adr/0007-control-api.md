@@ -1210,6 +1210,65 @@ AX `AXSize` не делает окно шире экрана: на встрое�
 
 Передачи: хранение настройки внимания: P1.8; клонирование по URL: P3.1.
 
+## Уточнено в P1.8 (планирование): настройки
+
+Решение плана [`settings-panel`](../plans/20261203-settings-panel.md), первого из двух планов шага P1.8 [дорожной карты](../roadmap.md), принятое при планировании 2026-12-03 вместе с планом [`keymap-editor`](../plans/20261203-keymap-editor.md).
+Слой команд и транспорт не меняются, статус остаётся `Proposed` до P2.3.
+Раздел выполняет передачи «хранение настройки внимания: P1.8» раздела «Уточнено в P1.7: навигатор» и сохранение выбора оформления раздела «Уточнено в P1.3».
+Файл, служба и правила записи записаны в [ADR-0018](0018-storage-and-config.md), плагин `settings`, проекции и намерения в [ADR-0008](0008-plugin-system.md), клавиши в [ADR-0010](0010-input-and-navigation.md), разделы «Уточнено в P1.8 (планирование): настройки».
+
+### Команды, чтения и CLI
+
+| Действие | Запрос | CLI `shellioctl` | Имя в keymap, клавиша | Чтение результата |
+| --- | --- | --- | --- | --- |
+| открыть настройки | `panel.open {plugin: "settings", args: {section?}}` | `panel open settings [--args '{"section":"appearance"}'] --all` | `panel.open.settings`: `<leader>,` в `navigation`, `Cmd-,` в `global` | `query.panel`, `ui.inspect` |
+| изменить параметр | `settings.set {key, value}` | `config set <ключ> <значение>` | `settings.set`, `args` обязательны, клавиши нет | `query.settings` |
+| перечитать файл | `settings.reload` | `config reload` | `settings.reload`, клавиши нет | `query.settings` |
+| действующие настройки | `query.settings`, `settings.subscribe` | `config list [--json] [--follow]`, `config get <ключ>` | нет | оно само |
+| раздел панели | `panel.command settings.section {id}` | `panel command <panel> settings.section --args '{"id":"appearance"}' --all` | `settings.section` | `query.panel` |
+| к разделам | `panel.command settings.back` | `panel command <panel> settings.back --all` | `settings.back`, в панели — `h` движений списка | `query.panel` |
+| оформление | прежние `ui.appearance.set` и `ui.appearance.cycle` | прежний `ui appearance light\|dark\|system\|cycle` | прежние | `ui.window`, `query.settings` |
+
+- Новый вид запроса `settings`: `query.settings`, `settings.set`, `settings.reload` и `settings.subscribe` с потоком кадров. Чтение глобальное и окна не требует, как `query.keymap`.
+- Ответ `query.settings` и кадр подписки: версия, значения параметров с источником `default` или `file`, диагностика последнего разбора (`line`, `kind`, `reason`, `message`).
+- Значение `config set` — значение TOML своего параметра: `true` и `false` для `workspaces.cross_attention`, `system`, `light`, `dark` для `appearance.theme`.
+- `settings.set` и `settings.reload` названия не получают: в палитру и which-key они не входят.
+- `ui.appearance.set` и `ui.appearance.cycle` остаются теми же командами с теми же именами keymap. Их обработчик отдаёт изменение службе настроек. Меню, кнопка заголовка, клавиша, панель и CLI зовут один обработчик.
+- Прямой `panel.open` и `panel.command` из CLI по-прежнему требуют `--all` или `--workspace`: плагин `settings` имеет кардинальность на приложение (раздел «Уточнено в P1.5 (планирование)»).
+
+### Отказы
+
+- `settings_unreadable`: файл нечитаем, запись его не перезаписывает.
+- `settings_write_failed`: ошибка ввода-вывода, ссылка в никуда или путь, часть которого — не каталог.
+- `invalid_argument`: неизвестный параметр или значение не того вида.
+- Срок или обрыв службы: `unavailable`.
+- Настройки и файл при отказе прежние. Отказ из интерфейса показывает строка статуса ([ADR-0018](0018-storage-and-config.md), «Уточнено в P1.8 (планирование): настройки», «Диагностика файла»), отказ CLI видит вызывающий.
+- `panel.open.settings` без открытой рабочей области получает общий отказ ядра `no_open_workbench`. Особого пути у настроек нет.
+
+### Ответ после применения
+
+- `settings.set`, `settings.reload` и `ui.appearance.*` отвечают после того, как снимок опубликован и главный поток применил его к окну.
+- Чтение `ui.window`, `ui.inspect` и снимок экрана сразу после ответа видят новое значение. От этого зависит каждая ячейка `conformance.sh`.
+- `settings.set` отвечает применённым снимком. Запись значения, равного действующему, отвечает тем же снимком без записи файла.
+
+### Удаление `ui.prefs`
+
+- Служебный вход `ui.prefs {cross_attention}`, его охрана профиля, эталон провода и CLI `ui prefs` удаляются. Их заменяют `settings.set {key: "workspaces.cross_attention"}` и `config set workspaces.cross_attention true|false`.
+- Чтение `ui.window.cross_attention` остаётся.
+- Квитанций `ui.receipts` CLI по-прежнему не пишет: шаги сценариев, которые ждали квитанцию `ui.prefs`, ждут значение в `ui.window`.
+
+### Протокол
+
+Новые запросы и удаление `ui.prefs` меняют провод: задача плана, которая меняет провод, поднимает `PROTOCOL` по правилу раздела «Уточнено в P1.7 (планирование): навигатор», «Протокол», и правит эталоны провода. Номер и задачу записывает вывод плана.
+Тип, читаемый исчерпывающим `match`, меняется в одной задаче со всеми потребителями, включая `apps/shellioctl/src/output.rs`.
+
+### Законченное действие
+
+У `settings.set`, `settings.reload`, `settings.section` и `settings.back` есть команда, обработчик, CLI, чтение результата и тесты, у всех есть имя в keymap.
+У `query.settings` и `settings.subscribe` — CLI `config list` и `config get` и тесты через настоящий сокет при закрытом окне.
+
+Передачи: запись `keymap.toml` из приложения, `keymap.bind` и `keymap.unbind`: план `keymap-editor`; параметры разделов агентов, шаблонов prompt, аккаунтов и терминала: P2.5, P3.4, P4.1, P2.2.
+
 ## Условие пересмотра
 
 Потребность в управлении с другой машины.

@@ -2,7 +2,7 @@
 
 Обзор фазы: что в ней реализуется, что система даёт по её итогу и что входит в каждый шаг. Состав и порядок шагов задаёт [дорожная карта](roadmap.md), решения — [ADR](adr/README.md), поведение — [ux.md](ux.md), подробности выполненных шагов — планы в [plans/completed/](plans/completed/). Статусы приведены на 2026-11-24, актуальный статус шага — колонка «Готов» дорожной карты.
 
-Фаза в работе. Шаги P1.1–P1.4 выполнены и описаны фактическим итогом. P1.5 исполняется по плану [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md). P1.6 выполнен двумя планами: [plans/completed/20261126-navigation-keymap.md](plans/completed/20261126-navigation-keymap.md) и [plans/completed/20261126-command-overlays.md](plans/completed/20261126-command-overlays.md). P1.7 выполнен двумя планами: [plans/completed/20261128-project-catalog.md](plans/completed/20261128-project-catalog.md) и [plans/completed/20261128-navigator-panel.md](plans/completed/20261128-navigator-panel.md). После P1.7 до P1.8 идёт внеочередной план `status-line-v2` ([ADR-0043](adr/0043-status-line-v2.md)), он выполнен: [plans/completed/20261203-status-line-v2.md](plans/completed/20261203-status-line-v2.md). У P1.8 плана ещё нет: его состав собран из дорожной карты, ADR, `ux.md`, прототипа и передач выполненных шагов и уточняется при планировании ([ADR-0036](adr/0036-autonomous-execution.md)).
+Фаза в работе. Шаги P1.1–P1.4 выполнены и описаны фактическим итогом. P1.5 исполняется по плану [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md). P1.6 выполнен двумя планами: [plans/completed/20261126-navigation-keymap.md](plans/completed/20261126-navigation-keymap.md) и [plans/completed/20261126-command-overlays.md](plans/completed/20261126-command-overlays.md). P1.7 выполнен двумя планами: [plans/completed/20261128-project-catalog.md](plans/completed/20261128-project-catalog.md) и [plans/completed/20261128-navigator-panel.md](plans/completed/20261128-navigator-panel.md). После P1.7 до P1.8 идёт внеочередной план `status-line-v2` ([ADR-0043](adr/0043-status-line-v2.md)), он выполнен: [plans/completed/20261203-status-line-v2.md](plans/completed/20261203-status-line-v2.md). P1.8 выполняется двумя планами: [plans/20261203-settings-panel.md](plans/20261203-settings-panel.md) и [plans/20261203-keymap-editor.md](plans/20261203-keymap-editor.md).
 
 ## Цель фазы
 
@@ -879,11 +879,11 @@ P1.5 добавляет `panel open|command|get`, `plugin list` и `ui receipts`
 
 | | |
 | --- | --- |
-| Статус | ⬜ не начат, плана нет |
+| Статус | ⬜ в работе: два плана составлены, решения записаны в ADR разделами «Уточнено в P1.8 (планирование): настройки», исполнение начато планом `settings-panel` |
 | Зависит от | P1.6, внеочередной план `status-line-v2` ([ADR-0043](adr/0043-status-line-v2.md)) |
 | Готово, когда | Поток 13 из `docs/ux.md` работает |
-| Решения | [ADR-0018](adr/0018-storage-and-config.md), [ADR-0010](adr/0010-input-and-navigation.md), [ADR-0007](adr/0007-control-api.md), [ADR-0025](adr/0025-workspaces-and-project-catalog.md), [ADR-0023](adr/0023-opaque-window-and-shell.md), [ADR-0024](adr/0024-main-screen-design.md), [ADR-0027](adr/0027-focused-panel-contrast.md) |
-| План | — |
+| Решения | [ADR-0018](adr/0018-storage-and-config.md), [ADR-0010](adr/0010-input-and-navigation.md), [ADR-0007](adr/0007-control-api.md), [ADR-0008](adr/0008-plugin-system.md), [ADR-0025](adr/0025-workspaces-and-project-catalog.md), [ADR-0023](adr/0023-opaque-window-and-shell.md), [ADR-0024](adr/0024-main-screen-design.md), [ADR-0027](adr/0027-focused-panel-contrast.md), [ADR-0037](adr/0037-prototype-conformance.md), [ADR-0021](adr/0021-testing.md) |
+| План | [plans/20261203-settings-panel.md](plans/20261203-settings-panel.md) — `settings.toml`, служба настроек, CLI `config`, плагин `settings` с разделами «Общие» и «Оформление»; [plans/20261203-keymap-editor.md](plans/20261203-keymap-editor.md) — запись `keymap.toml`, раздел «Клавиши» с конфликтами, справка `?`. Строку дорожной карты отмечает второй план. |
 
 ### Зачем этот шаг
 
@@ -938,6 +938,14 @@ P1.8 зависит от P1.6 и от внеочередного плана `sta
 - Как редактор и горячая перезагрузка делят `keymap.toml`, когда файл одновременно правится руками, в ADR не описано.
 - Состав общих параметров в документах не перечислен.
 
+Ответы планирования 2026-12-03 ([plans/20261203-settings-panel.md](plans/20261203-settings-panel.md), «Решения планирования»; разделы «Уточнено в P1.8 (планирование): настройки» ADR-0007, ADR-0008, ADR-0010, ADR-0018, ADR-0021, ADR-0025 и ADR-0037):
+
+- Экран настроек — плагин `plugins/settings` с кардинальностью на приложение, зоной по умолчанию в центре, всеми четырьмя зонами и `min_size` 300×200. Он входит в список плагинов ADR-0008 и в дерево `plugins/` [architecture.md](architecture.md).
+- Раздел «Оформление» (решение владельца): «Системная тема», «Светлая тема», «Тёмная тема» и пояснение «Контраст и движение берутся из настроек системы.». Переключатели контраста и движения прототипа убираются.
+- Редактор и правка руками делят `keymap.toml` через очередь службы keymap: запись меняет только свои строки, правка руками видна без перезапуска (план `keymap-editor`; [ADR-0018](adr/0018-storage-and-config.md), «Уточнено в P1.8 (планирование): настройки», «Запись» и «Файл-ссылка»).
+- Общие параметры P1.8: строка «Рабочая область», видимость левой, правой и нижней зон рабочей области панели и «Показывать внимание других воркспейсов» (`workspaces.cross_attention`). Выбор оформления — `appearance.theme`. Разделы «Агенты», «Шаблоны prompt», «Аккаунты», «Терминал» и строка «Спрашивать при выходе» скрыты до своих шагов (решение владельца).
+- На главной воркспейса «Настройки» не открываются: строка статуса показывает «Рабочая область не открыта» (решение владельца).
+
 ### Границы
 
 - Профили агентов и их раздел настроек — P2.5 ([roadmap.md](roadmap.md): «профили и экран настроек»). Настройки проекта, переопределяющие глобальные, — там же ([ADR-0012](adr/0012-agents.md)).
@@ -959,7 +967,7 @@ P1.8 зависит от P1.6 и от внеочередного плана `sta
 | Какой план убирает демонстрационные плагины P1.5 | [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md), «Решения планирования» | не записано |
 | Контракт регистрации провайдера поиска | [roadmap.md](roadmap.md), строка P1.7 | решено планом `navigator-panel`: `SearchProvider` в `shellio-plugin-api`, ADR-0008 и ADR-0010, «Уточнено в P1.7: навигатор» |
 | Клонирование по URL в P1.7 требует `git`, а runner появляется в P3.1 | [ADR-0025](adr/0025-workspaces-and-project-catalog.md), «Операции» | решено владельцем 2026-11-28: P3.1, в P1.7 пункт виден недоступным |
-| Чем оформляется экран настроек: плагина настроек нет в списках ADR-0008 и архитектуры | [ADR-0008](adr/0008-plugin-system.md), [architecture.md](architecture.md) | планирование P1.8 |
+| Чем оформляется экран настроек: плагина настроек нет в списках ADR-0008 и архитектуры | [ADR-0008](adr/0008-plugin-system.md), [architecture.md](architecture.md) | решено планированием P1.8 2026-12-03: плагин `settings` с кардинальностью на приложение ([ADR-0008](adr/0008-plugin-system.md), «Уточнено в P1.8 (планирование): настройки») |
 | Имя первого воркспейса: ядро создаёт «Основной», поток 1 называет «Личное» | [ux.md](ux.md), поток 1 | решено владельцем 2026-11-28: «Основной», поток 1 исправлен планом `project-catalog` |
 | Правило готовности после плана `navigator-panel`: «Готовность при коде 3» не снято, пункты `conform-*` падают от строки статуса v2 прототипа | [ADR-0021](adr/0021-testing.md) и [ADR-0037](adr/0037-prototype-conformance.md), «Уточнено в P1.7: навигатор» | решено планом `status-line-v2`: формальный рубеж не получен, правило «Готовность при коде 3» остаётся, перенятые `fail` — линия `workbench-switcher` под тенью переключателя и `palette-latency` ([ADR-0021](adr/0021-testing.md) и [ADR-0037](adr/0037-prototype-conformance.md), «Уточнено в `status-line-v2`») |
 | Кнопки зон на Home, маршрут после CLI-переноса, «Выбрать папки…», выбор итогов поиска до регистрации, сдвиг поповера от кнопки воркспейса: продукт и прототип расходятся без правила | [ADR-0025](adr/0025-workspaces-and-project-catalog.md) и [ADR-0026](adr/0026-titlebar-workspace-only.md), «Уточнено в P1.7: навигатор» | решено владельцем 2026-12-03, исполнено планом `status-line-v2`: прототип и мера приведены к решениям, классы закрыты ([ADR-0025](adr/0025-workspaces-and-project-catalog.md), [ADR-0026](adr/0026-titlebar-workspace-only.md) и [ADR-0037](adr/0037-prototype-conformance.md), «Уточнено в `status-line-v2`») |
