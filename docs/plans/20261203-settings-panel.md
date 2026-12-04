@@ -607,7 +607,9 @@
 
 Передача: продукт задачи 21 — бандл `make bundle` её коммита; `conform-settings-center` и `conform-settings-filter-empty` прошли дымовой прогон, `conform-settings-appearance` — `fail` только на радиусе плашек: 999 (`--r-pill`, вычисленный стиль) против 10 продукта, на экране оба — полукруг; 999 на слое продукта стирает плашку (`target/e2e/conformance/20261204-230553-39478/`, журнал «Task 21»). AeroSpace запущен, `dndmode --watch` тоже: сценарии судятся копиями, как в задаче 10 (`target/runs/20261203-settings-panel/task-10/copies.sh`). `make check` повторяется, только если задача правит продукт.
 
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-center`, `settings-appearance`, `settings-filter-empty` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-center`, `settings-appearance`, `settings-filter-empty` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче (условие не выполнено: `conform-settings-appearance` — `fail`, только радиус `chip.1`…`chip.3` 999 против 10 в четырёх ячейках; цель — код 2 на предусловии AeroSpace, сценарии судились копиями; `settings.sh` — код 0, 20 обязательных пунктов `pass`; `conform-settings-center` и `conform-settings-filter-empty` — `pass`; перенятые — как в базе или лучше, не-`pass` — перенятые `conform-workbench-switcher` и `palette-latency` ADR-0037 и ошибка исполнения `conform-palette-*` окном Dock; пути — в журнале)
+- ⚠️ радиус `Chip` в продукте не устранён: `layer::set_corner` (999 без обрезки) дал `pass` сверки при пустых плашках — слой не рисует фон и без `masksToBounds`; правка возвращена, продукт равен коммиту задачи 21, `make check` не повторялся; решение владельца — пункт `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](journal/20261203-settings-panel.md), «Task 21.1»)
+- ⚠️ среда сменилась: экран — встроенный 120 Гц вместо внешнего 60 Гц, AeroSpace и `dndmode` те же; классы внешнего экрана ушли (43 из 48 `fail` сверки базы — `pass`), `palette-latency` судится и даёт перенятый `fail` ADR-0037 ([журнал](journal/20261203-settings-panel.md), «Task 21.1»)
 
 ### Task 22: Панель в зонах (этап 5): левая зона
 
@@ -639,6 +641,8 @@
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 25: Рубеж поверхности «Панель в зонах»
+
+Передача (из задачи 21.1): `conform-settings-appearance` — `fail` радиуса плашек `chip.1`…`chip.3` (999 паспорта против 10 продукта), два варианта слоя в продукте его не устранили; ждёт решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](journal/20261203-settings-panel.md), «Task 21.1»).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2, 4 и 5 и `conform-*` семи новых состояний `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче

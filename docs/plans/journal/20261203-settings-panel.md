@@ -691,3 +691,30 @@ AeroSpace запущен, исполнитель его не выключает 
 
 Полный `make e2e` при запущенном AeroSpace судится копиями восьми сценариев; в задаче 10 копии шли 32 минуты, `settings.sh` с тех пор вырос с 11 до 20 обязательных пунктов. К 23:10 до конца итерации оставалось меньше 45 минут, а фоновая работа смену итерации не переживает. Остаток — задача 21.1.
 
+
+## Task 21.1
+
+Итерация 2026-12-04, 23:10–23:56. Сырые данные — `target/runs/20261203-settings-panel/task-21.1/`: `head` (код — `37b29406`, задача 21), `bundle.log` и `bundle-2.log`, `smoke-conformance.sh`, `smoke.log`, `smoke.dir`, `full-light.png`, `e2e-1.log`, `e2e-1.code`, `e2e-1.start`, копии `*-nowm.sh` из текущих `scripts/e2e/*.sh`, их журналы `*-1.log`, `copies.sh`, `copies.times`, `cmp.py`, `dirs.txt`. Среда: AeroSpace (pid 46478), `dndmode --watch` (pid 87411) и `dndmode --style none` (pid 34403) запущены, как в задачах 10 и 21, но экран теперь — только встроенный «Built-in Retina Display» (1512×982, масштаб 2, 120 Гц); внешнего «Redmi 27 NU» задачи 10 нет.
+
+### Радиус `Chip`
+
+Одна попытка устранить в продукте `fail` `conform-settings-appearance` (999 паспорта против 10): `layer::set_corner(&fill, pill)` — радиус 999 без `masksToBounds`, вариант, который задача 21 не пробовала. `make bundle` — `bundle.log`, код 0; дымовой прогон `smoke-conformance.sh` (`STATES=(settings-appearance)`) — код 0, `conform-settings-appearance` `pass` в четырёх ячейках (`target/e2e/conformance/20261204-231335-45345/`), но на снимке (`full-light.png`, ячейка `light-normal`) у плашек «Выбрано», «В работе», «Готово» видны только подписи, подложек нет: слой с радиусом больше половины высоты не рисует фон и без обрезки. Правка возвращена (`git checkout`), `make bundle` — `bundle-2.log`, код 0; продукт равен коммиту задачи 21, поэтому `make check` не повторялся. Попробованы два варианта слоя (с обрезкой — задача 21, без неё — здесь; второй смотрел только снимок `light-normal`), оба стирают подложку. Приведение радиуса в съёмщике меняет паспорта, пересъём ради пункта исполнителю запрещён — `fail` остаётся, пункт `.backlog/settings-chip-radius-999-fails-conformance.md`.
+
+### Прогоны
+
+- `scripts/e2e/with-latin-input.sh make e2e` (23:14:48–23:15:27, `e2e-1.log`, `e2e-1.code` — 2): бандл, `single-instance.sh` — код 0 (`target/e2e/single-instance/20261204-231452-47735/`), `appkit.sh` — код 1 на предусловии оконного менеджера AeroSpace, остальные шесть не запускались — как в задаче 10.
+- Копии без проверки оконного менеджера (отличия от `scripts/e2e/*.sh` — абсолютный `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)`), по одному под `with-latin-input.sh` на бандле прогона `make e2e`, 23:15–23:51 в порядке conformance, settings, keyboard, navigator, appkit, plugins, layout. Каталоги — `dirs.txt`. База — копии задачи 10 (журнал, «Task 10»), сравнение по пунктам — `cmp.py`.
+
+### Исход по сценариям
+
+- `settings-nowm.sh` (`target/e2e/settings/20261204-232645-10811/`) — код 0: 20 обязательных пунктов `pass` — 11 этапа 2 и 9 этапа 4 (`open`, `open-again`, `open-section`, `home-refusal`, `general`, `general-follows`, `appearance`, `filter`, `restore`); `zones` — необязательный `not_run` этапа 5.
+- `conformance-nowm.sh` (`target/e2e/conformance/20261204-231536-52433/`) — код 1: 68 пунктов, `pass` 61, `fail` 6, `not_run` 1 (`voiceover-speech`). Новые состояния: `conform-settings-center` и `conform-settings-filter-empty` — `pass` в четырёх ячейках; `conform-settings-appearance` — `fail`, по 3 расхождения в каждой ячейке, только `radius` `chip.1`…`chip.3` 999 против 10. Перенятые: 43 из 48 пунктов `fail` базы стали `pass` — классы внешнего экрана задачи 10 (`::after` `fill` частей зон, вуаль sheet) на встроенном экране не возникают; `conform-workbench-switcher` — перенятый `fail` ADR-0037 по ключу `zone.center.part.1.tabs.tab.1::after` (`underline`), теперь по одному расхождению в каждой ячейке (в базе в `light-high` — 2); четыре `conform-palette-*` — та же ошибка исполнения, что в базе: окно 20 процесса Dock (PID 88702) над областью снимка.
+- `keyboard-nowm.sh` (`target/e2e/keyboard/20261204-232736-16226/`) — код 3: 53 `pass`; на экране 120 Гц `palette-latency` судится и даёт перенятый `fail` ADR-0037 (b1 и b2 — p95 открытия 19,6 и 19,1 мс, закрытия 23,9 и 23,4 мс против бюджета 16, `.backlog/palette-close-latency-over-budget.md`), `palette-latency-345` — `pass` (в базе оба `not_run` экрана 60 Гц); `exit-chord-hid`, `folder-drop-hid` — необязательные `not_run`, как в базе.
+- `navigator-nowm.sh` (`target/e2e/navigator/20261204-233929-53660/`) — код 0 с первого прогона: 35 `pass`, `nav-collapse` — необязательный `not_run`; потерянного нажатия задачи 10 нет.
+- `appkit-nowm.sh` (`target/e2e/appkit/20261204-234233-66315/`) — код 0 против 3 базы: `snapshot-dark`, `contrast-cells`, `tabstrip-regimes`, `appearance-live` стали `pass`, `key-latency-120` — `pass`, `key-latency-60` — `not_run` (экрана 60 Гц нет).
+- `plugins-nowm.sh` (`target/e2e/plugins/20261204-234544-78073/`) — код 0 против 3 базы: `demo-snapshot` — `pass`.
+- `layout-nowm.sh` (`target/e2e/layout/20261204-234811-83213/`) — код 0 против 3 базы: `layout-snapshot` — `pass`.
+
+### Вывод
+
+Пункты этапов 2 и 4 — все 20 `pass`. Из трёх новых `conform-*` два `pass`, `conform-settings-appearance` — `fail` радиуса плашек, в продукте не устранён (выше). Перенятые пункты — как в базе предусловий или лучше: не-`pass` сверх `fail` радиуса — только перенятые `conform-workbench-switcher` и `palette-latency` ADR-0037 и ошибка исполнения `conform-palette-*` чужим окном Dock. Формальный `make e2e` не дошёл до сценариев из-за AeroSpace — вердикт по копиям.
