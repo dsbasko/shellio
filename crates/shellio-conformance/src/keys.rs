@@ -415,12 +415,13 @@ pub fn template_of(key: &str) -> Option<&'static str> {
         .find(|template| template_matches(template, base))
 }
 
-/// Шаблоны плашек наложения (ADR-0037, правило «Закрытое наложением»): sheet, поповер воркспейса,
-/// переключатель, выбор проекта, палитра, плитка which-key и меню части. Затемнение sheet и кнопка
+/// Шаблоны плашек наложения (ADR-0037, правило «Закрытое наложением»): sheet, поповеры воркспейса
+/// и уведомлений, переключатель, выбор проекта, палитра, плитка which-key и меню части. Затемнение sheet и кнопка
 /// «…» строки вкладок плашками не являются.
 pub const OVERLAY_PLATES: &[&str] = &[
     "sheet",
     "chrome.workspace.popover",
+    "status.toast.list",
     "chrome.switcher",
     "chrome.picker",
     "palette",
@@ -493,6 +494,7 @@ mod tests {
         for key in [
             "sheet",
             "chrome.workspace.popover",
+            "status.toast.list",
             "chrome.switcher",
             "chrome.picker",
             "palette",
@@ -508,6 +510,8 @@ mod tests {
             "sheet.body",
             "chrome.workspace",
             "chrome.switcher.field",
+            "status.toast.list.row.1",
+            "status.toast.title",
             "palette.list",
             "picker",
             "zone.center.part.1.tabs.menu",

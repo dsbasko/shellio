@@ -2224,6 +2224,37 @@ fn fields_under_an_overlay_plate_and_its_shadow_are_covered_not_judged() {
     }
 }
 
+/// Маска под плашкой, чья видимая часть пуста (вкладка продукта ушла от значка), не закрыта, а
+/// остаётся без суждения: участок меры маски — только видимая часть, весь кадр её не заменяет.
+#[test]
+fn mask_with_an_empty_visible_part_under_a_plate_is_unjudged_not_covered() {
+    let state = "workspace-popover";
+    let tab = "zone.center.part.1.tabs.tab.1";
+    for cell in CELLS {
+        let passport = passport(state, cell);
+        let mut tree = mirror(&passport);
+        for n in tree["components"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("узлы"))
+        {
+            if n["ck"].as_str() == Some(tab) {
+                let x = n["frame"]["x"].as_f64().unwrap_or_else(|| panic!("x"));
+                n["frame"]["x"] = json!(x + 10_000.0);
+            }
+        }
+        let (_, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+        assert_eq!(cover_of(&staged, CENTER_CLOSE), None, "{cell}");
+        assert!(
+            staged
+                .unjudged
+                .iter()
+                .any(|u| u.ck == CENTER_CLOSE.0 && u.field == CENTER_CLOSE.1),
+            "{cell}: {:#?}",
+            staged.unjudged
+        );
+    }
+}
+
 /// Участок цвета под самой плашкой закрыт её кадром, а не тенью: кадр проверяется раньше.
 #[test]
 fn colour_area_under_the_plate_is_covered_by_the_plate_before_its_shadow() {

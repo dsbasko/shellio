@@ -188,8 +188,8 @@
     S.scenarios.length = 0;
     St.scene = scene; St.statusMessage = null;
     S.scanFinds = scanFinds;
-    // Возможности плагинов, отсутствующие действия и сводки правой части строки статуса — входы
-    // сцены: по ним общая отрисовка строки статуса считает подсказки.
+    // Входы сцены для общей отрисовки: возможности плагинов, отсутствующие действия и контролы,
+    // источники и причины мира, сводки правой части строки статуса.
     St.sceneInputs = {
       capabilities: Object.fromEntries(scene.catalog.map((c) => [c.id, { input: false, list_keys: false, filter: false, ...(c.capabilities || {}) }])),
       commandsAbsent: scene.commands_absent || [],
@@ -293,7 +293,7 @@
     // Набранный префикс показывает which-key сразу: съём не ждёт таймера задержки.
     key: (s) => { s.keys.split(' ').forEach((name) => { press(name); S.renderNow(); }); if (S.st.pending.length) { S.st.whichShown = true; S.renderNow(); } },
     // Правка keymap.toml: прототип TOML не разбирает и получает те же привязки под своими именами команд.
-    // Сообщение о неверной строке файла называет шаг: оно замещает подсказки строки статуса.
+    // Сообщение о неверной строке файла называет шаг: в слоте строки статуса оно закрывает уведомление.
     keymap: (s) => {
       S.st.sceneInputs.keymapText = s.text;
       if (s.message) S.refuse(s.message);

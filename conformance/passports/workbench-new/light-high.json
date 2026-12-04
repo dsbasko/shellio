@@ -4172,7 +4172,7 @@
   "validity": {
     "cell": "light-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "718d592a316ab23a3100243b04e736c4c90dd3b16e5c6ea4a65922255fd787aa",
+    "prototype": "b6485be4d3f62d47228ac84b6092d6aac6cacca8197b0b9da3d2343413609751",
     "recipe": "8f03dbd35160b9914ed900198927ad207f8bf7df540374fc8af869013dc937e6",
     "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
     "schema": 9

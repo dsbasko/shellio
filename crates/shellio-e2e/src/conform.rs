@@ -1783,8 +1783,8 @@ fn underline_column(tab: &Rect, scale: f64) -> Rect {
 }
 
 /// Участок, который стадия снимка мерит у поля, в координатах паспорта: столбец серии линии,
-/// видимая часть кадра маски значка ([`visible_part`]), участок цвета. `None` — поле не мерится участком или участка нет (тогда суждение
-/// само называет отказ).
+/// видимая часть кадра маски значка ([`visible_part`]), участок цвета. `None` — поле не мерится участком или участка нет, в том
+/// числе у маски с пустой видимой частью (тогда суждение само называет отказ и поле уходит в `unjudged`).
 fn measure_area(
     passport: &Passport,
     check: &SnapshotCheck,
@@ -1794,11 +1794,10 @@ fn measure_area(
     scale: f64,
 ) -> Option<Rect> {
     match (check.kind, check.field) {
-        (SnapshotKind::Mask, _) => {
-            let node = node?;
-            let visible = element.and_then(|e| visible_part(passport, product, e, node).ok());
-            Some(visible.map_or_else(|| product.frame(node), |(_, got)| got))
-        }
+        (SnapshotKind::Mask, _) => element
+            .zip(node)
+            .and_then(|(e, node)| visible_part(passport, product, e, node).ok())
+            .map(|(_, got)| got),
         (SnapshotKind::IconColor, _) => node.map(|n| product.frame(n)),
         (SnapshotKind::Region, Field::Fill) => {
             let element = element?;
