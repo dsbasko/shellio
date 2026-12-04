@@ -7,6 +7,8 @@
 
 use std::path::PathBuf;
 
+use serde_json::{Value, json};
+
 /// Наибольший номер воркспейса с клавишей `Cmd-<n>`.
 pub const WORKSPACE_NUMBERS: usize = 9;
 
@@ -157,9 +159,89 @@ pub struct CauseView {
     pub related: Vec<String>,
 }
 
+/// Полное имя параметра выбора оформления в `settings.toml` и в `args` намерения `settings.set`.
+pub const SETTING_THEME: &str = "appearance.theme";
+/// Полное имя параметра «Показывать внимание других воркспейсов».
+pub const SETTING_CROSS_ATTENTION: &str = "workspaces.cross_attention";
+
+/// Выбор оформления действующих настроек.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ThemeView {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeView {
+    /// Значение параметра [`SETTING_THEME`]: то же, что в файле и в `config set`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+/// Проекция значений настроек (ADR-0008, «Уточнено в P1.8 (планирование): настройки»): снимок
+/// службы настроек. Одна на приложение, обновляется по снимку службы; без снимка — умолчания.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SettingsProjection {
+    /// Версия снимка службы в пределах процесса владельца.
+    pub version: u64,
+    pub theme: ThemeView,
+    pub cross_attention: bool,
+}
+
+impl SettingsProjection {
+    /// `args` намерения `settings.set` для параметра `key` со значением `value` — значением TOML
+    /// параметра.
+    #[must_use]
+    pub fn set_args(key: &str, value: Value) -> Value {
+        json!({ "key": key, "value": value })
+    }
+}
+
+/// Проекция видимости зон рабочей области панели (ADR-0008, «Уточнено в P1.8 (планирование):
+/// настройки»): то, что переключает действие `layout.toggle.*` с той же целью. Обновляется по
+/// событию раскладки и следует за переносом панели. У тела без рабочей области (Home) — все зоны
+/// скрыты.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ZonesProjection {
+    /// Левая зона: цель `layout.toggle.navigator`.
+    pub left: bool,
+    /// Цель `layout.toggle.right`.
+    pub right: bool,
+    /// Цель `layout.toggle.bottom`.
+    pub bottom: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_set_args_carry_the_key_and_the_toml_value() {
+        assert_eq!(
+            SettingsProjection::set_args(SETTING_CROSS_ATTENTION, json!(true)),
+            json!({"key": "workspaces.cross_attention", "value": true})
+        );
+        let names: Vec<&str> = [ThemeView::System, ThemeView::Light, ThemeView::Dark]
+            .into_iter()
+            .map(ThemeView::as_str)
+            .collect();
+        assert_eq!(names, ["system", "light", "dark"]);
+        assert_eq!(
+            SettingsProjection::default(),
+            SettingsProjection {
+                version: 0,
+                theme: ThemeView::System,
+                cross_attention: false,
+            }
+        );
+    }
 
     fn node(id: &str) -> ProjectNode {
         ProjectNode {

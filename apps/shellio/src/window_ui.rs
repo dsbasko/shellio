@@ -511,9 +511,10 @@ fn dispatch<T: Asker>(
             args,
         }) => {
             return defer(move |app| {
-                let outcome = run_host(app, intent, source, &args);
-                note_keyed(keyed, outcome.as_ref().err());
-                ticket.deliver(intent.name(), outcome.map(|()| Answer::Done));
+                run_host_then(app, intent, source, &args, move |outcome| {
+                    note_keyed(keyed, outcome.as_ref().err());
+                    ticket.deliver(intent.name(), outcome.map(|()| Answer::Done));
+                });
             });
         }
         Err(refusal) => {
@@ -580,6 +581,49 @@ fn note_keyed(keyed: Option<Option<Sent>>, refusal: Option<&Refusal>) {
             with_window(|owner| owner.show_status(Some(&refusal.message)));
             note_receipt(sent, Ending::NotApplicable);
         }
+    }
+}
+
+/// Оконное намерение панели воркспейса `source` с полями `args`: исход получает `finish` в очереди
+/// главного потока. Изменение настроек отвечает после того, как главный поток применил снимок
+/// службы (правило «Ответ после применения»), отказ записи показывает строка статуса. Квитанцию
+/// пишет вызывающий.
+fn run_host_then(
+    app: &App,
+    intent: HostIntent,
+    source: WorkspaceId,
+    args: &serde_json::Value,
+    finish: impl FnOnce(Result<(), Refusal>) + Send + 'static,
+) {
+    let HostIntent::Settings(action) = intent else {
+        return finish(run_host(app, intent, source, args));
+    };
+    // Значение настроек одно на приложение: воркспейс-источник его не ограничивает.
+    let available = SETTINGS_CONTROL.with(|slot| slot.borrow().is_some());
+    if !available {
+        return finish(Err(Refusal::new(
+            "",
+            "unavailable",
+            "Служба настроек недоступна",
+        )));
+    }
+    submit_settings(settings_job(action), move |outcome| {
+        finish(outcome.map_err(|error| {
+            let message = error.message();
+            with_window(|owner| owner.show_status(Some(&message)));
+            SETTINGS_NOTE.with(|slot| slot.replace(Some(message.clone())));
+            Refusal::new("", settings_reason(&error), message)
+        }));
+    });
+}
+
+/// Код отказа записи настроек: тот же, что получает CLI.
+const fn settings_reason(error: &SettingsError) -> &'static str {
+    match error {
+        SettingsError::Unreadable(_) => "settings_unreadable",
+        SettingsError::WriteFailed(_) => "settings_write_failed",
+        SettingsError::InvalidArgument(_) => "invalid_argument",
+        SettingsError::Unavailable => "unavailable",
     }
 }
 
@@ -701,6 +745,33 @@ fn run_host(
             }
             open_restore_sheet(prompt)
         }
+        // Строки раздела «Общие» панели «Настройки»: тот же обработчик, что клавиша, меню и CLI.
+        // Переключение зоны действует на рабочую область панели, только пока окно её показывает.
+        HostIntent::Ui { command, workbench } => {
+            let active =
+                with_mirror_state(|state| state.and_then(|state| state.window.active_workspace));
+            let shown = with_window(|owner| {
+                owner
+                    .layout
+                    .as_ref()
+                    .and_then(LayoutUi::scene)
+                    .and_then(|scene| scene.bench.as_ref())
+                    .map(|bench| bench.workbench)
+            })
+            .flatten();
+            let toggle = matches!(command, UiCommand::LayoutToggle(_));
+            if active != Some(source) || (toggle && (workbench.is_none() || shown != workbench)) {
+                return Err(Refusal::new(
+                    "",
+                    "stale",
+                    "Рабочая область панели уже не показана: действие не выполнено",
+                ));
+            }
+            handle(app, command, None);
+            Ok(())
+        }
+        // Изменение настроек отвечает после применения снимка: его исполняет `run_host_then`.
+        HostIntent::Settings(_) => Err(intents::unavailable(intent)),
         HostIntent::ProjectsManage => {
             let context = CatalogContext::from_args(args)
                 .map_err(|error| Refusal::new("args", "invalid_args", error.to_string()))?;
@@ -1884,15 +1955,16 @@ impl OwnerWindow {
         overrides
     }
 
-    /// Выбор оформления из действующего снимка настроек: единственный путь смены выбора. `true` —
-    /// выбор сменился.
+    /// Выбор оформления и проекция значений настроек телам панелей из действующего снимка
+    /// настроек: единственный путь смены выбора. `true` — выбор сменился.
     fn apply_settings(&mut self) -> bool {
-        let Some(theme) =
-            SETTINGS.with(|slot| slot.borrow().as_ref().map(|settings| settings.theme()))
-        else {
+        let Some(snapshot) = SETTINGS.with(|slot| slot.borrow().clone()) else {
             return false;
         };
-        let choice = choice_of_theme(theme);
+        if let Some(layout) = self.layout.as_mut() {
+            layout.set_settings(projections::settings(&snapshot));
+        }
+        let choice = choice_of_theme(snapshot.theme());
         if choice == self.choice {
             return false;
         }
@@ -3707,13 +3779,21 @@ fn run_action_with(
                             intent,
                             source: workspace,
                             args,
-                        }) => match run_host(app, intent, workspace, &args) {
-                            Ok(()) => note_receipt(
-                                source.map(|source| Sent::action(name, source)),
-                                Ending::Done,
-                            ),
-                            Err(refusal) => refused(&refusal.message),
-                        },
+                        }) => {
+                            let tag = source.map(|source| Sent::action(name, source));
+                            run_host_then(app, intent, workspace, &args, move |outcome| {
+                                let ending = match outcome {
+                                    Ok(()) => Ending::Done,
+                                    Err(refusal) => {
+                                        with_window(|owner| {
+                                            owner.show_status(Some(&refusal.message));
+                                        });
+                                        Ending::NotApplicable
+                                    }
+                                };
+                                note_receipt(tag, ending);
+                            });
+                        }
                         Err(refusal) => refused(&refusal.message),
                     }
                 }
@@ -3829,13 +3909,17 @@ fn settings_ending(outcome: &Result<(), SettingsError>) -> Ending<'static> {
     }
 }
 
-/// Изменить или перечитать настройки клавишей. `false` — службы нет, действие не выполнялось.
-fn change_settings(action: SettingsAction, tag: Option<Sent>) -> bool {
-    let job = match action {
+/// Задание службе настроек по действию keymap `settings.*`.
+const fn settings_job(action: SettingsAction) -> SettingsJob {
+    match action {
         SettingsAction::Set(key, value) => SettingsJob::Change(SettingsChange::Set(key, value)),
         SettingsAction::Reload => SettingsJob::Reload,
-    };
-    submit_settings(job, move |outcome| {
+    }
+}
+
+/// Изменить или перечитать настройки клавишей. `false` — службы нет, действие не выполнялось.
+fn change_settings(action: SettingsAction, tag: Option<Sent>) -> bool {
+    submit_settings(settings_job(action), move |outcome| {
         note_receipt(tag, settings_ending(&outcome));
     })
 }

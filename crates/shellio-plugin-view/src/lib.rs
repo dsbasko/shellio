@@ -1,9 +1,9 @@
 //! Контракт вида плагина на главном потоке (ADR-0008, «Уточнено в P1.5 (планирование)»): фабрика
 //! [`ViewFactory`] строит тело [`PluginView`] из безопасных компонентов `shellio-appkit`. Тело
-//! получает неизменяемую проекцию данных панели и проекции её воркспейса, шлёт запросы хосту через
-//! [`PanelSink`] и привязывает свою работу к токенам [`ViewWork`]. Хост держит тело в [`Body`]:
-//! закрытие отменяет работу вида и зовёт `close_view` ровно один раз. От ядра и от
-//! `shellio-control` crate не зависит.
+//! получает неизменяемую проекцию данных панели, проекции её воркспейса, значения настроек и
+//! видимость зон своей рабочей области, шлёт запросы хосту через [`PanelSink`] и привязывает свою
+//! работу к токенам [`ViewWork`]. Хост держит тело в [`Body`]: закрытие отменяет работу вида и
+//! зовёт `close_view` ровно один раз. От ядра и от `shellio-control` crate не зависит.
 
 #![forbid(unsafe_code)]
 
@@ -17,10 +17,10 @@ mod work;
 use serde_json::Value;
 use shellio_appkit::{App, InspectNode, Piece};
 use shellio_layout::Geometry;
-use shellio_plugin_api::{Presentation, Projections};
-use shellio_theme::AppTheme;
+use shellio_plugin_api::{Presentation, Projections, SettingsProjection, ZonesProjection};
+use shellio_theme::{AppTheme, Motion};
 
-pub use body::Body;
+pub use body::{Body, Seed};
 pub use intent::{Handled, IntentRefusal, ListMove, ViewIntent, check_intents};
 pub use neutral::{NeutralFactory, neutral_card};
 pub use pages::{PageDone, PageReader};
@@ -46,7 +46,16 @@ pub trait PluginView {
     /// Новые проекции воркспейса панели: дерево, маршрут, сводка воркспейсов и причины. Хост зовёт
     /// метод, когда их содержимое изменилось с событием ядра. Вид без проекций метод не определяет.
     fn project(&mut self, _projections: &Projections) {}
+    /// Новая проекция значений настроек: хост зовёт метод по каждому новому снимку службы настроек
+    /// (новая версия, даже с прежними значениями). Вид без настроек метод не определяет.
+    fn settings(&mut self, _settings: &SettingsProjection) {}
+    /// Новая видимость зон рабочей области панели: по событию раскладки и после переноса панели в
+    /// другую область. Вид без строк зон метод не определяет.
+    fn zones(&mut self, _zones: &ZonesProjection) {}
     fn set_theme(&mut self, theme: &AppTheme);
+    /// Новое движение интерфейса (Reduce Motion): переходы компонентов тела идут по нему. Вид без
+    /// переходов метод не определяет.
+    fn set_motion(&mut self, _motion: Motion) {}
     fn set_active(&mut self, active: bool);
     fn set_focused(&mut self, focused: bool);
     /// Последний ввод окна — клавиатура: нажатие клавиши ставит признак, щелчок мыши снимает.
@@ -109,6 +118,8 @@ pub struct ViewCtx<'a> {
     /// Главный поток: его требуют конструкторы компонентов.
     pub app: &'a App,
     pub theme: &'a AppTheme,
+    /// Движение на момент построения; следующее приходит в [`PluginView::set_motion`].
+    pub motion: Motion,
     /// Отправитель запросов, привязанный хостом к панели тела.
     pub sink: PanelSink,
     /// Читатель страниц каталога воркспейса вида: страницу, в отличие от проекций, вид запрашивает
@@ -119,4 +130,9 @@ pub struct ViewCtx<'a> {
     /// Проекции воркспейса панели на момент построения; следующие приходят в
     /// [`PluginView::project`].
     pub projections: &'a Projections,
+    /// Значения настроек на момент построения; следующие приходят в [`PluginView::settings`].
+    pub settings: &'a SettingsProjection,
+    /// Видимость зон рабочей области панели на момент построения; следующая приходит в
+    /// [`PluginView::zones`].
+    pub zones: &'a ZonesProjection,
 }

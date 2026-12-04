@@ -294,3 +294,41 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 `check-fast.log` — `make check-fast PKGS="shellio-appkit shellio plugin-projects"`, код 0, 1078 тестов: единственный потребитель `ItemRow` — `plugins/projects` (литерал строки, состояние списка, `match` намерений с новой веткой `Toggle`).
 
 Не проверено: анимационная ветка `show_control` предполагает, что `reloadDataForRowIndexes` возвращает строке тот же вид; если таблица отдаёт другой вид из очереди, переход не играет (состояние верное, перехода нет). Каждый вид строки списка проектов теперь держит скрытые `Toggle` и `Radio`; на окне этот путь исполнят дымовые прогоны задач 16 и 17.
+
+## Task 13
+
+Итерация 2026-12-04. Сырые данные — `target/runs/20261203-settings-panel/task-13/`.
+
+### Проекции
+
+- `shellio-plugin-api`: собственные типы `SettingsProjection { version, theme: ThemeView, cross_attention }` и `ZonesProjection { left, right, bottom }`, константы `SETTING_THEME`, `SETTING_CROSS_ATTENTION` и `SettingsProjection::set_args` для `args` намерения. От `shellio-settings` crate не зависит, `Cargo.lock` не менялся. Перевод из снимка службы — `projections::settings`, как перевод причин.
+- Проекции в `Projections` не вошли: тот кэш строится один раз на воркспейс и ревизию ядра, а видимость зон принадлежит рабочей области панели, и снимок настроек ревизию ядра не трогает. Поэтому две отдельные проекции и два метода `PluginView::settings` и `zones` — как `set_keyboard` у `Bodies`.
+- Видимость зон — `projections::zones(state, panel)` по раскладке рабочей области записи панели, а не по показанной сцене: строки описывают область, где стоит панель, и следуют за её переносом. Предикат один с кнопкой зон: `button_shown` разделён, общая часть — `scene::layout_shown`; случай пустой рабочей области (`no_panels`) у области с панелью настроек не наступает. Пустая зона читается `false` — её переключение даёт прежний отказ пустой зоны.
+- Доставка: `Bodies::set_settings` зовёт `settings` у тела, получившего другой снимок (равенство включает версию: новый снимок с прежними значениями тело тоже получает), новое тело получает снимок при построении (`Build::settings`); `Bodies::sync` сравнивает видимость зон с полученной телом и зовёт `zones` по событию раскладки и после переноса. Home получает настройки (`HomeHost::set_settings`) и пустую видимость зон: рабочей области у него нет.
+- «Ответ после применения»: `OwnerWindow::apply_settings` теперь отдаёт проекцию раскладке (`LayoutUi::set_settings`) синхронно; он вызывается из `set_settings`, из `submit_settings` до `done` и из `render_layout` (так новая раскладка получает снимок до первой доставки тел).
+
+### Намерения
+
+- Пять намерений закрытого списка: `settings.set`, `layout.toggle.navigator`, `layout.toggle.right`, `layout.toggle.bottom`, `workbench.switcher` (имена — ADR-0008, «Уточнено в P1.8»). `layout.toggle.side` и `plate` в список не вошли: строки «Общие» называют левую, правую и нижнюю зоны.
+- Путь — новый `Lane::Action`: `action_intent` разбирает намерение тем же разбором, что привязку клавиши (`key_actions::settings_set`, `UiCommand::from_keymap_name`), и даёт `HostIntent::Settings(SettingsAction)` или `HostIntent::Ui { command, workbench }`. Окно исполняет их тем же обработчиком: `submit_settings(settings_job(action))`, как `change_settings` клавиши, и `handle(app, command, None)`, как клавиша, меню и CLI `ui`.
+- `run_host_then`: `settings.set` отвечает виду и пишет квитанцию клавиши в колбэке службы после применения снимка; отказ записи показывает строка статуса и сообщение уходит со следующим исправным снимком (`SETTINGS_NOTE`), код отказа — тот же, что у CLI (`settings_unreadable`, `settings_write_failed`, `invalid_argument`, `unavailable`). Остальные оконные намерения — прежний синхронный `run_host`.
+- Переключение зоны несёт рабочую область панели (`route` берёт её из записи панели, `route_in` получил параметр `bench`, Home передаёт `None`): если окно показывает другую область или Home, отказ `stale` — иначе `on_toggle` переключил бы зону показанной области. `workbench.switcher` проверяет только активный воркспейс, как остальные оконные намерения.
+
+### Движение
+
+Передача задачи 12 закрыта здесь: `ViewCtx::motion` и `PluginView::set_motion` (по умолчанию пустой). `LayoutUi::set_theme` и `HomeHost::set_theme` зовут его рядом с `set_theme`. Чтобы не превысить предел параметров clippy, `Body::build` принимает `Seed` (всё, что даёт хост, кроме токенов работы).
+
+### Тесты
+
+- `bodies::settings_and_zones_reach_bodies_with_the_snapshot_and_the_layout`: снимок при построении, один вызов на новый снимок у каждого тела, повтор снимка без вызова, скрытие левой зоны — один вызов `zones`, событие без изменения зон — без вызова.
+- `intents::settings_intents_take_the_handler_of_the_key_and_the_cli`: `settings.set` даёт то же `SettingsAction`, что `recognize` привязки, и те же ключ и значение, что `parse_set` сервера CLI; зоны и переключатель — тот же `UiCommand`, что у привязки; Home — без рабочей области. `settings_intents_refuse_wrong_fields_before_the_window`: неизвестный параметр, значение не того вида, лишнее поле, аргументы у действия без аргументов — `invalid_args`.
+- Закрытый список: `Intent::ALL` — 29, `layout.toggle.side`, `plate` и `settings.reload` вне списка; `closed_list_is_the_catalog_without_untargeted_commands` перечисляет пять намерений пути `Action`; `plugin_contract::settings_intents_are_actions_of_the_keymap` — каждое из них распознаёт разбор keymap.
+
+### Рубеж
+
+`check-fast.log` — `make check-fast PKGS="shellio-plugin-api shellio-plugin-view shellio plugin-navigator plugin-projects plugin-demo-list plugin-demo-native plugin-terminal"`, код 0, 912 тестов: плагины — потребители `PluginView` и `ViewCtx`.
+
+Не проверено на окне: намерения пока никто не шлёт (плагина настроек нет до задачи 14), проводка `run_host_then` и `apply_settings` закрыта сборкой и чистыми тестами; первое наблюдение — дымовые прогоны задач 16 и 17.
+
+Решения, оставленные дальше: путь выбора строки «Оформление» (`ui.appearance.set` по ADR-0008 против `settings.set appearance.theme` закрытого списка) — задаче 18; квитанции намерений вида на `l`/`Enter` нет — пунктам задачи 20.
+

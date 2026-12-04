@@ -46,9 +46,9 @@ use shellio_core::{
     CausesView, Command, PanelId, PluginId, Revision, State, WorkspaceId, layout_metrics,
 };
 use shellio_layout::{Point, Rect, Viewport, Zone, ZoneMap};
-use shellio_plugin_api::{PageRequest, Projections, Registry};
+use shellio_plugin_api::{PageRequest, Projections, Registry, SettingsProjection};
 use shellio_plugin_view::{
-    Body, Done, Handled, PageDone, PanelRequest, PluginView, SheetEvent, ViewIntent,
+    Body, Done, Handled, PageDone, PanelRequest, PluginView, Seed, SheetEvent, ViewIntent,
 };
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
@@ -1208,6 +1208,7 @@ impl LayoutUi {
         let mut hosts = Hosts {
             app,
             theme: &self.theme,
+            motion: self.motion,
             views: &mut self.views,
             factories: self.factories.as_ref(),
             parking: &self.container,
@@ -1310,6 +1311,13 @@ impl LayoutUi {
         self.place_filters(typing);
     }
 
+    /// Новый снимок службы настроек: тела панелей и Home получают значения настроек до ответа
+    /// действия, которое его вызвало.
+    pub fn set_settings(&mut self, settings: SettingsProjection) {
+        self.bodies.set_settings(settings);
+        self.home.set_settings(settings);
+    }
+
     /// Новая ячейка темы и движение.
     pub fn set_theme(&mut self, theme: &AppTheme, motion: Motion) {
         self.theme = *theme;
@@ -1323,6 +1331,7 @@ impl LayoutUi {
         }
         for body in self.bodies.views_mut() {
             body.set_theme(theme);
+            body.set_motion(motion);
         }
         self.home.set_theme(theme, motion);
         for stub in self.stubs.values() {
@@ -2351,6 +2360,7 @@ fn body_nodes(
 struct Hosts<'a> {
     app: &'a App,
     theme: &'a AppTheme,
+    motion: Motion,
     views: &'a mut BTreeMap<PanelId, PanelView>,
     factories: Option<&'a Factories>,
     /// Корень раскладки: в нём стоят припаркованные контейнеры.
@@ -2381,11 +2391,16 @@ impl Shell for Hosts<'_> {
         );
         let body = Body::build(
             factory,
-            self.app,
-            self.theme,
-            sink,
-            pages,
-            order.projections,
+            Seed {
+                app: self.app,
+                theme: self.theme,
+                motion: self.motion,
+                sink,
+                pages,
+                projections: order.projections,
+                settings: order.settings,
+                zones: order.zones,
+            },
             order.data,
         );
         view.set_body(body.view().body());

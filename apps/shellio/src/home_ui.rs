@@ -33,9 +33,11 @@ use shellio_appkit::{
 };
 use shellio_core::WorkspaceId;
 use shellio_layout::{Geometry, Rect, Zone};
-use shellio_plugin_api::{PageRequest, PluginId, Presentation, Projections, Registry};
+use shellio_plugin_api::{
+    PageRequest, PluginId, Presentation, Projections, Registry, SettingsProjection, ZonesProjection,
+};
 use shellio_plugin_view::{
-    Body, Done, Handled, PageDone, PanelRequest, PluginView, SheetEvent, ViewIntent,
+    Body, Done, Handled, PageDone, PanelRequest, PluginView, Seed, SheetEvent, ViewIntent,
 };
 use shellio_theme::{AppTheme, KeyMode, Motion};
 
@@ -182,6 +184,8 @@ pub struct HomeHost {
     /// Части Home в режиме `Input` по маршрутизатору: тон плитки каталога и линия под её вкладкой
     /// берут цвет режима.
     input: BTreeSet<HomePart>,
+    /// Значения настроек последнего снимка службы: новое тело получает их при построении.
+    settings: SettingsProjection,
 }
 
 /// Что нужно, чтобы построить тела Home.
@@ -427,13 +431,19 @@ impl HomeHost {
             let pages = home::page_reader(owner, Rc::clone(&self.pages), move |ticket, request| {
                 on_page(ticket, request);
             });
+            // У Home нет рабочей области: зоны тела скрыты.
             let body = Body::build(
                 factory,
-                build.app,
-                build.theme,
-                sink,
-                pages,
-                &projections,
+                Seed {
+                    app: build.app,
+                    theme: build.theme,
+                    motion: build.motion,
+                    sink,
+                    pages,
+                    projections: &projections,
+                    settings: &self.settings,
+                    zones: &ZonesProjection::default(),
+                },
                 &Value::Null,
             );
             let pressed = Rc::clone(&focus);
@@ -1106,6 +1116,17 @@ impl HomeHost {
         bodies::settle_page(&self.pages, ticket)
     }
 
+    /// Новый снимок службы настроек: тела Home получают другой снимок (версию или значения) один раз.
+    pub fn set_settings(&mut self, settings: SettingsProjection) {
+        if self.settings == settings {
+            return;
+        }
+        self.settings = settings;
+        for part in self.view.iter_mut().flat_map(|view| &mut view.parts) {
+            part.body.view_mut().settings(&settings);
+        }
+    }
+
     /// Новая ячейка темы и движение телам и плитке Home.
     pub fn set_theme(&mut self, theme: &AppTheme, motion: Motion) {
         let Some(view) = self.view.as_mut() else {
@@ -1119,6 +1140,7 @@ impl HomeHost {
             part.view.set_theme(theme);
             part.stub.set_theme(theme);
             part.body.view_mut().set_theme(theme);
+            part.body.view_mut().set_motion(motion);
             if let Some(row) = &part.filter {
                 row.field.set_theme(theme);
             }

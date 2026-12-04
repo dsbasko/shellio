@@ -1,6 +1,8 @@
 //! Закрытый список намерений вида (ADR-0008, «Намерения `PanelSink`»): действие каталога, которое
 //! вид или строка поиска просит у хоста. Хост переводит намерение в команду ядра и сам выбирает
-//! её область.
+//! её область. Изменение параметра, переключение зоны и переключатель «Проект и рабочая область»
+//! (ADR-0008, «Уточнено в P1.8 (планирование): настройки») хост исполняет тем же обработчиком, что
+//! клавиша и CLI.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,11 +40,22 @@ pub enum Intent {
     WorkspaceDelete,
     WorkspaceOrder,
     WorkspaceRename,
+    /// Изменение параметра настроек: `args` — `{key, value}`
+    /// ([`crate::SettingsProjection::set_args`]).
+    SettingsSet,
+    /// Переключение левой зоны рабочей области панели.
+    LayoutToggleNavigator,
+    /// Переключение правой зоны рабочей области панели.
+    LayoutToggleRight,
+    /// Переключение нижней зоны рабочей области панели.
+    LayoutToggleBottom,
+    /// Оконное действие хоста: переключатель «Проект и рабочая область».
+    WorkbenchSwitcher,
 }
 
 impl Intent {
     /// Все намерения списка.
-    pub const ALL: [Intent; 24] = [
+    pub const ALL: [Intent; 29] = [
         Intent::FolderOpen,
         Intent::ProjectAdd,
         Intent::ProjectForget,
@@ -67,6 +80,11 @@ impl Intent {
         Intent::WorkspaceDelete,
         Intent::WorkspaceOrder,
         Intent::WorkspaceRename,
+        Intent::SettingsSet,
+        Intent::LayoutToggleNavigator,
+        Intent::LayoutToggleRight,
+        Intent::LayoutToggleBottom,
+        Intent::WorkbenchSwitcher,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -95,6 +113,11 @@ impl Intent {
             Intent::WorkspaceDelete => "workspace.delete",
             Intent::WorkspaceOrder => "workspace.order",
             Intent::WorkspaceRename => "workspace.rename",
+            Intent::SettingsSet => "settings.set",
+            Intent::LayoutToggleNavigator => "layout.toggle.navigator",
+            Intent::LayoutToggleRight => "layout.toggle.right",
+            Intent::LayoutToggleBottom => "layout.toggle.bottom",
+            Intent::WorkbenchSwitcher => "workbench.switcher",
         }
     }
 
@@ -164,7 +187,15 @@ mod tests {
             assert_eq!(Intent::from_name(intent.name()), Some(intent));
         }
         // Команды без цели, кроме назначенных, и произвольные команды ядра в список не входят.
-        for outside in ["workspace.create", "workspace.restore", "panel.close", ""] {
+        for outside in [
+            "workspace.create",
+            "workspace.restore",
+            "panel.close",
+            "settings.reload",
+            "layout.toggle.side",
+            "layout.toggle.plate",
+            "",
+        ] {
             assert_eq!(Intent::from_name(outside), None, "{outside}");
         }
     }

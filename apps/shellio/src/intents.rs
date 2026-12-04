@@ -4,12 +4,16 @@
 //! Область всех воркспейсов получают только перенос, переход в другой воркспейс и
 //! `workspace.order`, и только после проверки явной цели по зеркалу. Остальные намерения идут в
 //! области воркспейса панели: цель вне него ядро отвергает как несуществующую.
+//!
+//! Изменение параметра, переключение зоны и переключатель «Проект и рабочая область» — действия
+//! keymap: намерение разбирается тем же разбором имени и `args`, что привязка клавиши, и уходит
+//! тому же обработчику окна.
 
 use serde_json::Value;
-use shellio_core::{Command, PanelId, State, TreeScope, WorkspaceId};
+use shellio_core::{Command, PanelId, State, TreeScope, UiCommand, WorkbenchId, WorkspaceId};
 use shellio_plugin_api::{Intent, Refusal};
 
-use crate::key_actions::catalog_command;
+use crate::key_actions::{SettingsAction, catalog_command, settings_set};
 use crate::restore_sheet::{RestorePrompt, Then};
 
 /// Область команды намерения.
@@ -36,6 +40,15 @@ pub enum HostIntent {
     MoveSheet,
     /// «Вернуть и открыть» окна: `project.open` или `workbench.open` убранного проекта.
     Restore(RestorePrompt),
+    /// `settings.set`: служба настроек, тот же путь, что у привязки клавиши.
+    Settings(SettingsAction),
+    /// Действие интерфейса `layout.toggle.*` или `workbench.switcher`: единый обработчик
+    /// `UiCommand`. `workbench` — рабочая область панели: переключение зоны действует, только пока
+    /// она показана окном. `None` — намерение пришло не от панели.
+    Ui {
+        command: UiCommand,
+        workbench: Option<WorkbenchId>,
+    },
 }
 
 impl HostIntent {
@@ -51,6 +64,8 @@ impl HostIntent {
                 Then::Project => Intent::ProjectOpen.name(),
                 Then::Workbench(_) => Intent::WorkbenchOpen.name(),
             },
+            HostIntent::Settings(_) => Intent::SettingsSet.name(),
+            HostIntent::Ui { command, .. } => command.keymap_name(),
         }
     }
 }
@@ -69,6 +84,8 @@ pub fn unavailable(intent: HostIntent) -> Refusal {
 pub enum Lane {
     Core(IntentScope),
     Host(HostIntent),
+    /// Действие keymap: оконное намерение по имени и `args` ([`action_intent`]).
+    Action,
 }
 
 /// Путь и область намерения. Список закрыт: новое намерение не собирается без строки здесь.
@@ -98,7 +115,39 @@ pub const fn lane(intent: Intent) -> Lane {
         Intent::ProjectAddForm => Lane::Host(HostIntent::ProjectAddForm),
         Intent::WorkbenchNew => Lane::Host(HostIntent::WorkbenchNew),
         Intent::Notify => Lane::Host(HostIntent::Notify),
+        Intent::SettingsSet
+        | Intent::LayoutToggleNavigator
+        | Intent::LayoutToggleRight
+        | Intent::LayoutToggleBottom
+        | Intent::WorkbenchSwitcher => Lane::Action,
     }
+}
+
+/// Оконное намерение действия keymap `intent` с `args` — тот же разбор, что у привязки клавиши:
+/// `settings.set` — [`settings_set`], `layout.toggle.*` и `workbench.switcher` — действие
+/// интерфейса без аргументов (`args` — `null` или пустая таблица). `bench` — рабочая область
+/// панели.
+pub fn action_intent(
+    intent: Intent,
+    args: &Value,
+    bench: Option<WorkbenchId>,
+) -> Result<HostIntent, Refusal> {
+    let invalid = |message: String| Refusal::new("args", "invalid_args", message);
+    if intent == Intent::SettingsSet {
+        return settings_set(Some(args))
+            .map(HostIntent::Settings)
+            .map_err(invalid);
+    }
+    let empty = args.is_null() || args.as_object().is_some_and(serde_json::Map::is_empty);
+    if !empty {
+        return Err(invalid("действие не принимает аргументы".to_owned()));
+    }
+    UiCommand::from_keymap_name(intent.name())
+        .map(|command| HostIntent::Ui {
+            command,
+            workbench: bench,
+        })
+        .ok_or_else(|| invalid(format!("«{}» — не действие интерфейса", intent.name())))
 }
 
 /// Куда уходит запрос тела.
@@ -150,14 +199,16 @@ pub fn route(
             "Панель не привязана к воркспейсу",
         ));
     };
-    route_in(state, source, intent, args)
+    let bench = state.panels.get(&panel).map(|record| record.workbench);
+    route_in(state, source, bench, intent, args)
 }
 
 /// Намерение `intent` с полями `args`, привязанное к воркспейсу-источнику `source`: панели или
-/// Home ([`crate::home::route`]).
+/// Home ([`crate::home::route`]). `bench` — рабочая область панели, у Home её нет.
 pub fn route_in(
     state: &State,
     source: WorkspaceId,
+    bench: Option<WorkbenchId>,
     intent: Intent,
     args: Value,
 ) -> Result<Routed, Refusal> {
@@ -173,6 +224,13 @@ pub fn route_in(
         Lane::Host(intent) => {
             return Ok(Routed::Host {
                 intent,
+                source,
+                args,
+            });
+        }
+        Lane::Action => {
+            return Ok(Routed::Host {
+                intent: action_intent(intent, &args, bench)?,
                 source,
                 args,
             });
@@ -320,6 +378,11 @@ mod tests {
             Intent::ProjectsManage | Intent::ProjectPicker | Intent::WorkbenchNew => json!({}),
             Intent::ProjectAddForm => json!({"tab": "scan"}),
             Intent::Notify => json!({"title": "Готово", "tone": "ok"}),
+            Intent::SettingsSet => json!({"key": "workspaces.cross_attention", "value": true}),
+            Intent::LayoutToggleNavigator
+            | Intent::LayoutToggleRight
+            | Intent::LayoutToggleBottom
+            | Intent::WorkbenchSwitcher => json!({}),
         }
     }
 
@@ -371,6 +434,137 @@ mod tests {
         ] {
             assert!(matches!(lane(intent), Lane::Host(_)));
             assert!(!CATALOG_ACTIONS.contains(&intent.name()));
+        }
+        let actions: Vec<_> = Intent::ALL
+            .into_iter()
+            .filter(|intent| lane(*intent) == Lane::Action)
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                Intent::SettingsSet,
+                Intent::LayoutToggleNavigator,
+                Intent::LayoutToggleRight,
+                Intent::LayoutToggleBottom,
+                Intent::WorkbenchSwitcher,
+            ]
+        );
+        for intent in actions {
+            assert!(!CATALOG_ACTIONS.contains(&intent.name()));
+        }
+    }
+
+    /// Намерения панели «Настройки» — действия keymap: тот же разбор имени и `args`, что у привязки
+    /// клавиши, и тот же разбор значения, что у `settings.set` CLI. Одно действие — один
+    /// обработчик окна.
+    #[test]
+    fn settings_intents_take_the_handler_of_the_key_and_the_cli() {
+        use shellio_core::ToggleTarget;
+
+        use crate::key_actions::{KeyAction, recognize};
+        use crate::settings_service::parse_set;
+
+        let world = world();
+        let registry = crate::plugins::registry().unwrap();
+        let routed =
+            |intent: Intent, args: Value| route(Some(&world.state), world.terminal, intent, args);
+        let bench = world.state.panels[&world.terminal].workbench;
+
+        for (key, value) in [
+            ("workspaces.cross_attention", json!(true)),
+            ("appearance.theme", json!("light")),
+            ("appearance.theme", json!("system")),
+        ] {
+            let args = shellio_plugin_api::SettingsProjection::set_args(key, value.clone());
+            let Ok(Routed::Host {
+                intent: HostIntent::Settings(action),
+                source,
+                ..
+            }) = routed(Intent::SettingsSet, args.clone())
+            else {
+                panic!("{key}: ожидалось оконное намерение настроек");
+            };
+            assert_eq!(source, id(SOURCE));
+            let key_path = recognize(&registry, "settings.set", Some(&args));
+            assert_eq!(key_path, Some(Ok(KeyAction::Settings(action))), "{key}");
+            let (cli_key, cli_value) = parse_set(key, &value).unwrap();
+            assert_eq!(action, SettingsAction::Set(cli_key, cli_value), "{key}");
+        }
+
+        for (intent, command) in [
+            (
+                Intent::LayoutToggleNavigator,
+                UiCommand::LayoutToggle(ToggleTarget::Navigator),
+            ),
+            (
+                Intent::LayoutToggleRight,
+                UiCommand::LayoutToggle(ToggleTarget::Right),
+            ),
+            (
+                Intent::LayoutToggleBottom,
+                UiCommand::LayoutToggle(ToggleTarget::Bottom),
+            ),
+            (Intent::WorkbenchSwitcher, UiCommand::WorkbenchSwitcher),
+        ] {
+            for args in [json!({}), Value::Null] {
+                assert_eq!(
+                    routed(intent, args.clone()),
+                    Ok(Routed::Host {
+                        intent: HostIntent::Ui {
+                            command,
+                            workbench: Some(bench),
+                        },
+                        source: id(SOURCE),
+                        args,
+                    })
+                );
+            }
+            let key_path = recognize(&registry, intent.name(), None);
+            assert_eq!(key_path, Some(Ok(KeyAction::Ui(command))));
+            assert_eq!(
+                HostIntent::Ui {
+                    command,
+                    workbench: None
+                }
+                .name(),
+                intent.name()
+            );
+            // У Home рабочей области нет: переключению зоны не на что действовать.
+            assert_eq!(
+                route_in(&world.state, id(SOURCE), None, intent, json!({})),
+                Ok(Routed::Host {
+                    intent: HostIntent::Ui {
+                        command,
+                        workbench: None,
+                    },
+                    source: id(SOURCE),
+                    args: json!({}),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn settings_intents_refuse_wrong_fields_before_the_window() {
+        let world = world();
+        let reason = |intent: Intent, args: Value| {
+            route(Some(&world.state), world.navigator, intent, args)
+                .map_err(|refusal| (refusal.field, refusal.reason))
+        };
+        let invalid = Err(("args".to_owned(), "invalid_args".to_owned()));
+        for args in [
+            json!({"key": "appearance.sepia", "value": "dark"}),
+            json!({"key": "appearance.theme", "value": "sepia"}),
+            json!({"key": "workspaces.cross_attention", "value": "yes"}),
+            json!({"key": "appearance.theme"}),
+            json!({"key": "appearance.theme", "value": "dark", "extra": 1}),
+            json!([]),
+        ] {
+            assert_eq!(reason(Intent::SettingsSet, args.clone()), invalid, "{args}");
+        }
+        for intent in [Intent::LayoutToggleRight, Intent::WorkbenchSwitcher] {
+            assert_eq!(reason(intent, json!({"zone": "right"})), invalid);
+            assert_eq!(reason(intent, json!(1)), invalid);
         }
     }
 
@@ -578,6 +772,14 @@ mod tests {
                 Intent::ProjectAddForm,
                 HostIntent::ProjectAddForm,
                 json!({"tab": "scan"}),
+            ),
+            (
+                Intent::WorkbenchSwitcher,
+                HostIntent::Ui {
+                    command: UiCommand::WorkbenchSwitcher,
+                    workbench: Some(world.state.panels[&world.terminal].workbench),
+                },
+                json!({}),
             ),
             // `m` навигатора: перенос без цели открывает sheet переноса окна.
             (

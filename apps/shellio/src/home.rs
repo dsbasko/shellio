@@ -255,7 +255,7 @@ pub fn route(
     let Some((state, source)) = state.zip(home_workspace(state, workspace)) else {
         return Err(no_home());
     };
-    intents::route_in(state, source, intent, args)
+    intents::route_in(state, source, None, intent, args)
 }
 
 /// Отказ чтения или намерения Home удалённого или неизвестного воркспейса.

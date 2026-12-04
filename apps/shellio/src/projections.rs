@@ -12,16 +12,21 @@ use std::path::PathBuf;
 
 use shellio_core::{
     CatalogMatch, CatalogOrder, CatalogSection, CatalogView, Cause, CauseKind, CausesView,
-    CommandValue, MemberState as CoreMemberState, Project, ProjectId, Query, Reply, ReplyValue,
-    Revision, Route, SetMember, State, TreeProject, TreeScope, TreeView, TreeWorkbench,
+    CommandValue, MemberState as CoreMemberState, PanelId, Project, ProjectId, Query, Reply,
+    ReplyValue, Revision, Route, SetMember, State, TreeProject, TreeScope, TreeView, TreeWorkbench,
     WorkspaceId,
 };
+use shellio_layout::Hideable;
 use shellio_plugin_api::{
     Blocked, CatalogLine, CatalogPage, CauseKindView, CauseView, Composition, MemberState,
     PageMatch, PageOrder, PageRequest, PageSection, PageTotals, ProjectNode, Projections, Refused,
-    RouteView, WORKSPACE_NUMBERS, WorkbenchNode, WorkspaceBrief,
+    RouteView, SettingsProjection, ThemeView, WORKSPACE_NUMBERS, WorkbenchNode, WorkspaceBrief,
+    ZonesProjection,
 };
 use shellio_plugin_view::Answer;
+use shellio_settings::{Settings, Theme};
+
+use crate::scene;
 
 /// Данные, от которых зависит `query.catalog` воркспейса: записи его проектов вместе с убранными,
 /// пути их корней и число рабочих областей каждого. Ключ шире ответа ядра: лишнее перечитывание
@@ -221,6 +226,36 @@ fn removed_node(state: &State, project: &Project) -> ProjectNode {
                 title: workbench.title.as_str().to_owned(),
             })
             .collect(),
+    }
+}
+
+/// Проекция значений настроек по снимку службы настроек.
+pub fn settings(settings: &Settings) -> SettingsProjection {
+    SettingsProjection {
+        version: settings.version(),
+        theme: match settings.theme() {
+            Theme::System => ThemeView::System,
+            Theme::Light => ThemeView::Light,
+            Theme::Dark => ThemeView::Dark,
+        },
+        cross_attention: settings.cross_attention(),
+    }
+}
+
+/// Видимость зон рабочей области панели `panel` по раскладке зеркала: то, что переключит
+/// `layout.toggle.*` с той же целью. Без записи панели или раскладки её области — все зоны скрыты.
+pub fn zones(state: &State, panel: PanelId) -> ZonesProjection {
+    let Some(layout) = state
+        .panels
+        .get(&panel)
+        .and_then(|record| state.layouts.get(&record.workbench))
+    else {
+        return ZonesProjection::default();
+    };
+    ZonesProjection {
+        left: scene::layout_shown(layout, Hideable::Navigator),
+        right: scene::layout_shown(layout, Hideable::Right),
+        bottom: scene::layout_shown(layout, Hideable::Bottom),
     }
 }
 

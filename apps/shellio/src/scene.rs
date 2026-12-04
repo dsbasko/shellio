@@ -956,6 +956,14 @@ fn button_shown(bench: &Bench, target: Hideable) -> bool {
     let layout = &bench.layout;
     match target {
         Hideable::Bottom if bench.frames.no_panels.is_some() => !layout.hidden.bottom,
+        _ => layout_shown(layout, target),
+    }
+}
+
+/// Цель действия `layout.toggle.*` показана в раскладке, где вне колонки навигатора есть панель:
+/// то же правило, что у кнопки зон, без случая пустой рабочей области.
+pub fn layout_shown<P: Copy + Ord>(layout: &Layout<P>, target: Hideable) -> bool {
+    match target {
         Hideable::Navigator if layout.navigator.is_none() => {
             !layout.hidden.navigator && layout.only.is_none_or(|only| only == Zone::Left)
         }

@@ -45,7 +45,7 @@ async fn state(core: &CoreHandle) -> TestResult<Arc<State>> {
 /// Шаг массового действия путём намерения тела: воркспейс-источник, затем ядро.
 async fn ask(core: &CoreHandle, workspace: WorkspaceId, ask: Ask) -> TestResult<Reply> {
     let state = state(core).await?;
-    let Routed::Core { command, scope } = route_in(&state, workspace, ask.intent, ask.args)
+    let Routed::Core { command, scope } = route_in(&state, workspace, None, ask.intent, ask.args)
         .map_err(|refusal| refusal.message.clone())?
     else {
         return Err("«Забыть» исполняет ядро".into());

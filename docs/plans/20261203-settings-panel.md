@@ -451,12 +451,20 @@
 **Files:**
 - Modify: `crates/shellio-plugin-api/src/projection.rs`, `crates/shellio-plugin-api/src/intent.rs`, `crates/shellio-plugin-view/src/lib.rs`, `apps/shellio/src/projections.rs`, `apps/shellio/src/intents.rs`, `apps/shellio/tests/plugin_contract.rs`
 
-- [ ] проекции значений настроек и видимости зон рабочей области панели; обновление по снимку службы и по событию раскладки
-- [ ] намерения закрытого списка: изменение параметра, переключение зоны, открытие переключателя «Проект и рабочая область»; хост исполняет их обработчиками `settings.set`, `layout.toggle.*`, `workbench.switcher`
-- [ ] тесты: намерение проходит один обработчик с CLI, проекции обновляются снимком и событием, закрытый список
-- [ ] рубеж `make check-fast PKGS="shellio-plugin-api shellio-plugin-view shellio"`
+- [x] проекции значений настроек и видимости зон рабочей области панели; обновление по снимку службы и по событию раскладки
+- [x] намерения закрытого списка: изменение параметра, переключение зоны, открытие переключателя «Проект и рабочая область»; хост исполняет их обработчиками `settings.set`, `layout.toggle.*`, `workbench.switcher`
+- [x] тесты: намерение проходит один обработчик с CLI, проекции обновляются снимком и событием, закрытый список
+- [x] рубеж `make check-fast PKGS="shellio-plugin-api shellio-plugin-view shellio"`
+- `SettingsProjection` и `ZonesProjection` в `ViewCtx`, методы `PluginView::settings` и `zones`; намерения `settings.set`, `layout.toggle.navigator|right|bottom`, `workbench.switcher` — путь `Lane::Action`: разбор привязки клавиши (`settings_set`, `UiCommand::from_keymap_name`) и обработчик окна (`change_settings`, `handle`); рубеж с пятью пакетами плагинов — код 0, 912 тестов ([журнал](journal/20261203-settings-panel.md), «Task 13»)
+- ⚠️ движение добавлено в контракт: `ViewCtx::motion` и `PluginView::set_motion`, хост зовёт его вместе с `set_theme`; `Body::build` принимает `Seed` вместо семи параметров ([журнал](journal/20261203-settings-panel.md), «Task 13»)
+- ⚠️ `settings.set` из вида отвечает после применения снимка, как CLI (`run_host_then`); переключение зоны отказывает `stale`, если рабочая область панели уже не показана окном ([журнал](journal/20261203-settings-panel.md), «Task 13»)
+- ⚠️ вне списка файлов: `crates/shellio-plugin-view/src/body.rs`, `apps/shellio/src/{bodies,layout_ui,home_ui,window_ui,scene,home}.rs`, `apps/shellio/tests/forget_sheet.rs` — проводка проекций, движения и намерений к хосту ([журнал](journal/20261203-settings-panel.md), «Task 13»)
 
 ### Task 14: Панель в центре (этап 4): модель плагина
+
+Передача: вид получает `ctx.settings: &SettingsProjection { version, theme: ThemeView, cross_attention }` и `ctx.zones: &ZonesProjection { left, right, bottom }`, следующие — в `PluginView::settings` и `zones`; пустая зона — `false`, как у кнопки зон. Имена параметров — `SETTING_THEME`, `SETTING_CROSS_ATTENTION`.
+Передача: изменение — `PanelRequest::Intent { intent: Intent::SettingsSet, args: SettingsProjection::set_args(key, value) }`, зоны — `Intent::LayoutToggleNavigator|Right|Bottom`, строка «Рабочая область» — `Intent::WorkbenchSwitcher`, `args` у них `{}`.
+- ⚠️ путь выбора строки «Оформление» не задан: ADR-0008 велит обработчик `ui.appearance.set`, а в закрытом списке намерения для него нет; `settings.set appearance.theme` даёт ту же смену службы (`SettingsChange::Set(AppearanceTheme, …)`), но равенство тестом не закреплено — выбор и тест оставлены задаче 18 ([журнал](journal/20261203-settings-panel.md), «Task 13»)
 
 **Files:**
 - Create: `plugins/settings/Cargo.toml`, `plugins/settings/src/lib.rs`, `plugins/settings/src/model.rs`, `plugins/settings/src/view.rs` (заготовка)
@@ -470,6 +478,9 @@
 - [ ] рубеж `make check-fast PKGS="plugin-settings shellio"` и `make check-spikes`
 
 ### Task 15: Панель в центре (этап 4): вид за фабрикой
+
+Передача (из задачи 12): щелчок и `AXPress` контрола, наведение на строку с контролом и переход переключателя на окне не наблюдались. Переход идёт, только если после смены состояния список отдаёт строке тот же `ItemRowView` (`reloadDataForRowIndexes`); переиспользованный вид встаёт сразу — при первом наблюдении на окне проверить, что переход вообще играет.
+Передача: движение в контракте есть — `ctx.motion` при построении и `PluginView::set_motion`; вид настроек зовёт `ItemList::set_motion` из них, иначе переключатель меняется без перехода.
 
 **Files:**
 - Modify: `plugins/settings/src/view.rs`, `plugins/settings/src/lib.rs`
@@ -525,6 +536,8 @@
 - [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
 
 ### Task 20: Панель в центре (этап 4): пункты `settings.sh`
+
+Передача (из задачи 13): намерение, которое вид шлёт на `l` или `Enter`, своей квитанции не пишет — `list.activate` записан до применения, `handle(app, command, None)` квитанции не пишет; пункты `general` и `appearance` ждут применения по `query.settings`, `ui.window` или `ui.inspect`, а не по квитанции клавиши.
 
 **Files:**
 - Modify: `scripts/e2e/settings.sh`

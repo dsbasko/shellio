@@ -25,7 +25,10 @@ use shellio_core::{
     Revision, State, WorkspaceId,
 };
 use shellio_layout::{Geometry, Layout};
-use shellio_plugin_api::{PAGE_LIMIT, PageRequest, Presentation, Projections, Refusal, Registry};
+use shellio_plugin_api::{
+    PAGE_LIMIT, PageRequest, Presentation, Projections, Refusal, Registry, SettingsProjection,
+    ZonesProjection,
+};
 use shellio_plugin_view::{
     Body, Done, Handled, KeyAnswer, ListMove, PageDone, PageReader, PanelRequest, PanelSink,
     PluginView, SheetEvent, ViewIntent,
@@ -477,6 +480,10 @@ pub struct Build<'a> {
     pub data: &'a Value,
     /// Проекции воркспейса панели на ревизии сцены.
     pub projections: &'a Projections,
+    /// Значения настроек последнего снимка службы.
+    pub settings: &'a SettingsProjection,
+    /// Видимость зон рабочей области панели.
+    pub zones: &'a ZonesProjection,
 }
 
 /// Сторона AppKit: контейнеры панелей и фабрики тел.
@@ -518,6 +525,9 @@ struct Live {
     data: String,
     /// Проекции воркспейса, которые тело уже получило.
     projections: Rc<Projections>,
+    /// Значения настроек и видимость зон, которые тело уже получило.
+    settings: SettingsProjection,
+    zones: ZonesProjection,
     geometry: Option<Geometry>,
     presentation: Option<Presentation>,
     /// Данные изменились после последнего расчёта представления.
@@ -629,6 +639,8 @@ pub struct Bodies {
     pages: SharedPages,
     /// Последний ввод окна — клавиатура ([`PluginView::set_keyboard`]).
     keyboard: bool,
+    /// Значения настроек последнего снимка службы ([`PluginView::settings`]).
+    settings: SettingsProjection,
 }
 
 fn raw(state: &State, panel: PanelId) -> &str {
@@ -725,12 +737,15 @@ impl Bodies {
                 self.requests.borrow_mut().open(panel, generation);
                 self.pages.borrow_mut().open((panel, generation));
                 let projections = self.projected.of(frame, panel);
+                let zones = projections::zones(state, panel);
                 let built = shell.build(Build {
                     panel,
                     plugin,
                     generation,
                     data: &value,
                     projections: &projections,
+                    settings: &self.settings,
+                    zones: &zones,
                 });
                 match built {
                     Some(body) => {
@@ -740,6 +755,8 @@ impl Bodies {
                             generation,
                             data: data.to_owned(),
                             projections,
+                            settings: self.settings,
+                            zones,
                             geometry: None,
                             presentation: None,
                             stale: true,
@@ -778,6 +795,12 @@ impl Bodies {
                 if changed {
                     live.body.view_mut().project(&live.projections);
                 }
+            }
+            // Событие раскладки и перенос панели в другую область меняют видимость зон.
+            let zones = projections::zones(state, panel);
+            if live.zones != zones {
+                live.zones = zones;
+                live.body.view_mut().zones(&zones);
             }
             let shown = slot.is_some_and(|slot| slot.shown());
             if shown
@@ -857,6 +880,22 @@ impl Bodies {
     }
 
     /// Вид тела панели, если оно построено.
+    /// Новый снимок службы настроек: тело, получившее другой снимок (версию или значения), получает
+    /// его один раз, новое тело — при построении.
+    pub fn set_settings(&mut self, settings: SettingsProjection) {
+        self.settings = settings;
+        for live in self
+            .panels
+            .values_mut()
+            .filter_map(|hosted| hosted.live.as_mut())
+        {
+            if live.settings != settings {
+                live.settings = settings;
+                live.body.view_mut().settings(&settings);
+            }
+        }
+    }
+
     pub fn view(&self, panel: PanelId) -> Option<&dyn PluginView> {
         self.live(panel).map(|live| live.body.view())
     }
@@ -1048,6 +1087,16 @@ mod tests {
                 self.say(projected(projections));
             }
         }
+        fn settings(&mut self, settings: &SettingsProjection) {
+            if self.projecting {
+                self.say(format!("settings {settings:?}"));
+            }
+        }
+        fn zones(&mut self, zones: &ZonesProjection) {
+            if self.projecting {
+                self.say(format!("zones {zones:?}"));
+            }
+        }
         fn set_theme(&mut self, _theme: &AppTheme) {
             self.say("theme".to_owned());
         }
@@ -1153,6 +1202,8 @@ mod tests {
             };
             if self.projecting {
                 view.say(format!("built with {}", projected(order.projections)));
+                view.say(format!("built with {:?}", order.settings));
+                view.say(format!("built with {:?}", order.zones));
             }
             Some(Body::new(Box::new(view), ViewWork::new()))
         }
@@ -2724,6 +2775,59 @@ mod tests {
             }],
         };
         assert_eq!(host.of(list), ["project r3 [переименован] causes 1"]);
+        assert!(host.of(list).is_empty());
+    }
+
+    /// Значения настроек приходят телу при построении и с каждым снимком службы, который их
+    /// изменил; видимость зон — при построении и с событием раскладки её рабочей области.
+    #[test]
+    fn settings_and_zones_reach_bodies_with_the_snapshot_and_the_layout() {
+        use shellio_plugin_api::ThemeView;
+
+        let mut host = Host::new();
+        host.shell.projecting = true;
+        let dark = SettingsProjection {
+            version: 2,
+            theme: ThemeView::Dark,
+            cross_attention: false,
+        };
+        host.bodies.set_settings(dark);
+        let list = host.open_list(json!({}));
+        let built = host.of(list);
+        // Пустая нижняя зона не показана: её переключение — отказ пустой зоны, как у кнопки.
+        let shown = ZonesProjection {
+            left: true,
+            right: true,
+            bottom: false,
+        };
+        assert_eq!(built[2], format!("built with {dark:?}"));
+        assert_eq!(built[3], format!("built with {shown:?}"));
+
+        // Новый снимок с другими значениями — один вызов; тот же снимок тело не будит.
+        let attention = SettingsProjection {
+            version: 3,
+            cross_attention: true,
+            ..dark
+        };
+        host.bodies.set_settings(attention);
+        host.bodies.set_settings(attention);
+        let panels = [host.fixture.navigator, host.fixture.terminal, list];
+        assert_eq!(
+            std::mem::take(&mut *host.shell.log.borrow_mut()),
+            panels.map(|panel| format!("{} settings {attention:?}", tag(panel)))
+        );
+        assert!(host.of(list).is_empty());
+
+        // Событие раскладки: левая зона скрыта — видимость зон приходит один раз.
+        host.layout(|layout| layout.set_visible(Hideable::Navigator, false).unwrap());
+        let hidden = ZonesProjection {
+            left: false,
+            ..shown
+        };
+        assert_eq!(host.of(list), [format!("zones {hidden:?}")]);
+        assert!(host.of(list).is_empty());
+        // Событие, которое зон не коснулось, вид не будит.
+        host.revision = Revision(2);
         assert!(host.of(list).is_empty());
     }
 

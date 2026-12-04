@@ -5,13 +5,18 @@
 // allow-unwrap-in-tests не распространяется на вспомогательные функции интеграционного теста.
 #![allow(clippy::unwrap_used)]
 
+use shellio::intents::{self, Lane};
+use shellio::key_actions::{self, KeyAction};
 use shellio::plugins;
 use shellio_core::{
     NAVIGATOR_PLUGIN, NAVIGATOR_TITLE, TERMINAL_PLUGIN, TERMINAL_TITLE, Title, layout_metrics,
 };
 use shellio_layout::contract::{Outcome, fixtures};
 use shellio_layout::{MinSize, Zone};
-use shellio_plugin_api::{Cardinality, Plugin, PluginId, Registry, ZoneSet, contract};
+use shellio_plugin_api::{
+    Cardinality, Intent, Plugin, PluginId, Registry, SETTING_CROSS_ATTENTION, SETTING_THEME,
+    SettingsProjection, ZoneSet, contract,
+};
 
 fn registry() -> Registry {
     plugins::registry().unwrap()
@@ -149,5 +154,43 @@ fn placeholders_match_the_default_layout_of_the_core() {
         assert_eq!(manifest.state_version, 1);
         assert_eq!(manifest.commands.is_empty(), id == TERMINAL_PLUGIN);
         assert_eq!(plugin.model().init(None).unwrap(), "null");
+    }
+}
+
+/// Намерения закрытого списка, которые не идут ядру по каталогу, — действия keymap (ADR-0008,
+/// «Уточнено в P1.8 (планирование): настройки»): разбор привязки клавиши знает каждое из них с теми
+/// же `args`, что шлёт вид, и ведёт его к обработчику окна, а не к команде ядра.
+#[test]
+fn settings_intents_are_actions_of_the_keymap() {
+    let registry = registry();
+    let actions: Vec<Intent> = Intent::ALL
+        .into_iter()
+        .filter(|intent| intents::lane(*intent) == Lane::Action)
+        .collect();
+    assert_eq!(actions.len(), 5);
+    for intent in actions {
+        let args = match intent {
+            Intent::SettingsSet => vec![
+                SettingsProjection::set_args(SETTING_THEME, "dark".into()),
+                SettingsProjection::set_args(SETTING_CROSS_ATTENTION, true.into()),
+            ],
+            _ => vec![],
+        };
+        if args.is_empty() {
+            let path = key_actions::recognize(&registry, intent.name(), None);
+            assert!(
+                matches!(path, Some(Ok(KeyAction::Ui(_)))),
+                "{}: {path:?}",
+                intent.name()
+            );
+        }
+        for args in args {
+            let path = key_actions::recognize(&registry, intent.name(), Some(&args));
+            assert!(
+                matches!(path, Some(Ok(KeyAction::Settings(_)))),
+                "{}: {path:?}",
+                intent.name()
+            );
+        }
     }
 }

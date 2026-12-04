@@ -2,11 +2,23 @@
 
 use serde_json::Value;
 use shellio_appkit::App;
-use shellio_plugin_api::Projections;
-use shellio_theme::AppTheme;
+use shellio_plugin_api::{Projections, SettingsProjection, ZonesProjection};
+use shellio_theme::{AppTheme, Motion};
 
 use crate::work::ViewWork;
 use crate::{PageReader, PanelSink, PluginView, ViewCtx, ViewFactory};
+
+/// Что хост даёт фабрике при построении тела, кроме токенов работы: их заводит само тело.
+pub struct Seed<'a> {
+    pub app: &'a App,
+    pub theme: &'a AppTheme,
+    pub motion: Motion,
+    pub sink: PanelSink,
+    pub pages: PageReader,
+    pub projections: &'a Projections,
+    pub settings: &'a SettingsProjection,
+    pub zones: &'a ZonesProjection,
+}
 
 /// Построенное тело панели. Закрытие — [`Body::close`] или освобождение — отменяет работу вида,
 /// затем зовёт `close_view` и освобождает вид; владение делает это ровно один раз.
@@ -17,23 +29,28 @@ pub struct Body {
 
 impl Body {
     /// Строит тело фабрикой плагина на главном потоке.
-    pub fn build(
-        factory: &dyn ViewFactory,
-        app: &App,
-        theme: &AppTheme,
-        sink: PanelSink,
-        pages: PageReader,
-        projections: &Projections,
-        state: &Value,
-    ) -> Self {
+    pub fn build(factory: &dyn ViewFactory, seed: Seed<'_>, state: &Value) -> Self {
         let work = ViewWork::new();
+        let Seed {
+            app,
+            theme,
+            motion,
+            sink,
+            pages,
+            projections,
+            settings,
+            zones,
+        } = seed;
         let ctx = ViewCtx {
             app,
             theme,
+            motion,
             sink,
             pages,
             work: work.clone(),
             projections,
+            settings,
+            zones,
         };
         Self::new(factory.build(ctx, state), work)
     }
