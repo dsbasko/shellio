@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 /// Чистые crate: без AppKit, контракта вида и плагинов.
-const PURE: [&str; 7] = [
+const PURE: [&str; 8] = [
     "shellio-plugin-api",
     "shellio-layout",
     "shellio-core",
@@ -26,6 +26,7 @@ const PURE: [&str; 7] = [
     "shellio-control",
     "shellio-theme",
     "shellio-keymap",
+    "shellio-settings",
 ];
 
 const APPKIT: &str = "shellio-appkit";
@@ -34,6 +35,7 @@ const PLUGIN_API: &str = "shellio-plugin-api";
 const CORE: &str = "shellio-core";
 const APP: &str = "shellio";
 const KEYMAP: &str = "shellio-keymap";
+const SETTINGS: &str = "shellio-settings";
 
 struct Package {
     name: String,
@@ -277,6 +279,22 @@ fn keymap_reaches_no_workspace_crate() {
         .collect();
     assert_eq!(direct, BTreeSet::from(["serde", "serde_json", "toml"]));
     assert!(graph.reaches(graph.member(CORE), PLUGIN_API));
+}
+
+/// Модель настроек не доходит ни до одного crate workspace — ни до ядра, ни до контракта плагина —
+/// и зависит только от `serde` и `toml` (ADR-0018, «Уточнено в P1.8 (планирование): настройки»).
+#[test]
+fn settings_reaches_no_workspace_crate() {
+    let graph = workspace();
+    let settings = graph.member(SETTINGS);
+    let found = graph.violations(settings, |id| graph.members.contains(id));
+    assert!(found.is_empty(), "crate «{SETTINGS}»: {found:#?}");
+
+    let direct: BTreeSet<&str> = graph.edges[settings]
+        .iter()
+        .map(|id| graph.name(id))
+        .collect();
+    assert_eq!(direct, BTreeSet::from(["serde", "toml"]));
 }
 
 /// Обход не пуст: известные зависимости видны, иначе запреты выше проходили бы без проверки.

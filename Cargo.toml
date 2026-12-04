@@ -13,6 +13,7 @@ members = [
     "crates/shellio-layout",
     "crates/shellio-plugin-api",
     "crates/shellio-plugin-view",
+    "crates/shellio-settings",
     "crates/shellio-sys-ghostty",
     "crates/shellio-theme",
     "crates/shellio-store",

@@ -285,13 +285,16 @@
 - Create: `crates/shellio-settings/Cargo.toml`, `crates/shellio-settings/src/lib.rs`, `crates/shellio-settings/tests/`
 - Modify: `Cargo.toml`, `Cargo.lock`, `apps/shellio/tests/dependency_graph.rs`
 
-- [ ] crate `shellio-settings`: параметры `appearance.theme` и `workspaces.cross_attention`, значения по умолчанию, полные имена параметров, снимок с версией и диагностикой
-- [ ] разбор по правилу «Диагностика файла»: нечитаемый TOML оставляет прежние значения и версию, неверное значение отключает свой параметр, неизвестные ключ и таблица дают диагностику с номером строки; версия растёт только при смене значений
-- [ ] тесты разбора: умолчания без файла, каждое значение, каждая находка, нечитаемый текст, повтор того же файла
-- [ ] строка crate в тесте графа зависимостей
-- [ ] рубеж `make check-fast PKGS="shellio-settings shellio"` и `make check-spikes`
+- [x] crate `shellio-settings`: параметры `appearance.theme` и `workspaces.cross_attention`, значения по умолчанию, полные имена параметров, снимок с версией и диагностикой
+- [x] разбор по правилу «Диагностика файла»: нечитаемый TOML оставляет прежние значения и версию, неверное значение отключает свой параметр, неизвестные ключ и таблица дают диагностику с номером строки; версия растёт только при смене значений
+- [x] тесты разбора: умолчания без файла, каждое значение, каждая находка, нечитаемый текст, повтор того же файла
+- [x] строка crate в тесте графа зависимостей
+- [x] рубеж `make check-fast PKGS="shellio-settings shellio"` и `make check-spikes`
+- crate и разбор по образцу keymap, выборы вне буквы плана (не-таблица известного имени, строка у `unreadable`, источник без версии) — в [журнале](journal/20261203-settings-panel.md), «Task 2»
 
 ### Task 3: Хранение (этап 2): правка текста файла
+
+Передача: тест `settings_reaches_no_workspace_crate` (`apps/shellio/tests/dependency_graph.rs`) требует прямые зависимости ровно `serde` и `toml` — добавить `toml_edit`. Разбор — `Settings::apply` в `crates/shellio-settings/src/parse.rs`.
 
 **Files:**
 - Modify: `crates/shellio-settings/Cargo.toml`, `crates/shellio-settings/src/`, `Cargo.lock`, `apps/shellio/tests/dependency_graph.rs`

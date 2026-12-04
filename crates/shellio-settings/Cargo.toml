@@ -1,0 +1,14 @@
+[package]
+name = "shellio-settings"
+description = "Настройки shellio без AppKit: параметры settings.toml, значения по умолчанию, разбор с диагностикой и снимок с версией"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.9"
+
+[lints]
+workspace = true

@@ -16,3 +16,19 @@ ADR. Разделы «Уточнено в P1.8 (планирование): на�
 - `docs/adr/README.md`: в название и последнюю колонку семи строк добавлено «при планировании настроек P1.8» с исходом `settings-panel`.
 
 Рубеж: `make check-fast PKGS="shellio-conformance"` (`target/runs/20261203-settings-panel/task-1/check-fast.log`).
+
+## Task 2
+
+Crate `crates/shellio-settings`: `#![forbid(unsafe_code)]`, `[lints] workspace = true`, прямые зависимости `serde` (сериализация для провода задачи 6) и `toml` 0.9 из закреплённого `Cargo.lock`; новых внешних пакетов в графе нет, `Cargo.lock` получил только строку crate. Разбор устроен по образцу `crates/shellio-keymap/src/toml.rs`: места ключей — `toml::de::DeTable`, значения — `toml::Table`, номер строки — по смещению ключа.
+
+Выборы вне буквы плана:
+
+- Имя таблицы известного параметра со значением не таблицы (`appearance = "dark"`) — находка `bad_value` ««appearance» должна быть таблицей», параметры таблицы сохраняют прежние значения, как при неверном значении.
+- Находка `unreadable` несёт номер строки, когда разбор TOML даёт место ошибки; сообщение — «settings.toml не прочитан: строка N: <причина> — действуют прежние настройки». У keymap номер строки входит в причину, а `line` пуст; здесь правило «Каждая находка несёт номер строки» плана. `Settings::rejected` (ошибка чтения файла службой) строки не несёт.
+- Значение из файла, равное действующему (например, `theme = "system"` поверх умолчания), меняет источник на `file`, версию не меняет: версия растёт только при смене значений.
+- Неизвестная таблица внутри известной (`[appearance.fonts]`) — `unknown_table` с полным именем, неизвестный ключ — `unknown_key` с полным именем; одна находка на таблицу, ключи внутри неизвестной таблицы отдельных находок не дают.
+- Начальная версия снимка — 1.
+
+`docs/architecture.md`: в строку «Сейчас в репозитории есть …» добавлен `shellio-settings` (передача задачи 1). Тест графа: crate в списке чистых и тест `settings_reaches_no_workspace_crate` с прямыми зависимостями ровно `serde` и `toml` — задача 3 добавляет туда `toml_edit`.
+
+Рубежи: `make check-fast PKGS="shellio-settings shellio"` — код 0, 551 тест (`target/runs/20261203-settings-panel/task-2/check-fast.log`); `make check-spikes` — `target/runs/20261203-settings-panel/task-2/check-spikes.log`.

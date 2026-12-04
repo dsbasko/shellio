@@ -1377,6 +1377,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "shellio-settings"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "shellio-store"
 version = "0.1.0"
 dependencies = [
