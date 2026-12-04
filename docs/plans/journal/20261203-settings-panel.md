@@ -778,3 +778,33 @@ AeroSpace запущен, исполнитель его не выключает 
 ### Рубеж
 
 `check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance"`, код 0, 149 тестов. Код продукта и `Cargo.lock` не менялись: `make check-spikes` не нужен.
+
+## Task 24
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-settings-panel/task-24/`: `head` (`7e9ebf03`), `make-copies.py` (копии сценария), `settings-nowm.sh` и `zones-dev.sh`, отладочные прогоны `dev-1.log`…`dev-3.log`, полный прогон `settings-1.log`, рубеж `check-fast-1.log` (до последних правок сценария) и `check-fast.log`. Среда та же, что в задаче 23: встроенный экран, AeroSpace (pid 46478), `dndmode --watch` и `dndmode --style none`. Бандл — `make bundle` задачи 23 (00:05): продукт не менялся с коммита задачи 21 (`git diff --stat 37b29406 HEAD -- crates plugins apps Cargo.lock` пуст).
+
+### Пункт
+
+`zones` идёт за `restore` и до `config-cli`, `DONE_STAGE` 5 — пункт обязателен. Места панели по очереди, геометрию каждого места `query.layout` (`frames.parts` с активной вкладкой панели или `frames.zoomed`) проверяет как условие пункта, а не как ожидание:
+
+1. центр при пустой правой зоне — тело 936×606, `regular`, не меньше 620 → колонки;
+2. `panel open terminal --zone right` — тело центра 558×606 → вглубь при варианте `columns`: порог 620 лежит внутри класса `regular`, вариант ui.inspect его не показывает, поэтому представление судит видимость `sections`, `divider` и `content` в `ui.inspect` (колонки — все три видимы, вглубь — видим только список области курсора);
+3. `layout hide right`, `layout split` панели с терминалом, `layout equal --zone center`, `layout show right` — половина центра 275×606 меньше 300×200: `stub` в `query.layout`, узел `layout.part.center.0.stub` — `ExpandStub` «Настройки: здесь тесно» с видимой `.expand`, `state.panel.shown` панели — `false`;
+4. `Ctrl-w z` на заглушке — `layout.zoom` от `key`, `frames.zoomed` 1166×606 `wide` без заглушки, фокус у панели, колонки; второй `Ctrl-w z` вернул заглушку; закрытие терминала второй части убрало её;
+5. `panel move --zone right` — 370×606 `narrow`, вглубь; `--zone left` — 370×606 `narrow`, вглубь;
+6. терминал справа закрыт, `panel move --zone bottom` — 936×200 `short_bar`, вариант `bar`, колонки;
+7. панель возвращена в центр.
+
+В каждом месте (кроме заглушки) — класс и вариант `ui.inspect` как ждёт таблица плагина для класса `query.layout`, `l` открывает «Общие» (`panel get` — `content`), `Enter` на «Показывать внимание других воркспейсов» дважды — `cross_attention` true и false в `config list` и переключатель вслед, `h` — разделы (`panel get` — `list`); представление проверено после `l` и после `h`. Файл в конце — тот же `dark` и `false`, который ждёт `config-cli`.
+
+### Отладка
+
+- `dev-1.log`: `layout split` при показанной правой зоне — отказ `invalid_argument` «новой части не хватит места: панели … нужно 300×200, будет 275×606»: деление проверяет место. Рецепт заглушки взят из `stub-min-size` P1.5 — деление при скрытой правой зоне (половина 466×606 — без заглушки, это тоже проверяется), затем показ правой зоны.
+- `dev-2.log`: после `panel focus` панели под заглушкой `ui.mode` отдаёт `panel: null` — по ADR-0010 заглушка с фокусом сама принимает `Enter` и `Ctrl-w z`, а клавиши панели скрытый вид не получает. Ожидание фокуса у панели перед разворотом снято; фокус у панели проверяется уже у развёрнутой.
+- `dev-3.log`: копия только с подготовкой, открытием панели и `zones` — пункт `pass`.
+
+### Прогон и рубеж
+
+- `settings-1.log`: полная копия `settings-nowm.sh` (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`) через `with-latin-input.sh` — код 0, все 21 пункт `pass`, `zones` — 15 с, каталог `target/e2e/settings/20261205-001852-12849/`.
+- Вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — тест каркаса ждал 20 обязательных пунктов и `zones` необязательным; `docs/build.md` — описание пункта `zones` в абзаце `settings.sh`.
+- `check-fast.log` — `make check-fast PKGS="shellio-e2e"` после последних правок сценария, код 0, 190 тестов.

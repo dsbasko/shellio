@@ -17,7 +17,9 @@
 #
 # Пункты панели «Настройки» (этап 4) идут после cross-attention и до config-cli: home-refusal первым, пока у второго
 # воркспейса нет открытой области, затем open, open-again (создаёт область a-feat и область b-main второго
-# воркспейса), open-section, general, general-follows, appearance, filter и restore (перезапуск владельца). Клавиши
+# воркспейса), open-section, general, general-follows, appearance, filter и restore (перезапуск владельца), за ним
+# zones (этап 5): панель в центре шире и уже 620 точек, под заглушкой ниже min_size, в правой, левой и нижней зонах;
+# геометрию части судит query.layout, представление — видимость колонок в ui.inspect. Клавиши
 # панели — коды клавиш System Events, текст фильтра набирается keystroke латиницей, кириллический запрос ставит
 # ui filter. Намерение строки на Enter своей квитанции не пишет: его исход читается опросом ui.inspect, panel get,
 # layout get и config list. Состояние панели судят panel get (раздел, область, строка) и ui.inspect (видимые строки,
@@ -82,6 +84,7 @@ K_Q=12
 K_ENTER=36
 K_ESC=53
 K_SLASH=44
+K_Z=6
 
 # Тексты интерфейса, которые судят пункты.
 NOTE_UNREADABLE="settings.toml не прочитан: "
@@ -111,6 +114,12 @@ NOTHING_FOUND="Ничего не найдено"
 RESET_FILTER="Сбросить фильтр"
 APPEARANCE_TITLE="Оформление"
 GENERAL_ROWS="workbench zone-left zone-right zone-bottom cross"
+# Заглушка «Развернуть» места панели ниже min_size манифеста settings.
+SETTINGS_TIGHT="$SETTINGS_TITLE: здесь тесно"
+SETTINGS_MIN_W=300
+SETTINGS_MIN_H=200
+# Ширина тела центра и низа, с которой разделы и содержимое стоят рядом (plugins/settings/src/model.rs).
+COLUMNS_FROM=620
 
 # Окно обычного режима (план P1.4, «Матрица приёмки»).
 WINDOW_W=1180
@@ -122,7 +131,7 @@ ITEMS=(persist-appearance hot-reload symlink-file bad-file bad-value unknown-key
   appearance filter restore zones)
 STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5)
 # Этап, до которого сценарий доведён: пункты более поздних этапов не судятся.
-DONE_STAGE=4
+DONE_STAGE=5
 
 # Причина пункта, до которого прогон не дошёл.
 NOT_REACHED="не выполнен: прогон остановлен раньше этого пункта"
@@ -2542,6 +2551,256 @@ item_restore() {
   conclude "$item" "панель $SP на «Оформлении» с курсором на «Светлая тема» (panel get — appearance, content, light); после перезапуска владельца ui.inspect — разделы на appearance, курсор содержимого на light, panel get прежний"
 }
 
+# Часть query.layout с активной вкладкой panel: «зона номер класс ширина высота stub» тела; развёрнутая панель —
+# «zoom - класс ширина высота stub» кадра frames.zoomed; пусто — части нет.
+part_of() {
+  /usr/bin/perl -MJSON::PP -e 'my ($panel) = @ARGV; local $/;
+    my $v = eval { JSON::PP->new->utf8->decode(<STDIN>)->{ok}{value} } or exit 1;
+    my $row = sub { my ($p, $zone, $index) = @_; join(" ", $zone, $index, $p->{geometry}{size} // "?",
+      $p->{body}{width} // "?", $p->{body}{height} // "?", $p->{stub} ? "true" : "false") };
+    if (($v->{layout}{zoomed} // "") eq $panel && $v->{frames}{zoomed}) { print $row->($v->{frames}{zoomed}, "zoom", "-"), "\n"; exit 0 }
+    my ($p) = grep { ($_->{active} // "") eq $panel } @{ $v->{frames}{parts} // [] };
+    print $p ? $row->($p, $p->{zone}, $p->{index}) : "", "\n"' "$2" <"$1" 2>/dev/null
+}
+
+# Опрос query.layout области a-main до части панели SP в зоне при ревизии зеркала ui.window не меньше rev:
+# wait_part <prefix> <зона|zoom> <rev>. Поля части — в P_ZONE, P_INDEX, P_SIZE, P_W, P_H, P_STUB, иначе WHY.
+P_ZONE=""
+P_INDEX=""
+P_SIZE=""
+P_W=""
+P_H=""
+P_STUB=""
+wait_part() {
+  local prefix="$1" zone="$2" rev="$3" part="" seen="" deadline
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ui_read "$profile" "$prefix.window" window &&
+      ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" layout get --workbench "$A1" --all; then
+      seen="$(jv "$prefix.window.stdout" ok.ui.window.mirror_revision 2>/dev/null || echo 0)"
+      part="$(part_of "$prefix.stdout" "$SP")"
+      if [[ "$seen" =~ ^[0-9]+$ ]] && ((seen >= rev)) && [[ "$part" == "$zone "* ]]; then
+        read -r P_ZONE P_INDEX P_SIZE P_W P_H P_STUB <<<"$part"
+        return 0
+      fi
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс query.layout не показал панель $SP в зоне $zone при ревизии зеркала $rev: часть «${part}», ревизия зеркала ${seen:-?}"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Вариант по таблице плагина для зоны и класса размера и представление тела по зоне, классу и ширине
+# (plugins/settings/src/model.rs): сбоку и в классе narrow — вглубь, в центре и внизу от 620 точек — колонки.
+# Развёрнутая панель стоит в центре.
+variant_want() {
+  case "$1.$2" in
+    left.* | right.*) echo drill ;;
+    *.narrow) echo drill ;;
+    *.short_bar) echo bar ;;
+    *.regular | *.wide) echo columns ;;
+    *) echo "?" ;;
+  esac
+}
+face_want() {
+  case "$1" in
+    center | bottom | zoom)
+      if [[ "$2" != narrow ]] && awk -v w="$3" -v m="$COLUMNS_FROM" 'BEGIN { exit !(w >= m) }'; then
+        echo columns
+      else
+        echo drill
+      fi
+      ;;
+    *) echo drill ;;
+  esac
+}
+below_min() {
+  awk -v w="$1" -v h="$2" -v W="$SETTINGS_MIN_W" -v H="$SETTINGS_MIN_H" 'BEGIN { exit !(w < W || h < H) }'
+}
+
+# Представление тела по ui.inspect: face_is <columns|drill> <list|content> <файл>. columns — разделы, линия и
+# содержимое видимы; drill — видим только список области курсора. Скрытая часть — узла нет или он не видим.
+shown_of() {
+  comp "$2" "layout.panel.$SP.$1" visible 2>/dev/null || echo нет
+}
+face_is() {
+  local s c d
+  s="$(shown_of sections "$3")"
+  c="$(shown_of content "$3")"
+  d="$(shown_of divider "$3")"
+  case "$1.$2" in
+    columns.*) [[ "$s" == true && "$c" == true && "$d" == true ]] ;;
+    drill.list) [[ "$s" == true && "$c" != true && "$d" != true ]] ;;
+    drill.content) [[ "$c" == true && "$s" != true && "$d" != true ]] ;;
+    *) return 1 ;;
+  esac
+}
+face_text() {
+  printf 'разделы %s, линия %s, содержимое %s' "$(shown_of sections "$1")" "$(shown_of divider "$1")" \
+    "$(shown_of content "$1")"
+}
+# Вариант и класс размера панели SP в ui.inspect: fact_is <вариант> <класс> <файл>.
+fact_is() {
+  [[ "$(comp "$3" "layout.panel.$SP" state.panel.variant 2>/dev/null || echo нет)" == "$1" &&
+    "$(comp "$3" "layout.panel.$SP" state.panel.size 2>/dev/null || echo нет)" == "$2" ]]
+}
+fact_text() {
+  printf 'вариант %s, класс %s' "$(comp "$1" "layout.panel.$SP" state.panel.variant 2>/dev/null || echo нет)" \
+    "$(comp "$1" "layout.panel.$SP" state.panel.size 2>/dev/null || echo нет)"
+}
+# Заглушка места: stub_shown <узел заглушки> <файл> — видима, ExpandStub с подписью «Настройки: здесь тесно» и
+# кнопкой «Развернуть», вид панели под ней скрыт.
+stub_shown() {
+  [[ "$(comp "$2" "$1" visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$2" "$1" class 2>/dev/null || echo нет)" == ExpandStub &&
+    "$(comp "$2" "$1" label 2>/dev/null || echo нет)" == "$SETTINGS_TIGHT" &&
+    "$(comp "$2" "$1.expand" visible 2>/dev/null || echo нет)" == true &&
+    "$(comp "$2" "layout.panel.$SP" state.panel.shown 2>/dev/null || echo нет)" == false ]]
+}
+stub_text() {
+  printf 'заглушка %s %s «%s», кнопка %s, вид панели shown %s' "$(comp "$2" "$1" visible 2>/dev/null || echo нет)" \
+    "$(comp "$2" "$1" class 2>/dev/null || echo нет)" "$(comp "$2" "$1" label 2>/dev/null || echo нет)" \
+    "$(comp "$2" "$1.expand" visible 2>/dev/null || echo нет)" \
+    "$(comp "$2" "layout.panel.$SP" state.panel.shown 2>/dev/null || echo нет)"
+}
+
+# Панель в месте последнего wait_part с клавиатуры: класс и вариант ui.inspect как в query.layout; l — содержимое
+# «Общих», Enter на «Показывать внимание…» дважды — true и false в config list и переключателе, h — разделы;
+# представление по зоне и ширине после l и после h. zone_pass <метка>; итог — в SEEN, расхождение — в failures.
+SEEN=""
+zone_pass() {
+  local label="$1" dir="$run/zones/$1" want variant flag
+  mkdir -p "$dir"
+  want="$(face_want "$P_ZONE" "$P_SIZE" "$P_W")"
+  variant="$(variant_want "$P_ZONE" "$P_SIZE")"
+  [[ "$P_ZONE" != zoom ]] || variant="$(variant_want center "$P_SIZE")"
+  wait_ui "$dir/fact" "панель $SP: класс $P_SIZE, вариант $variant" fact_is "$variant" "$P_SIZE" ||
+    failures+=("$label: $WHY ($(fact_text "$dir/fact.stdout"))")
+  to_section "$dir" general || {
+    failures+=("$label: l к «Общим»: $WHY")
+    return 0
+  }
+  wait_ui "$dir/l" "представление $want, содержимое" face_is "$want" content ||
+    failures+=("$label: l: $WHY ($(face_text "$dir/l.stdout"))")
+  if cursor_on "$dir" content cross; then
+    for flag in true false; do
+      if press "$dir" "cross-$flag" list.activate "$K_ENTER"; then
+        wait_conf "$dir/cross-$flag.conf" "cross_attention $flag" attn_set "$flag" ||
+          failures+=("$label: внимание $flag: $WHY")
+        wait_ui "$dir/cross-$flag.row" "переключатель внимания $flag" toggle_is cross "$flag" ||
+          failures+=("$label: внимание $flag: $WHY")
+      else
+        failures+=("$label: внимание $flag: $WHY")
+      fi
+    done
+  else
+    failures+=("$label: курсор на «Показывать внимание…»: $WHY")
+  fi
+  if press "$dir" h list.collapse "$K_H"; then
+    wait_data "$dir/h.data" general list - || failures+=("$label: h: $WHY ($(data_text "$dir/h.data.stdout"))")
+    wait_ui "$dir/h" "представление $want, разделы" face_is "$want" list ||
+      failures+=("$label: h: $WHY ($(face_text "$dir/h.stdout"))")
+  else
+    failures+=("$label: h: $WHY")
+  fi
+  SEEN="${SEEN:+$SEEN; }$label — $P_ZONE $P_SIZE ${P_W}×${P_H}, $want ($variant)"
+  log "$item: $label — $P_ZONE $P_SIZE ${P_W}×${P_H}, $want ($variant), расхождений всего ${#failures[@]}"
+}
+
+# Панель по зонам и ширинам с клавиатуры: центр при пустой правой зоне (от 620 — колонки) и с терминалом справа
+# (уже 620 — вглубь); центр делится на две равные части при скрытой правой зоне (деление ниже min_size отказывает),
+# её показ ставит панель ниже min_size — заглушка «Развернуть», Ctrl-w z разворачивает панель и возвращает заглушку;
+# правая, левая и нижняя зоны. Геометрия каждого места — условие пункта по query.layout.
+item_zones() {
+  local item=zones dir="$run/zones" right extra stub
+  failures=()
+  SEEN=""
+  log "== $item"
+  wait_part "$dir/center-wide" center 0 || fatal "условие пункта: $WHY"
+  [[ "$P_SIZE" != narrow ]] && ! awk -v w="$P_W" -v m="$COLUMNS_FROM" 'BEGIN { exit !(w < m) }' ||
+    fatal "условие пункта: при пустой правой зоне тело центра ${P_W}×${P_H} ($P_SIZE) уже $COLUMNS_FROM"
+  zone_pass center-wide
+
+  core_cmd "$profile" "$dir/right" panel open terminal --workbench "$A1" --zone right --all || fatal "условие пункта: $WHY"
+  right="$(jv "$dir/right.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  [[ "$right" != нет ]] || fatal "условие пункта: panel open terminal не назвал панель"
+  wait_part "$dir/center-narrow" center "$REV" || fatal "условие пункта: $WHY"
+  awk -v w="$P_W" -v m="$COLUMNS_FROM" 'BEGIN { exit !(w < m) }' ||
+    fatal "условие пункта: с терминалом справа тело центра ${P_W}×${P_H} не уже $COLUMNS_FROM"
+  ! below_min "$P_W" "$P_H" || fatal "условие пункта: с терминалом справа тело центра ${P_W}×${P_H} меньше min_size"
+  focus_panel "$dir" focus-narrow "$SP"
+  zone_pass center-narrow
+
+  core_cmd "$profile" "$dir/hide-right" layout hide right --workbench "$A1" --workspace "$ws" ||
+    fatal "условие пункта: $WHY"
+  core_cmd "$profile" "$dir/split" layout split "$SP" --open terminal --workspace "$ws" || fatal "условие пункта: $WHY"
+  extra="$(jv "$dir/split.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  [[ "$extra" != нет ]] || fatal "условие пункта: деление не назвало новую панель"
+  core_cmd "$profile" "$dir/equal" layout equal --zone center --workbench "$A1" --workspace "$ws" ||
+    fatal "условие пункта: $WHY"
+  wait_part "$dir/halves" center "$REV" || fatal "условие пункта: $WHY"
+  ! below_min "$P_W" "$P_H" ||
+    fatal "условие пункта: при скрытой правой зоне тело половины центра ${P_W}×${P_H} меньше min_size"
+  [[ "$P_STUB" == false ]] || failures+=("query.layout: тело ${P_W}×${P_H} не меньше min_size, а stub true")
+  core_cmd "$profile" "$dir/show-right" layout show right --workbench "$A1" --workspace "$ws" ||
+    fatal "условие пункта: $WHY"
+  wait_part "$dir/stubbed" center "$REV" || fatal "условие пункта: $WHY"
+  below_min "$P_W" "$P_H" ||
+    fatal "условие пункта: в половине центра с терминалом справа тело ${P_W}×${P_H} не меньше ${SETTINGS_MIN_W}×${SETTINGS_MIN_H}"
+  [[ "$P_STUB" == true ]] || failures+=("query.layout: тело ${P_W}×${P_H} меньше min_size, а stub false")
+  stub="layout.part.center.$P_INDEX.stub"
+  wait_ui "$dir/stub" "заглушка «${SETTINGS_TIGHT}» с «Развернуть», вид скрыт" stub_shown "$stub" ||
+    failures+=("заглушка: $WHY ($(stub_text "$stub" "$dir/stub.stdout"))")
+  SEEN="${SEEN:+$SEEN; }center.$P_INDEX ${P_W}×${P_H} — заглушка «${SETTINGS_TIGHT}»"
+  # Заглушка с фокусом — часть без панели в ui.mode (ADR-0010): ждать фокус у панели здесь нечего.
+  core_cmd "$profile" "$dir/focus-stub" panel focus "$SP" --all || fatal "$item: panel focus: $WHY"
+  if chord "$dir" zoom layout.zoom "$K_W" control "$K_Z"; then
+    if wait_part "$dir/zoomed" zoom 0; then
+      [[ "$P_STUB" == false ]] || failures+=("Ctrl-w z: развёрнутая панель ${P_W}×${P_H} под заглушкой")
+      wait_read "$dir/zoom-focus" "фокус у развёрнутой панели $SP" "ui mode get" focus_on "$SP" ||
+        failures+=("Ctrl-w z: $WHY")
+      zone_pass zoom
+    else
+      failures+=("Ctrl-w z: $WHY")
+    fi
+    if chord "$dir" unzoom layout.zoom "$K_W" control "$K_Z"; then
+      wait_part "$dir/unzoomed" center 0 || failures+=("второй Ctrl-w z: $WHY")
+      wait_ui "$dir/stub-back" "заглушка снова на месте" stub_shown "$stub" ||
+        failures+=("второй Ctrl-w z: $WHY ($(stub_text "$stub" "$dir/stub-back.stdout"))")
+    else
+      failures+=("второй Ctrl-w z: $WHY")
+    fi
+  else
+    failures+=("Ctrl-w z: $WHY")
+  fi
+  core_cmd "$profile" "$dir/close-extra" panel close "$extra" --all || fatal "$item: $WHY"
+  wait_part "$dir/joined" center "$REV" || fatal "$item: $WHY"
+  [[ "$P_STUB" == false ]] || failures+=("после закрытия второй части тело ${P_W}×${P_H} под заглушкой")
+
+  core_cmd "$profile" "$dir/to-right" panel move "$SP" --zone right --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_part "$dir/right-part" right "$REV" || fatal "условие пункта: $WHY"
+  focus_panel "$dir" focus-right "$SP"
+  zone_pass right
+
+  core_cmd "$profile" "$dir/to-left" panel move "$SP" --zone left --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_part "$dir/left-part" left "$REV" || fatal "условие пункта: $WHY"
+  focus_panel "$dir" focus-left "$SP"
+  zone_pass left
+
+  close_panel "$dir" "$right"
+  core_cmd "$profile" "$dir/to-bottom" panel move "$SP" --zone bottom --workspace "$ws" || fatal "условие пункта: $WHY"
+  wait_part "$dir/bottom-part" bottom "$REV" || fatal "условие пункта: $WHY"
+  focus_panel "$dir" focus-bottom "$SP"
+  zone_pass bottom
+
+  core_cmd "$profile" "$dir/to-center" panel move "$SP" --zone center --workspace "$ws" || fatal "$item: $WHY"
+  wait_part "$dir/center-back" center "$REV" || fatal "$item: $WHY"
+  conclude "$item" "по query.layout и ui.inspect: $SEEN; в каждом месте класс и вариант ui.inspect как в query.layout, l — «Общие» в содержимом, Enter на «Показывать внимание…» — cross_attention true и false, h — разделы; Ctrl-w z на заглушке — layout.zoom от key, панель развёрнута без заглушки, второй Ctrl-w z вернул заглушку"
+}
+
 prepare
 preconditions
 setup_main
@@ -2564,6 +2823,7 @@ item_general_follows
 item_appearance
 item_filter
 item_restore
+item_zones
 item_config_cli
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
