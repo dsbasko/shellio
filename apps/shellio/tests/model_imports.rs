@@ -68,18 +68,9 @@ fn violations(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Каталоги `plugins/`, которые ещё не зарегистрированы: плагин `settings` между задачей модели и
-/// задачей регистрации плана `settings-panel` (правило «Плагин до регистрации»). Задача регистрации
-/// убирает исключение.
-const UNREGISTERED: [&str; 1] = ["settings"];
-
 #[test]
 fn every_plugin_directory_is_a_registered_plugin() {
-    let on_disk: BTreeSet<String> = plugin_dirs()
-        .iter()
-        .map(|dir| name(dir))
-        .filter(|name| !UNREGISTERED.contains(&name.as_str()))
-        .collect();
+    let on_disk: BTreeSet<String> = plugin_dirs().iter().map(|dir| name(dir)).collect();
     let registered: BTreeSet<String> = plugins::registry()
         .unwrap()
         .iter()

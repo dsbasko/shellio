@@ -301,6 +301,27 @@
       }
     },
     {
+      "id": "settings",
+      "title": "Настройки",
+      "icon": "gear",
+      "cardinality": "per_app",
+      "placements": [
+        "left",
+        "right",
+        "center",
+        "bottom"
+      ],
+      "default_zone": "center",
+      "min_size": {
+        "width": 300,
+        "height": 200
+      },
+      "capabilities": {
+        "list_keys": true,
+        "filter": true
+      }
+    },
+    {
       "id": "demo-list",
       "title": "Демо: список",
       "icon": "list",

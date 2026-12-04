@@ -64,17 +64,19 @@ fn every_registered_plugin_passes_the_zone_contract() {
     }
 }
 
-/// Намерения панели объявляют только «Демо: список», навигатор и каталог: вид без признака
-/// намерений не получает, а вид с признаком проходит контракт намерений своего плагина во всех
-/// зонах (`view_accepts_every_declared_intent_in_every_zone` у «Демо: список»,
-/// `screen_accepts_every_declared_intent_in_every_zone` у навигатора и каталога).
+/// Намерения панели объявляют только «Демо: список», навигатор, каталог и настройки: вид без
+/// признака намерений не получает, а вид с признаком проходит контракт намерений своего плагина во
+/// всех зонах (`view_accepts_every_declared_intent_in_every_zone` у «Демо: список»,
+/// `screen_accepts_every_declared_intent_in_every_zone` у навигатора и каталога,
+/// `every_declared_intent_is_handled_in_every_zone_and_area` у настроек).
 #[test]
-fn only_the_demo_list_the_navigator_and_the_catalog_declare_panel_intents() {
+fn only_the_demo_list_the_navigator_the_catalog_and_the_settings_declare_panel_intents() {
     let registry = registry();
     for plugin in registry.iter() {
         let id = plugin.id().to_string();
         let manifest = plugin.manifest();
-        let expected = id == "demo-list" || id == NAVIGATOR_PLUGIN || id == "projects";
+        let expected =
+            id == "demo-list" || id == NAVIGATOR_PLUGIN || id == "projects" || id == "settings";
         assert_eq!(
             (manifest.list_keys, manifest.filter),
             (expected, expected),

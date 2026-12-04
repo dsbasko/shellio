@@ -32,7 +32,7 @@ enum Ctx {
     Input,
 }
 
-const HOST: [(Ctx, &str, &str, Option<&str>); 65] = [
+const HOST: [(Ctx, &str, &str, Option<&str>); 67] = [
     (Ctx::Global, "Cmd-w", "window.close", None),
     (Ctx::Global, "Cmd-q", "app.quit", None),
     (Ctx::Global, "Cmd-0", "layout.toggle.navigator", None),
@@ -40,6 +40,8 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 65] = [
     (Ctx::Global, "Cmd-Alt-0", "layout.toggle.side", None),
     (Ctx::Global, "Cmd-Alt-t", "ui.appearance.cycle", None),
     (Ctx::Global, "Cmd-k", "palette.open", None),
+    // Настройки (`settings` прототипа, `commands.js`): `Cmd-,` идёт сквозь Ввод и поля.
+    (Ctx::Global, "Cmd-,", "panel.open.settings", None),
     // Воркспейс по номеру (ADR-0010, «Уточнено в P1.7 (планирование)»): контекст `global` идёт
     // сквозь Ввод и поля, контексты панели эти аккорды не занимают.
     (Ctx::Global, "Cmd-1", "workspace.focus.index", None),
@@ -100,6 +102,9 @@ const HOST: [(Ctx, &str, &str, Option<&str>); 65] = [
     // прототипа: палитра, терминал, рабочая область, зоны, поповер воркспейса.
     (Ctx::Navigation, "<leader><leader>", "palette.open", None),
     (Ctx::Navigation, "<leader>t", "panel.open.terminal", None),
+    // Настройки (`settings` прототипа, `commands.js`): команда прототипа идёт после терминала и до
+    // рабочей области.
+    (Ctx::Navigation, "<leader>,", "panel.open.settings", None),
     // Рабочая область (`wb.new` и `wb.switch` прототипа, `commands.js`): команды прототипа идут
     // после терминала и до зон, группа `w` which-key стоит между `t` и `z`.
     (Ctx::Navigation, "<leader>w n", "workbench.new", None),
@@ -500,14 +505,21 @@ mod tests {
 
     #[test]
     fn leader_sequences_move_with_the_leader() {
-        let comma = Chord::parse(",").unwrap();
-        let keymap = Keymap::defaults_with(comma, &[]).unwrap();
+        let semicolon = Chord::parse(";").unwrap();
+        let keymap = Keymap::defaults_with(semicolon, &[]).unwrap();
         assert_eq!(
-            name(&keymap, "x", Mode::Navigation, ", z j").as_deref(),
+            name(&keymap, "x", Mode::Navigation, "; z j").as_deref(),
             Some("layout.toggle.bottom")
         );
+        assert_eq!(
+            name(&keymap, "x", Mode::Navigation, "; ,").as_deref(),
+            Some("panel.open.settings")
+        );
         assert_eq!(name(&keymap, "x", Mode::Navigation, "Space"), None);
-        // Лидер, занятый привязкой по умолчанию, таблицу не собирает.
+        // Лидер, занятый привязкой по умолчанию, таблицу не собирает: у запятой `<leader>,`
+        // совпадает с `<leader><leader>`.
         assert!(Keymap::defaults_with(Chord::parse("h").unwrap(), &[]).is_err());
+        let comma = Keymap::defaults_with(Chord::parse(",").unwrap(), &[]).unwrap_err();
+        assert_eq!(comma.reason, "последовательность уже занята");
     }
 }

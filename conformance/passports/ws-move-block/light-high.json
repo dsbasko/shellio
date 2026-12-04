@@ -11765,9 +11765,9 @@
   "validity": {
     "cell": "light-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "194d2f33f6c6469db45999a314432b8b2fcd17fa60548f12eb0db935f061c73e",
+    "prototype": "45b2ca81fa8374343400bf9870121e4e3539f0bda666212dd918955dbda11474",
     "recipe": "ef93d32ed31ef85d369f7deda78861d449805960af11060cab4999a8b2d9326f",
-    "scene": "f8defcb05c4661b3527379faf4f4b5e10ddf26b1478eb3d0d279727bdd56cf43",
+    "scene": "0680ee8e0ee2d268a0f3f72d659f34911898dc14942da00758d7ce38c7c48ea5",
     "schema": 9
   },
   "window": {

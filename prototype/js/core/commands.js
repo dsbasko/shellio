@@ -108,7 +108,7 @@
   }), { pal: false, hidden: true });
   C('pipelines.run', '', [], need('pipelines', (id) => { const r = W.pipelines.find((x) => x.id === +id); if (r && S.repoWs(r.repo) === St.route.ws) S.open('pipelines', { run: r.id, repo: r.repo }); }), { pal: false, hidden: true });
   C('resources', 'Ресурсы', ['Space m'], need('resources', () => S.open('resources', {})), { grp: 'Проект', icon: 'cpu' });
-  C('settings', 'Настройки', ['Space ,', 'Cmd-,'], need('settings', () => S.open('settings', {})), { grp: 'Проект', icon: 'gear' });
+  C('settings', 'Настройки', ['Space ,', 'Cmd-,'], need('settings', () => S.open('settings', {})), { grp: 'Проект', icon: 'gear', when: inWb });
   C('update', 'Обновление', ['Space u'], () => S.updateFlow(), { grp: 'Проект', icon: 'update' });
 
   C('wb.new', 'Новая рабочая область', ['Space w n'], () => S.newWorkbench(), { grp: 'Рабочая область', icon: 'grid', when: inWb });

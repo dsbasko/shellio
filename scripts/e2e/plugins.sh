@@ -84,6 +84,7 @@ CATALOG=(
   "terminal|Терминал|center|multi|200|120"
   "navigator|Навигатор|left|per_workbench|200|120"
   "projects|Все проекты|center|per_workspace|220|90"
+  "settings|Настройки|center|per_app|300|200"
   "demo-list|Демо: список|right|per_workbench|260|160"
   "demo-native|Демо: поле|center|per_app|220|140"
 )

@@ -1257,6 +1257,7 @@ dependencies = [
  "plugin-demo-native",
  "plugin-navigator",
  "plugin-projects",
+ "plugin-settings",
  "plugin-terminal",
  "rustix",
  "serde_json",

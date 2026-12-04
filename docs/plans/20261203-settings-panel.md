@@ -509,15 +509,22 @@
 **Files:**
 - Modify: `apps/shellio/Cargo.toml`, `Cargo.lock`, `apps/shellio/src/plugins.rs`, `apps/shellio/tests/model_imports.rs`, `apps/shellio/tests/plugin_contract.rs`, `crates/shellio-keymap/src/defaults.rs`, `apps/shellio/src/which_titles.rs`, `crates/shellio-appkit/src/main_menu.rs`, `apps/shellio/src/window_ui.rs`, `prototype/js/core/keyboard.js`, `prototype/js/core/commands.js`, `prototype/js/plugins/settings.js`, `conformance/scenes/p15.json`, `conformance/scenes/p17.json`, `scripts/e2e/plugins.sh`, `scripts/e2e/keyboard.sh`
 
-- [ ] регистрация плагина в фиксированном списке, временное исключение `model_imports.rs` удалено; клавиши по умолчанию `<leader>,` и `Cmd-,`, название продолжения в which-key
-- [ ] пункт «Настройки…» меню приложения по правилу «Меню»; на главной воркспейса — общий отказ и недоступный пункт по правилу «Главная воркспейса»
-- [ ] правки таблицы «Правки прототипа этого плана» с задачей 16; фиксированные списки плагинов и ожидания which-key в `plugins.sh` и `keyboard.sh`
-- [ ] полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 16
-- [ ] тесты: открытие клавишей, меню и CLI одним обработчиком, отказ на главной; дымовой прогон на бандле
-- [ ] рубеж `make check-fast PKGS="shellio shellio-keymap shellio-appkit shellio-conformance plugin-settings"` и `make check-spikes`
+- [x] регистрация плагина в фиксированном списке, временное исключение `model_imports.rs` удалено; клавиши по умолчанию `<leader>,` и `Cmd-,`, название продолжения в which-key
+- [x] пункт «Настройки…» меню приложения по правилу «Меню»; на главной воркспейса — общий отказ и недоступный пункт по правилу «Главная воркспейса»
+- [x] правки таблицы «Правки прототипа этого плана» с задачей 16; фиксированные списки плагинов и ожидания which-key в `plugins.sh` и `keyboard.sh`
+- [x] полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 16
+- [x] тесты: открытие клавишей, меню и CLI одним обработчиком, отказ на главной; дымовой прогон на бандле
+- [x] рубеж `make check-fast PKGS="shellio shellio-keymap shellio-appkit shellio-conformance plugin-settings"` и `make check-spikes`
+- `settings` между «Все проекты» и демо в списке приложения, каталогах `p15`/`p17` и `CATALOG` `plugins.sh` (порядок прототипа); `<leader>,` за `<leader>t`, `Cmd-,` в `global`; клавиша открытия на главной уходит ядру без рабочей области — отказ `no_open_workbench` и «Рабочая область не открыта»; паспорта: содержимое изменилось только у `palette-groups`, `picker-new-part`, `whichkey-leader`, остальные 58 состояний — штампы; дымовой прогон — главная, клавиши, оба пункта меню, CLI, щелчок переключателя с переходом ([журнал](journal/20261203-settings-panel.md), «Task 16»)
+- ⚠️ пункт «Вид → Открыть панель → Настройки» получил id `menu.view.open_panel.settings`: id `panel.open.settings` занят пунктом меню приложения, `check_ids` отказывает повтору, клавишу показывает только «Настройки…» ([журнал](journal/20261203-settings-panel.md), «Task 16»)
+- ⚠️ лидер `,` больше не собирается: `<leader>,` совпал бы с `<leader><leader>`, файл с `leader = ","` получает диагностику и `Space` — по правилу ADR-0010 «лидер, который пересёкся с умолчанием, даёт диагностику»; тесты лидера-запятой переведены на `;`, `docs/ux.md` дополнен, пункт бэклога `comma-leader-refused-by-settings-key` ([журнал](journal/20261203-settings-panel.md), «Task 16»)
+- ⚠️ вне списка файлов: `conformance/recipes/picker-new-part.json` (постусловие перечисляет пункты выбора, первый пересъём упал на нём), `apps/shellio/src/{scene,key_actions}.rs` (`check-fast-1.log` — код 2 на тесте клавиш пунктов меню), `apps/shellio/tests/dependency_graph.rs`, `crates/shellio-keymap/src/which_key.rs`, `crates/shellio-keymap/tests/keymap_file.rs`, `docs/ux.md` ([журнал](journal/20261203-settings-panel.md), «Task 16»)
+- ⚠️ AXPress переключателя — `not_run`: проба `osascript` упала на самом выражении (-1700), AX-дерево не обходилось; узел есть в `ui.inspect` с ролью `AXCheckBox` и подписью строки; щелчок, наведение и переход наблюдались — передача задаче 17 ([журнал](journal/20261203-settings-panel.md), «Task 16»)
 
 ### Task 17: Панель в центре (этап 4): видимый срез «Общие»
 
+Передача (из задачи 16): AXPress переключателя строки на окне — `not_run`: проба `osascript` упала на самом выражении `every checkbox of entire contents …` (ошибка -1700), AX-дерево не обходилось, это не находка доступности; узел есть в `ui.inspect`, роль `AXCheckBox`, подпись — название строки. Щелчок CGEvent, тон наведения строки и переход переключателя (`animation_keys` 2 → 0) на окне наблюдались.
+Передача: «Вид → Открыть панель → Настройки» имеет id `menu.view.open_panel.settings`, «Настройки…» меню приложения — `panel.open.settings` с клавишей `Cmd-,`.
 Передача: ключи тела вида — `toolbar` (`toolbar.title`), `detail.toolbar` (`detail.title`, `detail.back`), `row.<n>` сквозным счётом через колонки, `divider.1`, `empty`; `toolbar.title`, `detail.title` и `detail.back.label` в `keys.rs` нет. Подпись строки контекста — `ContextItem::Text` весом 500, у `K.ctx('Разделы')` вес обычный.
 
 **Files:**

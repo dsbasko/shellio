@@ -2836,6 +2836,7 @@ pub fn create(app: &App, mode: WindowMode) -> i64 {
             .map(|row| PanelRow {
                 id: row.plugin.to_owned(),
                 title: row.title.to_owned(),
+                settings: row.plugin == plugins::SETTINGS_PLUGIN,
             })
             .collect(),
         |action| {
@@ -3719,7 +3720,11 @@ fn run_action_with(
             let visible = with_window(|owner| owner.window.is_visible()) == Some(true);
             let command = MIRROR.with(|mirror| {
                 let mirror = mirror.borrow();
-                scene::open_panel_command_with(mirror.as_ref()?.state(), &plugin, args)
+                Some(scene::key_open_command(
+                    mirror.as_ref()?.state(),
+                    &plugin,
+                    args,
+                ))
             });
             match command.filter(|_| visible) {
                 Some(command) => {

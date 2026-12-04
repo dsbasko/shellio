@@ -4549,9 +4549,9 @@ no_receipts() {
   }
 }
 
-# Space, ожидание подсказки, z, j: подсказка показывает группу «Команды», затем следует за префиксом в «Зоны» с
-# продолжением j; j получает маршрутизатор — одна запись layout.toggle.bottom с источником key, одна дельта ядра,
-# нижняя зона скрыта, подсказка снята.
+# Space, ожидание подсказки, z, j: подсказка показывает группу «Команды» с продолжением , «Открыть: Настройки», затем
+# следует за префиксом в «Зоны» с продолжением j; j получает маршрутизатор — одна запись layout.toggle.bottom с
+# источником key, одна дельта ядра, нижняя зона скрыта, подсказка снята.
 item_whichkey_continuation() {
   local item=whichkey-continuation dir="$run/whichkey-continuation" resp
   log "== $item"
@@ -4568,6 +4568,8 @@ item_whichkey_continuation() {
   if wk_wait "$dir/space.wk" '["Space"]|Команды'; then
     [[ "$(wk_item "$dir/space.wk.stdout" z)" == "Зоны|true" ]] ||
       failures+=("после Space продолжение z — «$(wk_item "$dir/space.wk.stdout" z)», ожидалось «Зоны|true»")
+    [[ "$(wk_item "$dir/space.wk.stdout" ,)" == "Открыть: Настройки|false" ]] ||
+      failures+=("после Space продолжение , — «$(wk_item "$dir/space.wk.stdout" ,)», ожидалось «Открыть: Настройки|false»")
     wk_still "$dir/space" "после Space" "$p_center" "$resp"
   else
     failures+=("после Space: $WHY")
@@ -4589,7 +4591,7 @@ item_whichkey_continuation() {
   else
     failures+=("Space z j: $WHY")
   fi
-  conclude "$item" "Space — подсказка which-key ui.overlay с префиксом [Space], группой «Команды» и продолжением z «Зоны» (группа), наложения нет, фокус в центре; z — подсказка [Space, z] «Зоны» с продолжением j «Показать или скрыть нижнюю зону»; j — одна запись ui.receipts layout.toggle.bottom с источником key, одна дельта events --since, layout.hidden.bottom, подсказка снята"
+  conclude "$item" "Space — подсказка which-key ui.overlay с префиксом [Space], группой «Команды», продолжением , «Открыть: Настройки» и z «Зоны» (группа), наложения нет, фокус в центре; z — подсказка [Space, z] «Зоны» с продолжением j «Показать или скрыть нижнюю зону»; j — одна запись ui.receipts layout.toggle.bottom с источником key, одна дельта events --since, layout.hidden.bottom, подсказка снята"
 }
 
 # Space, ожидание, Esc; Ctrl-w, ожидание, v: подсказка появляется у набранного префикса, не забирает фокус и

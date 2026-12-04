@@ -13,6 +13,9 @@ use shellio_plugin_view::ViewFactory;
 /// Плагины, без которых продуктовый реестр не собирается: их панели создаёт раскладка по умолчанию.
 pub const REQUIRED: [&str; 2] = [TERMINAL_PLUGIN, NAVIGATOR_PLUGIN];
 
+/// Плагин, панель которого открывает пункт «Настройки…» меню приложения.
+pub const SETTINGS_PLUGIN: &str = "settings";
+
 /// Регистрация плагина: чистая запись для реестра и фабрика вида.
 pub struct Registration {
     pub entry: Entry,
@@ -34,6 +37,10 @@ pub fn registrations() -> Vec<Registration> {
         Registration {
             entry: plugin_projects::entry(),
             factory: plugin_projects::view::factory(),
+        },
+        Registration {
+            entry: plugin_settings::entry(),
+            factory: plugin_settings::view::factory(),
         },
         Registration {
             entry: plugin_demo_list::entry(),
@@ -230,6 +237,7 @@ mod tests {
                 TERMINAL_PLUGIN,
                 NAVIGATOR_PLUGIN,
                 "projects",
+                "settings",
                 "demo-list",
                 "demo-native"
             ]
@@ -370,23 +378,30 @@ mod tests {
                 "navigator",
                 "demo-native",
                 "projects",
+                "settings",
                 "demo-list",
                 "terminal"
             ])
             .unwrap()
             .len(),
-            5
+            6
         );
         assert_eq!(
-            build(&["navigator", "terminal", "projects", "demo-list"]).unwrap_err(),
+            build(&["navigator", "terminal", "projects", "settings", "demo-list"]).unwrap_err(),
             PluginsError::FactoryMissing {
                 plugin: "demo-native".into()
             }
         );
         assert_eq!(
-            build(&["navigator", "terminal", "projects"]).unwrap_err(),
+            build(&["navigator", "terminal", "projects", "settings"]).unwrap_err(),
             PluginsError::FactoryMissing {
                 plugin: "demo-list".into()
+            }
+        );
+        assert_eq!(
+            build(&["navigator", "terminal", "projects"]).unwrap_err(),
+            PluginsError::FactoryMissing {
+                plugin: "settings".into()
             }
         );
         assert_eq!(

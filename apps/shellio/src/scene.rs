@@ -1346,22 +1346,25 @@ pub fn open_rows(registry: &Registry) -> Vec<OpenRow> {
 /// Пункт меню «Открыть панель»: `panel.open` плагина `plugin` в рабочую область, открытую в момент
 /// нажатия; экземпляр ищет актор. `None` — рабочая область не открыта.
 pub fn open_panel_command(state: &State, plugin: &str) -> Option<Command> {
-    open_panel_command_with(state, plugin, None)
-}
-
-/// [`open_panel_command`] с аргументами открытия `args`: их разбирает модель плагина.
-pub fn open_panel_command_with(
-    state: &State,
-    plugin: &str,
-    args: Option<Value>,
-) -> Option<Command> {
     let workbench = open_workbench(state)?;
     Some(Command::PanelOpen {
         plugin: plugin.to_owned(),
         workbench: Some(workbench),
         zone: None,
-        args,
+        args: None,
     })
+}
+
+/// Команда открытия панели клавишей, палитрой и строкой `:` с аргументами открытия `args` (их
+/// разбирает модель плагина): в открытой рабочей области окна. Без неё команду судит ядро общим
+/// отказом `no_open_workbench`, и строка статуса называет причину.
+pub fn key_open_command(state: &State, plugin: &str, args: Option<Value>) -> Command {
+    Command::PanelOpen {
+        plugin: plugin.to_owned(),
+        workbench: open_workbench(state),
+        zone: None,
+        args,
+    }
 }
 
 /// Пункт выбора «Открыть в новой части». У недоступного причина стоит в названии: поля подсказки
@@ -2856,16 +2859,40 @@ pub(crate) mod tests {
         );
         let key = serde_json::json!({ "key": "c" });
         assert_eq!(
-            open_panel_command_with(&fixture.state, "demo-list", Some(key.clone())),
-            Some(Command::PanelOpen {
+            key_open_command(&fixture.state, "demo-list", Some(key.clone())),
+            Command::PanelOpen {
                 plugin: "demo-list".to_owned(),
                 workbench: Some(fixture.workbench),
                 zone: None,
                 args: Some(key),
-            })
+            }
         );
         fixture.state.window.route = Route::WorkspaceHome;
         assert_eq!(open_panel_command(&fixture.state, "demo-list"), None);
+    }
+
+    /// На главной воркспейса клавиша открытия не молчит: команда уходит ядру без рабочей области, и
+    /// его общий отказ `no_open_workbench` строка статуса называет «Рабочая область не открыта».
+    #[test]
+    fn key_open_on_the_workspace_home_gets_the_common_refusal() {
+        let mut fixture = fixture();
+        fixture.state.window.route = Route::WorkspaceHome;
+        let command = key_open_command(&fixture.state, "settings", None);
+        assert_eq!(
+            command,
+            Command::PanelOpen {
+                plugin: "settings".to_owned(),
+                workbench: None,
+                zone: None,
+                args: None,
+            }
+        );
+        // Ядро отказывает команде без рабочей области так же (`panel_cmd.rs`, тест отказа).
+        let error = CoreError::no_open_workbench();
+        assert_eq!(
+            refusal_text(&command, &error, |_| None),
+            "Рабочая область не открыта"
+        );
     }
 
     #[test]

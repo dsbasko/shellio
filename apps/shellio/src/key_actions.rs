@@ -598,11 +598,15 @@ mod tests {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let actions = Actions::of(Arc::new(registry));
         let defaults = Keymap::defaults(actions.panels()).unwrap();
-        assert!(
-            menu_chords(&defaults, &names)
-                .keys()
-                .all(|action| !action.starts_with(PANEL_OPEN)),
-            "по умолчанию клавиш у пунктов «Открыть панель» нет"
+        let default_chords = menu_chords(&defaults, &names);
+        assert_eq!(
+            default_chords
+                .iter()
+                .filter(|(action, _)| action.starts_with(PANEL_OPEN))
+                .map(|(action, chord)| (action.as_str(), written(chord)))
+                .collect::<Vec<_>>(),
+            [("panel.open.settings", "cmd+,".to_owned())],
+            "по умолчанию клавиша есть только у открытия настроек"
         );
 
         let dir = tempfile::tempdir().unwrap();
@@ -624,8 +628,8 @@ mod tests {
                 .keys()
                 .filter(|action| action.starts_with(PANEL_OPEN))
                 .count(),
-            1,
-            "клавишу получает только названный плагин"
+            2,
+            "клавишу получают названный плагин и настройки"
         );
     }
 

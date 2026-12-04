@@ -99,6 +99,10 @@
           "enabled": true
         },
         {
+          "title": "Настройки",
+          "enabled": true
+        },
+        {
           "title": "Демо: список (уже открыт)",
           "enabled": false
         },

@@ -280,17 +280,23 @@ fn an_unreadable_file_keeps_the_last_good_table() {
 #[test]
 fn the_leader_moves_leader_sequences() {
     let base = defaults();
-    let comma = apply(
+    let semicolon = apply(
         &base,
-        "leader = \",\"\n[navigation]\n\"<leader>m\" = \"layout.zoom\"\n",
+        "leader = \";\"\n[navigation]\n\"<leader>m\" = \"layout.zoom\"\n",
     );
-    assert!(comma.diagnostics().is_empty());
-    assert_eq!(comma.leader().to_string(), ",");
-    assert_eq!(nav(&comma, ", z j"), Some("layout.toggle.bottom"));
-    assert_eq!(nav(&comma, ", m"), Some("layout.zoom"));
-    assert_eq!(nav(&comma, "Space z j"), None);
+    assert!(semicolon.diagnostics().is_empty());
+    assert_eq!(semicolon.leader().to_string(), ";");
+    assert_eq!(nav(&semicolon, "; z j"), Some("layout.toggle.bottom"));
+    assert_eq!(nav(&semicolon, "; m"), Some("layout.zoom"));
+    assert_eq!(nav(&semicolon, "Space z j"), None);
 
-    for file in ["leader = \"Hyper\"\n", "leader = 5\n", "leader = \"h\"\n"] {
+    // Запятая занята: `<leader>,` открытия настроек совпал бы с `<leader><leader>` палитры.
+    for file in [
+        "leader = \"Hyper\"\n",
+        "leader = 5\n",
+        "leader = \"h\"\n",
+        "leader = \",\"\n",
+    ] {
         let keymap = apply(&base, file);
         assert_eq!(
             problems(&keymap),

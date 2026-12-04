@@ -4,6 +4,11 @@
     ['general', 'Общие', 'sliders'], ['appearance', 'Оформление', 'sun'], ['agents', 'Агенты', 'agent'],
     ['prompts', 'Шаблоны prompt', 'draft'], ['keys', 'Клавиши', 'keys'], ['accounts', 'Аккаунты', 'user'], ['terminal', 'Терминал', 'term'],
   ];
+  // Мир сцены сверки показывает только построенные продуктом разделы и строки: остальные приходят
+  // со своими шагами. Демо-мир показывает все.
+  const SECTIONS_P18 = ['general'];
+  const ROWS_ABSENT_P18 = ['quit', 'keys'];
+  const shown = () => S.st.scene ? sections.filter((s) => SECTIONS_P18.includes(s[0])) : sections;
   W.settings = W.settings || {};
   W.settings.promptDraft = W.settings.promptDraft == null ? W.commitPrompt : W.settings.promptDraft;
   W.settings.terminal = W.settings.terminal || {
@@ -11,10 +16,10 @@
     config: 'font-family = Menlo\nfont-size = 12\nscrollback-limit = 10000000',
     font: 'Menlo', size: 12, history: 10000000,
   };
-  const section = (p) => sections.find((s) => s[0] === p.state.section) || sections[0];
+  const section = (p) => shown().find((s) => s[0] === p.state.section) || shown()[0];
   const inSection = (p, id) => section(p)[0] === id && (p.state.area === 'content' || p.state.wide);
   const match = (p, text) => S.match(text, p.filter || '') > 0;
-  const sectionList = (p) => p.state.area === 'list' ? sections.filter((s) => match(p, s[1])) : sections;
+  const sectionList = (p) => p.state.area === 'list' ? shown().filter((s) => match(p, s[1])) : shown();
   const project = (p) => { const own = W.projects[p.state.project]; return own && own.ws === S.st.route.ws ? own : S.project() || S.projectsIn(S.st.route.ws).find((x) => !x.removedAt) || null; };
   const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
   const effective = (profile, pr) => own(profile.override || {}, pr) ? profile.override[pr] : profile.flags;
@@ -31,10 +36,10 @@
   const commandList = (p) => S.commands.filter((c) => c.title && match(p, `${c.title} ${c.id} ${c.grp || ''} ${S.keysOf(c).join(' ')}`) && S.match(`${c.title} ${c.id} ${c.grp || ''} ${S.keysOf(c).join(' ')}`, p.state.keyFilter || '') > 0);
 
   function navigate(p, id) {
-    if (!sections.some((s) => s[0] === id)) return;
+    if (!shown().some((s) => s[0] === id)) return;
     const old = { area: p.state.area, section: p.state.section, row: p.state.row, cur: p.state.cur, filter: p.filter };
     S.mark(p, () => { Object.assign(p.state, { area: old.area, section: old.section, row: old.row, cur: old.cur }); p.filter = old.filter; });
-    p.state.section = id; p.state.cur = sections.findIndex((s) => s[0] === id); p.state.row = 0; p.state.area = 'content'; p.filter = '';
+    p.state.section = id; p.state.cur = shown().findIndex((s) => s[0] === id); p.state.row = 0; p.state.area = 'content'; p.filter = '';
     S.render();
   }
   function rows(p) {
@@ -49,7 +54,7 @@
           { id: 'quit', title: 'Спрашивать при выходе', sub: 'Сессии всегда продолжают работу после выхода', trail: K.toggle(!S.st.prefs.quitSilent), do: 'toggleQuit' },
           { id: 'cross', title: 'Показывать внимание других воркспейсов', sub: 'Число у переключателя: агент ждёт ответа или упал запуск. Названия только в его списке', trail: K.toggle(S.st.prefs.crossAttention), do: 'toggleCross' },
           { id: 'keys', title: 'Клавиши навигации', sub: 'Настроить команды и последовательности', icon: 'keys', do: 'section', arg: 'keys' },
-        ]; break;
+        ].filter((r) => !S.st.scene || !ROWS_ABSENT_P18.includes(r.id)); break;
       case 'appearance':
         out = [
           { id: 'dark', title: 'Тёмная тема', icon: 'moon', trail: K.radio(prefs.theme === 'dark'), do: 'theme', arg: 'dark' },
@@ -89,7 +94,7 @@
     if (p.state.area === 'list') {
       const list = sectionList(p); const index = list.findIndex((s) => s[0] === p.state.section);
       const next = list[S.clamp(index + delta, 0, Math.max(0, list.length - 1))];
-      if (next) { p.state.section = next[0]; p.state.cur = sections.findIndex((s) => s[0] === next[0]); p.state.row = 0; }
+      if (next) { p.state.section = next[0]; p.state.cur = shown().findIndex((s) => s[0] === next[0]); p.state.row = 0; }
     } else p.state.row = S.clamp(p.state.row + delta, 0, Math.max(0, rows(p).length - 1));
     S.render();
   }
@@ -248,7 +253,7 @@
 
   S.plugin({
     id: 'settings', title: 'Настройки', icon: 'gear', cardinality: 'app', defaultZone: 'center', placements: ['left', 'right', 'center', 'bottom'], minSize: { w: 300, h: 200 }, inputDefault: false,
-    init(p, opts = {}) { Object.assign(p.state, { area: 'list', section: sections.some((s) => s[0] === opts.section) ? opts.section : 'general', cur: 0, row: 0, project: W.workbenches[p.wb] ? W.workbenches[p.wb].project : null, keyFilter: '', notice: '' }); if (opts.section) p.state.area = 'content'; },
+    init(p, opts = {}) { Object.assign(p.state, { area: 'list', section: shown().some((s) => s[0] === opts.section) ? opts.section : 'general', cur: 0, row: 0, project: W.workbenches[p.wb] ? W.workbenches[p.wb].project : null, keyFilter: '', notice: '' }); if (opts.section) p.state.area = 'content'; },
     reopen(p, opts = {}) { if (opts.moved && W.workbenches[p.wb]) p.state.project = W.workbenches[p.wb].project; if (opts.section) navigate(p, opts.section); },
     meter: () => ({ kind: 'estimate', text: '≈ 0% CPU · 1,8 МБ' }),
     context: (p) => [{ label: `Настройки: ${section(p)[1]}`, icon: 'gear' }],

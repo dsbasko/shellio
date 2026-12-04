@@ -423,3 +423,51 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 ### Рубеж
 
 `target/runs/20261203-settings-panel/task-15/`: `check-fast-1.log` — код 2 на `cargo fmt --check` (переносы строк вида и тестов), после `cargo fmt` — `check-fast.log`, `make check-fast PKGS="plugin-settings shellio-appkit shellio"`, код 0, 1053 теста; `check-spikes.log` — код 0, 2072 теста.
+
+## Task 16
+
+### Регистрация и клавиши
+
+- `plugin_settings::entry()` и `view::factory()` стоят в `apps/shellio/src/plugins.rs` после «Все проекты» и до демо: порядок прототипа (`index.html`: `settings.js` перед `demo.js`). Тот же порядок — в каталогах сцен `p15` и `p17` и в `CATALOG` `scripts/e2e/plugins.sh`. Исключения `UNREGISTERED` в `model_imports.rs` и `dependency_graph.rs` удалены. `plugin_contract.rs`: настройки объявляют `list_keys` и `filter`, их контракт намерений — тест вида `every_declared_intent_is_handled_in_every_zone_and_area`.
+- Клавиши по умолчанию: `<leader>,` в `navigation` сразу за `<leader>t` (порядок команд прототипа: `terminal.new`, `settings`, `wb.new`) и `Cmd-,` в `global` за `Cmd-k`. Название продолжения «Открыть: Настройки» дают общие правила `which_titles` по манифесту, правки не понадобилось.
+- Следствие: лидер `,` больше не собирается — `<leader>,` с лидером-запятой совпадает с `<leader><leader>` палитры. Файл с `leader = ","` получает диагностику `BadLeader` «лидер «,» занят: последовательность уже занята, действует Space» (обычный путь `Keymap::apply`). Это правило ADR-0010 («Уточнено …», файл keymap): «Лидер, который не аккорд или пересёкся с умолчанием, даёт диагностику, действует `Space`»; продолжение `,` «Открыть: Настройки» ADR-0010 тоже называет. Тесты, где запятая служила примером переназначенного лидера (`defaults.rs`, `which_key.rs`, `tests/keymap_file.rs`), переведены на `;`, отказ запятой закреплён. `docs/ux.md` («Подсказка which-key») называет новое продолжение и это следствие. Пункт бэклога `.backlog/comma-leader-refused-by-settings-key.md`.
+
+### Меню
+
+- `PanelRow::settings` — строка панели настроек (`plugins::SETTINGS_PLUGIN`, ветка по id в списке плагинов, а не в `shellio-appkit`). Меню приложения: «Настройки…» с id `panel.open.settings`, разделитель, «Выйти из shellio». Пункт «Вид → Открыть панель → Настройки» берёт id `menu.view.open_panel.settings`: `check_ids` отказывает повтору на любой глубине, а отказ `rebuild` уходит только в stderr — меню перестало бы обновляться. Клавишу (`menu_keys` по `panel.open.settings`) получает только пункт меню приложения, как велит правило «Меню»; оба id — `MenuAction::OpenPanel` той же строки, один обработчик `on_open_panel`. e2e адресует пункты по AX-названиям (`plugins.sh`, `menu_items`), смена id их не задевает.
+- Доступность «Настройки…» — та же `open_enabled`, что у пунктов «Открыть панель».
+
+### Главная воркспейса
+
+`KeyAction::Open` без открытой рабочей области заканчивался `not_applicable()` без сообщения. Теперь `scene::key_open_command` отдаёт `panel.open` с `workbench` открытой области или без неё; ядро без рабочей области отвечает общим отказом `no_open_workbench`, `on_refused` пишет «Рабочая область не открыта» (`refusal_text`). Скрытое окно по-прежнему молчит. Действует для всех `panel.open.*` клавишей, палитрой и строкой `:` — тот же общий отказ; e2e тихого исхода на главной не ждёт (поиск `not_applicable` в `keyboard.sh` и `navigator.sh`). `open_panel_command_with` слит в `open_panel_command` (без аргументов — пункт меню) и `key_open_command`.
+
+### Прототип и сцены
+
+- `keyboard.js`: `LEADER_P16` получил `settings: 'Открыть: Настройки'`. `commands.js`: `settings` с `when: inWb`. `settings.js`: таблица мира сцены `SECTIONS_P18 = ['general']`, `ROWS_ABSENT_P18 = ['quit', 'keys']`, функция `shown()` заменяет `sections` в выборе раздела, списке, переходе, движении и `init`; демо-мир прежний.
+- Каталоги `p15.json` и `p17.json`: `settings` (`gear`, `per_app`, четыре зоны, центр, 300×200, `list_keys`, `filter`) между `projects` и `demo-list`.
+- ⚠️ вне списка файлов: `conformance/recipes/picker-new-part.json` — постусловие рецепта перечисляет пункты выбора, первый `make passports` упал на нём («постусловие рецепта не выполнено», `passports-1.log`); добавлен пункт «Настройки» доступным, как велит раздел «Сверка с прототипом» для задачи 16. Второй прогон (`passports-2.log`) упал на `--locked`: `Cargo.lock` ещё не знал зависимость приложения, обновлён `cargo metadata --offline` (одна строка).
+
+### e2e
+
+`plugins.sh`: строка `settings` в `CATALOG`. `keyboard.sh`, пункт `whichkey-continuation`: после `Space` продолжение `,` — «Открыть: Настройки» (путь `which_key.items[key=,]` разбирает `jv`). Сценарии в задаче не прогонялись (их прогон — задача 21), `bash -n` — код 0.
+
+### Дымовой прогон
+
+`target/runs/20261203-settings-panel/task-16/smoke/`, бандл `make bundle` (`bundle.log`, код 0), профиль `/tmp/shellio-smoke.*` (удалён), окно 1180×720, масштаб 2.
+
+- Главная нового профиля: `Cmd-,` и `Space ,` — по одной записи `ui.receipts` `panel.open settings` с источником `key` и `error: invalid_argument`, `workbench: null`; `ui.inspect` показывает «Рабочая область не открыта» после каждого. AX: «Настройки…» и «Вид → Открыть панель → Настройки» недоступны (`menu-home.txt`).
+- Рабочая область (`project add`, `workbench new`, `workbench open`): `Cmd-,` — `created`, панель в центре, вид «Общие» с колонкой разделов и пятью строками (`win-key-small.png`); AXPress «Настройки…» и «Вид → Открыть панель → Настройки» — по записи `focused` с источником `menu`; `panel open settings --all` — ответ `focused` с тем же `PanelId`, новой записи нет; `Space ,` в Navigation — запись `focused` от `key`. AX пункта меню приложения: `AXMenuItemCmdChar` «,», модификаторы 0 (`Cmd`).
+- Передача задач 12 и 15: указатель над строкой «Правая зона» даёт тон наведения строки (`hover-small.png`). Щелчок CGEvent по переключателю «Левая зона» скрыл левую зону, подпись — «Скрыта», ручка ушла влево; `ui.inspect` сразу после щелчка — `animation_keys` 2 у переключателя и 1 у ручки, через секунду 0: переход играет на переиспользованном виде строки (`after-click-small.png`). AXPress контрола — `not_run`: проба `osascript` упала на самом выражении (`every checkbox of entire contents of window 1 … whose name is …`, ошибка -1700 «не удаётся превратить в тип specifier»), AX-дерево не обходилось, о доступности это ничего не говорит; узел переключателя есть в `ui.inspect` с ролью `AXCheckBox` и подписью строки — передача задаче 17.
+
+### Паспорта
+
+`passports.log` — третий полный `make passports`, код 0: набор опубликован, инвентарь записан. Сравнение с HEAD без поля `validity`: содержимое изменилось только у `palette-groups`, `picker-new-part` и `whichkey-leader` (по 4 ячейки: в `picker-new-part` — пункт «Настройки» и сдвиг пунктов после него, в `whichkey-leader` — продолжение `,` «Открыть: Настройки» и рост плашки, в `palette-groups` — только высота группы `palette.group.3` «Панели» 270 → 304: новая строка за краем видимой области), у остальных 58 состояний (232 ячейки) — только штампы, маски значков не изменились. Это ровно перечень раздела «Сверка с прототипом» для задачи 16.
+
+### Проверки без правок
+
+- Пустая рабочая область (`empty_workbench.rs`) строит фиксированные три кнопки («Терминал», «Агент», «nvim»), а не кнопки по привязкам `panel.open.*`: кнопки «Настройки» там нет.
+- Сцена `hints-f-label` (`keyboard.sh`) — терминалы и «Демо: список»; регистрация плагина и клавиша целей меток не добавили, число целей прежнее.
+
+### Рубеж
+
+`target/runs/20261203-settings-panel/task-16/`: `check-fast-1.log` — код 2, `key_actions::tests::open_panel_items_take_the_keys_of_their_actions` ждал, что по умолчанию у пунктов «Открыть панель» клавиш нет; теперь у `panel.open.settings` есть `cmd+,`, тест закрепляет её и считает два пункта с клавишей после правки файла. `check-fast.log` — `make check-fast PKGS="shellio shellio-keymap shellio-appkit shellio-conformance plugin-settings"`, код 0, 1236 тестов; `check-spikes.log` — код 0, 2072 теста (`Cargo.lock` получил зависимость приложения от `plugin-settings`).

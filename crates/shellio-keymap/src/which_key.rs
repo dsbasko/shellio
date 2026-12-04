@@ -158,6 +158,7 @@ mod tests {
             "layout.zoom" => "Развернуть панель",
             "palette.open" => "Поиск и команды",
             "panel.open.terminal" => "Открыть: Терминал",
+            "panel.open.settings" => "Открыть: Настройки",
             "panel.focus.left" => "Фокус влево",
             "layout.split" => match binding.args.as_ref().and_then(|a| a.get("axis")) {
                 Some(Value::String(axis)) if axis == "row" => "Разделить: рядом",
@@ -219,6 +220,7 @@ mod tests {
             [
                 ("Space", "Поиск и команды", false),
                 ("t", "Открыть: Терминал", false),
+                (",", "Открыть: Настройки", false),
                 ("z", "Зоны", true),
             ]
         );
@@ -327,6 +329,7 @@ mod tests {
             [
                 ("Space", "Поиск и команды", false),
                 ("t", "Открыть: Терминал", false),
+                (",", "Открыть: Настройки", false),
                 ("z", "Зоны", true),
             ]
         );
@@ -338,22 +341,23 @@ mod tests {
 
     #[test]
     fn group_names_follow_the_leader() {
-        let comma = Chord::parse(",").unwrap();
-        let keymap = Keymap::defaults_with(comma, &[]).unwrap();
-        let found = which_key(&keymap, &nav(), &chords(&keymap, ","), &titles).unwrap();
-        assert_eq!(found.prefix, [","]);
+        let semicolon = Chord::parse(";").unwrap();
+        let keymap = Keymap::defaults_with(semicolon, &[]).unwrap();
+        let found = which_key(&keymap, &nav(), &chords(&keymap, ";"), &titles).unwrap();
+        assert_eq!(found.prefix, [";"]);
         assert_eq!(found.title.as_deref(), Some("Команды"));
         assert_eq!(
             items(&found),
             [
-                (",", "Поиск и команды", false),
+                (";", "Поиск и команды", false),
                 ("t", "Открыть: Терминал", false),
+                (",", "Открыть: Настройки", false),
                 ("z", "Зоны", true),
             ]
         );
         let space = Chord::parse("Space").unwrap();
-        assert_eq!(group_title(comma, &[space]), None);
-        assert_eq!(group_title(comma, &[]), None);
+        assert_eq!(group_title(semicolon, &[space]), None);
+        assert_eq!(group_title(semicolon, &[]), None);
         // Префикс без названия — группа «Ещё».
         let deep = [PanelKeys {
             plugin: "demo-native".to_owned(),
@@ -371,6 +375,7 @@ mod tests {
                 ("q", "Ещё", true),
                 ("Space", "Поиск и команды", false),
                 ("t", "Открыть: Терминал", false),
+                (",", "Открыть: Настройки", false),
                 ("z", "Зоны", true),
             ]
         );

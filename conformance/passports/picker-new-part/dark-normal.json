@@ -18,6 +18,10 @@
         "title": "Все проекты"
       },
       {
+        "enabled": true,
+        "title": "Настройки"
+      },
+      {
         "enabled": false,
         "title": "Демо: список (уже открыт)"
       },
@@ -2681,10 +2685,10 @@
         "r": 25
       },
       "frame": {
-        "h": 174.000000,
+        "h": 200.000000,
         "w": 260.000000,
         "x": 719.000000,
-        "y": 278.500000
+        "y": 252.500000
       },
       "kind": "plate",
       "line_color": {
@@ -2755,7 +2759,7 @@
         "h": 18.000000,
         "w": 151.687500,
         "x": 732.000000,
-        "y": 289.500000
+        "y": 263.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2770,7 +2774,7 @@
         "h": 26.000000,
         "w": 250.000000,
         "x": 724.000000,
-        "y": 313.500000
+        "y": 287.500000
       },
       "kind": "container",
       "parent": "picker",
@@ -2800,7 +2804,7 @@
         "h": 18.000000,
         "w": 234.000000,
         "x": 732.000000,
-        "y": 317.500000
+        "y": 291.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2815,7 +2819,7 @@
         "h": 26.000000,
         "w": 250.000000,
         "x": 724.000000,
-        "y": 339.500000
+        "y": 313.500000
       },
       "kind": "container",
       "parent": "picker",
@@ -2845,7 +2849,7 @@
         "h": 18.000000,
         "w": 234.000000,
         "x": 732.000000,
-        "y": 343.500000
+        "y": 317.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2860,7 +2864,7 @@
         "h": 26.000000,
         "w": 250.000000,
         "x": 724.000000,
-        "y": 365.500000
+        "y": 339.500000
       },
       "kind": "container",
       "parent": "picker",
@@ -2890,7 +2894,7 @@
         "h": 18.000000,
         "w": 234.000000,
         "x": 732.000000,
-        "y": 369.500000
+        "y": 343.500000
       },
       "kind": "text",
       "line_height": 18.000000,
@@ -2905,7 +2909,7 @@
         "h": 26.000000,
         "w": 250.000000,
         "x": 724.000000,
-        "y": 391.500000
+        "y": 365.500000
       },
       "kind": "container",
       "parent": "picker",
@@ -2913,6 +2917,51 @@
     },
     {
       "ck": "picker.item.4.label",
+      "color": {
+        "a": 1.000000,
+        "b": 202,
+        "g": 212,
+        "r": 217
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 9
+          }
+        ],
+        "family": "-apple-system",
+        "size": 13.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 234.000000,
+        "x": 732.000000,
+        "y": 369.500000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "picker.item.4",
+      "text": "Настройки",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "picker.item.5",
+      "frame": {
+        "h": 26.000000,
+        "w": 250.000000,
+        "x": 724.000000,
+        "y": 391.500000
+      },
+      "kind": "container",
+      "parent": "picker",
+      "visible": true
+    },
+    {
+      "ck": "picker.item.5.label",
       "color": {
         "a": 1.000000,
         "b": 126,
@@ -2939,13 +2988,13 @@
       },
       "kind": "text",
       "line_height": 18.000000,
-      "parent": "picker.item.4",
+      "parent": "picker.item.5",
       "text": "Демо: список (уже открыт)",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "picker.item.5",
+      "ck": "picker.item.6",
       "frame": {
         "h": 26.000000,
         "w": 250.000000,
@@ -2957,7 +3006,7 @@
       "visible": true
     },
     {
-      "ck": "picker.item.5.label",
+      "ck": "picker.item.6.label",
       "color": {
         "a": 1.000000,
         "b": 126,
@@ -2984,7 +3033,7 @@
       },
       "kind": "text",
       "line_height": 18.000000,
-      "parent": "picker.item.5",
+      "parent": "picker.item.6",
       "text": "Демо: поле (уже открыт)",
       "truncated": false,
       "visible": true
@@ -2993,9 +3042,9 @@
   "validity": {
     "cell": "dark-normal",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "194d2f33f6c6469db45999a314432b8b2fcd17fa60548f12eb0db935f061c73e",
-    "recipe": "b4286baa9daaf1ea8d8eb36199d161352380307da78a776305e91ca582220fcb",
-    "scene": "9d1e670a5d2566b45151f218bd87f719d4c81c8b40327f374740972e5ead627d",
+    "prototype": "45b2ca81fa8374343400bf9870121e4e3539f0bda666212dd918955dbda11474",
+    "recipe": "5d1c385caaf70ad7f857c5a33ff55725492998623fb1d2eb008ca0cc7b3eecb9",
+    "scene": "b99dd8247f4d7806222402172b192213e0bbb3f90cc0455de10a7533c6a7e489",
     "schema": 9
   },
   "window": {

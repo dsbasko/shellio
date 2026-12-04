@@ -1,5 +1,5 @@
-//! Главное меню владельца на компоненте [`Menu`]: «shellio → Выйти» (`app.quit`), «Окно →
-//! Закрыть» (`window.close`), «Вид → Оформление → Системное / Светлое / Тёмное»
+//! Главное меню владельца на компоненте [`Menu`]: «shellio → Настройки…» (`panel.open.<id>` строки
+//! настроек), «shellio → Выйти» (`app.quit`), «Окно → Закрыть» (`window.close`), «Вид → Оформление → Системное / Светлое / Тёмное»
 //! (`ui.appearance.set`), «Вид → Открыть панель → <название>» (`panel.open.<id>` для каждой строки
 //! списка владельца). Id пунктов действий — их имена в keymap (ADR-0007), эквивалент пункта —
 //! клавиша этого действия из действующей таблицы ([`MainMenu::set_keys`]): собственных клавиш у
@@ -38,6 +38,10 @@ pub enum MenuAction {
 pub struct PanelRow {
     pub id: String,
     pub title: String,
+    /// Панель настроек: строка получает и пункт «Настройки…» меню приложения. Id
+    /// `panel.open.<id>` и клавиша достаются этому пункту, пункт «Открыть панель» берёт свой id и
+    /// клавишу не показывает.
+    pub settings: bool,
 }
 
 /// Состояние пунктов зон меню «Вид»: `None` — недоступны; иначе цель третьего пункта (плитка левой
@@ -63,6 +67,7 @@ pub const APPEARANCE_ITEMS: [(AppearanceChoice, &str, &str); 3] = [
 
 const QUIT: &str = "app.quit";
 const CLOSE: &str = "window.close";
+const SETTINGS_TITLE: &str = "Настройки…";
 
 /// Эквиваленты пунктов по id пункта. Пункт без записи клавиши не показывает.
 pub type MenuKeys = BTreeMap<String, MenuKey>;
@@ -86,6 +91,8 @@ const APPEARANCE_MENU: &str = "menu.view.appearance";
 const OPEN_PANEL_MENU: &str = "menu.view.open_panel";
 /// Префикс id пункта «Открыть панель»: действие `panel.open` с аргументом (ADR-0007).
 const OPEN_PANEL: &str = "panel.open.";
+/// Префикс id пункта «Открыть панель» строки настроек: имя действия занято пунктом меню приложения.
+const OPEN_PANEL_ITEM: &str = "menu.view.open_panel.";
 
 /// Пункты главного меню с отметкой у выбора `choice`.
 fn zone_entries(zones: ZoneMenu, keys: &MenuKeys) -> Vec<MenuEntry> {
@@ -109,7 +116,12 @@ fn zone_entries(zones: ZoneMenu, keys: &MenuKeys) -> Vec<MenuEntry> {
 fn panel_entries(rows: &[PanelRow], enabled: bool, keys: &MenuKeys) -> Vec<MenuEntry> {
     rows.iter()
         .map(|row| {
-            let id = format!("{OPEN_PANEL}{}", row.id);
+            let prefix = if row.settings {
+                OPEN_PANEL_ITEM
+            } else {
+                OPEN_PANEL
+            };
+            let id = format!("{prefix}{}", row.id);
             MenuEntry::Item(MenuItem {
                 key: keys.get(&id).cloned(),
                 enabled,
@@ -148,8 +160,21 @@ fn entries(
             })
         })
         .collect();
+    let mut app = Vec::new();
+    if let Some(row) = rows.iter().find(|row| row.settings) {
+        let id = format!("{OPEN_PANEL}{}", row.id);
+        app.push(MenuEntry::Item(MenuItem {
+            key: keys.get(&id).cloned(),
+            enabled: open_enabled,
+            ..MenuItem::new(&id, SETTINGS_TITLE)
+        }));
+        app.push(MenuEntry::Separator {
+            id: "menu.app.separator".to_owned(),
+        });
+    }
+    app.push(keyed(QUIT, "Выйти из shellio"));
     vec![
-        submenu(APP_MENU, "shellio", vec![keyed(QUIT, "Выйти из shellio")]),
+        submenu(APP_MENU, "shellio", app),
         submenu(WINDOW_MENU, "Окно", vec![keyed(CLOSE, "Закрыть")]),
         submenu(VIEW_MENU, "Вид", {
             let mut items = zone_entries(zones, keys);
@@ -176,6 +201,12 @@ fn action_of(id: &str, rows: &[PanelRow]) -> Option<MenuAction> {
         return rows
             .iter()
             .position(|known| known.id == row)
+            .map(MenuAction::OpenPanel);
+    }
+    if let Some(row) = id.strip_prefix(OPEN_PANEL_ITEM) {
+        return rows
+            .iter()
+            .position(|known| known.settings && known.id == row)
             .map(MenuAction::OpenPanel);
     }
     match id {
@@ -256,7 +287,7 @@ impl MainMenu {
         }
     }
 
-    /// Доступность пунктов «Открыть панель»: рабочая область открыта.
+    /// Доступность пунктов «Открыть панель» и «Настройки…»: рабочая область открыта.
     pub fn set_open_enabled(&self, enabled: bool) {
         if self.open_enabled.replace(enabled) != enabled {
             self.rebuild();
@@ -382,6 +413,19 @@ mod tests {
             &mut all,
         );
         let actions: Vec<MenuAction> = all.iter().filter_map(|id| action_of(id, &[])).collect();
+        let rows = rows_with_settings();
+        let with_settings = entries(AppearanceChoice::System, None, &rows, true, &keys());
+        assert_eq!(check_ids(&with_settings), Ok(()));
+        let mut promoted = Vec::new();
+        ids(&with_settings, &mut promoted);
+        assert_eq!(
+            promoted
+                .iter()
+                .filter(|id| action_of(id, &rows) == Some(MenuAction::OpenPanel(1)))
+                .count(),
+            2,
+            "строка настроек — пункт меню приложения и пункт «Открыть панель»"
+        );
         let mut expected = vec![MenuAction::Quit, MenuAction::CloseWindow];
         expected.extend(AppearanceChoice::ALL.map(MenuAction::Appearance));
         expected.extend(ZoneButton::ALL.map(MenuAction::Zone));
@@ -454,10 +498,12 @@ mod tests {
             PanelRow {
                 id: "demo-list".to_owned(),
                 title: "Демо: список".to_owned(),
+                settings: false,
             },
             PanelRow {
                 id: "demo-field".to_owned(),
                 title: "Демо: поле".to_owned(),
+                settings: false,
             },
         ];
         let option = MenuKey {
@@ -588,8 +634,120 @@ mod tests {
             .map(|(id, title)| PanelRow {
                 id: id.to_owned(),
                 title: title.to_owned(),
+                settings: false,
             })
             .collect()
+    }
+
+    /// Строки с панелью настроек между терминалом и навигатором.
+    fn rows_with_settings() -> Vec<PanelRow> {
+        let mut rows = rows();
+        rows.insert(
+            1,
+            PanelRow {
+                id: "settings".to_owned(),
+                title: "Настройки".to_owned(),
+                settings: true,
+            },
+        );
+        rows
+    }
+
+    /// Пункты меню приложения: id, название, доступность и запись клавиши.
+    fn app_menu(entries: &[MenuEntry]) -> Vec<(String, String, bool, Option<String>)> {
+        let MenuEntry::Item(MenuItem {
+            id,
+            submenu: Some(children),
+            ..
+        }) = &entries[0]
+        else {
+            panic!("нет меню приложения");
+        };
+        assert_eq!(id, APP_MENU);
+        children
+            .iter()
+            .map(|entry| match entry {
+                MenuEntry::Item(item) => (
+                    item.id.clone(),
+                    item.title.clone(),
+                    item.enabled,
+                    item.key.as_ref().map(MenuKey::chord),
+                ),
+                MenuEntry::Separator { id } => (id.clone(), String::new(), false, None),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn settings_row_puts_its_item_above_quit_with_the_key_of_its_action() {
+        let rows = rows_with_settings();
+        let mut table = keys();
+        table.insert("panel.open.settings".to_owned(), MenuKey::command(","));
+        let off = entries(AppearanceChoice::System, None, &rows, false, &table);
+        assert_eq!(check_ids(&off), Ok(()));
+        assert_eq!(
+            app_menu(&off),
+            [
+                (
+                    "panel.open.settings".to_owned(),
+                    "Настройки…".to_owned(),
+                    false,
+                    Some("cmd+,".to_owned())
+                ),
+                ("menu.app.separator".to_owned(), String::new(), false, None),
+                (
+                    QUIT.to_owned(),
+                    "Выйти из shellio".to_owned(),
+                    true,
+                    Some("cmd+q".to_owned())
+                ),
+            ]
+        );
+        assert_eq!(
+            open_panel(&off),
+            [
+                (
+                    "panel.open.terminal".to_owned(),
+                    "Терминал".to_owned(),
+                    false
+                ),
+                (
+                    "menu.view.open_panel.settings".to_owned(),
+                    "Настройки".to_owned(),
+                    false
+                ),
+                (
+                    "panel.open.navigator".to_owned(),
+                    "Навигатор".to_owned(),
+                    false
+                ),
+            ]
+        );
+        let mut shown = Vec::new();
+        keyed(&off, &mut shown);
+        assert_eq!(
+            shown
+                .iter()
+                .filter(|(_, key)| key == "cmd+,")
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            ["panel.open.settings"],
+            "клавишу действия показывает только пункт меню приложения"
+        );
+        let on = entries(AppearanceChoice::System, None, &rows, true, &table);
+        assert!(app_menu(&on)[0].2, "с рабочей областью доступен");
+        assert!(open_panel(&on).iter().all(|item| item.2));
+        assert_eq!(
+            action_of("panel.open.settings", &rows),
+            Some(MenuAction::OpenPanel(1))
+        );
+        assert_eq!(
+            action_of("menu.view.open_panel.settings", &rows),
+            Some(MenuAction::OpenPanel(1)),
+            "оба пункта — один обработчик"
+        );
+        assert_eq!(action_of("menu.view.open_panel.terminal", &rows), None);
+        assert_eq!(action_of("menu.view.open_panel.", &rows), None);
     }
 
     /// Пункты подменю «Открыть панель»: id, название, доступность.
