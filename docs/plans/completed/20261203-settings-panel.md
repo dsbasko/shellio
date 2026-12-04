@@ -2,14 +2,14 @@
 
 ## Overview
 
-- Первый из двух планов шага P1.8 `settings-foundation` [дорожной карты](../roadmap.md). Второй — [`keymap-editor`](20261203-keymap-editor.md): раздел «Клавиши», редактор keymap с конфликтами и справка `?`. Строку P1.8 дорожной карты отмечает второй план.
+- Первый из двух планов шага P1.8 `settings-foundation` [дорожной карты](../../roadmap.md). Второй — [`keymap-editor`](../20261203-keymap-editor.md): раздел «Клавиши», редактор keymap с конфликтами и справка `?`. Строку P1.8 дорожной карты отмечает второй план.
 - План строит хранение настроек и их экран:
   - `settings.toml` в каталоге конфигурации профиля: чистая модель, разбор с диагностикой, последняя исправная версия, горячая перезагрузка, запись из приложения с сохранением комментариев и чужих ключей;
   - запросы `query.settings`, `settings.set`, `settings.reload`, подписку и CLI `shellioctl config list|get|set|reload`;
   - сохранение выбора оформления и настройки «Показывать внимание других воркспейсов», которые до этого плана жили в памяти владельца;
   - плагин `settings` (один на приложение) с разделами «Общие» и «Оформление» во всех четырёх зонах, клавиши `Space ,` и `Cmd-,`;
   - компоненты `Toggle`, `Radio` и `Chip` в `shellio-appkit`.
-- Решения: [ADR-0018](../adr/0018-storage-and-config.md), [ADR-0007](../adr/0007-control-api.md), [ADR-0008](../adr/0008-plugin-system.md), [ADR-0010](../adr/0010-input-and-navigation.md), [ADR-0025](../adr/0025-workspaces-and-project-catalog.md), [ADR-0023](../adr/0023-opaque-window-and-shell.md), [ADR-0024](../adr/0024-main-screen-design.md), [ADR-0027](../adr/0027-focused-panel-contrast.md), [ADR-0037](../adr/0037-prototype-conformance.md), [ADR-0036](../adr/0036-autonomous-execution.md), [ADR-0041](../adr/0041-execution-pace.md), [ADR-0043](../adr/0043-status-line-v2.md).
+- Решения: [ADR-0018](../../adr/0018-storage-and-config.md), [ADR-0007](../../adr/0007-control-api.md), [ADR-0008](../../adr/0008-plugin-system.md), [ADR-0010](../../adr/0010-input-and-navigation.md), [ADR-0025](../../adr/0025-workspaces-and-project-catalog.md), [ADR-0023](../../adr/0023-opaque-window-and-shell.md), [ADR-0024](../../adr/0024-main-screen-design.md), [ADR-0027](../../adr/0027-focused-panel-contrast.md), [ADR-0037](../../adr/0037-prototype-conformance.md), [ADR-0036](../../adr/0036-autonomous-execution.md), [ADR-0041](../../adr/0041-execution-pace.md), [ADR-0043](../../adr/0043-status-line-v2.md).
 - Готово, когда:
   - поток 16 `docs/ux.md` не теряет выбор оформления: выбор из меню, кнопки заголовка, клавиши, панели и CLI переживает перезапуск приложения;
   - `Space ,` и `Cmd-,` открывают панель «Настройки» одним действием, повтор переводит на неё фокус, каждое действие панели выполняется с клавиатуры в любой зоне;
@@ -27,7 +27,7 @@
 - Образец службы файла конфигурации — `apps/shellio/src/keymap_service.rs`: чтение (`:325`), применение (`:336`), порт и подписка (`:352`), служба (`:413`). Наблюдение каталога (`:505`–`:597`) получает слабый отправитель очереди перечитывания, отбирает события по имени `keymap.toml`, следит за ближайшим существующим каталогом без рекурсии и переживает его позднее создание. Тест `:1026` покрывает символическую ссылку каталога; файл-ссылку на цель вне каталога конфигурации наблюдение не видит. Первый снимок службы получают `apps/shellio/src/app_ui.rs:146`, `apps/shellio/src/bin/shellio-owner-fixture.rs:71`, `apps/shellio/tests/mode_race.rs:82` и `apps/shellio/src/owner.rs:1248`.
 - Оформление: выбор хранится в окне (`apps/shellio/src/window_ui.rs:1023`), меняется `set_choice` (`:1855`), начальное значение — `System` (`:2870`). Контраст и движение читаются из системы (`crates/shellio-appkit/src/theme_cell.rs:231`–`:232`).
 - Внимание других воркспейсов: значение в памяти главного потока (`apps/shellio/src/window_ui.rs:2176`, `:4765`). Служебный вход `ui.prefs`: определение и сериализация в `crates/shellio-control/src/ui.rs` (`:118`, `:423`, `:762`, `:932`, `:1080`), охрана профиля в `apps/shellio/src/owner.rs` (`:597`, `:608`, тест `:988`), эталон провода `crates/shellio-control/tests/wire.rs` (`:314`, `:557`) и `tests/wire/request.ui.prefs.json`, CLI `apps/shellioctl/src/args.rs:1746`. Чтение `ui.window.cross_attention` — публичное. Шаг рецепта `cross_attention` исполняют `scripts/e2e/conformance.sh:3201` и `prototype/js/conformance.js:383`, пункты внимания `scripts/e2e/navigator.sh` включают настройку помощником `prefs_set` (`:5062`), который ждёт квитанцию `ui.accepted` (`:479`).
-- Квитанции `ui.receipts` пишут только клавиша, меню, кнопка и перетаскивание (`crates/shellio-control/src/ui.rs:1800`); CLI квитанций не пишет ([ADR-0007](../adr/0007-control-api.md)).
+- Квитанции `ui.receipts` пишут только клавиша, меню, кнопка и перетаскивание (`crates/shellio-control/src/ui.rs:1800`); CLI квитанций не пишет ([ADR-0007](../../adr/0007-control-api.md)).
 - Плагины регистрирует один список `apps/shellio/src/plugins.rs:24`, порядок фиксирован (`:225`). Тест `apps/shellio/tests/model_imports.rs:72` требует, чтобы каталоги `plugins/` совпадали с зарегистрированными плагинами, `:101` — модуля `view` у каждого. Образец плагина «один на приложение» — `plugins/demo-native`. Прямой `panel.open` и `panel.command` из CLI требуют `--all` или `--workspace` (`apps/shellioctl/src/args.rs:77`–`:78`).
 - Контракт вида: `PluginView::project` и `ViewCtx` (`crates/shellio-plugin-view/src/lib.rs:48`, `:108`), общие проекции (`crates/shellio-plugin-api/src/projection.rs:15`), запросы тела `PanelRequest` (`crates/shellio-plugin-view/src/sink.rs:14`), закрытый список намерений (`crates/shellio-plugin-api/src/intent.rs:10`) и тест объявивших их плагинов (`apps/shellio/tests/plugin_contract.rs:72`). Проекций настроек и видимости зон нет.
 - Компоненты `shellio-appkit`: список строк `ItemList` со строкой `ItemRow` — флажок, значок, название, подпись, число, кнопки (`crates/shellio-appkit/src/item_list.rs:57`); строка контекста `context_bar.rs`; пустое состояние `empty_state.rs`. Переключателя, радио-кнопки и плашки `chip` отдельным компонентом нет.
@@ -98,23 +98,23 @@
 - **Наведение.** Строки разделов и содержимого — строки `ItemList` с тоном наведения прототипа `.row:hover`, кнопки — общие кнопки с их тонами. Новых тонов и состояний наведения план не вводит. Паспорт и сверка наведение не наблюдают: тон проверяют тесты выбора тона задач 12 и 15, доставку наведения в окне — приёмочный проход задачи 26 двумя снимками. Пункта матрицы и состояния сверки для наведения план не добавляет.
 - **Сообщения без нового состояния.** Сообщения `settings.toml` идут в том же слоте и той же отрисовкой, что сообщение `keymap.toml`: вид слота судит перенятое `status-keymap-error`, текст и уход сообщения — пункты `bad-file`, `bad-value` и `write-refused` чтением `ui.inspect`. Отказ на главной — общий существующий текст, его судит пункт `home-refusal`.
 - **Пересъём.** Правка `prototype/` меняет штамп всех паспортов: задача, которая правит прототип, заканчивается полным `make passports`. Задача, которая только добавляет состояние, снимает его паспорта частичным `make passports STATES="…"`. Ожидаемые изменения перенятых паспортов задаёт раздел «Сверка с прототипом», любое другое — ошибка задачи.
-- **Сверка — в «Рубеже».** Видимая задача правит прототип и продукт, снимает паспорта и делает дымовой прогон: рецепт состояния исполняется на бандле до снимка. Прогон сверки и устранение расхождений в продукте идут в задаче «Рубеж» поверхности ([ADR-0041](../adr/0041-execution-pace.md)).
+- **Сверка — в «Рубеже».** Видимая задача правит прототип и продукт, снимает паспорта и делает дымовой прогон: рецепт состояния исполняется на бандле до снимка. Прогон сверки и устранение расхождений в продукте идут в задаче «Рубеж» поверхности ([ADR-0041](../../adr/0041-execution-pace.md)).
 
 ## Предусловия
 
-- План [`status-line-v2`](completed/20261203-status-line-v2.md) выполнен и перенесён в `completed/`. `make check` на исходном коммите — код 0. Правило готовности `make e2e` — то, которое записал итог `status-line-v2` в ADR-0037; перенятые `fail`, если он их оставил, называет его итог.
+- План [`status-line-v2`](20261203-status-line-v2.md) выполнен и перенесён в `completed/`. `make check` на исходном коммите — код 0. Правило готовности `make e2e` — то, которое записал итог `status-line-v2` в ADR-0037; перенятые `fail`, если он их оставил, называет его итог.
 - Посторонних правок рабочего дерева нет. Условия `make e2e` — как в плане `navigation-keymap`, раздел «Предусловия»; `conformance.sh` — экран с масштабом 2.
 - Невыполненное предусловие — ошибка исполнения: задача 1 записывает его ⚠️ и план не начинается.
 
 ## Development Approach
 
 - **testing approach**: Regular. Код и тесты входят в одну задачу.
-- Задача помещается в одну итерацию исполнителя ([ADR-0041](../adr/0041-execution-pace.md)). Рубеж задачи — `make check-fast PKGS="…"` с пакетами, которые задача называет; задача, которая меняет API crate, добавляет в `PKGS` его потребителей. Полный `make check` и `make e2e` идут только в задачах «Рубеж» и в задачах 27 и 28. Задача, которая меняет `Cargo.lock`, добавляет `make check-spikes`. Задачу, которая в итерацию не уложилась, исполнитель делит сам: сделанное отмечается `[x]`, остаток — задачей ➕ сразу за текущей.
+- Задача помещается в одну итерацию исполнителя ([ADR-0041](../../adr/0041-execution-pace.md)). Рубеж задачи — `make check-fast PKGS="…"` с пакетами, которые задача называет; задача, которая меняет API crate, добавляет в `PKGS` его потребителей. Полный `make check` и `make e2e` идут только в задачах «Рубеж» и в задачах 27 и 28. Задача, которая меняет `Cargo.lock`, добавляет `make check-spikes`. Задачу, которая в итерацию не уложилась, исполнитель делит сам: сделанное отмечается `[x]`, остаток — задачей ➕ сразу за текущей.
 - Тип, читаемый исчерпывающим `match` (`Command`, `ReplyValue`, `UiCommand`, запросы провода), меняется в одной задаче со всеми потребителями, включая `apps/shellioctl/src/output.rs`. Задача, которая меняет провод (задачи 6 и 8), в ней же поднимает версию протокола и правит эталоны провода. Задачи с GUI-результатом собирают `make bundle` и делают дымовой прогон с временным `SHELLIO_STATE_DIR`.
 - Правило законченного действия AGENTS.md: команда, обработчик, CLI, чтение результата, имя в keymap и тесты. Меню, клавиша, палитра, панель и CLI зовут один обработчик.
 - Невидимая часть поверхности (модель, раскладка, вид за фабрикой, чтения, CLI) идёт задачами раньше видимой. Видимая задача объединяет правку прототипа, правку продукта и пересъём по правилу «Пересъём». Поведенческие пункты добавляются в `scripts/e2e/settings.sh` задачей «пункты» своей поверхности.
 - Файловый ввод-вывод — вне главного потока и вне актора. Тесты: каталог состояния только `Profile::isolated`, настоящий `~/.config/shellio` не читается, порождённые процессы — `env_clear`, синхронизация каналами и ожиданием версии с крайним сроком без `sleep`, сеть не используется. От наблюдения за файлом тесты не зависят: `settings.reload` применяет файл до ответа.
-- Исполнитель не останавливается ради решения владельца ([ADR-0036](../adr/0036-autonomous-execution.md)). Предвидимый выбор — по разделам «Решения планирования», «Правила плана» и «Правила выбора», непредвиденный — ближайший к ADR и объёму плана, обратимый и самый дешёвый. Решение ADR исполнитель не меняет.
+- Исполнитель не останавливается ради решения владельца ([ADR-0036](../../adr/0036-autonomous-execution.md)). Предвидимый выбор — по разделам «Решения планирования», «Правила плана» и «Правила выбора», непредвиденный — ближайший к ADR и объёму плана, обратимый и самый дешёвый. Решение ADR исполнитель не меняет.
 - План и журнал коммитятся вместе с изменениями каждой задачи одним коммитом (AGENTS.md).
 
 ## Testing Strategy
@@ -154,7 +154,7 @@
   - Любое другое изменение перенятого паспорта — ошибка задачи.
 - **Сцена `hints-f-label`.** Задача, которая добавляет видимые цели меток в сцену пункта `hints-f-label` `keyboard.sh`, в той же задаче возвращает сцену к прежнему числу целей.
 - **Семантика отдельно от паспорта.** Раздел, курсор, значения переключателей и выбранная радио-кнопка сверяются чтением `ui.inspect`, `query.panel` и `query.settings`, а не номером строки ключа.
-- **Рубежи.** Поверхности «Хранение настроек», «Панель в центре» и «Панель в зонах» заканчиваются задачами «Рубеж» 10, 21 и 25 с `make e2e` и сверкой всех состояний реестра на этот момент ([ADR-0041](../adr/0041-execution-pace.md)). Вердикт — обязательные пункты `result.json`.
+- **Рубежи.** Поверхности «Хранение настроек», «Панель в центре» и «Панель в зонах» заканчиваются задачами «Рубеж» 10, 21 и 25 с `make e2e` и сверкой всех состояний реестра на этот момент ([ADR-0041](../../adr/0041-execution-pace.md)). Вердикт — обязательные пункты `result.json`.
 - У пунктов `conform-*` `not_run` «автоматика не наблюдает» блокирует готовность плана: недостающее наблюдение добавляет задача, которая строит состояние.
 
 ### Правки прототипа этого плана
@@ -277,7 +277,7 @@
 - [x] ADR-0008 — плагин `settings` в списке плагинов, проекции настроек и зон, новые намерения закрытого списка; ADR-0010 — `<leader>,` и `Cmd-,`, отказ на главной воркспейса; ADR-0037 — таблица мира сцены для разделов настроек, состояния, правки прототипа и исключения этого плана; ADR-0021 — восьмой сценарий `settings.sh`
 - [x] `docs/phase-1-shell.md`: P1.8 выполняется двумя планами со ссылками, ответы планирования на открытые вопросы шага; `docs/architecture.md`: `crates/shellio-settings` и `plugins/settings`; строки индекса `docs/adr/README.md`
 - [x] рубеж `make check-fast PKGS="shellio-conformance"`
-- предусловия выполнены: `make check` на `44155f5f` — код 0, дерево чистое; разделы ADR записаны по плану без новых решений ([журнал](journal/20261203-settings-panel.md), «Task 1»)
+- предусловия выполнены: `make check` на `44155f5f` — код 0, дерево чистое; разделы ADR записаны по плану без новых решений ([журнал](../journal/20261203-settings-panel.md), «Task 1»)
 
 ### Task 2: Хранение (этап 2): модель и разбор
 
@@ -290,7 +290,7 @@
 - [x] тесты разбора: умолчания без файла, каждое значение, каждая находка, нечитаемый текст, повтор того же файла
 - [x] строка crate в тесте графа зависимостей
 - [x] рубеж `make check-fast PKGS="shellio-settings shellio"` и `make check-spikes`
-- crate и разбор по образцу keymap, выборы вне буквы плана (не-таблица известного имени, строка у `unreadable`, источник без версии) — в [журнале](journal/20261203-settings-panel.md), «Task 2»
+- crate и разбор по образцу keymap, выборы вне буквы плана (не-таблица известного имени, строка у `unreadable`, источник без версии) — в [журнале](../journal/20261203-settings-panel.md), «Task 2»
 
 ### Task 3: Хранение (этап 2): правка текста файла
 
@@ -303,8 +303,8 @@
 - [x] отказ правки на нечитаемом тексте и на значении не того вида; результат правки проходит общий разбор
 - [x] тесты: комментарии, порядок, пробелы, неизвестные ключи и таблицы, значение в строке с комментарием, пустой файл, отказ
 - [x] рубеж `make check-fast PKGS="shellio-settings shellio"` и `make check-spikes`
-- `shellio_settings::edit` на `toml_edit` 0.24.1 (последняя линия на закреплённом `toml_datetime` 0.7.5), концы строк `\r\n` и кавычки строки сохраняются ([журнал](journal/20261203-settings-panel.md), «Task 3»)
-- ⚠️ третий отказ правки `EditError::Conflict` (имя таблицы параметра занято значением не таблицы, результат не прошёл общий разбор) — отказ `settings_write_failed` с причиной: файл читается, но параметр не записать, не тронув чужого ([журнал](journal/20261203-settings-panel.md), «Task 3»)
+- `shellio_settings::edit` на `toml_edit` 0.24.1 (последняя линия на закреплённом `toml_datetime` 0.7.5), концы строк `\r\n` и кавычки строки сохраняются ([журнал](../journal/20261203-settings-panel.md), «Task 3»)
+- ⚠️ третий отказ правки `EditError::Conflict` (имя таблицы параметра занято значением не таблицы, результат не прошёл общий разбор) — отказ `settings_write_failed` с причиной: файл читается, но параметр не записать, не тронув чужого ([журнал](../journal/20261203-settings-panel.md), «Task 3»)
 
 ### Task 4: Хранение (этап 2): общее наблюдение файла конфигурации
 
@@ -316,8 +316,8 @@
 - [x] файл-ссылка по правилу «Файл-ссылка»: наблюдение каталога цели и смены ссылки, ссылка в никуда
 - [x] тесты на временном каталоге: позднее создание каталога, события чужих имён, правка цели файла-ссылки, замена ссылки, ссылка в никуда, остановка наблюдения при уничтожении службы
 - [x] рубеж `make check-fast PKGS="shellio"` (с `shellio-control`: задача тронула `UiRefusal`)
-- `apps/shellio/src/config_watch.rs`: `ConfigWatch::start(config_dir, file_name, wake)`, цепочка ссылок `link_chain`, тесты на подставном бэкенде без FSEvents ([журнал](journal/20261203-settings-panel.md), «Task 4»)
-- ⚠️ чтение ссылки в никуда службой keymap осталось без диагностики: нужен новый вход `shellio-keymap`, а пункт задачи сохраняет порт, снимок и тесты службы keymap; находка — `.backlog/keymap-dangling-link-reads-without-diagnostic.md` ([журнал](journal/20261203-settings-panel.md), «Task 4»)
+- `apps/shellio/src/config_watch.rs`: `ConfigWatch::start(config_dir, file_name, wake)`, цепочка ссылок `link_chain`, тесты на подставном бэкенде без FSEvents ([журнал](../journal/20261203-settings-panel.md), «Task 4»)
+- ⚠️ чтение ссылки в никуда службой keymap осталось без диагностики: нужен новый вход `shellio-keymap`, а пункт задачи сохраняет порт, снимок и тесты службы keymap; находка — `.backlog/keymap-dangling-link-reads-without-diagnostic.md` ([журнал](../journal/20261203-settings-panel.md), «Task 4»)
 
 ### Task 5: Хранение (этап 2): служба настроек
 
@@ -332,8 +332,8 @@
 - [x] первый снимок и обновления доходят до главного потока тем же путём, что снимок keymap; все получатели первого снимка обновлены
 - [x] тесты на временном каталоге: старт без файла и без каталога, правка файла, запись с созданием каталога и прав, запись в цель ссылки, отказ на нечитаемом файле, на ссылке в никуда и на ошибке записи, два изменения подряд, запись действующего значения, цикл оформления от последнего принятого значения
 - [x] рубеж `make check-fast PKGS="shellio"` (с `shellio-control`: задача тронула `UiRefusal`)
-- `apps/shellio/src/settings_service.rs`: порт `SettingsPort` (`current`, `subscribe`, `reload`, `change`, `set`), `Change::CycleTheme` в очереди, отказы `SettingsError`; главный поток получает снимок `Ui::settings` через общий `owner::feed_snapshots`; рубеж с `shellio-settings` и `make check-spikes` — `Cargo.lock` получил зависимость ([журнал](journal/20261203-settings-panel.md), «Task 5»)
-- ⚠️ находка ссылки в никуда и петли ссылок — вида `unreadable` со значениями по умолчанию, равное действующему значение отвечает успехом до чтения файла, прежний файл сохраняет свои права ([журнал](journal/20261203-settings-panel.md), «Task 5»)
+- `apps/shellio/src/settings_service.rs`: порт `SettingsPort` (`current`, `subscribe`, `reload`, `change`, `set`), `Change::CycleTheme` в очереди, отказы `SettingsError`; главный поток получает снимок `Ui::settings` через общий `owner::feed_snapshots`; рубеж с `shellio-settings` и `make check-spikes` — `Cargo.lock` получил зависимость ([журнал](../journal/20261203-settings-panel.md), «Task 5»)
+- ⚠️ находка ссылки в никуда и петли ссылок — вида `unreadable` со значениями по умолчанию, равное действующему значение отвечает успехом до чтения файла, прежний файл сохраняет свои права ([журнал](../journal/20261203-settings-panel.md), «Task 5»)
 
 ### Task 6: Хранение (этап 2): запросы и CLI
 
@@ -347,10 +347,10 @@
 - [x] версия протокола и эталоны провода
 - [x] тесты: запросы через настоящий сокет при закрытом окне, подписка, CLI отдельным процессом, отказы
 - [x] рубеж `make check-fast PKGS="shellio-control shellioctl shellio"`
-- `crates/shellio-control/src/settings.rs`, порт сервера `SettingsHandler` (`Server::start_with_services`), `PROTOCOL` 9; владелец — `owner::SettingsControl` с ответом после доставки снимка главному потоку; рубеж с `shellio-settings shellio-plugin-api shellio-core` — код 0, 1299 тестов ([журнал](journal/20261203-settings-panel.md), «Task 6»)
-- ⚠️ `config get` неизвестного параметра — отказ `invalid_argument` самого CLI по ответу `query.settings`, код выхода 1, как у `config set`; текст `get` — только значение ([журнал](journal/20261203-settings-panel.md), «Task 6»)
-- ⚠️ `settings.set`, `settings.reload`, `settings.subscribe` лежат в пространстве плагина `settings`: добавлены в `HOST_NAMES_IN_PLUGIN_NAMESPACES`, тест ядра читает `settings.rs` управления ([журнал](journal/20261203-settings-panel.md), «Task 6»)
-- ⚠️ порт службы передан главному потоку здесь (`Ui::settings_port`): клавиши `settings.set` и `settings.reload` исполняются через него ([журнал](journal/20261203-settings-panel.md), «Task 6»)
+- `crates/shellio-control/src/settings.rs`, порт сервера `SettingsHandler` (`Server::start_with_services`), `PROTOCOL` 9; владелец — `owner::SettingsControl` с ответом после доставки снимка главному потоку; рубеж с `shellio-settings shellio-plugin-api shellio-core` — код 0, 1299 тестов ([журнал](../journal/20261203-settings-panel.md), «Task 6»)
+- ⚠️ `config get` неизвестного параметра — отказ `invalid_argument` самого CLI по ответу `query.settings`, код выхода 1, как у `config set`; текст `get` — только значение ([журнал](../journal/20261203-settings-panel.md), «Task 6»)
+- ⚠️ `settings.set`, `settings.reload`, `settings.subscribe` лежат в пространстве плагина `settings`: добавлены в `HOST_NAMES_IN_PLUGIN_NAMESPACES`, тест ядра читает `settings.rs` управления ([журнал](../journal/20261203-settings-panel.md), «Task 6»)
+- ⚠️ порт службы передан главному потоку здесь (`Ui::settings_port`): клавиши `settings.set` и `settings.reload` исполняются через него ([журнал](../journal/20261203-settings-panel.md), «Task 6»)
 
 ### Task 7: Хранение (этап 2): оформление из файла
 
@@ -363,9 +363,9 @@
 - [x] отказ записи и диагностика файла — сообщения строки статуса по правилу «Сообщения строки статуса»; сообщение об ошибке файла уходит после исправления
 - [x] тесты: выбор из каждого входа даёт одну запись файла, выбор действующего значения файл не трогает, старт с сохранённым выбором, отказ записи оставляет оформление прежним, чтение сразу после ответа видит новое оформление
 - [x] рубеж `make check-fast PKGS="shellio"` (с `shellio-control`: задача тронула `UiRefusal`)
-- главный поток получает `owner::SettingsControl` (`Ui::settings_control`), окно меняет выбор только снимком доставки, задания окна — `window_ui::submit_settings` с квитанцией после `applied()`, сокет — `AppUi::ui_request` → `window_ui::request_appearance`; рубеж с `shellio-control` — код 0, 757 тестов ([журнал](journal/20261203-settings-panel.md), «Task 7»)
-- ⚠️ отказ записи `ui.appearance.*` через сокет — новый `UiRefusal::Settings` с прежними кодами `settings_unreadable` и `settings_write_failed` (по ADR-0007 «отказ CLI видит вызывающий»), провод не меняется; отказ из окна — строка статуса, его текст уходит со следующим исправным снимком ([журнал](journal/20261203-settings-panel.md), «Task 7»)
-- ⚠️ выбор действующего оформления поколение окна не прибавляет; ответ `ui.cmdline.run` с `:theme` приходит до применения, квитанция кольца — после ([журнал](journal/20261203-settings-panel.md), «Task 7»)
+- главный поток получает `owner::SettingsControl` (`Ui::settings_control`), окно меняет выбор только снимком доставки, задания окна — `window_ui::submit_settings` с квитанцией после `applied()`, сокет — `AppUi::ui_request` → `window_ui::request_appearance`; рубеж с `shellio-control` — код 0, 757 тестов ([журнал](../journal/20261203-settings-panel.md), «Task 7»)
+- ⚠️ отказ записи `ui.appearance.*` через сокет — новый `UiRefusal::Settings` с прежними кодами `settings_unreadable` и `settings_write_failed` (по ADR-0007 «отказ CLI видит вызывающий»), провод не меняется; отказ из окна — строка статуса, его текст уходит со следующим исправным снимком ([журнал](../journal/20261203-settings-panel.md), «Task 7»)
+- ⚠️ выбор действующего оформления поколение окна не прибавляет; ответ `ui.cmdline.run` с `:theme` приходит до применения, квитанция кольца — после ([журнал](../journal/20261203-settings-panel.md), «Task 7»)
 
 ### Task 8: Хранение (этап 2): внимание из файла
 
@@ -380,9 +380,9 @@
 - [x] версия протокола и эталоны провода
 - [x] тесты: число появляется и уходит со сменой настройки, провод без `ui.prefs`
 - [x] рубеж `make check-fast PKGS="shellio shellio-control shellioctl shellio-conformance shellio-e2e"`
-- окно читает `Settings::cross_attention()` из ячейки `SETTINGS` (`window_ui::cross_attention`), `PROTOCOL` 10 поднят этой задачей; рубеж — код 0, 1129 тестов ([журнал](journal/20261203-settings-panel.md), «Task 8»)
-- ⚠️ `docs/build.md`, `docs/ux.md` и комментарий `attention.rs` поправлены вне списка файлов: описывали удалённый `ui prefs`; комментарий `prototype/js/conformance.js:382` оставлен задаче 17 ([журнал](journal/20261203-settings-panel.md), «Task 8»)
-- ⚠️ смена настройки обновляет и открытый поповер воркспейса (`sync_workspace_popover`), прежний `ui.prefs` его не обновлял ([журнал](journal/20261203-settings-panel.md), «Task 8»)
+- окно читает `Settings::cross_attention()` из ячейки `SETTINGS` (`window_ui::cross_attention`), `PROTOCOL` 10 поднят этой задачей; рубеж — код 0, 1129 тестов ([журнал](../journal/20261203-settings-panel.md), «Task 8»)
+- ⚠️ `docs/build.md`, `docs/ux.md` и комментарий `attention.rs` поправлены вне списка файлов: описывали удалённый `ui prefs`; комментарий `prototype/js/conformance.js:382` оставлен задаче 17 ([журнал](../journal/20261203-settings-panel.md), «Task 8»)
+- ⚠️ смена настройки обновляет и открытый поповер воркспейса (`sync_workspace_popover`), прежний `ui.prefs` его не обновлял ([журнал](../journal/20261203-settings-panel.md), «Task 8»)
 
 ### Task 9: Хранение (этап 2): сценарий `settings.sh` и его пункты
 
@@ -396,18 +396,18 @@
 - [x] пункты `persist-appearance`, `hot-reload`, `symlink-file`, `bad-file`, `bad-value`, `unknown-key`, `write-keeps-file`, `write-creates`, `write-refused`, `config-cli`, `cross-attention`; прогон `settings.sh`: пункты задачи `pass`
 - [x] `docs/build.md`, пункт `make e2e`: восьмой сценарий
 - [x] рубеж `make check-fast PKGS="shellio-e2e"`
-- `scripts/e2e/settings.sh`: 21 пункт матрицы, 11 этапа 2 обязательны; прогон копии без проверки оконных менеджеров (AeroSpace запущен) — код 0, 11 `pass` (`target/e2e/settings/20261204-153337-11868/`); рубеж — код 0, 190 тестов ([журнал](journal/20261203-settings-panel.md), «Task 9»)
-- ⚠️ `crates/shellio-e2e/tests/codes.rs` поправлен вне списка файлов (восемь сценариев рецепта, каркас `settings.sh` без бандла), `scripts/e2e/codes.sh` не тронут: сценарии он не перечисляет ([журнал](journal/20261203-settings-panel.md), «Task 9»)
+- `scripts/e2e/settings.sh`: 21 пункт матрицы, 11 этапа 2 обязательны; прогон копии без проверки оконных менеджеров (AeroSpace запущен) — код 0, 11 `pass` (`target/e2e/settings/20261204-153337-11868/`); рубеж — код 0, 190 тестов ([журнал](../journal/20261203-settings-panel.md), «Task 9»)
+- ⚠️ `crates/shellio-e2e/tests/codes.rs` поправлен вне списка файлов (восемь сценариев рецепта, каркас `settings.sh` без бандла), `scripts/e2e/codes.sh` не тронут: сценарии он не перечисляет ([журнал](../journal/20261203-settings-panel.md), «Task 9»)
 
 ### Task 10: Рубеж поверхности «Хранение настроек»
 
 Передача: `settings.sh` — восьмой сценарий цели после `navigator.sh`; `write-creates` исполняется первым, `config-cli` — последним. Причина `causes set` перезапуск не переживает: `cross-attention` ставит её снова.
-Передача: под `with-latin-input.sh` источник ввода однажды вернулся к русскому за время сборки `shellioctl` (код 1 на предусловии до первого пункта), повтор без правок прошёл ([журнал](journal/20261203-settings-panel.md), «Task 9»).
+Передача: под `with-latin-input.sh` источник ввода однажды вернулся к русскому за время сборки `shellioctl` (код 1 на предусловии до первого пункта), повтор без правок прошёл ([журнал](../journal/20261203-settings-panel.md), «Task 9»).
 
 - [x] `make check` — код 0 (2586 тестов)
 - [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапа 2 `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче (условие не выполнено: цель — код 2 на предусловии AeroSpace, сценарии судились копиями без проверки оконных менеджеров, как в `status-line-v2`; `settings.sh` — код 0, 11 пунктов этапа 2 `pass`; `conformance.sh` — код 1, статусы 65 пунктов как в базе, 233 ключа — подмножество 321 ключа базы с теми же значениями; остальные сценарии — как в базе или лучше: щелчки и перетаскивания `CGEvent` прошли; пути — в журнале)
-- ⚠️ `nav-cursor` первой копии `navigator.sh` — `fail` потерянного нажатия `j` (квитанций нет), пункт планом не менялся; повтор всей копии на том же бандле — код 0; пункт `.backlog/nav-cursor-key-press-lost-once.md` ([журнал](journal/20261203-settings-panel.md), «Task 10»)
-- ⚠️ условия среды задач `status-line-v2` те же (AeroSpace, внешний экран 60 Гц, `dndmode`), поведение другое — щелчки `CGEvent` дошли, причина не установлена: формального рубежа нет, нового против базы отказа нет, правки продукта нет; получатель прогона в условиях плана — `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md` ([журнал](journal/20261203-settings-panel.md), «Task 10»)
+- ⚠️ `nav-cursor` первой копии `navigator.sh` — `fail` потерянного нажатия `j` (квитанций нет), пункт планом не менялся; повтор всей копии на том же бандле — код 0; пункт `.backlog/nav-cursor-key-press-lost-once.md` ([журнал](../journal/20261203-settings-panel.md), «Task 10»)
+- ⚠️ условия среды задач `status-line-v2` те же (AeroSpace, внешний экран 60 Гц, `dndmode`), поведение другое — щелчки `CGEvent` дошли, причина не установлена: формального рубежа нет, нового против базы отказа нет, правки продукта нет; получатель прогона в условиях плана — `.backlog/status-line-v2-formal-e2e-not-run-on-builtin-screen.md` ([журнал](../journal/20261203-settings-panel.md), «Task 10»)
 
 ### Task 11: Компоненты (этап 3): `Toggle`, `Radio`, `Chip`
 
@@ -419,10 +419,10 @@
 - [x] узлы `ui.inspect` с кадром, стилем и шаблонами ключей (`<ck>.knob` у ручки, `<ck>.label` у плашки); страница галереи с тремя компонентами в обеих темах
 - [x] тесты раскладки, узлов чтения и ключей
 - [x] рубеж `make check-fast PKGS="shellio-appkit shellio-conformance shellio"`
-- `Toggle`, `Radio`, `Chip` с общей подложкой нажатия `ShellioPressPlate` (без функции нажатия щелчок уходит виду под контролом), ключи `body.row.{n}.toggle|toggle.knob|radio`; состав узлов — чистые `toggle_keys`, `radio_keys`, `chip_keys` с тестами; рубеж — код 0, 1091 тест; дымовой прогон галереи в обеих темах, прежние деревья после `gallery rebuild` освобождены ([журнал](journal/20261203-settings-panel.md), «Task 11»)
-- ⚠️ контролы галереи — участок сцены компонентов под приёмником ввода, не отдельная страница: страница — новый запрос провода `gallery.*`, а провод план меняет только в задачах 6 и 8 ([журнал](journal/20261203-settings-panel.md), «Task 11»)
-- ⚠️ переход переключателя на окне не наблюдался: у контролов галереи нет нажатия, `set_on` в продукте первой зовёт задача 12; «Reduce Motion без перехода» закрыт тестом правила `toggle_animates` ([журнал](journal/20261203-settings-panel.md), «Task 11»)
-- ⚠️ вне списка файлов: `crates/shellio-appkit/src/piece.rs` (размещение новых компонентов в подложке) и `crates/shellio-conformance/src/cdp.rs` (радио, переключатель и ручка строки тела — плитки, как у выбора sheet); ширина `Chip` меряется по рисуемой строке без кернинга, та же ошибка плашек строки крошек — `.backlog/crumb-chip-width-measured-with-kerning.md`; повтор отрисовки контролов выбором sheet — `.backlog/sheet-option-controls-duplicate-toggle-and-radio.md` ([журнал](journal/20261203-settings-panel.md), «Task 11»)
+- `Toggle`, `Radio`, `Chip` с общей подложкой нажатия `ShellioPressPlate` (без функции нажатия щелчок уходит виду под контролом), ключи `body.row.{n}.toggle|toggle.knob|radio`; состав узлов — чистые `toggle_keys`, `radio_keys`, `chip_keys` с тестами; рубеж — код 0, 1091 тест; дымовой прогон галереи в обеих темах, прежние деревья после `gallery rebuild` освобождены ([журнал](../journal/20261203-settings-panel.md), «Task 11»)
+- ⚠️ контролы галереи — участок сцены компонентов под приёмником ввода, не отдельная страница: страница — новый запрос провода `gallery.*`, а провод план меняет только в задачах 6 и 8 ([журнал](../journal/20261203-settings-panel.md), «Task 11»)
+- ⚠️ переход переключателя на окне не наблюдался: у контролов галереи нет нажатия, `set_on` в продукте первой зовёт задача 12; «Reduce Motion без перехода» закрыт тестом правила `toggle_animates` ([журнал](../journal/20261203-settings-panel.md), «Task 11»)
+- ⚠️ вне списка файлов: `crates/shellio-appkit/src/piece.rs` (размещение новых компонентов в подложке) и `crates/shellio-conformance/src/cdp.rs` (радио, переключатель и ручка строки тела — плитки, как у выбора sheet); ширина `Chip` меряется по рисуемой строке без кернинга, та же ошибка плашек строки крошек — `.backlog/crumb-chip-width-measured-with-kerning.md`; повтор отрисовки контролов выбором sheet — `.backlog/sheet-option-controls-duplicate-toggle-and-radio.md` ([журнал](../journal/20261203-settings-panel.md), «Task 11»)
 
 ### Task 12: Компоненты (этап 3): строка с переключателем и радио-кнопкой
 
@@ -437,10 +437,10 @@
 - [x] узлы и ключи частей строки в `inspect_keyed`
 - [x] тесты раскладки строки, намерения, прежних кадров существующих списков, тона строки с переключателем в покое, под указателем и выбранной
 - [x] рубеж `make check-fast PKGS="shellio-appkit shellio"` с пакетами плагинов-потребителей `ItemRow`
-- `ItemRow::control: Option<ItemControl>` (`Toggle`/`Radio`), высота — выбор владельца `ItemListState::height: RowHeight { tall, sub }` (по умолчанию прежние строки с подписью), нажатие контрола — `ItemIntent::Toggle { id }`, тон — чистая `row_tone`; рубеж с `plugin-projects` (единственный потребитель `ItemRow`) — код 0, 1078 тестов ([журнал](journal/20261203-settings-panel.md), «Task 12»)
-- ⚠️ движения в контракте вида нет (`ViewCtx`, `PluginView`): `ItemList::set_motion` добавлен, до вызова переход переключателя не идёт — Reduce Motion не нарушается; проводка движения в тело плагина — задаче 13 или 15 ([журнал](journal/20261203-settings-panel.md), «Task 12»)
-- ⚠️ щелчок и `AXPress` контрола, наведение на строку с контролом и переход на окне не наблюдались: потребителя строки с контролом в продукте нет, закрыто чистыми тестами; скрытые `Toggle` и `Radio` в каждом виде строки списка проектов на окне тоже не прогонялись — их исполнят дымовые прогоны задач 16 и 17; первое наблюдение контрола — вид настроек задач 15 и 17 ([журнал](journal/20261203-settings-panel.md), «Task 12»)
-- ⚠️ вне списка файлов: `toggle.rs` и `radio.rs` (`set_label`, `Toggle::set_on_now` для переиспользуемого вида), `components/virtual_list/view.rs` и `mod.rs` (вынос выбора тона строки в `row_tone`) ([журнал](journal/20261203-settings-panel.md), «Task 12»)
+- `ItemRow::control: Option<ItemControl>` (`Toggle`/`Radio`), высота — выбор владельца `ItemListState::height: RowHeight { tall, sub }` (по умолчанию прежние строки с подписью), нажатие контрола — `ItemIntent::Toggle { id }`, тон — чистая `row_tone`; рубеж с `plugin-projects` (единственный потребитель `ItemRow`) — код 0, 1078 тестов ([журнал](../journal/20261203-settings-panel.md), «Task 12»)
+- ⚠️ движения в контракте вида нет (`ViewCtx`, `PluginView`): `ItemList::set_motion` добавлен, до вызова переход переключателя не идёт — Reduce Motion не нарушается; проводка движения в тело плагина — задаче 13 или 15 ([журнал](../journal/20261203-settings-panel.md), «Task 12»)
+- ⚠️ щелчок и `AXPress` контрола, наведение на строку с контролом и переход на окне не наблюдались: потребителя строки с контролом в продукте нет, закрыто чистыми тестами; скрытые `Toggle` и `Radio` в каждом виде строки списка проектов на окне тоже не прогонялись — их исполнят дымовые прогоны задач 16 и 17; первое наблюдение контрола — вид настроек задач 15 и 17 ([журнал](../journal/20261203-settings-panel.md), «Task 12»)
+- ⚠️ вне списка файлов: `toggle.rs` и `radio.rs` (`set_label`, `Toggle::set_on_now` для переиспользуемого вида), `components/virtual_list/view.rs` и `mod.rs` (вынос выбора тона строки в `row_tone`) ([журнал](../journal/20261203-settings-panel.md), «Task 12»)
 
 ### Task 13: Контракт вида (этап 3): проекции настроек и зон, намерения
 
@@ -455,16 +455,16 @@
 - [x] намерения закрытого списка: изменение параметра, переключение зоны, открытие переключателя «Проект и рабочая область»; хост исполняет их обработчиками `settings.set`, `layout.toggle.*`, `workbench.switcher`
 - [x] тесты: намерение проходит один обработчик с CLI, проекции обновляются снимком и событием, закрытый список
 - [x] рубеж `make check-fast PKGS="shellio-plugin-api shellio-plugin-view shellio"`
-- `SettingsProjection` и `ZonesProjection` в `ViewCtx`, методы `PluginView::settings` и `zones`; намерения `settings.set`, `layout.toggle.navigator|right|bottom`, `workbench.switcher` — путь `Lane::Action`: разбор привязки клавиши (`settings_set`, `UiCommand::from_keymap_name`) и обработчик окна (`change_settings`, `handle`); рубеж с пятью пакетами плагинов — код 0, 912 тестов ([журнал](journal/20261203-settings-panel.md), «Task 13»)
-- ⚠️ движение добавлено в контракт: `ViewCtx::motion` и `PluginView::set_motion`, хост зовёт его вместе с `set_theme`; `Body::build` принимает `Seed` вместо семи параметров ([журнал](journal/20261203-settings-panel.md), «Task 13»)
-- ⚠️ `settings.set` из вида отвечает после применения снимка, как CLI (`run_host_then`); переключение зоны отказывает `stale`, если рабочая область панели уже не показана окном ([журнал](journal/20261203-settings-panel.md), «Task 13»)
-- ⚠️ вне списка файлов: `crates/shellio-plugin-view/src/body.rs`, `apps/shellio/src/{bodies,layout_ui,home_ui,window_ui,scene,home}.rs`, `apps/shellio/tests/forget_sheet.rs` — проводка проекций, движения и намерений к хосту ([журнал](journal/20261203-settings-panel.md), «Task 13»)
+- `SettingsProjection` и `ZonesProjection` в `ViewCtx`, методы `PluginView::settings` и `zones`; намерения `settings.set`, `layout.toggle.navigator|right|bottom`, `workbench.switcher` — путь `Lane::Action`: разбор привязки клавиши (`settings_set`, `UiCommand::from_keymap_name`) и обработчик окна (`change_settings`, `handle`); рубеж с пятью пакетами плагинов — код 0, 912 тестов ([журнал](../journal/20261203-settings-panel.md), «Task 13»)
+- ⚠️ движение добавлено в контракт: `ViewCtx::motion` и `PluginView::set_motion`, хост зовёт его вместе с `set_theme`; `Body::build` принимает `Seed` вместо семи параметров ([журнал](../journal/20261203-settings-panel.md), «Task 13»)
+- ⚠️ `settings.set` из вида отвечает после применения снимка, как CLI (`run_host_then`); переключение зоны отказывает `stale`, если рабочая область панели уже не показана окном ([журнал](../journal/20261203-settings-panel.md), «Task 13»)
+- ⚠️ вне списка файлов: `crates/shellio-plugin-view/src/body.rs`, `apps/shellio/src/{bodies,layout_ui,home_ui,window_ui,scene,home}.rs`, `apps/shellio/tests/forget_sheet.rs` — проводка проекций, движения и намерений к хосту ([журнал](../journal/20261203-settings-panel.md), «Task 13»)
 
 ### Task 14: Панель в центре (этап 4): модель плагина
 
 Передача: вид получает `ctx.settings: &SettingsProjection { version, theme: ThemeView, cross_attention }` и `ctx.zones: &ZonesProjection { left, right, bottom }`, следующие — в `PluginView::settings` и `zones`; пустая зона — `false`, как у кнопки зон. Имена параметров — `SETTING_THEME`, `SETTING_CROSS_ATTENTION`.
 Передача: изменение — `PanelRequest::Intent { intent: Intent::SettingsSet, args: SettingsProjection::set_args(key, value) }`, зоны — `Intent::LayoutToggleNavigator|Right|Bottom`, строка «Рабочая область» — `Intent::WorkbenchSwitcher`, `args` у них `{}`.
-- ⚠️ путь выбора строки «Оформление» не задан: ADR-0008 велит обработчик `ui.appearance.set`, а в закрытом списке намерения для него нет; `settings.set appearance.theme` даёт ту же смену службы (`SettingsChange::Set(AppearanceTheme, …)`), но равенство тестом не закреплено — выбор и тест оставлены задаче 18 ([журнал](journal/20261203-settings-panel.md), «Task 13»)
+- ⚠️ путь выбора строки «Оформление» не задан: ADR-0008 велит обработчик `ui.appearance.set`, а в закрытом списке намерения для него нет; `settings.set appearance.theme` даёт ту же смену службы (`SettingsChange::Set(AppearanceTheme, …)`), но равенство тестом не закреплено — выбор и тест оставлены задаче 18 ([журнал](../journal/20261203-settings-panel.md), «Task 13»)
 
 **Files:**
 - Create: `plugins/settings/Cargo.toml`, `plugins/settings/src/lib.rs`, `plugins/settings/src/model.rs`, `plugins/settings/src/view.rs` (заготовка)
@@ -476,10 +476,10 @@
 - [x] временное исключение незарегистрированного плагина в `model_imports.rs` и заготовка `view.rs` по правилу «Плагин до регистрации»
 - [x] тесты модели и контрактный тест геометрии
 - [x] рубеж `make check-fast PKGS="plugin-settings shellio"` и `make check-spikes`
-- `plugins/settings/src/model.rs`: `State { section, area, row }` (строка — id), признак `Model::appearance` (`SHIPPED` без «Оформления», `FULL` в тестах), строки — `rows(section, &Facts)` с намерением `Ask`, фильтр — перенос `S.match`, курсор — `Model::step|refilter|activate`, раскладка — `layout(geometry)`; варианты `drill`, `columns`, `bar` по зоне и классу, порог 620 — в регионах, как `wide_table` каталога; 27 тестов ([журнал](journal/20261203-settings-panel.md), «Task 14»)
-- ⚠️ третье действие `settings.cursor {section, area, row}` без названия: курсор `j`/`k` в данные панели иначе не записать — единственный путь записи из вида `PanelRequest::Command`, а `settings.section` и `settings.back` движение не выражают ([журнал](journal/20261203-settings-panel.md), «Task 14»)
-- ⚠️ отличия от прототипа без следа в паспорте: повторное открытие того же раздела сохраняет строку под курсором, смена фильтра переносит курсор на первый показанный раздел или строку ([журнал](journal/20261203-settings-panel.md), «Task 14»)
-- ⚠️ вне списка файлов: временное исключение `UNREGISTERED = ["plugin-settings"]` в `apps/shellio/tests/dependency_graph.rs` — проверка «приложение доходит до каждого плагина» роняла рубеж ([журнал](journal/20261203-settings-panel.md), «Task 14»)
+- `plugins/settings/src/model.rs`: `State { section, area, row }` (строка — id), признак `Model::appearance` (`SHIPPED` без «Оформления», `FULL` в тестах), строки — `rows(section, &Facts)` с намерением `Ask`, фильтр — перенос `S.match`, курсор — `Model::step|refilter|activate`, раскладка — `layout(geometry)`; варианты `drill`, `columns`, `bar` по зоне и классу, порог 620 — в регионах, как `wide_table` каталога; 27 тестов ([журнал](../journal/20261203-settings-panel.md), «Task 14»)
+- ⚠️ третье действие `settings.cursor {section, area, row}` без названия: курсор `j`/`k` в данные панели иначе не записать — единственный путь записи из вида `PanelRequest::Command`, а `settings.section` и `settings.back` движение не выражают ([журнал](../journal/20261203-settings-panel.md), «Task 14»)
+- ⚠️ отличия от прототипа без следа в паспорте: повторное открытие того же раздела сохраняет строку под курсором, смена фильтра переносит курсор на первый показанный раздел или строку ([журнал](../journal/20261203-settings-panel.md), «Task 14»)
+- ⚠️ вне списка файлов: временное исключение `UNREGISTERED = ["plugin-settings"]` в `apps/shellio/tests/dependency_graph.rs` — проверка «приложение доходит до каждого плагина» роняла рубеж ([журнал](../journal/20261203-settings-panel.md), «Task 14»)
 
 ### Task 15: Панель в центре (этап 4): вид за фабрикой
 
@@ -495,11 +495,11 @@
 - [x] ввод: движения списка хоста, `l`, `Enter`, `h`, фильтр, намерения строк; `inspect_keyed` с ключами тела
 - [x] тесты раскладки трёх представлений, намерений и узлов чтения; «К разделам» и «Сбросить фильтр» собраны вариантами общей кнопки (плоская маленькая и обычная), тоны покоя, наведения и нажатия которых проверяют тесты `PushButton` (`crates/shellio-appkit/src/button.rs`), — тест вида проверяет выбранный вариант; плагин ещё не зарегистрирован
 - [x] рубеж `make check-fast PKGS="plugin-settings shellio-appkit shellio"` — код 0, 1053 теста; `make check-spikes` — код 0 (`Cargo.lock` получил зависимость `shellio-appkit` плагина)
-- чистое ядро `Screen` (курсор `Shown` по образцу `demo-list`, фильтр вида, запросы `Out::Cursor`/`Out::Ask`), `Face` и `frames` — кадры колонок совпадают с регионами `Model::adapt`; компоненты строятся один раз, перенос меняет кадры; нажатие контрола — намерение своей строки без движения курсора; 21 тест вида ([журнал](journal/20261203-settings-panel.md), «Task 15»)
-- ⚠️ «К разделам» — только в классе `Narrow`, как `settings.js` (`geo.size === 'Narrow'`), а не во всяком представлении вглубь из правила «Представления»: эталон — прототип (ADR-0037), назад везде ведёт `h` ([журнал](journal/20261203-settings-panel.md), «Task 15»)
-- ⚠️ пояснение и заголовок предпросмотра — новый `shellio_appkit::Caption` (`.sec` и `.row-s` в `.pad`): компонента текста тела панели не было, сырые `objc2` в плагине запрещены; ключи `toolbar.title`, `detail.title`, `detail.back.label` вне шаблонов `keys.rs` — согласует задача 17 ([журнал](journal/20261203-settings-panel.md), «Task 15»)
-- ⚠️ вне списка файлов: `plugins/settings/Cargo.toml`, `Cargo.lock` (отсюда `make check-spikes`), `crates/shellio-appkit/src/{caption,lib,piece,chip}.rs` (`Chip::set_hidden`); первый прогон рубежа — код 2 на `cargo fmt --check` ([журнал](journal/20261203-settings-panel.md), «Task 15»)
-- ⚠️ на окне ничего не наблюдалось: плагин не зарегистрирован, дымового прогона нет; передача задачам 16 и 17 ([журнал](journal/20261203-settings-panel.md), «Task 15»)
+- чистое ядро `Screen` (курсор `Shown` по образцу `demo-list`, фильтр вида, запросы `Out::Cursor`/`Out::Ask`), `Face` и `frames` — кадры колонок совпадают с регионами `Model::adapt`; компоненты строятся один раз, перенос меняет кадры; нажатие контрола — намерение своей строки без движения курсора; 21 тест вида ([журнал](../journal/20261203-settings-panel.md), «Task 15»)
+- ⚠️ «К разделам» — только в классе `Narrow`, как `settings.js` (`geo.size === 'Narrow'`), а не во всяком представлении вглубь из правила «Представления»: эталон — прототип (ADR-0037), назад везде ведёт `h` ([журнал](../journal/20261203-settings-panel.md), «Task 15»)
+- ⚠️ пояснение и заголовок предпросмотра — новый `shellio_appkit::Caption` (`.sec` и `.row-s` в `.pad`): компонента текста тела панели не было, сырые `objc2` в плагине запрещены; ключи `toolbar.title`, `detail.title`, `detail.back.label` вне шаблонов `keys.rs` — согласует задача 17 ([журнал](../journal/20261203-settings-panel.md), «Task 15»)
+- ⚠️ вне списка файлов: `plugins/settings/Cargo.toml`, `Cargo.lock` (отсюда `make check-spikes`), `crates/shellio-appkit/src/{caption,lib,piece,chip}.rs` (`Chip::set_hidden`); первый прогон рубежа — код 2 на `cargo fmt --check` ([журнал](../journal/20261203-settings-panel.md), «Task 15»)
+- ⚠️ на окне ничего не наблюдалось: плагин не зарегистрирован, дымового прогона нет; передача задачам 16 и 17 ([журнал](../journal/20261203-settings-panel.md), «Task 15»)
 
 ### Task 16: Панель в центре (этап 4): регистрация, клавиши и меню
 
@@ -515,11 +515,11 @@
 - [x] полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 16
 - [x] тесты: открытие клавишей, меню и CLI одним обработчиком, отказ на главной; дымовой прогон на бандле
 - [x] рубеж `make check-fast PKGS="shellio shellio-keymap shellio-appkit shellio-conformance plugin-settings"` и `make check-spikes`
-- `settings` между «Все проекты» и демо в списке приложения, каталогах `p15`/`p17` и `CATALOG` `plugins.sh` (порядок прототипа); `<leader>,` за `<leader>t`, `Cmd-,` в `global`; клавиша открытия на главной уходит ядру без рабочей области — отказ `no_open_workbench` и «Рабочая область не открыта»; паспорта: содержимое изменилось только у `palette-groups`, `picker-new-part`, `whichkey-leader`, остальные 58 состояний — штампы; дымовой прогон — главная, клавиши, оба пункта меню, CLI, щелчок переключателя с переходом ([журнал](journal/20261203-settings-panel.md), «Task 16»)
-- ⚠️ пункт «Вид → Открыть панель → Настройки» получил id `menu.view.open_panel.settings`: id `panel.open.settings` занят пунктом меню приложения, `check_ids` отказывает повтору, клавишу показывает только «Настройки…» ([журнал](journal/20261203-settings-panel.md), «Task 16»)
-- ⚠️ лидер `,` больше не собирается: `<leader>,` совпал бы с `<leader><leader>`, файл с `leader = ","` получает диагностику и `Space` — по правилу ADR-0010 «лидер, который пересёкся с умолчанием, даёт диагностику»; тесты лидера-запятой переведены на `;`, `docs/ux.md` дополнен, пункт бэклога `comma-leader-refused-by-settings-key` ([журнал](journal/20261203-settings-panel.md), «Task 16»)
-- ⚠️ вне списка файлов: `conformance/recipes/picker-new-part.json` (постусловие перечисляет пункты выбора, первый пересъём упал на нём), `apps/shellio/src/{scene,key_actions}.rs` (`check-fast-1.log` — код 2 на тесте клавиш пунктов меню), `apps/shellio/tests/dependency_graph.rs`, `crates/shellio-keymap/src/which_key.rs`, `crates/shellio-keymap/tests/keymap_file.rs`, `docs/ux.md` ([журнал](journal/20261203-settings-panel.md), «Task 16»)
-- ⚠️ AXPress переключателя — `not_run`: проба `osascript` упала на самом выражении (-1700), AX-дерево не обходилось; узел есть в `ui.inspect` с ролью `AXCheckBox` и подписью строки; щелчок, наведение и переход наблюдались — передача задаче 17 ([журнал](journal/20261203-settings-panel.md), «Task 16»)
+- `settings` между «Все проекты» и демо в списке приложения, каталогах `p15`/`p17` и `CATALOG` `plugins.sh` (порядок прототипа); `<leader>,` за `<leader>t`, `Cmd-,` в `global`; клавиша открытия на главной уходит ядру без рабочей области — отказ `no_open_workbench` и «Рабочая область не открыта»; паспорта: содержимое изменилось только у `palette-groups`, `picker-new-part`, `whichkey-leader`, остальные 58 состояний — штампы; дымовой прогон — главная, клавиши, оба пункта меню, CLI, щелчок переключателя с переходом ([журнал](../journal/20261203-settings-panel.md), «Task 16»)
+- ⚠️ пункт «Вид → Открыть панель → Настройки» получил id `menu.view.open_panel.settings`: id `panel.open.settings` занят пунктом меню приложения, `check_ids` отказывает повтору, клавишу показывает только «Настройки…» ([журнал](../journal/20261203-settings-panel.md), «Task 16»)
+- ⚠️ лидер `,` больше не собирается: `<leader>,` совпал бы с `<leader><leader>`, файл с `leader = ","` получает диагностику и `Space` — по правилу ADR-0010 «лидер, который пересёкся с умолчанием, даёт диагностику»; тесты лидера-запятой переведены на `;`, `docs/ux.md` дополнен, пункт бэклога `comma-leader-refused-by-settings-key` ([журнал](../journal/20261203-settings-panel.md), «Task 16»)
+- ⚠️ вне списка файлов: `conformance/recipes/picker-new-part.json` (постусловие перечисляет пункты выбора, первый пересъём упал на нём), `apps/shellio/src/{scene,key_actions}.rs` (`check-fast-1.log` — код 2 на тесте клавиш пунктов меню), `apps/shellio/tests/dependency_graph.rs`, `crates/shellio-keymap/src/which_key.rs`, `crates/shellio-keymap/tests/keymap_file.rs`, `docs/ux.md` ([журнал](../journal/20261203-settings-panel.md), «Task 16»)
+- ⚠️ AXPress переключателя — `not_run`: проба `osascript` упала на самом выражении (-1700), AX-дерево не обходилось; узел есть в `ui.inspect` с ролью `AXCheckBox` и подписью строки; щелчок, наведение и переход наблюдались — передача задаче 17 ([журнал](../journal/20261203-settings-panel.md), «Task 16»)
 
 ### Task 17: Панель в центре (этап 4): видимый срез «Общие»
 
@@ -536,13 +536,13 @@
 - [x] полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 17
 - [x] дымовой прогон: рецепт `settings-center` исполняется на бандле до снимка
 - [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
-- ключи тела от `p.geo.ck` по ключам вида продукта: `toolbar.title`, `detail.title`, `detail.back`, `row.<n>` сквозным счётом с `.toggle` и ручкой, `divider.1`, `empty` области курсора; содержимое — `.set-list` в `CLIP_LISTS`; паспорта — 248 ячеек, у перенятых только штампы; дымовой прогон — рецепт и постусловия выполнены, `unjudged` отчётов ячеек пуст; рубеж с `shellio-appkit plugin-projects` — код 0, 663 теста ([журнал](journal/20261203-settings-panel.md), «Task 17»)
-- ⚠️ ширину тела ≥ 620 и обе колонки схема постусловия рецепта не выражает: их несёт паспорт — тело 936, `divider.1`, `toolbar` и `detail.toolbar` ([журнал](journal/20261203-settings-panel.md), «Task 17»)
-- ⚠️ вне списка файлов: `crates/shellio-conformance/src/keys.rs` (`body.toolbar.title`, `body.detail.title`, `body.detail.back.label`), `crates/shellio-appkit/src/item_list.rs` (`ItemRow::trail_keyed`: часть справа с одним контролом без ключа `.trail`, как `.row-r` с `trailCk: false` — `.trail` без текста роняет съём); `kit.js` не менялся ([журнал](journal/20261203-settings-panel.md), «Task 17»)
+- ключи тела от `p.geo.ck` по ключам вида продукта: `toolbar.title`, `detail.title`, `detail.back`, `row.<n>` сквозным счётом с `.toggle` и ручкой, `divider.1`, `empty` области курсора; содержимое — `.set-list` в `CLIP_LISTS`; паспорта — 248 ячеек, у перенятых только штампы; дымовой прогон — рецепт и постусловия выполнены, `unjudged` отчётов ячеек пуст; рубеж с `shellio-appkit plugin-projects` — код 0, 663 теста ([журнал](../journal/20261203-settings-panel.md), «Task 17»)
+- ⚠️ ширину тела ≥ 620 и обе колонки схема постусловия рецепта не выражает: их несёт паспорт — тело 936, `divider.1`, `toolbar` и `detail.toolbar` ([журнал](../journal/20261203-settings-panel.md), «Task 17»)
+- ⚠️ вне списка файлов: `crates/shellio-conformance/src/keys.rs` (`body.toolbar.title`, `body.detail.title`, `body.detail.back.label`), `crates/shellio-appkit/src/item_list.rs` (`ItemRow::trail_keyed`: часть справа с одним контролом без ключа `.trail`, как `.row-r` с `trailCk: false` — `.trail` без текста роняет съём); `kit.js` не менялся ([журнал](../journal/20261203-settings-panel.md), «Task 17»)
 
 ### Task 18: Панель в центре (этап 4): видимый срез «Оформление»
 
-Передача (задаче 21): `conform-settings-center` дымового прогона — `fail` только на весе подписей строк контекста: `toolbar.title` и `detail.title` — 500 (`ContextItem::Text`) против 400 у `K.ctx`, вслед кадр `toolbar.title`; нужна подпись обычного веса в `ContextItem` ([журнал](journal/20261203-settings-panel.md), «Task 17»).
+Передача (задаче 21): `conform-settings-center` дымового прогона — `fail` только на весе подписей строк контекста: `toolbar.title` и `detail.title` — 500 (`ContextItem::Text`) против 400 у `K.ctx`, вслед кадр `toolbar.title`; нужна подпись обычного веса в `ContextItem` ([журнал](../journal/20261203-settings-panel.md), «Task 17»).
 Передача: ключи раздела «Оформление» в прототипе ещё не заведены — радио-кнопка строки `<строка>.radio` (хвост-функция по образцу `toggle(on)` с `trailCk: false`), пояснение `note.1`, заголовок предпросмотра `section.1`, плашки `chip.<n>`, строка предпросмотра — `row.<n>` сквозным счётом, как в `inspect_keyed` вида.
 
 Передача (из задачи 15): пояснение — `Caption` вида `Note` (`.row-s` в `.pad` 12), блок предпросмотра — `Caption` `Section`, три `Chip` через `CHIP_GAP` 4 (на глаз) и строка `ItemList` под курсором; блок стоит под списком строк и при пустой выдаче скрыт — форма по эталону за задачей 18.
@@ -556,9 +556,9 @@
 - [x] состояние `settings-appearance` с рецептом; полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 18
 - [x] дымовой прогон: рецепт `settings-appearance` исполняется на бандле до снимка
 - [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
-- три темы через `S.setAppearance` в обоих мирах, ключи `<строка>.radio`, `note.1` (`span.row-s`), `section.1`, `chip.<n>`, строка предпросмотра продолжает счёт; `Model::SHIPPED` открывает «Оформление», `CHIP_GAP` 3,5859375 по паспорту; паспорта — у перенятых меняется только `settings-center` (строка «Оформление», сдвиг номеров); дымовой прогон — рецепт и постусловия выполнены, `unjudged` пуст; рубеж с `shellio` — код 0, 723 теста ([журнал](journal/20261203-settings-panel.md), «Task 18»)
-- ⚠️ выбор строки «Оформления» — намерение `settings.set appearance.theme`, нового намерения нет: хост даёт службе то же изменение, что обработчик `ui.appearance.set`, равенство закрепляет тест `settings_panel_appearance_rows_give_the_ui_appearance_set_change` ([журнал](journal/20261203-settings-panel.md), «Task 18»)
-- ⚠️ пояснение и предпросмотр прототипа уходят при пустой выдаче фильтра вместе со строками, как в виде продукта задачи 15; состояние сверки этот вид не судит ([журнал](journal/20261203-settings-panel.md), «Task 18»)
+- три темы через `S.setAppearance` в обоих мирах, ключи `<строка>.radio`, `note.1` (`span.row-s`), `section.1`, `chip.<n>`, строка предпросмотра продолжает счёт; `Model::SHIPPED` открывает «Оформление», `CHIP_GAP` 3,5859375 по паспорту; паспорта — у перенятых меняется только `settings-center` (строка «Оформление», сдвиг номеров); дымовой прогон — рецепт и постусловия выполнены, `unjudged` пуст; рубеж с `shellio` — код 0, 723 теста ([журнал](../journal/20261203-settings-panel.md), «Task 18»)
+- ⚠️ выбор строки «Оформления» — намерение `settings.set appearance.theme`, нового намерения нет: хост даёт службе то же изменение, что обработчик `ui.appearance.set`, равенство закрепляет тест `settings_panel_appearance_rows_give_the_ui_appearance_set_change` ([журнал](../journal/20261203-settings-panel.md), «Task 18»)
+- ⚠️ пояснение и предпросмотр прототипа уходят при пустой выдаче фильтра вместе со строками, как в виде продукта задачи 15; состояние сверки этот вид не судит ([журнал](../journal/20261203-settings-panel.md), «Task 18»)
 
 ### Task 19: Панель в центре (этап 4): пустая выдача фильтра
 
@@ -571,8 +571,8 @@
 - [x] состояние `settings-filter-empty` с рецептом; `make passports STATES="settings-filter-empty"`
 - [x] дымовой прогон: рецепт исполняется на бандле до снимка
 - [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
-- рецепт — `hide_zone right`, `key "Space ,"`, `key "l"`, `filter "zzz"`: пустая выдача содержимого «Общие» с ключом `empty` («Ничего не найдено», `empty.action.1` «Сбросить фильтр»), колонка разделов полная; назначение `settings` × центр и пять списков исключений дополнены; частичный съём — четыре ячейки, два съёма совпали, перенятые паспорта не менялись; дымовой прогон — рецепт и постусловия выполнены, `unjudged` пуст; рубеж — код 0 ([журнал](journal/20261203-settings-panel.md), «Task 19»)
-- ⚠️ форма пустого состояния не приведена в этой задаче, `plugins/settings/src/` не менялся: значок `EmptyState` и блок по центру места (330 точек) против блока 90 сверху без значка у `K.empty` — правка `shellio-appkit` вне списка файлов, расхождения сверки устраняет «Рубеж» по правилу «Сверка — в «Рубеже»»; передача задаче 21 ([журнал](journal/20261203-settings-panel.md), «Task 19»)
+- рецепт — `hide_zone right`, `key "Space ,"`, `key "l"`, `filter "zzz"`: пустая выдача содержимого «Общие» с ключом `empty` («Ничего не найдено», `empty.action.1` «Сбросить фильтр»), колонка разделов полная; назначение `settings` × центр и пять списков исключений дополнены; частичный съём — четыре ячейки, два съёма совпали, перенятые паспорта не менялись; дымовой прогон — рецепт и постусловия выполнены, `unjudged` пуст; рубеж — код 0 ([журнал](../journal/20261203-settings-panel.md), «Task 19»)
+- ⚠️ форма пустого состояния не приведена в этой задаче, `plugins/settings/src/` не менялся: значок `EmptyState` и блок по центру места (330 точек) против блока 90 сверху без значка у `K.empty` — правка `shellio-appkit` вне списка файлов, расхождения сверки устраняет «Рубеж» по правилу «Сверка — в «Рубеже»»; передача задаче 21 ([журнал](../journal/20261203-settings-panel.md), «Task 19»)
 
 ### Task 20: Панель в центре (этап 4): пункты `settings.sh`
 
@@ -585,21 +585,21 @@
 - [x] пункты `general`, `general-follows`, `appearance`, `filter`, `restore`
 - [x] прогон `settings.sh`: пункты задачи `pass`
 - [x] рубеж `make check-fast PKGS="shellio-e2e"`
-- `DONE_STAGE` 4: пункты этапа 4 обязательны, идут после `cross-attention` и до `config-cli`, `home-refusal` первым, пока у второго воркспейса нет области; копия сценария без проверки оконного менеджера (AeroSpace запущен, как в задачах 9 и 10) — код 0, 20 обязательных пунктов `pass`, `zones` — `not_run` этапа 5; рубеж — код 0, 190 тестов ([журнал](journal/20261203-settings-panel.md), «Task 20»)
-- ⚠️ вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — тест каркаса ждал 11 обязательных пунктов, первый прогон рубежа — код 2 (`check-fast-1.log`); теперь 20 и `zones` необязателен; `docs/build.md` — порядок и способы пунктов панели в описании `settings.sh` ([журнал](journal/20261203-settings-panel.md), «Task 20»)
-- ⚠️ сообщение «Рабочая область не открыта» держится в строке статуса: второе сочетание `home-refusal` судит прежде всего его квитанция с отказом ([журнал](journal/20261203-settings-panel.md), «Task 20»)
-- ⚠️ кириллический запрос фильтра списка разделов ставит `ui filter` после `/`: keystroke латинской раскладки кириллицу не набирает; в содержимом запрос «alpha» набирается клавишами и находит строку «Рабочая область» по подписи ([журнал](journal/20261203-settings-panel.md), «Task 20»)
-- ⚠️ «Сбросить фильтр» возвращает строки, но строка фильтра хоста остаётся открытой со старым текстом в режиме `input`; пункт судит критерий матрицы (строки вернулись), расхождение — пункт бэклога `filter-bar-keeps-text-after-view-clears-filter` ([журнал](journal/20261203-settings-panel.md), «Task 20»)
+- `DONE_STAGE` 4: пункты этапа 4 обязательны, идут после `cross-attention` и до `config-cli`, `home-refusal` первым, пока у второго воркспейса нет области; копия сценария без проверки оконного менеджера (AeroSpace запущен, как в задачах 9 и 10) — код 0, 20 обязательных пунктов `pass`, `zones` — `not_run` этапа 5; рубеж — код 0, 190 тестов ([журнал](../journal/20261203-settings-panel.md), «Task 20»)
+- ⚠️ вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — тест каркаса ждал 11 обязательных пунктов, первый прогон рубежа — код 2 (`check-fast-1.log`); теперь 20 и `zones` необязателен; `docs/build.md` — порядок и способы пунктов панели в описании `settings.sh` ([журнал](../journal/20261203-settings-panel.md), «Task 20»)
+- ⚠️ сообщение «Рабочая область не открыта» держится в строке статуса: второе сочетание `home-refusal` судит прежде всего его квитанция с отказом ([журнал](../journal/20261203-settings-panel.md), «Task 20»)
+- ⚠️ кириллический запрос фильтра списка разделов ставит `ui filter` после `/`: keystroke латинской раскладки кириллицу не набирает; в содержимом запрос «alpha» набирается клавишами и находит строку «Рабочая область» по подписи ([журнал](../journal/20261203-settings-panel.md), «Task 20»)
+- ⚠️ «Сбросить фильтр» возвращает строки, но строка фильтра хоста остаётся открытой со старым текстом в режиме `input`; пункт судит критерий матрицы (строки вернулись), расхождение — пункт бэклога `filter-bar-keeps-text-after-view-clears-filter` ([журнал](../journal/20261203-settings-panel.md), «Task 20»)
 
 ### Task 21: Рубеж поверхности «Панель в центре»
 
-Передача (из задачи 17): `conform-settings-center` дымового прогона — `fail` только на весе подписей строк контекста: `toolbar.title` и `detail.title` — 500 (`ContextItem::Text`) против 400 у `K.ctx`, вслед кадр `toolbar.title`; нужна подпись обычного веса в `ContextItem` ([журнал](journal/20261203-settings-panel.md), «Task 17»).
-Передача (из задачи 18): `conform-settings-appearance` — тот же вес подписей и ещё радиус `chip.<n>` 999 (`--r-pill`) против 10 у продукта (на экране одинаково, съёмщик не приводит радиус к половине стороны) и ширина плашек «В работе» и «Готово» на 1,6 и 2,7 точки шире прототипа — ширина `Chip` с кернингом, `.backlog/crumb-chip-width-measured-with-kerning.md` ([журнал](journal/20261203-settings-panel.md), «Task 18»).
-Передача (из задачи 19): `conform-settings-filter-empty` — тот же вес подписей и форма пустого состояния: у продукта лишний узел `empty.icon` и блок `empty` по центру места (755×330, заголовок на `y` 267), у прототипа блок 755×90 от верха содержимого без значка (заголовок на 131, кнопка на 163); правка из двух частей — место высотой блока от плагина (`plugins/settings/src/view.rs:653` отдаёт всё место под строкой контекста) и `EmptyState` без значка (`crates/shellio-appkit/src/empty_state.rs:179` центрирует блок в месте и всегда отводит место значку) ([журнал](journal/20261203-settings-panel.md), «Task 19»).
+Передача (из задачи 17): `conform-settings-center` дымового прогона — `fail` только на весе подписей строк контекста: `toolbar.title` и `detail.title` — 500 (`ContextItem::Text`) против 400 у `K.ctx`, вслед кадр `toolbar.title`; нужна подпись обычного веса в `ContextItem` ([журнал](../journal/20261203-settings-panel.md), «Task 17»).
+Передача (из задачи 18): `conform-settings-appearance` — тот же вес подписей и ещё радиус `chip.<n>` 999 (`--r-pill`) против 10 у продукта (на экране одинаково, съёмщик не приводит радиус к половине стороны) и ширина плашек «В работе» и «Готово» на 1,6 и 2,7 точки шире прототипа — ширина `Chip` с кернингом, `.backlog/crumb-chip-width-measured-with-kerning.md` ([журнал](../journal/20261203-settings-panel.md), «Task 18»).
+Передача (из задачи 19): `conform-settings-filter-empty` — тот же вес подписей и форма пустого состояния: у продукта лишний узел `empty.icon` и блок `empty` по центру места (755×330, заголовок на `y` 267), у прототипа блок 755×90 от верха содержимого без значка (заголовок на 131, кнопка на 163); правка из двух частей — место высотой блока от плагина (`plugins/settings/src/view.rs:653` отдаёт всё место под строкой контекста) и `EmptyState` без значка (`crates/shellio-appkit/src/empty_state.rs:179` центрирует блок в месте и всегда отводит место значку) ([журнал](../journal/20261203-settings-panel.md), «Task 19»).
 
-- ⚠️ Задача разделена: расхождения сверки устранены в продукте, `make check` и дымовой прогон трёх состояний сделаны; полный `make e2e` копиями (больше получаса при AeroSpace) в остаток итерации не помещался — задача 21.1 ([журнал](journal/20261203-settings-panel.md), «Task 21»)
-- ⚠️ вес подписи — поле `strong` у `ContextItem::Text`, а не новый вариант: разборы частей в `context_bar.rs` кончаются `_ => {}`, новый вариант молча терял бы узел и кадр; каталог проектов остаётся на 500 ([журнал](journal/20261203-settings-panel.md), «Task 21»)
-- ⚠️ радиус `Chip` 999 против 10 не устранён: слой с радиусом 999 и обрезкой по краю не рисует плашку вовсе (первый дымовой прогон — `pass` при пропавших плашках), продукт оставляет приведение к половине высоты; съёмщик, допуски и паспорта не менялись — передача задаче 21.1, пункт `.backlog/palette-category-pill-radius-999-may-hide-badge.md` ([журнал](journal/20261203-settings-panel.md), «Task 21»)
+- ⚠️ Задача разделена: расхождения сверки устранены в продукте, `make check` и дымовой прогон трёх состояний сделаны; полный `make e2e` копиями (больше получаса при AeroSpace) в остаток итерации не помещался — задача 21.1 ([журнал](../journal/20261203-settings-panel.md), «Task 21»)
+- ⚠️ вес подписи — поле `strong` у `ContextItem::Text`, а не новый вариант: разборы частей в `context_bar.rs` кончаются `_ => {}`, новый вариант молча терял бы узел и кадр; каталог проектов остаётся на 500 ([журнал](../journal/20261203-settings-panel.md), «Task 21»)
+- ⚠️ радиус `Chip` 999 против 10 не устранён: слой с радиусом 999 и обрезкой по краю не рисует плашку вовсе (первый дымовой прогон — `pass` при пропавших плашках), продукт оставляет приведение к половине высоты; съёмщик, допуски и паспорта не менялись — передача задаче 21.1, пункт `.backlog/palette-category-pill-radius-999-may-hide-badge.md` ([журнал](../journal/20261203-settings-panel.md), «Task 21»)
 - [x] ➕ расхождения передач задач 17–19 в продукте: подпись строки контекста обычного веса, ширина `Chip` по набору с кернингом без округления, пустое состояние без значка высотой блока от верха места; дымовой прогон — `conform-settings-center` и `conform-settings-filter-empty` `pass` в четырёх ячейках, `conform-settings-appearance` — `fail` только на радиусе `chip.1`…`chip.3`
 - [x] `make check` — код 0 (2666 тестов)
 
@@ -608,8 +608,8 @@
 Передача: продукт задачи 21 — бандл `make bundle` её коммита; `conform-settings-center` и `conform-settings-filter-empty` прошли дымовой прогон, `conform-settings-appearance` — `fail` только на радиусе плашек: 999 (`--r-pill`, вычисленный стиль) против 10 продукта, на экране оба — полукруг; 999 на слое продукта стирает плашку (`target/e2e/conformance/20261204-230553-39478/`, журнал «Task 21»). AeroSpace запущен, `dndmode --watch` тоже: сценарии судятся копиями, как в задаче 10 (`target/runs/20261203-settings-panel/task-10/copies.sh`). `make check` повторяется, только если задача правит продукт.
 
 - [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-center`, `settings-appearance`, `settings-filter-empty` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче (условие не выполнено: `conform-settings-appearance` — `fail`, только радиус `chip.1`…`chip.3` 999 против 10 в четырёх ячейках; цель — код 2 на предусловии AeroSpace, сценарии судились копиями; `settings.sh` — код 0, 20 обязательных пунктов `pass`; `conform-settings-center` и `conform-settings-filter-empty` — `pass`; перенятые — как в базе или лучше, не-`pass` — перенятые `conform-workbench-switcher` и `palette-latency` ADR-0037 и ошибка исполнения `conform-palette-*` окном Dock; пути — в журнале)
-- ⚠️ радиус `Chip` в продукте не устранён: `layer::set_corner` (999 без обрезки) дал `pass` сверки при пустых плашках — слой не рисует фон и без `masksToBounds`; правка возвращена, продукт равен коммиту задачи 21, `make check` не повторялся; решение владельца — пункт `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](journal/20261203-settings-panel.md), «Task 21.1»)
-- ⚠️ среда сменилась: экран — встроенный 120 Гц вместо внешнего 60 Гц, AeroSpace и `dndmode` те же; классы внешнего экрана ушли (43 из 48 `fail` сверки базы — `pass`), `palette-latency` судится и даёт перенятый `fail` ADR-0037 ([журнал](journal/20261203-settings-panel.md), «Task 21.1»)
+- ⚠️ радиус `Chip` в продукте не устранён: `layer::set_corner` (999 без обрезки) дал `pass` сверки при пустых плашках — слой не рисует фон и без `masksToBounds`; правка возвращена, продукт равен коммиту задачи 21, `make check` не повторялся; решение владельца — пункт `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](../journal/20261203-settings-panel.md), «Task 21.1»)
+- ⚠️ среда сменилась: экран — встроенный 120 Гц вместо внешнего 60 Гц, AeroSpace и `dndmode` те же; классы внешнего экрана ушли (43 из 48 `fail` сверки базы — `pass`), `palette-latency` судится и даёт перенятый `fail` ADR-0037 ([журнал](../journal/20261203-settings-panel.md), «Task 21.1»)
 
 ### Task 22: Панель в зонах (этап 5): левая зона
 
@@ -617,8 +617,8 @@
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-left.json`, `conformance/recipes/settings-left-content.json`
 
-- ⚠️ рецепты — `key "Space ,"`, `move` центра в левую зону, `hide_zone right`, `focus` левой части 2 (для `settings-left-content` ещё `key "l"`) по образцу `projects-left`: шаг `Focus` вне списка правила «Рецепты», он не делает нажатия контрола и закрепляет панель под клавишами ([журнал](journal/20261203-settings-panel.md), «Task 22»)
-- ⚠️ после переноса центр активирует соседнюю вкладку «Демо: поле» (`active: 2`) — так и в прототипе, и в продукте; `plugins/settings/src/` не менялся ([журнал](journal/20261203-settings-panel.md), «Task 22»)
+- ⚠️ рецепты — `key "Space ,"`, `move` центра в левую зону, `hide_zone right`, `focus` левой части 2 (для `settings-left-content` ещё `key "l"`) по образцу `projects-left`: шаг `Focus` вне списка правила «Рецепты», он не делает нажатия контрола и закрепляет панель под клавишами ([журнал](../journal/20261203-settings-panel.md), «Task 22»)
+- ⚠️ после переноса центр активирует соседнюю вкладку «Демо: поле» (`active: 2`) — так и в прототипе, и в продукте; `plugins/settings/src/` не менялся ([журнал](../journal/20261203-settings-panel.md), «Task 22»)
 - [x] состояния `settings-left` и `settings-left-content` с рецептами, назначение `settings` × левая; `make passports STATES="settings-left settings-left-content"`
 - [x] дымовой прогон: рецепты исполняются на бандле до снимка (`conform-settings-left` и `conform-settings-left-content` — `pass` в четырёх ячейках, `unjudged` пуст)
 - [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
@@ -629,8 +629,8 @@
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-right.json`, `conformance/recipes/settings-bottom.json`
 
-- ⚠️ рецепты по образцу `projects-right` и `projects-bottom`: перенос без `new_part` в часть 1 зоны и `focus` её; `settings-bottom` начинает с `hide_zone right` по правилу «Широкие состояния» — тело 936 точек, колонки рядом, часть 236 — `ShortBar`, строки обычной высоты; `plugins/settings/src/` не менялся ([журнал](journal/20261203-settings-panel.md), «Task 23»)
-- ⚠️ `conform-settings-right` дымового прогона — `fail` только на радиусе `chip.1`…`chip.3` 999 против 10, как `conform-settings-appearance`: тот же блок предпросмотра; продукт и паспорт не менялись, паспорт добавлен в пункт `.backlog/settings-chip-radius-999-fails-conformance.md` — решение владельца, передача задаче 25 ([журнал](journal/20261203-settings-panel.md), «Task 23»)
+- ⚠️ рецепты по образцу `projects-right` и `projects-bottom`: перенос без `new_part` в часть 1 зоны и `focus` её; `settings-bottom` начинает с `hide_zone right` по правилу «Широкие состояния» — тело 936 точек, колонки рядом, часть 236 — `ShortBar`, строки обычной высоты; `plugins/settings/src/` не менялся ([журнал](../journal/20261203-settings-panel.md), «Task 23»)
+- ⚠️ `conform-settings-right` дымового прогона — `fail` только на радиусе `chip.1`…`chip.3` 999 против 10, как `conform-settings-appearance`: тот же блок предпросмотра; продукт и паспорт не менялись, паспорт добавлен в пункт `.backlog/settings-chip-radius-999-fails-conformance.md` — решение владельца, передача задаче 25 ([журнал](../journal/20261203-settings-panel.md), «Task 23»)
 - [x] состояния `settings-right` и `settings-bottom` с рецептами, назначения `settings` × правая и × низ; `make passports STATES="settings-right settings-bottom"`
 - [x] дымовой прогон: рецепты исполняются на бандле до снимка (постусловия выполнены; `conform-settings-bottom` — `pass` в четырёх ячейках, `conform-settings-right` — `fail` только на радиусе плашек, `unjudged` пуст у обоих)
 - [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
@@ -640,27 +640,27 @@
 **Files:**
 - Modify: `scripts/e2e/settings.sh`
 
-- ⚠️ заглушка — половина центра при показанной правой зоне: деление панели ниже `min_size` отказывает («новой части не хватит места»), поэтому центр делится при скрытой правой зоне, как в `stub-min-size` P1.5; на заглушке `ui.mode` называет часть без панели (ADR-0010), разворот — `Ctrl-w z` без ожидания фокуса у панели ([журнал](journal/20261203-settings-panel.md), «Task 24»)
-- ⚠️ вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — каркас ждёт 21 обязательный пункт и `zones` обязательным (`DONE_STAGE` 5); `docs/build.md` — место и способ пункта `zones` в описании `settings.sh` ([журнал](journal/20261203-settings-panel.md), «Task 24»)
-- ⚠️ внизу (`short_bar`) список строк «Оформления» получает 14 точек под пояснением и предпросмотром, а у прототипа всё содержимое раздела прокручивается одним `K.scroll` (`prototype/js/plugins/settings.js:241`, `:255`); исправление в продукте — задача 25, пункт и паспорта не ослаблялись ([журнал](journal/20261203-settings-panel.md), «Task 24»)
+- ⚠️ заглушка — половина центра при показанной правой зоне: деление панели ниже `min_size` отказывает («новой части не хватит места»), поэтому центр делится при скрытой правой зоне, как в `stub-min-size` P1.5; на заглушке `ui.mode` называет часть без панели (ADR-0010), разворот — `Ctrl-w z` без ожидания фокуса у панели ([журнал](../journal/20261203-settings-panel.md), «Task 24»)
+- ⚠️ вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — каркас ждёт 21 обязательный пункт и `zones` обязательным (`DONE_STAGE` 5); `docs/build.md` — место и способ пункта `zones` в описании `settings.sh` ([журнал](../journal/20261203-settings-panel.md), «Task 24»)
+- ⚠️ внизу (`short_bar`) список строк «Оформления» получает 14 точек под пояснением и предпросмотром, а у прототипа всё содержимое раздела прокручивается одним `K.scroll` (`prototype/js/plugins/settings.js:241`, `:255`); исправление в продукте — задача 25, пункт и паспорта не ослаблялись ([журнал](../journal/20261203-settings-panel.md), «Task 24»)
 - [x] пункт `zones`: представления по зоне и ширине, `l` и `h`, заглушка ниже `min_size`, действия разделов с клавиатуры в каждой зоне (центр 936 — колонки, центр 558 с терминалом справа — вглубь, половина центра 275×606 — заглушка «Настройки: здесь тесно», `Ctrl-w z` — развёрнутая панель 1166 в колонках и снова заглушка, правая и левая 370 — вглубь, низ 936×200 `short_bar` — колонки; в каждом месте `l`, `h`, `Enter` на «Показывать внимание…» дважды и `Enter` на «Светлая тема» и «Тёмная тема» «Оформления»)
 - [x] прогон `settings.sh`: пункт `pass` (условие не выполнено: копия без проверки оконных менеджеров — AeroSpace запущен, как в задачах 9, 10 и 20 — код 3, 20 обязательных пунктов `pass`, `zones` — `fail` только внизу: выбор темы с клавиатуры записан в `config list`, но в `short_bar` 936×200 список строк «Оформления» сжат до 14 точек и показывает одну строку из трёх, радио-кнопок двух других строк в окне нет; без шага «Оформления» пункт — `pass`; пути — в журнале; передача задаче 25)
 - [x] рубеж `make check-fast PKGS="shellio-e2e"` — код 0, 190 тестов
 
 ### Task 25: Рубеж поверхности «Панель в зонах»
 
-Передача (из задачи 21.1): `conform-settings-appearance` — `fail` радиуса плашек `chip.1`…`chip.3` (999 паспорта против 10 продукта), два варианта слоя в продукте его не устранили; ждёт решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](journal/20261203-settings-panel.md), «Task 21.1»).
-Передача (из задачи 23): то же расхождение радиуса у `conform-settings-right` — блок предпросмотра «Оформления» в правой зоне; `conform-settings-bottom` дымового прогона — `pass` ([журнал](journal/20261203-settings-panel.md), «Task 23»).
-Передача (из задачи 24): `zones` — `fail` только внизу: в `short_bar` 936×200 «Оформление» отдаёт списку строк 14 точек (`content` 755×14, одна строка из трёх), пояснение и предпросмотр стоят над ним неподвижно; у прототипа строки, пояснение и предпросмотр прокручиваются вместе. Правка — в раскладке содержимого плагина `settings` (`plugins/settings/src/view.rs`, `frames`) ([журнал](journal/20261203-settings-panel.md), «Task 24»).
+Передача (из задачи 21.1): `conform-settings-appearance` — `fail` радиуса плашек `chip.1`…`chip.3` (999 паспорта против 10 продукта), два варианта слоя в продукте его не устранили; ждёт решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](../journal/20261203-settings-panel.md), «Task 21.1»).
+Передача (из задачи 23): то же расхождение радиуса у `conform-settings-right` — блок предпросмотра «Оформления» в правой зоне; `conform-settings-bottom` дымового прогона — `pass` ([журнал](../journal/20261203-settings-panel.md), «Task 23»).
+Передача (из задачи 24): `zones` — `fail` только внизу: в `short_bar` 936×200 «Оформление» отдаёт списку строк 14 точек (`content` 755×14, одна строка из трёх), пояснение и предпросмотр стоят над ним неподвижно; у прототипа строки, пояснение и предпросмотр прокручиваются вместе. Правка — в раскладке содержимого плагина `settings` (`plugins/settings/src/view.rs`, `frames`) ([журнал](../journal/20261203-settings-panel.md), «Task 24»).
 
-- ⚠️ «Оформление» в низкой части: строки раздела получают полную высоту, пояснение и блок предпросмотра, не помещающиеся целиком, скрыты — у прототипа они прокручиваются вместе со строками, общего прокручиваемого контейнера в `shellio-appkit` нет; остаток — пункт `.backlog/settings-appearance-preview-not-scrollable-in-low-part.md` ([журнал](journal/20261203-settings-panel.md), «Task 25»)
-- ⚠️ радиус `Chip` не трогался: третий вариант слоя не пробовался, съёмщик, паспорта и допуски не менялись — решение владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](journal/20261203-settings-panel.md), «Task 25»)
+- ⚠️ «Оформление» в низкой части: строки раздела получают полную высоту, пояснение и блок предпросмотра, не помещающиеся целиком, скрыты — у прототипа они прокручиваются вместе со строками, общего прокручиваемого контейнера в `shellio-appkit` нет; остаток — пункт `.backlog/settings-appearance-preview-not-scrollable-in-low-part.md` ([журнал](../journal/20261203-settings-panel.md), «Task 25»)
+- ⚠️ радиус `Chip` не трогался: третий вариант слоя не пробовался, съёмщик, паспорта и допуски не менялись — решение владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](../journal/20261203-settings-panel.md), «Task 25»)
 - [x] `make check` — код 0 (2667 тестов)
 - [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2, 4 и 5 и `conform-*` семи новых состояний `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче (условие не выполнено: `conform-settings-appearance` и `conform-settings-right` — `fail`, только радиус `chip.1`…`chip.3` 999 против 10 в четырёх ячейках; цель — код 2 на предусловии AeroSpace, сценарии судились копиями; `settings.sh` — код 0, 21 обязательный пункт `pass`, `zones` — `pass` после правки раскладки «Оформления» внизу; `conform-settings-center`, `-filter-empty`, `-left`, `-left-content`, `-bottom` — `pass`; перенятые — как в базе задачи 21.1; пути — в журнале)
 
 ### Task 26: Приёмка (этап 6): документы поведения и приёмочный проход
 
-Передача (из задачи 25): «Оформление» в низкой части показывает строки и пояснение, предпросмотр, не помещающийся целиком, скрыт (прототип прокручивает его вместе со строками) — отразить в строке «Настройки» таблицы «Адаптация панелей к зонам» `docs/ux.md`; `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек до решения владельца ([журнал](journal/20261203-settings-panel.md), «Task 25»).
+Передача (из задачи 25): «Оформление» в низкой части показывает строки и пояснение, предпросмотр, не помещающийся целиком, скрыт (прототип прокручивает его вместе со строками) — отразить в строке «Настройки» таблицы «Адаптация панелей к зонам» `docs/ux.md`; `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек до решения владельца ([журнал](../journal/20261203-settings-panel.md), «Task 25»).
 
 **Files:**
 - Modify: `docs/ux.md`, `docs/build.md`, `docs/architecture.md`
@@ -669,29 +669,30 @@
 - [x] `docs/build.md` и `docs/architecture.md`: сценарий `settings.sh`, служба настроек, общее наблюдение, плагин
 - [x] приёмочный проход исполнителя с сырыми артефактами в `target/runs/20261203-settings-panel/task-26/`: поток 16 через перезапуск, панель «Настройки» без мыши во всех зонах; наведение по правилу «Наведение» — по паре снимков без указателя и с указателем на каждую из трёх целей: невыбранная строка раздела, невыбранная строка содержимого с переключателем, кнопка «Сбросить фильтр» в пустой выдаче; указатель подводится движением без щелчка, окно между снимками пары не меняется; наблюдённой считается цель, у которой снимок с указателем показал тон наведения; `voiceover-read` — `not_run` с причиной (15 пунктов `pass`, `voiceover-read` — `not_run`; три цели наведения наблюдены)
 - [x] рубеж `make check-fast PKGS="shellio"` — код 0, 574 теста
-- ⚠️ служебной `ui prefs` в заголовке окна `docs/ux.md` уже не было (строка о внимании называет `config set`) — правки не потребовалось; в `docs/build.md` снята устаревшая фраза о необязательных пунктах этапов панели ([журнал](journal/20261203-settings-panel.md), «Task 26»)
-- ⚠️ при ссылке `settings.toml` в никуда действуют умолчания, а сообщение говорит «действуют прежние настройки»: `docs/ux.md` передаёт текст как есть, расхождение — пункт `.backlog/settings-dangling-link-message-says-previous-settings.md` ([журнал](journal/20261203-settings-panel.md), «Task 26»)
-- ⚠️ перенос панели по зонам в проходе — клавишами `Ctrl-w L|H|J|K`, наведение — событиями движения указателя без щелчка; окно между снимками пары не менялось: вне кадра цели ноль изменённых пикселей ([журнал](journal/20261203-settings-panel.md), «Task 26»)
+- ⚠️ служебной `ui prefs` в заголовке окна `docs/ux.md` уже не было (строка о внимании называет `config set`) — правки не потребовалось; в `docs/build.md` снята устаревшая фраза о необязательных пунктах этапов панели ([журнал](../journal/20261203-settings-panel.md), «Task 26»)
+- ⚠️ при ссылке `settings.toml` в никуда действуют умолчания, а сообщение говорит «действуют прежние настройки»: `docs/ux.md` передаёт текст как есть, расхождение — пункт `.backlog/settings-dangling-link-message-says-previous-settings.md` ([журнал](../journal/20261203-settings-panel.md), «Task 26»)
+- ⚠️ перенос панели по зонам в проходе — клавишами `Ctrl-w L|H|J|K`, наведение — событиями движения указателя без щелчка; окно между снимками пары не менялось: вне кадра цели ноль изменённых пикселей ([журнал](../journal/20261203-settings-panel.md), «Task 26»)
 
 ### Task 27: Приёмка (этап 6): формальный рубеж
 
-Передача (из задачи 26): продукт не менялся с коммита задачи 25; `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек до решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md`. При запущенном AeroSpace `make e2e` кончается кодом 2 на предусловии, сценарии судятся копиями (`target/runs/20261203-settings-panel/task-25/copies.sh`) ([журнал](journal/20261203-settings-panel.md), «Task 25»).
+Передача (из задачи 26): продукт не менялся с коммита задачи 25; `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек до решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md`. При запущенном AeroSpace `make e2e` кончается кодом 2 на предусловии, сценарии судятся копиями (`target/runs/20261203-settings-panel/task-25/copies.sh`) ([журнал](../journal/20261203-settings-panel.md), «Task 25»).
 
-- ⚠️ вердикт `make e2e` — по копиям сценариев без проверки оконных менеджеров, как в задачах 10, 21.1 и 25: AeroSpace запущен, цель кончается кодом 2 на предусловии `appkit.sh`; продукт не правился, радиус `Chip` ждёт решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](journal/20261203-settings-panel.md), «Task 27»)
+- ⚠️ вердикт `make e2e` — по копиям сценариев без проверки оконных менеджеров, как в задачах 10, 21.1 и 25: AeroSpace запущен, цель кончается кодом 2 на предусловии `appkit.sh`; продукт не правился, радиус `Chip` ждёт решения владельца по `.backlog/settings-chip-radius-999-fails-conformance.md` ([журнал](../journal/20261203-settings-panel.md), «Task 27»)
 - [x] `make check` — код 0, 2667 тестов
 - [x] `scripts/e2e/with-latin-input.sh make e2e`: все обязательные пункты восьми сценариев `pass` по правилу готовности предусловий (условие не выполнено: цель — код 2 на предусловии AeroSpace, `single-instance.sh` — код 0; копии: `settings.sh` — код 0, 21 пункт `pass`; `conformance.sh` — код 1, `conform-settings-appearance` и `conform-settings-right` — `fail` только радиуса `chip.1`…`chip.3` 999 против 10, остальные не-`pass` перенятые; `keyboard.sh` — код 3 перенятым `palette-latency`; `navigator.sh`, `appkit.sh`, `plugins.sh`, `layout.sh` — код 0; статусы и причины всех пунктов — как в задаче 25; пути — в журнале)
 
 ### Task 28: [Final] Итог в ADR и перенос плана
 
-Передача (из задачи 27): формальный рубеж не выполнен — `make e2e` кончается кодом 2 на предусловии AeroSpace, по копиям `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек до решения владельца, остальное как в задаче 25; это отрицательный вывод итога в ADR-0037 и ADR-0021 ([журнал](journal/20261203-settings-panel.md), «Task 27»).
+Передача (из задачи 27): формальный рубеж не выполнен — `make e2e` кончается кодом 2 на предусловии AeroSpace, по копиям `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек до решения владельца, остальное как в задаче 25; это отрицательный вывод итога в ADR-0037 и ADR-0021 ([журнал](../journal/20261203-settings-panel.md), «Task 27»).
 
 **Files:**
 - Modify: `docs/adr/0018-storage-and-config.md`, `docs/adr/0007-control-api.md`, `docs/adr/0008-plugin-system.md`, `docs/adr/0010-input-and-navigation.md`, `docs/adr/0021-testing.md`, `docs/adr/0025-workspaces-and-project-catalog.md`, `docs/adr/0037-prototype-conformance.md`, `docs/adr/README.md`, `docs/phase-1-shell.md`
 
-- [ ] разделы «Уточнено в P1.8: настройки» с итогом, путями прогонов, формой, которую планирование не задавало, и отрицательными выводами; ADR-0018 — что подтверждено для `settings.toml` и что остаётся основанием статуса `Proposed`
-- [ ] `docs/phase-1-shell.md`: итог плана, передачи плану `keymap-editor`
-- [ ] перенос плана в `docs/plans/completed/` с правкой ссылки на журнал и ссылок на план, в том числе в плане `keymap-editor`; строка P1.8 дорожной карты остаётся ⬜: её отмечает план `keymap-editor`
-- [ ] `make check` и `make check-spikes` после переноса
+- ⚠️ не-`pass` после плана — радиус плашек `conform-settings-appearance` и `conform-settings-right` до решения владельца, перенятые `conform-workbench-switcher` и `palette-latency`, ошибка исполнения `conform-palette-*` окном Dock — записаны в ADR-0021 как не блокирующие готовность следующего плана, пока у них нет решения: иначе план `keymap-editor` ждал бы владельца вопреки ADR-0036 ([журнал](../journal/20261203-settings-panel.md), «Task 28»)
+- [x] разделы «Уточнено в P1.8: настройки» с итогом, путями прогонов, формой, которую планирование не задавало, и отрицательными выводами; ADR-0018 — что подтверждено для `settings.toml` и что остаётся основанием статуса `Proposed`
+- [x] `docs/phase-1-shell.md`: итог плана, передачи плану `keymap-editor`
+- [x] перенос плана в `docs/plans/completed/` с правкой ссылки на журнал и ссылок на план, в том числе в плане `keymap-editor`; строка P1.8 дорожной карты остаётся ⬜: её отмечает план `keymap-editor`
+- [x] `make check` и `make check-spikes` после переноса
 
 ## Post-Completion
 

@@ -2,7 +2,7 @@
 
 Обзор фазы: что в ней реализуется, что система даёт по её итогу и что входит в каждый шаг. Состав и порядок шагов задаёт [дорожная карта](roadmap.md), решения — [ADR](adr/README.md), поведение — [ux.md](ux.md), подробности выполненных шагов — планы в [plans/completed/](plans/completed/). Статусы приведены на 2026-11-24, актуальный статус шага — колонка «Готов» дорожной карты.
 
-Фаза в работе. Шаги P1.1–P1.4 выполнены и описаны фактическим итогом. P1.5 исполняется по плану [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md). P1.6 выполнен двумя планами: [plans/completed/20261126-navigation-keymap.md](plans/completed/20261126-navigation-keymap.md) и [plans/completed/20261126-command-overlays.md](plans/completed/20261126-command-overlays.md). P1.7 выполнен двумя планами: [plans/completed/20261128-project-catalog.md](plans/completed/20261128-project-catalog.md) и [plans/completed/20261128-navigator-panel.md](plans/completed/20261128-navigator-panel.md). После P1.7 до P1.8 идёт внеочередной план `status-line-v2` ([ADR-0043](adr/0043-status-line-v2.md)), он выполнен: [plans/completed/20261203-status-line-v2.md](plans/completed/20261203-status-line-v2.md). P1.8 выполняется двумя планами: [plans/20261203-settings-panel.md](plans/20261203-settings-panel.md) и [plans/20261203-keymap-editor.md](plans/20261203-keymap-editor.md).
+Фаза в работе. Шаги P1.1–P1.4 выполнены и описаны фактическим итогом. P1.5 исполняется по плану [plans/completed/20261124-plugin-host.md](plans/completed/20261124-plugin-host.md). P1.6 выполнен двумя планами: [plans/completed/20261126-navigation-keymap.md](plans/completed/20261126-navigation-keymap.md) и [plans/completed/20261126-command-overlays.md](plans/completed/20261126-command-overlays.md). P1.7 выполнен двумя планами: [plans/completed/20261128-project-catalog.md](plans/completed/20261128-project-catalog.md) и [plans/completed/20261128-navigator-panel.md](plans/completed/20261128-navigator-panel.md). После P1.7 до P1.8 идёт внеочередной план `status-line-v2` ([ADR-0043](adr/0043-status-line-v2.md)), он выполнен: [plans/completed/20261203-status-line-v2.md](plans/completed/20261203-status-line-v2.md). P1.8 выполняется двумя планами: [plans/completed/20261203-settings-panel.md](plans/completed/20261203-settings-panel.md) и [plans/20261203-keymap-editor.md](plans/20261203-keymap-editor.md).
 
 ## Цель фазы
 
@@ -879,11 +879,11 @@ P1.5 добавляет `panel open|command|get`, `plugin list` и `ui receipts`
 
 | | |
 | --- | --- |
-| Статус | ⬜ в работе: два плана составлены, решения записаны в ADR разделами «Уточнено в P1.8 (планирование): настройки», исполнение начато планом `settings-panel` |
+| Статус | ⬜ в работе: план `settings-panel` выполнен 2026-12-05 и перенесён в `completed/`, итог записан в ADR разделами «Уточнено в P1.8: настройки»; второй план `keymap-editor` не начат, строку дорожной карты отмечает он |
 | Зависит от | P1.6, внеочередной план `status-line-v2` ([ADR-0043](adr/0043-status-line-v2.md)) |
 | Готово, когда | Поток 13 из `docs/ux.md` работает |
 | Решения | [ADR-0018](adr/0018-storage-and-config.md), [ADR-0010](adr/0010-input-and-navigation.md), [ADR-0007](adr/0007-control-api.md), [ADR-0008](adr/0008-plugin-system.md), [ADR-0025](adr/0025-workspaces-and-project-catalog.md), [ADR-0023](adr/0023-opaque-window-and-shell.md), [ADR-0024](adr/0024-main-screen-design.md), [ADR-0027](adr/0027-focused-panel-contrast.md), [ADR-0037](adr/0037-prototype-conformance.md), [ADR-0021](adr/0021-testing.md) |
-| План | [plans/20261203-settings-panel.md](plans/20261203-settings-panel.md) — `settings.toml`, служба настроек, CLI `config`, плагин `settings` с разделами «Общие» и «Оформление»; [plans/20261203-keymap-editor.md](plans/20261203-keymap-editor.md) — запись `keymap.toml`, раздел «Клавиши» с конфликтами, справка `?`. Строку дорожной карты отмечает второй план. |
+| План | [plans/completed/20261203-settings-panel.md](plans/completed/20261203-settings-panel.md) — `settings.toml`, служба настроек, CLI `config`, плагин `settings` с разделами «Общие» и «Оформление»; [plans/20261203-keymap-editor.md](plans/20261203-keymap-editor.md) — запись `keymap.toml`, раздел «Клавиши» с конфликтами, справка `?`. Строку дорожной карты отмечает второй план. |
 
 ### Зачем этот шаг
 
@@ -938,13 +938,26 @@ P1.8 зависит от P1.6 и от внеочередного плана `sta
 - Как редактор и горячая перезагрузка делят `keymap.toml`, когда файл одновременно правится руками, в ADR не описано.
 - Состав общих параметров в документах не перечислен.
 
-Ответы планирования 2026-12-03 ([plans/20261203-settings-panel.md](plans/20261203-settings-panel.md), «Решения планирования»; разделы «Уточнено в P1.8 (планирование): настройки» ADR-0007, ADR-0008, ADR-0010, ADR-0018, ADR-0021, ADR-0025 и ADR-0037):
+Ответы планирования 2026-12-03 ([plans/completed/20261203-settings-panel.md](plans/completed/20261203-settings-panel.md), «Решения планирования»; разделы «Уточнено в P1.8 (планирование): настройки» ADR-0007, ADR-0008, ADR-0010, ADR-0018, ADR-0021, ADR-0025 и ADR-0037):
 
 - Экран настроек — плагин `plugins/settings` с кардинальностью на приложение, зоной по умолчанию в центре, всеми четырьмя зонами и `min_size` 300×200. Он входит в список плагинов ADR-0008 и в дерево `plugins/` [architecture.md](architecture.md).
 - Раздел «Оформление» (решение владельца): «Системная тема», «Светлая тема», «Тёмная тема» и пояснение «Контраст и движение берутся из настроек системы.». Переключатели контраста и движения прототипа убираются.
 - Редактор и правка руками делят `keymap.toml` через очередь службы keymap: запись меняет только свои строки, правка руками видна без перезапуска (план `keymap-editor`; [ADR-0018](adr/0018-storage-and-config.md), «Уточнено в P1.8 (планирование): настройки», «Запись» и «Файл-ссылка»).
 - Общие параметры P1.8: строка «Рабочая область», видимость левой, правой и нижней зон рабочей области панели и «Показывать внимание других воркспейсов» (`workspaces.cross_attention`). Выбор оформления — `appearance.theme`. Разделы «Агенты», «Шаблоны prompt», «Аккаунты», «Терминал» и строка «Спрашивать при выходе» скрыты до своих шагов (решение владельца).
 - На главной воркспейса «Настройки» не открываются: строка статуса показывает «Рабочая область не открыта» (решение владельца).
+
+### Итог плана `settings-panel`
+
+- **Хранение.** `settings.toml` в каталоге конфигурации профиля с параметрами `appearance.theme` и `workspaces.cross_attention`: чистый crate `shellio-settings` (разбор с диагностикой, правка текста на `toml_edit`), служба настроек с очередью, записью только своего ключа, правами `0700` и `0600`, файлом-ссылкой и отказами `settings_unreadable` и `settings_write_failed`, общее наблюдение `config_watch.rs` для `settings.toml` и `keymap.toml`. Запросы `query.settings`, `settings.set`, `settings.reload`, `settings.subscribe` и CLI `shellioctl config list|get|set|reload`, протокол 10, `ui.prefs` удалён. Поток 16 больше не теряет выбор оформления, настройка внимания других воркспейсов хранится в файле.
+- **Панель.** Плагин `settings` (один на приложение) с разделами «Общие» и «Оформление» во всех четырёх зонах, `Space ,`, `Cmd-,` и пункт «Настройки…» меню приложения, отказ на главной воркспейса. Компоненты `Toggle`, `Radio`, `Chip` и `Caption` в `shellio-appkit`, строка `ItemList` с переключателем или радио-кнопкой, проекции настроек и зон и намерения `settings.set`, `layout.toggle.*`, `workbench.switcher` в контракте вида.
+- **Рубеж.** `make check` — код 0, 2667 тестов. Приёмочный проход — 15 обязательных проверок `pass`, `voiceover-read` — `not_run`, наведение на трёх целях наблюдено. Восьмой сценарий `settings.sh` — 21 обязательный пункт `pass`. `make e2e` в окружении исполнителя (AeroSpace, окно `dndmode`) останавливался на предусловии, сценарии судились копиями на встроенном экране. Из семи новых состояний сверки пять `pass`, `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек `chip.1`…`chip.3` (999 паспорта против 10 продукта), передача владельцу `.backlog/settings-chip-radius-999-fails-conformance.md`. Критерий «пункты `conform-*` новых состояний — `pass`» не выполнен, правило «Готовность при коде 3» остаётся. Выводы — разделы «Уточнено в P1.8: настройки» [ADR-0018](adr/0018-storage-and-config.md), [ADR-0007](adr/0007-control-api.md), [ADR-0008](adr/0008-plugin-system.md), [ADR-0010](adr/0010-input-and-navigation.md), [ADR-0021](adr/0021-testing.md), [ADR-0025](adr/0025-workspaces-and-project-catalog.md) и [ADR-0037](adr/0037-prototype-conformance.md).
+- **Остаток.** В низкой части не помещающийся предпросмотр «Оформления» скрыт, а не прокручивается (`.backlog/settings-appearance-preview-not-scrollable-in-low-part.md`). Ссылка `keymap.toml` в никуда читается без диагностики (`.backlog/keymap-dangling-link-reads-without-diagnostic.md`), сообщение ссылки `settings.toml` в никуда говорит о прежних настройках при действующих умолчаниях (`.backlog/settings-dangling-link-message-says-previous-settings.md`). Лидер `,` теперь получает диагностику (`.backlog/comma-leader-refused-by-settings-key.md`).
+
+Передачи плану [`keymap-editor`](plans/20261203-keymap-editor.md):
+
+- раздел «Клавиши» и строка «Клавиши навигации» раздела «Общие» — в модель плагина `settings` и в таблицу мира сцены `prototype/js/plugins/settings.js`; справка `?`; отметка строки P1.8 дорожной карты;
+- запись `keymap.toml` из приложения — очередью службы keymap по правилам «Запись» и «Файл-ссылка» ([ADR-0018](adr/0018-storage-and-config.md), «Уточнено в P1.8 (планирование): настройки»); общее наблюдение `ConfigWatch` уже следит за целью ссылки;
+- правило готовности `make e2e` и не-`pass`, которые этот план оставил, — [ADR-0021](adr/0021-testing.md), «Уточнено в P1.8: настройки», «Готовность при коде 3»; широкие состояния начинают подготовку шагом `HideZone` правой зоны, рецепты зон закрепляют панель шагом `Focus`.
 
 ### Границы
 

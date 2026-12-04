@@ -1212,7 +1212,7 @@ AX `AXSize` не делает окно шире экрана: на встрое�
 
 ## Уточнено в P1.8 (планирование): настройки
 
-Решение плана [`settings-panel`](../plans/20261203-settings-panel.md), первого из двух планов шага P1.8 [дорожной карты](../roadmap.md), принятое при планировании 2026-12-03 вместе с планом [`keymap-editor`](../plans/20261203-keymap-editor.md).
+Решение плана [`settings-panel`](../plans/completed/20261203-settings-panel.md), первого из двух планов шага P1.8 [дорожной карты](../roadmap.md), принятое при планировании 2026-12-03 вместе с планом [`keymap-editor`](../plans/20261203-keymap-editor.md).
 Слой команд и транспорт не меняются, статус остаётся `Proposed` до P2.3.
 Раздел выполняет передачи «хранение настройки внимания: P1.8» раздела «Уточнено в P1.7: навигатор» и сохранение выбора оформления раздела «Уточнено в P1.3».
 Файл, служба и правила записи записаны в [ADR-0018](0018-storage-and-config.md), плагин `settings`, проекции и намерения в [ADR-0008](0008-plugin-system.md), клавиши в [ADR-0010](0010-input-and-navigation.md), разделы «Уточнено в P1.8 (планирование): настройки».
@@ -1268,6 +1268,38 @@ AX `AXSize` не делает окно шире экрана: на встрое�
 У `query.settings` и `settings.subscribe` — CLI `config list` и `config get` и тесты через настоящий сокет при закрытом окне.
 
 Передачи: запись `keymap.toml` из приложения, `keymap.bind` и `keymap.unbind`: план `keymap-editor`; параметры разделов агентов, шаблонов prompt, аккаунтов и терминала: P2.5, P3.4, P4.1, P2.2.
+
+## Уточнено в P1.8: настройки
+
+Вывод плана [`settings-panel`](../plans/completed/20261203-settings-panel.md), первого из двух планов шага P1.8 [дорожной карты](../roadmap.md), по `make check`, приёмочному проходу исполнителя (задача 26) и формальному рубежу 2026-12-05 (задача 27).
+Слой команд и транспорт не меняются, статус остаётся `Proposed` до P2.3.
+Передачи «хранение настройки внимания: P1.8» и сохранение выбора оформления раздела «Уточнено в P1.3» выполнены.
+
+Подтверждено:
+
+- тестами `make check` (`target/runs/20261203-settings-panel/task-27/check.log`, код 0): запросы `settings` через настоящий сокет при закрытом окне, подписка до `owner_leaving`, коды отказов и `unavailable` по сроку службы (`crates/shellio-control/tests/settings.rs`); `shellioctl config …` отдельным процессом у владельца без окна (`apps/shellio/tests/owner.rs`, `shellioctl_config_calls_work_without_a_window`); ответ после применения снимка главным потоком (`owner::tests::settings_answer_after_the_main_thread_applied_the_snapshot`, `appearance_change_writes_once_and_answers_after_application`); эталоны провода без `ui.prefs`;
+- настоящим владельцем: пункты `config-cli`, `cross-attention`, `open`, `open-section` и `write-refused` копии `settings.sh` (`target/e2e/settings/20261205-013000-33735/`) — `pass`; каждая ячейка копии `conformance.sh` переключает тему через `ui.appearance.*` и шаг `cross_attention` через `config set` без ожидания квитанции.
+
+### Протокол
+
+`PROTOCOL` 9 поднят задачей 6 (вид запроса `settings`, коды `settings_unreadable`, `settings_write_failed`, `invalid_argument`), `PROTOCOL` 10 — задачей 8 (удаление `ui.prefs`).
+
+### Форма, которую раздел планирования не задавал
+
+- Провод — `crates/shellio-control/src/settings.rs`. Имя параметра и значение провод не разбирает: неизвестный параметр и `"sepia"` доходят до владельца и получают `invalid_argument`, а не `malformed_request`. Сервер получил порт `SettingsHandler` (`Server::start_with_services`), срок ожидания службы — 3 с.
+- `settings.set` считается повторяемым: то же значение даёт тот же файл.
+- «Ответ после применения» строится не по версии снимка, а по доставке: ответ ждёт, пока снимок, доставленный главному потоку, совпадёт с действующим снимком службы (`owner::SettingsControl`). Ответ `ui.cmdline.run` с `:theme` приходит до применения, квитанция кольца — после.
+- Отказ записи `ui.appearance.*` через сокет — новый вид `UiRefusal::Settings` с прежними кодами `settings_unreadable` и `settings_write_failed`, провод не меняется.
+- `config get` неизвестного параметра — отказ `invalid_argument` самого CLI по ответу `query.settings`, код выхода 1, как у `config set`. Текст `config get` — только значение.
+- `settings.set`, `settings.reload` и `settings.subscribe` лежат в пространстве id плагина `settings` и входят в закрытый список `HOST_NAMES_IN_PLUGIN_NAMESPACES`.
+- Третье действие панели `settings.cursor {section, area, row}` без названия: курсор панели записывается в её данные только командой.
+- Выбор уже действующего оформления поколение окна не прибавляет. Код `invalid_argument` неповторяемый, код выхода 1.
+
+### Отрицательные выводы
+
+- Формального `make e2e` нет, пункты владельца наблюдались копиями без проверки оконных менеджеров ([ADR-0021](0021-testing.md), «Уточнено в P1.8: настройки»).
+
+Передачи: запись `keymap.toml` из приложения, `keymap.bind` и `keymap.unbind`: план `keymap-editor`.
 
 ## Условие пересмотра
 
