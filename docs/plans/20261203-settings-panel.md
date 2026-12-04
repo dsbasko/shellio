@@ -552,10 +552,13 @@
 - Modify: `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-appearance.json`
 
-- [ ] правка прототипа «Оформление» из таблицы; раздел продукта открыт и приведён к ней
-- [ ] состояние `settings-appearance` с рецептом; полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 18
-- [ ] дымовой прогон: рецепт `settings-appearance` исполняется на бандле до снимка
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- [x] правка прототипа «Оформление» из таблицы; раздел продукта открыт и приведён к ней
+- [x] состояние `settings-appearance` с рецептом; полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 18
+- [x] дымовой прогон: рецепт `settings-appearance` исполняется на бандле до снимка
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- три темы через `S.setAppearance` в обоих мирах, ключи `<строка>.radio`, `note.1` (`span.row-s`), `section.1`, `chip.<n>`, строка предпросмотра продолжает счёт; `Model::SHIPPED` открывает «Оформление», `CHIP_GAP` 3,5859375 по паспорту; паспорта — у перенятых меняется только `settings-center` (строка «Оформление», сдвиг номеров); дымовой прогон — рецепт и постусловия выполнены, `unjudged` пуст; рубеж с `shellio` — код 0, 723 теста ([журнал](journal/20261203-settings-panel.md), «Task 18»)
+- ⚠️ выбор строки «Оформления» — намерение `settings.set appearance.theme`, нового намерения нет: хост даёт службе то же изменение, что обработчик `ui.appearance.set`, равенство закрепляет тест `settings_panel_appearance_rows_give_the_ui_appearance_set_change` ([журнал](journal/20261203-settings-panel.md), «Task 18»)
+- ⚠️ пояснение и предпросмотр прототипа уходят при пустой выдаче фильтра вместе со строками, как в виде продукта задачи 15; состояние сверки этот вид не судит ([журнал](journal/20261203-settings-panel.md), «Task 18»)
 
 ### Task 19: Панель в центре (этап 4): пустая выдача фильтра
 
@@ -584,6 +587,7 @@
 ### Task 21: Рубеж поверхности «Панель в центре»
 
 Передача (из задачи 17): `conform-settings-center` дымового прогона — `fail` только на весе подписей строк контекста: `toolbar.title` и `detail.title` — 500 (`ContextItem::Text`) против 400 у `K.ctx`, вслед кадр `toolbar.title`; нужна подпись обычного веса в `ContextItem` ([журнал](journal/20261203-settings-panel.md), «Task 17»).
+Передача (из задачи 18): `conform-settings-appearance` — тот же вес подписей и ещё радиус `chip.<n>` 999 (`--r-pill`) против 10 у продукта (на экране одинаково, съёмщик не приводит радиус к половине стороны) и ширина плашек «В работе» и «Готово» на 1,6 и 2,7 точки шире прототипа — ширина `Chip` с кернингом, `.backlog/crumb-chip-width-measured-with-kerning.md` ([журнал](journal/20261203-settings-panel.md), «Task 18»).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-center`, `settings-appearance`, `settings-filter-empty` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче

@@ -18,8 +18,15 @@ const LAYOUT: LayoutMetrics = LayoutMetrics {
     side_pad: 8,
 };
 
+/// Модель со скрытым «Оформлением»: признак раздела до его видимой задачи.
+const HIDDEN: Model = Model { appearance: false };
+
 fn shipped() -> DynModel {
     DynModel::new(Model::SHIPPED)
+}
+
+fn hidden() -> DynModel {
+    DynModel::new(HIDDEN)
 }
 
 fn full() -> DynModel {
@@ -114,9 +121,10 @@ fn new_panel_starts_in_the_section_list_on_general() {
 
 #[test]
 fn appearance_is_hidden_until_the_model_shows_it() {
-    assert_eq!(Model::SHIPPED.all_sections(), [SectionId::General]);
+    assert_eq!(HIDDEN.all_sections(), [SectionId::General]);
+    assert_eq!(Model::SHIPPED.all_sections(), SectionId::ALL);
     assert_eq!(Model::FULL.all_sections(), SectionId::ALL);
-    let refusal = shipped()
+    let refusal = hidden()
         .init(Some(json!({"section": "appearance"})))
         .unwrap_err();
     assert_eq!(
@@ -131,10 +139,10 @@ fn appearance_is_hidden_until_the_model_shows_it() {
             json!({"section": "appearance", "area": "content", "row": "dark"}),
         ),
     ] {
-        let refusal = shipped().command(&current, name, Some(args)).unwrap_err();
+        let refusal = hidden().command(&current, name, Some(args)).unwrap_err();
         assert_eq!(refusal.reason, SECTION_UNKNOWN, "{name}");
     }
-    let refusal = shipped()
+    let refusal = hidden()
         .reopen(&current, Some(json!({"section": "appearance"})))
         .unwrap_err();
     assert_eq!(refusal.reason, SECTION_UNKNOWN);
@@ -590,11 +598,8 @@ fn list_moves_walk_the_sections_and_reset_the_row() {
     );
     // Раздел курсора не прошёл фильтр: вниз ставит курсор на первый показанный.
     assert_eq!(model.step(&at_general, &facts, "оф", Move::Down), down);
-    // В поставке один раздел: движения курсор не меняют.
-    assert_eq!(
-        Model::SHIPPED.step(&at_general, &facts, "", Move::Down),
-        at_general
-    );
+    // Без «Оформления» один раздел: движения курсор не меняют.
+    assert_eq!(HIDDEN.step(&at_general, &facts, "", Move::Down), at_general);
     assert_eq!(
         model.step(&at_general, &facts, "яяя", Move::Down),
         at_general
@@ -890,7 +895,7 @@ fn layout_fixtures_and_all_sixteen_pairs_pass_the_contract() {
             });
         }
     }
-    for model in [shipped(), full()] {
+    for model in [hidden(), shipped()] {
         for state in [
             State::list(SectionId::General),
             State::content(SectionId::General).with_row(RowId::Cross),

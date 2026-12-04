@@ -49,8 +49,9 @@ pub const PREVIEW_SUB: &str = "Тема применяется сразу ко �
 const PREVIEW_ID: &str = "preview";
 /// Поле строки плашек (`.pad`).
 pub const PREVIEW_PAD: f64 = 12.0;
-/// Промежуток плашек: пробел между плашками строки `.pad`.
-pub const CHIP_GAP: f64 = 4.0;
+/// Промежуток плашек: пробел между плашками строки `.pad` кеглем `t-body`, замер паспорта
+/// `settings-appearance`.
+pub const CHIP_GAP: f64 = 3.585_937_5;
 /// Отступ заголовка `.sec` сверху (`margin-top: 4px`).
 pub const SECTION_MARGIN: f64 = 4.0;
 /// Значок пустой выдачи фильтра.

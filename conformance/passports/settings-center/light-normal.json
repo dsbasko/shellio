@@ -2401,6 +2401,73 @@
       "visible": true
     },
     {
+      "ck": "zone.center.part.1.body.row.2",
+      "frame": {
+        "h": 26.000000,
+        "w": 172.000000,
+        "x": 241.000000,
+        "y": 141.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.row.2.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 68,
+        "g": 75,
+        "r": 79
+      },
+      "frame": {
+        "h": 15.000000,
+        "w": 15.000000,
+        "x": 249.500000,
+        "y": 146.500000
+      },
+      "icon": {
+        "name": "sun",
+        "size": 15.000000
+      },
+      "kind": "icon",
+      "parent": "zone.center.part.1.body.row.2",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.row.2.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 10
+          }
+        ],
+        "family": "-apple-system",
+        "size": 13.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 132.000000,
+        "x": 273.000000,
+        "y": 145.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.row.2",
+      "text": "Оформление",
+      "truncated": false,
+      "visible": true
+    },
+    {
       "ck": "zone.center.part.1.body.divider.1",
       "fill": {
         "a": 1.000000,
@@ -2474,7 +2541,7 @@
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.2",
+      "ck": "zone.center.part.1.body.row.3",
       "frame": {
         "h": 42.000000,
         "w": 747.000000,
@@ -2486,7 +2553,7 @@
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.2.icon",
+      "ck": "zone.center.part.1.body.row.3.icon",
       "color": {
         "a": 1.000000,
         "b": 68,
@@ -2504,11 +2571,11 @@
         "size": 15.000000
       },
       "kind": "icon",
-      "parent": "zone.center.part.1.body.row.2",
+      "parent": "zone.center.part.1.body.row.3",
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.2.label",
+      "ck": "zone.center.part.1.body.row.3.label",
       "color": {
         "a": 1.000000,
         "b": 37,
@@ -2535,13 +2602,13 @@
       },
       "kind": "text",
       "line_height": 18.000000,
-      "parent": "zone.center.part.1.body.row.2",
+      "parent": "zone.center.part.1.body.row.3",
       "text": "Рабочая область",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.2.sub",
+      "ck": "zone.center.part.1.body.row.3.sub",
       "color": {
         "a": 1.000000,
         "b": 90,
@@ -2568,13 +2635,13 @@
       },
       "kind": "text",
       "line_height": 14.000000,
-      "parent": "zone.center.part.1.body.row.2",
+      "parent": "zone.center.part.1.body.row.3",
       "text": "orbit / feature-sso",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.3",
+      "ck": "zone.center.part.1.body.row.4",
       "frame": {
         "h": 42.000000,
         "w": 747.000000,
@@ -2586,7 +2653,7 @@
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.3.label",
+      "ck": "zone.center.part.1.body.row.4.label",
       "color": {
         "a": 1.000000,
         "b": 37,
@@ -2613,13 +2680,13 @@
       },
       "kind": "text",
       "line_height": 18.000000,
-      "parent": "zone.center.part.1.body.row.3",
+      "parent": "zone.center.part.1.body.row.4",
       "text": "Левая зона",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.3.sub",
+      "ck": "zone.center.part.1.body.row.4.sub",
       "color": {
         "a": 1.000000,
         "b": 90,
@@ -2646,13 +2713,13 @@
       },
       "kind": "text",
       "line_height": 14.000000,
-      "parent": "zone.center.part.1.body.row.3",
+      "parent": "zone.center.part.1.body.row.4",
       "text": "Показана",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.3.toggle",
+      "ck": "zone.center.part.1.body.row.4.toggle",
       "fill": {
         "a": 1.000000,
         "b": 140,
@@ -2664,124 +2731,6 @@
         "w": 30.000000,
         "x": 1131.000000,
         "y": 169.000000
-      },
-      "kind": "plate",
-      "line_width": 0.000000,
-      "parent": "zone.center.part.1.body.row.3",
-      "radius": 9.000000,
-      "visible": true
-    },
-    {
-      "ck": "zone.center.part.1.body.row.3.toggle.knob",
-      "fill": {
-        "a": 1.000000,
-        "b": 255,
-        "g": 255,
-        "r": 255
-      },
-      "frame": {
-        "h": 14.000000,
-        "w": 14.000000,
-        "x": 1145.000000,
-        "y": 171.000000
-      },
-      "kind": "plate",
-      "line_width": 0.000000,
-      "parent": "zone.center.part.1.body.row.3.toggle",
-      "radius": 7.000000,
-      "visible": true
-    },
-    {
-      "ck": "zone.center.part.1.body.row.4",
-      "frame": {
-        "h": 42.000000,
-        "w": 747.000000,
-        "x": 422.000000,
-        "y": 199.000000
-      },
-      "kind": "container",
-      "parent": "zone.center.part.1.body",
-      "visible": true
-    },
-    {
-      "ck": "zone.center.part.1.body.row.4.label",
-      "color": {
-        "a": 1.000000,
-        "b": 37,
-        "g": 41,
-        "r": 43
-      },
-      "font": {
-        "faces": [
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 11
-          }
-        ],
-        "family": "-apple-system",
-        "size": 13.000000,
-        "weight": 400.000000
-      },
-      "frame": {
-        "h": 18.000000,
-        "w": 693.000000,
-        "x": 430.000000,
-        "y": 204.000000
-      },
-      "kind": "text",
-      "line_height": 18.000000,
-      "parent": "zone.center.part.1.body.row.4",
-      "text": "Правая зона",
-      "truncated": false,
-      "visible": true
-    },
-    {
-      "ck": "zone.center.part.1.body.row.4.sub",
-      "color": {
-        "a": 1.000000,
-        "b": 90,
-        "g": 97,
-        "r": 102
-      },
-      "font": {
-        "faces": [
-          {
-            "custom": false,
-            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
-            "glyphs": 6
-          }
-        ],
-        "family": "-apple-system",
-        "size": 11.000000,
-        "weight": 400.000000
-      },
-      "frame": {
-        "h": 14.000000,
-        "w": 693.000000,
-        "x": 430.000000,
-        "y": 222.000000
-      },
-      "kind": "text",
-      "line_height": 14.000000,
-      "parent": "zone.center.part.1.body.row.4",
-      "text": "Скрыта",
-      "truncated": false,
-      "visible": true
-    },
-    {
-      "ck": "zone.center.part.1.body.row.4.toggle",
-      "fill": {
-        "a": 1.000000,
-        "b": 207,
-        "g": 214,
-        "r": 218
-      },
-      "frame": {
-        "h": 18.000000,
-        "w": 30.000000,
-        "x": 1131.000000,
-        "y": 211.000000
       },
       "kind": "plate",
       "line_width": 0.000000,
@@ -2800,8 +2749,8 @@
       "frame": {
         "h": 14.000000,
         "w": 14.000000,
-        "x": 1133.000000,
-        "y": 213.000000
+        "x": 1145.000000,
+        "y": 171.000000
       },
       "kind": "plate",
       "line_width": 0.000000,
@@ -2815,7 +2764,7 @@
         "h": 42.000000,
         "w": 747.000000,
         "x": 422.000000,
-        "y": 241.000000
+        "y": 199.000000
       },
       "kind": "container",
       "parent": "zone.center.part.1.body",
@@ -2845,17 +2794,135 @@
         "h": 18.000000,
         "w": 693.000000,
         "x": 430.000000,
-        "y": 246.000000
+        "y": 204.000000
       },
       "kind": "text",
       "line_height": 18.000000,
       "parent": "zone.center.part.1.body.row.5",
-      "text": "Нижняя зона",
+      "text": "Правая зона",
       "truncated": false,
       "visible": true
     },
     {
       "ck": "zone.center.part.1.body.row.5.sub",
+      "color": {
+        "a": 1.000000,
+        "b": 90,
+        "g": 97,
+        "r": 102
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 6
+          }
+        ],
+        "family": "-apple-system",
+        "size": 11.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 693.000000,
+        "x": 430.000000,
+        "y": 222.000000
+      },
+      "kind": "text",
+      "line_height": 14.000000,
+      "parent": "zone.center.part.1.body.row.5",
+      "text": "Скрыта",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.row.5.toggle",
+      "fill": {
+        "a": 1.000000,
+        "b": 207,
+        "g": 214,
+        "r": 218
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 30.000000,
+        "x": 1131.000000,
+        "y": 211.000000
+      },
+      "kind": "plate",
+      "line_width": 0.000000,
+      "parent": "zone.center.part.1.body.row.5",
+      "radius": 9.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.row.5.toggle.knob",
+      "fill": {
+        "a": 1.000000,
+        "b": 255,
+        "g": 255,
+        "r": 255
+      },
+      "frame": {
+        "h": 14.000000,
+        "w": 14.000000,
+        "x": 1133.000000,
+        "y": 213.000000
+      },
+      "kind": "plate",
+      "line_width": 0.000000,
+      "parent": "zone.center.part.1.body.row.5.toggle",
+      "radius": 7.000000,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.row.6",
+      "frame": {
+        "h": 42.000000,
+        "w": 747.000000,
+        "x": 422.000000,
+        "y": 241.000000
+      },
+      "kind": "container",
+      "parent": "zone.center.part.1.body",
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.row.6.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 11
+          }
+        ],
+        "family": "-apple-system",
+        "size": 13.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 693.000000,
+        "x": 430.000000,
+        "y": 246.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.center.part.1.body.row.6",
+      "text": "Нижняя зона",
+      "truncated": false,
+      "visible": true
+    },
+    {
+      "ck": "zone.center.part.1.body.row.6.sub",
       "color": {
         "a": 1.000000,
         "b": 90,
@@ -2882,13 +2949,13 @@
       },
       "kind": "text",
       "line_height": 14.000000,
-      "parent": "zone.center.part.1.body.row.5",
+      "parent": "zone.center.part.1.body.row.6",
       "text": "Показана",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.5.toggle",
+      "ck": "zone.center.part.1.body.row.6.toggle",
       "fill": {
         "a": 1.000000,
         "b": 140,
@@ -2903,12 +2970,12 @@
       },
       "kind": "plate",
       "line_width": 0.000000,
-      "parent": "zone.center.part.1.body.row.5",
+      "parent": "zone.center.part.1.body.row.6",
       "radius": 9.000000,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.5.toggle.knob",
+      "ck": "zone.center.part.1.body.row.6.toggle.knob",
       "fill": {
         "a": 1.000000,
         "b": 255,
@@ -2923,12 +2990,12 @@
       },
       "kind": "plate",
       "line_width": 0.000000,
-      "parent": "zone.center.part.1.body.row.5.toggle",
+      "parent": "zone.center.part.1.body.row.6.toggle",
       "radius": 7.000000,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.6",
+      "ck": "zone.center.part.1.body.row.7",
       "frame": {
         "h": 42.000000,
         "w": 747.000000,
@@ -2940,7 +3007,7 @@
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.6.label",
+      "ck": "zone.center.part.1.body.row.7.label",
       "color": {
         "a": 1.000000,
         "b": 37,
@@ -2967,13 +3034,13 @@
       },
       "kind": "text",
       "line_height": 18.000000,
-      "parent": "zone.center.part.1.body.row.6",
+      "parent": "zone.center.part.1.body.row.7",
       "text": "Показывать внимание других воркспейсов",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.6.sub",
+      "ck": "zone.center.part.1.body.row.7.sub",
       "color": {
         "a": 1.000000,
         "b": 90,
@@ -3000,13 +3067,13 @@
       },
       "kind": "text",
       "line_height": 14.000000,
-      "parent": "zone.center.part.1.body.row.6",
+      "parent": "zone.center.part.1.body.row.7",
       "text": "Число у переключателя: агент ждёт ответа или упал запуск. Названия только в его списке",
       "truncated": false,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.6.toggle",
+      "ck": "zone.center.part.1.body.row.7.toggle",
       "fill": {
         "a": 1.000000,
         "b": 207,
@@ -3021,12 +3088,12 @@
       },
       "kind": "plate",
       "line_width": 0.000000,
-      "parent": "zone.center.part.1.body.row.6",
+      "parent": "zone.center.part.1.body.row.7",
       "radius": 9.000000,
       "visible": true
     },
     {
-      "ck": "zone.center.part.1.body.row.6.toggle.knob",
+      "ck": "zone.center.part.1.body.row.7.toggle.knob",
       "fill": {
         "a": 1.000000,
         "b": 255,
@@ -3041,7 +3108,7 @@
       },
       "kind": "plate",
       "line_width": 0.000000,
-      "parent": "zone.center.part.1.body.row.6.toggle",
+      "parent": "zone.center.part.1.body.row.7.toggle",
       "radius": 7.000000,
       "visible": true
     },
@@ -3517,7 +3584,7 @@
   "validity": {
     "cell": "light-normal",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "6c5b8232ba5ab8eeb4e7ac976b12c898200d800c8a40c7557d318750de837ee7",
+    "prototype": "cdf1a020a3bed6234d6f0366496a91512aea230cdaa04025680d17820eb48bce",
     "recipe": "f5b76ef70a8209bf20d428399921d903baae7d5c580ac5fa7f69c27795137210",
     "scene": "0680ee8e0ee2d268a0f3f72d659f34911898dc14942da00758d7ce38c7c48ea5",
     "schema": 9

@@ -9301,6 +9301,34 @@ mod tests {
         }
     }
 
+    /// Строка раздела «Оформление» панели настроек — намерение `settings.set appearance.theme` —
+    /// даёт службе то же изменение, что `ui.appearance.set` того же выбора (ADR-0008).
+    #[test]
+    fn settings_panel_appearance_rows_give_the_ui_appearance_set_change() {
+        use plugin_settings::model::{Facts, SectionId, rows};
+        let rows = rows(SectionId::Appearance, &Facts::default());
+        assert_eq!(rows.len(), AppearanceChoice::ALL.len());
+        for choice in AppearanceChoice::ALL {
+            let theme = theme_of_choice(choice);
+            let row = rows
+                .iter()
+                .find(|row| row.id.id() == theme.as_str())
+                .unwrap();
+            let intent = intents::action_intent(row.ask.intent, &row.ask.args, None).unwrap();
+            let HostIntent::Settings(action) = intent else {
+                panic!("{choice:?}: {intent:?}");
+            };
+            let SettingsJob::Change(change) = settings_job(action) else {
+                panic!("{choice:?}: не изменение");
+            };
+            assert_eq!(
+                Some(change),
+                appearance_change(UiCommand::AppearanceSet(choice)),
+                "{choice:?}"
+            );
+        }
+    }
+
     /// Число внимания других воркспейсов и разбор поповера читают `workspaces.cross_attention`
     /// действующего снимка настроек: без снимка и с выключенным параметром разбор пуст, включение
     /// даёт число, выключение его снимает.

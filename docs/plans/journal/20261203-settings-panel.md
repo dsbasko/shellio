@@ -504,3 +504,42 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 ### Рубеж
 
 `check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance shellio-appkit plugin-projects"`, код 0, 663 теста: `shellio-appkit` и его потребитель `ItemRow` `plugin-projects` добавлены за правку `item_list.rs`. `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 18
+
+### Прототип
+
+- `settings.js`: `SECTIONS_P18 = ['general', 'appearance']`. Строки раздела «Оформление» в обоих мирах — «Системная тема» (`appearanceSystem`), «Светлая тема» (`sun`), «Тёмная тема» (`moon`): радио-кнопка — `S.appearance() === <тема>`, действие `theme` зовёт `S.setAppearance`. Переключатели «Увеличить контраст» и «Уменьшить движение» и действия `contrast` и `motion` убраны в обоих мирах; `S.st.prefs` разделом больше не читается.
+- Ключи по `inspect_keyed` вида: радио-кнопка — хвост-функция `radio(on)(ck)` с ключом `<строка>.radio` (`trailCk: false`, как у переключателя); пояснение — `note.1` на `span.row-s` в `.pad` с `display:flex`: элемент `span` даёт тип `Text` (`cdp::kind_of`, `p` и `div` — `Container`), строка флекса держит высоту `--lh-cap` и ширину текста, как `Caption` вида `Note`; заголовок — `K.sec(…, '', section.1)` → `section.1.title`; плашки — `chip.1`…`chip.3` с `.label`; строка предпросмотра — `row.<n>` продолжением счёта строк тела.
+- Решение исполнителя: пояснение и блок предпросмотра стоят под строками раздела и при пустой выдаче фильтра уходят вместе с ними (`id === 'appearance' && list.length`). Так уже делал вид продукта задачи 15; прототип прежде оставлял блок и под пустой выдачей. Пустую выдачу «Оформления» состояние сверки не судит (`settings-filter-empty` задачи 19 — своё состояние), правка выравнивает прототип и продукт без исключения; отвергнуто — двигать пустое состояние продукта над блоком предпросмотра ради вида, который никто не судит.
+
+### Продукт
+
+- `Model::SHIPPED.appearance = true`: раздел открыт в поставке. Тесты скрытого раздела переведены на модель `Model { appearance: false }` (`HIDDEN` в тестах модели), признак остаётся для будущих разделов.
+- `CHIP_GAP` 4 → 3,5859375: ширина пробела между плашками строки `.pad` по частичному паспорту (`chip.2.x − (chip.1.x + chip.1.w)` = `chip.3.x − (chip.2.x + chip.2.w)` = 3,5859375 во всех ячейках). Остальная геометрия блока совпала со структурой вида задачи 15: строки 28, пояснение 12 + 14 + 12, отступ 4 и заголовок 30, полоса плашек 12 + 20 + 12, строка в фокусе 36.
+- ⚠️ путь выбора строки «Оформления» (передача задачи 13): ADR-0008 «Выбор строки раздела «Оформление» проходит обработчик `ui.appearance.set`». Нового намерения нет: закрытый список правила «Путь от вида к службе» называет только `settings.set`, переключение зоны и переключатель; строка шлёт `settings.set` с `appearance.theme`, хост разбирает его `intents::action_intent` в `HostIntent::Settings`, а `settings_job` даёт то же `SettingsChange::Set(AppearanceTheme, Theme(…))`, что `appearance_change(UiCommand::AppearanceSet(…))` обработчика `ui.appearance.*`; дальше один путь — `submit_settings` службы настроек. Равенство закрепляет тест `window_ui::tests::settings_panel_appearance_rows_give_the_ui_appearance_set_change` по трём строкам модели. Отвергнуто: новое намерение `ui.appearance.set` в `shellio-plugin-api` — расширение закрытого списка и ADR-0008 ради уже совпадающего изменения.
+
+### Реестр и рецепт
+
+- `settings-appearance` (P1.8, `layout`, `p17`) за `settings-center`; назначение `settings` × центр — `recipes = ["settings-center", "settings-appearance"]`; пять списков исключений, где стоит `settings-center` (кнопки окна, начало кнопки воркспейса, тела и значки демо, карточка терминала), дополнены.
+- Рецепт: `hide_zone right`, `key "Space ,"`, `key "j"`, `key "l"`; постусловие — как у `settings-center`. Выбор оформления ячейки равен её теме (`conformance.js:400`, `ui appearance` в `conformance.sh`): выбрана «Светлая тема» или «Тёмная тема».
+
+### Паспорта
+
+`passports-partial.log` — частичный съём `settings-appearance`: четыре ячейки, два съёма совпали, инвентарь — отказ на устаревших штампах остальных состояний (ожидаемо до полного пересъёма). `passports.log` — полный `make passports`, код 0, набор и `inventory.json` опубликованы. `passport-diff.txt` (сравнение с HEAD без `validity`): содержимое изменилось только у `settings-center` — колонка разделов получила строку «Оформление» (`row.2`), строки содержимого сдвинулись на номер (`row.3`…`row.7`, маски значков вслед); новые — четыре паспорта `settings-appearance`; у остальных перенятых — только штампы. Это перечень раздела «Сверка с прототипом» для задачи 18.
+
+### Дымовой прогон
+
+`make bundle` — `bundle.log`, код 0 (после правки `CHIP_GAP`). `smoke-conformance.sh` — копия текущего `scripts/e2e/conformance.sh` с теми же тремя отличиями, что в задаче 17 (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`, `STATES=(settings-appearance)`), запуск через `with-latin-input.sh`, `smoke.log`, каталог `target/e2e/conformance/20261204-192549-52519/`.
+
+- Рецепт исполнен на бандле до снимка: «окно 1180×720, шагов рецепта 4, постусловия выполнены». Отчёты ячеек (`conform-settings-appearance/<ячейка>/2.report.json`): `unjudged` пуст во всех четырёх, недостающего наблюдения нет.
+- `conform-settings-appearance` — `fail`, 11 расхождений в каждой ячейке, передача задаче 21:
+  - шрифт и вслед кадр `toolbar.title` и `detail.title` — 500 против 400 (передача задачи 17, та же причина: `ContextItem::Text`);
+  - радиус `chip.1`…`chip.3` — 999 у прототипа (`--r-pill`) против 10 у продукта: на экране оба — полукруг высоты 20, CSS ограничивает радиус половиной стороны, а съёмщик пишет заданное значение; правка — радиус плашки продукта или приведение радиуса к половине стороны в съёмщике (`cdp.rs`), решает задача 21;
+  - кадры `chip.2`, `chip.3` и их `.label` — ширина подписи продукта 54 и 42 против 52,4 и 39,3 у прототипа, отсюда сдвиг следующей плашки (1,6 и 2,7 точки): ширина `Chip` меряется по строке с кернингом и округляется — пункт `.backlog/crumb-chip-width-measured-with-kerning.md`; `chip.1` в допуске.
+- В `dark-high` ещё три — заливка `zone.bottom.part.1::after` и маски значков вкладки нижней зоны: те же, что в задаче 17, нижняя зона сцены, не тело настроек.
+- Пояснение `note.1`, заголовок `section.1.title`, радио-кнопки строк, строки `row.3`…`row.6` и промежуток плашек после правки `CHIP_GAP` расхождений не дали.
+
+### Рубеж
+
+`check-fast-1.log` — код 2: `shellio-conformance` `tests/repo.rs` (`inventory_matches_prototype`, `registry_passports_are_valid`) — паспорта устарели, рубеж шёл параллельно полному пересъёму. После пересъёма `check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance shellio"`, код 0, 723 теста: `shellio` добавлен за тест пути «Оформления» в `window_ui.rs`. `Cargo.lock` не менялся: `make check-spikes` не нужен.

@@ -626,7 +626,7 @@ pub struct Model {
 
 impl Model {
     /// Модель поставки.
-    pub const SHIPPED: Self = Self { appearance: false };
+    pub const SHIPPED: Self = Self { appearance: true };
     /// Модель со всеми разделами.
     pub const FULL: Self = Self { appearance: true };
 

@@ -501,9 +501,9 @@ fn row_click_moves_the_cursor_to_the_row_and_changes_it() {
         s.press_section("appearance"),
         [cursor(SECTION, json!({"id": "appearance"}))]
     );
-    // Скрытый раздел поставки не открывается.
-    let mut shipped = screen(Model::SHIPPED, State::list(SectionId::General));
-    assert_eq!(shipped.press_section("appearance"), []);
+    // Скрытый признаком модели раздел не открывается.
+    let mut hidden = screen(Model { appearance: false }, State::list(SectionId::General));
+    assert_eq!(hidden.press_section("appearance"), []);
 }
 
 #[test]
@@ -674,12 +674,18 @@ fn rows_carry_the_icon_title_sub_and_control_of_the_model() {
             .collect::<Vec<_>>(),
         [("general", Some("sliders")), ("appearance", Some("sun"))]
     );
-    // Поставка показывает только «Общие».
+    // Поставка показывает оба раздела, модель со скрытым «Оформлением» — только «Общие».
+    let at = geometry(Zone::Left, 300.0, 600.0);
     let shipped = face_at(
         &screen(Model::SHIPPED, State::list(SectionId::General)),
-        &geometry(Zone::Left, 300.0, 600.0),
+        &at,
     );
-    assert_eq!(shipped.sections, [SectionId::General]);
+    assert_eq!(shipped.sections, SectionId::ALL);
+    let hidden = face_at(
+        &screen(Model { appearance: false }, State::list(SectionId::General)),
+        &at,
+    );
+    assert_eq!(hidden.sections, [SectionId::General]);
     assert_eq!(face.sections_bar().label, SECTIONS_TITLE);
     assert_eq!(face.content_bar().label, "Общие");
 }

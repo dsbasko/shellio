@@ -6,7 +6,7 @@
   ];
   // Мир сцены сверки показывает только построенные продуктом разделы и строки: остальные приходят
   // со своими шагами. Демо-мир показывает все.
-  const SECTIONS_P18 = ['general'];
+  const SECTIONS_P18 = ['general', 'appearance'];
   const ROWS_ABSENT_P18 = ['quit', 'keys'];
   const shown = () => S.st.scene ? sections.filter((s) => SECTIONS_P18.includes(s[0])) : sections;
   W.settings = W.settings || {};
@@ -28,10 +28,12 @@
   if (launchAgent) S.launchAgent = (profile, ...args) => launchAgent({ ...profile, flags: effective(profile, S.project().id), override: profile.override || {} }, ...args);
   const field = (label, options, autofocus = false) => `<label class="form-l">${esc(label)}${K.field(options).replace(autofocus ? '<input' : '<unused', '<input data-autofocus')}</label>`;
   const note = (text) => `<p class="row-s">${esc(text)}</p>`;
+  const APPEARANCE_NOTE = 'Контраст и движение берутся из настроек системы.';
   // Ключ сверки тела `p.geo.ck`: строки обоих списков — `row.<n>` одним счётом сверху вниз через
   // колонки, переключатель строки — `<строка>.toggle` с ручкой; хвост с ключом строки отдаёт строка.
   const at = (p, part) => { const body = p.geo && p.geo.ck; return body ? `${body}.${part}` : undefined; };
   const toggle = (on) => (ck) => K.toggle(on, { ck: ck && `${ck}.toggle` });
+  const radio = (on) => (ck) => K.radio(on, { ck: ck && `${ck}.radio` });
   const label = (text, ck) => `<span${ck ? ` data-ck="${ck}"` : ''}>${text}</span>`;
   const noRows = (p, title) => { const ck = at(p, 'empty'); return K.empty({ ck, title, actions: K.btn('Сбросить фильтр', { do: 'clearFilter', ck: ck && `${ck}.action.1` }) }); };
   const focusField = (p, bind) => requestAnimationFrame(() => {
@@ -50,7 +52,6 @@
   }
   function rows(p) {
     const pr = project(p);
-    const prefs = S.st.prefs;
     let out = [];
     switch (section(p)[0]) {
       case 'general':
@@ -62,12 +63,9 @@
           { id: 'keys', title: 'Клавиши навигации', sub: 'Настроить команды и последовательности', icon: 'keys', do: 'section', arg: 'keys' },
         ].filter((r) => !S.st.scene || !ROWS_ABSENT_P18.includes(r.id)); break;
       case 'appearance':
-        out = [
-          { id: 'dark', title: 'Тёмная тема', icon: 'moon', trail: K.radio(prefs.theme === 'dark'), do: 'theme', arg: 'dark' },
-          { id: 'light', title: 'Светлая тема', icon: 'sun', trail: K.radio(prefs.theme === 'light'), do: 'theme', arg: 'light' },
-          { id: 'contrast', title: 'Увеличить контраст', sub: 'Более заметные границы и вторичный текст', trail: K.toggle(prefs.contrast), do: 'contrast' },
-          { id: 'motion', title: 'Уменьшить движение', sub: 'Отключить анимацию и переходы', trail: K.toggle(prefs.motion), do: 'motion' },
-        ]; break;
+        // Контраст и движение берутся из настроек системы: своих переключателей у раздела нет.
+        out = [['system', 'Системная тема', 'appearanceSystem'], ['light', 'Светлая тема', 'sun'], ['dark', 'Тёмная тема', 'moon']]
+          .map(([theme, title, icon]) => ({ id: theme, title, icon, trail: radio(S.appearance() === theme), do: 'theme', arg: theme })); break;
       case 'agents':
         out = [...(pr ? [{ id: 'project', title: 'Проект для переопределения', sub: pr.title, icon: 'folder', do: 'nextProject' }] : []), ...W.profiles.map((profile) => ({ id: profile.id, title: profile.title, sub: `${profile.command} ${effective(profile, pr ? pr.id : '') || ''}`.trim(), trail: profile.default ? K.chip('По умолчанию') : '', icon: 'agent', do: 'editProfile', arg: profile.id }))]; break;
       case 'prompts':
@@ -236,7 +234,12 @@
     p.state.row = S.clamp(p.state.row, 0, Math.max(0, list.length - 1));
     const rowHtml = list.map((r, i) => { const ck = at(p, `row.${first + i + 1}`); return K.row({ k: r.id, ck, title: esc(r.title), sub: r.sub ? esc(r.sub) : '', icon: r.icon, trail: typeof r.trail === 'function' ? r.trail(ck) : r.trail, trailCk: typeof r.trail !== 'function', on: i === p.state.row && p.state.area === 'content', quiet: S.focused() !== p, do: 'activate', arg: r.id, tall: geo.size !== 'ShortBar' }); }).join('');
     let before = ''; let after = '';
-    if (id === 'appearance') after = `${K.sec('Предпросмотр темы')}${K.pad(`${K.chip('Выбрано', { tone: 'info' })} ${K.chip('В работе', { tone: 'wait' })} ${K.chip('Готово', { tone: 'ok' })}`)}${K.row({ title: 'Строка в фокусе', sub: 'Тема применяется сразу ко всему приложению', on: true, quiet: true })}`;
+    // Пояснение и предпросмотр стоят под строками раздела и уходят вместе с ними при пустой выдаче
+    // фильтра; строка предпросмотра продолжает счёт строк тела.
+    if (id === 'appearance' && list.length) {
+      const chip = (n, text, tone) => K.chip(text, { tone, ck: at(p, `chip.${n}`) });
+      after = `<div class="pad" style="display:flex;white-space:nowrap">${label(APPEARANCE_NOTE, at(p, 'note.1')).replace('<span', '<span class="row-s"')}</div>${K.sec('Предпросмотр темы', '', at(p, 'section.1'))}${K.pad(`${chip(1, 'Выбрано', 'info')} ${chip(2, 'В работе', 'wait')} ${chip(3, 'Готово', 'ok')}`)}${K.row({ ck: at(p, `row.${first + list.length + 1}`), title: 'Строка в фокусе', sub: 'Тема применяется сразу ко всему приложению', on: true, quiet: true })}`;
+    }
     if (id === 'agents') before = K.pad('Флаги проекта заменяют глобальные целиком. Пустое переопределение запускает агента без глобальных флагов.');
     if (id === 'prompts') {
       before = K.pad(`${field('Шаблон сообщения коммита', { bind: 'prompt', value: W.settings.promptDraft, rows: geo.size === 'ShortBar' ? 4 : 10 })}${note('Diff из index передаётся вместе с шаблоном. После проверки сохраните изменения.')}`);
@@ -291,9 +294,7 @@
       activate: { title: '', menu: false, run: activate },
       switchWorkbench: { title: 'Переключить рабочую область', when: (p) => inSection(p, 'general'), run: () => S.switcher() },
       toggleZone: { title: '', menu: false, run: (p, zone) => S.toggleZone(zone) },
-      theme: { title: '', menu: false, run: (p, theme) => { S.setTheme(theme); } },
-      contrast: { title: 'Переключить контраст', when: (p) => inSection(p, 'appearance'), run: () => S.setPref('contrast', !S.st.prefs.contrast) },
-      motion: { title: 'Переключить уменьшение движения', when: (p) => inSection(p, 'appearance'), run: () => S.setPref('motion', !S.st.prefs.motion) },
+      theme: { title: '', menu: false, run: (p, theme) => S.setAppearance(theme) },
       nextProject: { title: 'Следующий проект для переопределения', when: (p) => inSection(p, 'agents'), run: (p) => { const ids = S.projectsIn(S.st.route.ws).filter((x) => !x.removedAt).map((x) => x.id); p.state.project = ids[(ids.indexOf(project(p).id) + 1) % ids.length]; S.render(); } },
       editProfile: { title: 'Изменить профиль агента', when: (p) => inSection(p, 'agents') && currentRow(p) && currentRow(p).id !== 'project', run: (p, id) => editProfile(p, id || (currentRow(p) || {}).id) },
       editPrompt: { title: 'Редактировать шаблон', key: 'e', when: (p) => inSection(p, 'prompts'), hint: 'Изменить', run: (p) => { p.state.area = 'content'; S.render(); focusField(p, 'prompt'); } },
