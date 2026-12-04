@@ -392,12 +392,17 @@
 - Create: `scripts/e2e/settings.sh`
 - Modify: `Makefile`, `scripts/e2e/codes.sh`, `docs/build.md`
 
-- [ ] каркас восьмого сценария по образцу `navigator.sh` (подготовка, этапы `STAGE` и `DONE_STAGE`, `result.json`, уборка) и его место в `make e2e` после `navigator.sh`
-- [ ] пункты `persist-appearance`, `hot-reload`, `symlink-file`, `bad-file`, `bad-value`, `unknown-key`, `write-keeps-file`, `write-creates`, `write-refused`, `config-cli`, `cross-attention`; прогон `settings.sh`: пункты задачи `pass`
-- [ ] `docs/build.md`, пункт `make e2e`: восьмой сценарий
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+- [x] каркас восьмого сценария по образцу `navigator.sh` (подготовка, этапы `STAGE` и `DONE_STAGE`, `result.json`, уборка) и его место в `make e2e` после `navigator.sh`
+- [x] пункты `persist-appearance`, `hot-reload`, `symlink-file`, `bad-file`, `bad-value`, `unknown-key`, `write-keeps-file`, `write-creates`, `write-refused`, `config-cli`, `cross-attention`; прогон `settings.sh`: пункты задачи `pass`
+- [x] `docs/build.md`, пункт `make e2e`: восьмой сценарий
+- [x] рубеж `make check-fast PKGS="shellio-e2e"`
+- `scripts/e2e/settings.sh`: 21 пункт матрицы, 11 этапа 2 обязательны; прогон копии без проверки оконных менеджеров (AeroSpace запущен) — код 0, 11 `pass` (`target/e2e/settings/20261204-153337-11868/`); рубеж — код 0, 190 тестов ([журнал](journal/20261203-settings-panel.md), «Task 9»)
+- ⚠️ `crates/shellio-e2e/tests/codes.rs` поправлен вне списка файлов (восемь сценариев рецепта, каркас `settings.sh` без бандла), `scripts/e2e/codes.sh` не тронут: сценарии он не перечисляет ([журнал](journal/20261203-settings-panel.md), «Task 9»)
 
 ### Task 10: Рубеж поверхности «Хранение настроек»
+
+Передача: `settings.sh` — восьмой сценарий цели после `navigator.sh`; `write-creates` исполняется первым, `config-cli` — последним. Причина `causes set` перезапуск не переживает: `cross-attention` ставит её снова.
+Передача: под `with-latin-input.sh` источник ввода однажды вернулся к русскому за время сборки `shellioctl` (код 1 на предусловии до первого пункта), повтор без правок прошёл ([журнал](journal/20261203-settings-panel.md), «Task 9»).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапа 2 `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче

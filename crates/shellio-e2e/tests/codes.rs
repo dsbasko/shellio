@@ -116,10 +116,25 @@ fn target_code_of_seven_scenarios_includes_the_seventh() -> Result<()> {
     Ok(())
 }
 
-/// Рецепт `e2e` запускает семь сценариев в порядке матрицы: каждый следующий — за проверкой
-/// `next` кода предыдущего, итог — `combine` всех семи кодов.
+/// Восемь сценариев цели: код восьмого (`settings.sh`) входит в итог по тому же порядку, а без
+/// него итог считается по семи запущенным.
 #[test]
-fn makefile_runs_seven_scenarios_in_order() -> Result<()> {
+fn target_code_of_eight_scenarios_includes_the_eighth() -> Result<()> {
+    assert_eq!(combine(&["0", "0", "0", "0", "0", "0", "0", "0"])?, "0");
+    assert_eq!(combine(&["0", "0", "0", "0", "0", "0", "0", "3"])?, "3");
+    assert_eq!(combine(&["0", "0", "0", "0", "0", "0", "0", "1"])?, "1");
+    assert_eq!(combine(&["0", "0", "0", "0", "3", "0", "3", "0"])?, "3");
+    assert_eq!(combine(&["0", "0", "0", "0", "0", "0", "3", "1"])?, "1");
+    // Седьмой сценарий с кодом 1 восьмого не запускает: итог — по семи кодам.
+    assert_eq!(codes(&["next", "1"])?.1, "1");
+    assert_eq!(combine(&["0", "0", "0", "0", "3", "0", "1"])?, "1");
+    Ok(())
+}
+
+/// Рецепт `e2e` запускает восемь сценариев в порядке матрицы: каждый следующий — за проверкой
+/// `next` кода предыдущего, итог — `combine` всех восьми кодов.
+#[test]
+fn makefile_runs_eight_scenarios_in_order() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let makefile = std::fs::read_to_string(root.join("Makefile"))?;
     for (name, script) in [
@@ -130,6 +145,7 @@ fn makefile_runs_seven_scenarios_in_order() -> Result<()> {
         ("E2E_CONFORMANCE", "conformance.sh"),
         ("E2E_KEYBOARD", "keyboard.sh"),
         ("E2E_NAVIGATOR", "navigator.sh"),
+        ("E2E_SETTINGS", "settings.sh"),
     ] {
         let line = format!("{name} := scripts/e2e/{script}\n");
         assert!(makefile.contains(&line), "нет переменной {name}");
@@ -157,7 +173,9 @@ fn makefile_runs_seven_scenarios_in_order() -> Result<()> {
         "$(E2E_KEYBOARD) ||",
         "$(E2E_CODES) next $$sixth",
         "$(E2E_NAVIGATOR) ||",
-        "$(E2E_CODES) combine $$first $$second $$third $$fourth $$fifth $$sixth $$seventh)",
+        "$(E2E_CODES) next $$seventh",
+        "$(E2E_SETTINGS) ||",
+        "$(E2E_CODES) combine $$first $$second $$third $$fourth $$fifth $$sixth $$seventh $$eighth)",
         "exit $$code",
     ];
     let mut from = 0;
@@ -289,13 +307,13 @@ fn conformance_pass_item_carries_four_passed_cells() -> Result<()> {
     Ok(())
 }
 
-/// Каркас седьмого сценария `navigator.sh`: без бандла — ошибка исполнения с кодом 1 до первого
-/// пункта, а `result.json` со всеми пунктами матрицы записан и проходит разбор.
-#[test]
-fn navigator_scenario_writes_result_json_without_a_bundle() -> Result<()> {
+/// Каркас сценария без бандла: ошибка исполнения с кодом 1 до первого пункта, а `result.json` со
+/// всеми пунктами матрицы (`items` — их число) записан и проходит разбор. Текст `result.json`
+/// возвращается для проверок сценария.
+fn scenario_without_a_bundle(script: &str, scenario: &str, items: usize) -> Result<String> {
     let dir = tempfile::tempdir()?;
     let output = Command::new("/bin/bash")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/e2e/navigator.sh"))
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../scripts/e2e/{script}")))
         .arg(dir.path().join("none.app"))
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -306,11 +324,41 @@ fn navigator_scenario_writes_result_json_without_a_bundle() -> Result<()> {
     std::fs::write(&log, &output.stdout)?;
     let (_, result, _) = codes(&["result", &log.to_string_lossy()])?;
     let text = std::fs::read_to_string(&result)?;
-    assert!(text.contains("\"scenario\": \"navigator\""), "{text}");
+    assert!(
+        text.contains(&format!("\"scenario\": \"{scenario}\"")),
+        "{text}"
+    );
     assert!(text.contains("нет бандла"), "{text}");
-    assert_eq!(text.matches("\"status\": \"not_run\"").count(), 36);
+    assert_eq!(text.matches("\"status\": \"not_run\"").count(), items);
     let (code, _, stderr) = codes(&["check", &result])?;
     assert_eq!(code, 0, "{stderr}");
     std::fs::remove_dir_all(Path::new(&result).parent().ok_or("нет каталога прогона")?)?;
+    Ok(text)
+}
+
+/// Каркас седьмого сценария `navigator.sh`.
+#[test]
+fn navigator_scenario_writes_result_json_without_a_bundle() -> Result<()> {
+    scenario_without_a_bundle("navigator.sh", "navigator", 36)?;
+    Ok(())
+}
+
+/// Каркас восьмого сценария `settings.sh`: 21 пункт матрицы плана `settings-panel`, обязательны
+/// только 11 пунктов этапа 2.
+#[test]
+fn settings_scenario_writes_result_json_without_a_bundle() -> Result<()> {
+    let text = scenario_without_a_bundle("settings.sh", "settings", 21)?;
+    assert_eq!(text.matches("\"required\": true").count(), 11, "{text}");
+    for item in [
+        "persist-appearance",
+        "write-refused",
+        "cross-attention",
+        "zones",
+    ] {
+        assert!(
+            text.contains(&format!("\"item\": \"{item}\"")),
+            "{item}: {text}"
+        );
+    }
     Ok(())
 }

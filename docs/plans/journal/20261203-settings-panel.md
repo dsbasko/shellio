@@ -163,3 +163,30 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 Первые два рубежа упали на литералах версии 9: `hello_must_come_first` (`tests/server.rs`, ответ `hello`) и `errors_match_goldens` (эталон `error.protocol_mismatch.json`) — оба подняты до 10, `cargo test -p shellio-control` — все `ok`.
 
 Рубеж: `make check-fast PKGS="shellio shellio-control shellioctl shellio-conformance shellio-e2e"` — код 0, 1129 тестов (`target/runs/20261203-settings-panel/task-8/check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 9
+
+`scripts/e2e/settings.sh` — восьмой сценарий по образцу `navigator.sh`: каркас (разбор аргументов, `ITEMS`/`STAGE`/`DONE_STAGE`, `record`, `conclude`, `write_result`, ловушки, уборка, `prepare`, `preconditions`) перенят из `navigator.sh` без изменений, кроме имени сценария и каталога прогона `target/e2e/settings/`. `ITEMS` — все 21 поведенческий пункт матрицы по порядку плана: 11 пунктов этапа 2 обязательны (`DONE_STAGE=2`), девять пунктов этапа 4 и `zones` этапа 5 получают `not_run` «пункт этапа N плана settings-panel». Порядок исполнения от порядка матрицы отличается: `write-creates` идёт первым (только тогда у профиля нет `config/`), `config-cli` — последним (закрывает окно).
+
+Пункты:
+
+- Правка руками — временный файл рядом с целью и `mv`; её ждёт опрос `config list` (`WATCH_MS` 5000). Ответы `config set`, `config reload` и `ui appearance` читаются один раз: они приходят после применения.
+- Меню — `«Вид → Оформление → <пункт>»` через System Events (свой JXA с подменю), кнопка заголовка — AXPress по подсказке «Оформление: …» (поиск по `description`, `title` и `help`), клавиша — `Cmd-Alt-t` кодом. Квитанции: меню — `ui.appearance.dark` от `menu`, кнопка — `ui.appearance.cycle` от `button`, клавиша — `ui.appearance.cycle` от `key`.
+- «Файл не тронут» судится подписью inode, временем правки и `cksum`. «Окно с первого кадра» — первое чтение `ui.window` после ready-hello без опроса: выбор и светлота `dark`.
+- `write-keeps-file` судит построчное сравнение: изменилась ровно строка своего ключа, комментарий в ней на месте; `unknown-key` — точное совпадение байтов с ожидаемым текстом.
+- `cross-attention`: причина `causes set` живёт в памяти владельца и перезапуск не переживает (прогон 3: «причина … не пережила перезапуск, ставлю её снова»). Сценарий читает `shellioctl causes` и при отсутствии ставит причину снова: после перезапуска судится сохранённая настройка — внимание в первом чтении `ui.window` и число 1 на кнопке при той же причине.
+- Строка статуса показывает одну находку; `bad-value` и `unknown-key` судят `diagnostics` (`kind:line`) из `query.settings`.
+
+Выборы вне буквы плана:
+
+- `crates/shellio-e2e/tests/codes.rs` вне списка файлов задачи: рубеж `PKGS="shellio-e2e"` гоняет именно его. Добавлены `target_code_of_eight_scenarios_includes_the_eighth`, `settings_scenario_writes_result_json_without_a_bundle` (21 `not_run`, 11 обязательных); тест рецепта переименован в `makefile_runs_eight_scenarios_in_order` и проверяет `next $$seventh`, `$(E2E_SETTINGS)` и `combine` восьми кодов; каркас без бандла вынесен в общий помощник.
+- `scripts/e2e/codes.sh` не тронут: сценарии он не перечисляет, `combine` и `next` от их числа не зависят. Правило «Место сценария» исполнено рецептом цели в `Makefile`.
+- Нечитаемый TOML даёт находку `unreadable` со строкой ошибки разбора (`unreadable:1`), ссылка в никуда — без строки: первый прогон ждал `unreadable:-` для обоих и упал на `bad-file`; ожидание стало шаблоном `unreadable:[0-9]*` для текста и `unreadable:-` для ссылки.
+
+Прогоны (AeroSpace запущен, pid 46478; исполнитель его не выключает, как в плане `status-line-v2`): копия сценария `task-9/settings-nowm.sh` с абсолютным `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)` под `scripts/e2e/with-latin-input.sh`. Бандл — `make bundle` на HEAD задачи 8 (`bundle.log`).
+
+- `run-1.log` — код 1 до первого пункта: предусловие прочитало `RussianWin` через 16 с после выбора ABC обёрткой (сборка `shellioctl`); повтор без правок источник прочитал верно.
+- `run-2.log` (`target/e2e/settings/20261204-153244-9493/`) — `bad-file` `fail` и ошибка исполнения в `write-refused`: ожидание `unreadable:-` (выше).
+- `run-3.log` (`target/e2e/settings/20261204-153337-11868/`, копия `result-3.json`) — код 0: 11 пунктов этапа 2 `pass`, 10 пунктов этапов 4 и 5 `not_run`; `codes.sh check` — код 0.
+
+Рубеж: первый `make check-fast PKGS="shellio-e2e"` — код 2 на `cargo fmt --check` (`codes.rs`, `check-fast-1.log`); после `cargo fmt` — `task-9/check-fast.log`.
