@@ -810,3 +810,35 @@ AeroSpace запущен, исполнитель его не выключает 
 - `settings-3.log` (`target/e2e/settings/20261205-002624-36420/`, код 3): с порядком строк из списка выбор внизу дошёл до `config list` (`light`, затем `dark`), но радио-кнопок строк `system` и `dark` (затем `light`) в окне нет — список показывает одну строку. `zones` — `fail` только внизу на радио-кнопках, остальные 20 пунктов `pass`. Пункт не ослаблялся: панель обязана быть удобной в каждой зоне, а одна строка из трёх — нет. Исправление в продукте — задача 25.
 - Вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — тест каркаса ждал 20 обязательных пунктов и `zones` необязательным; `docs/build.md` — описание пункта `zones` в абзаце `settings.sh`.
 - `check-fast.log` — `make check-fast PKGS="shellio-e2e"` после последних правок сценария, код 0, 190 тестов (`check-fast-1.log`…`check-fast-3.log` — прогоны после промежуточных правок, все код 0).
+
+## Task 25
+
+Итерация 2026-12-05, 00:28–01:20. Сырые данные — `target/runs/20261203-settings-panel/task-25/`: `head` (`1de9511e`), `check-fast-1.log` и `check-fast-2.log`, `check.log`, `e2e-1.log`, `e2e-1.code`, `e2e-1.start`, `make-copies.py` и копии `*-nowm.sh` текущих `scripts/e2e/*.sh`, `copies.sh`, `copies.times`, журналы копий `*-1.log`, `cmp.py`. Среда та же, что в задачах 21.1–24: встроенный экран, AeroSpace (pid 46478), `dndmode`.
+
+### «Оформление» в низкой части
+
+- Правка — `frames` в `plugins/settings/src/view.rs`: строки раздела получают свою полную высоту (`rows.min(room)`), а не остаток после пояснения и предпросмотра; пояснение и блок предпросмотра (заголовок, плашки, «Строка в фокусе» — одним блоком) встают под строками, только если помещаются целиком, иначе их кадр `None`, часть скрыта и в `ui.inspect` не входит. Когда строки и всё под ними помещаются, кадры прежние: центр 936×606 и правая зона 370×606 не меняются (сверка `settings-appearance` и `settings-right` — те же расхождения радиуса, что в задачах 21.1 и 23). `Heights::extras` больше не нужен и удалён.
+- Тест `low_appearance_keeps_its_rows_and_hides_what_does_not_fit`: внизу 936×200 — список высотой трёх строк, пояснение есть, предпросмотра нет; 936×90 — строки во всё место под строкой контекста, пояснения и плашек нет; каждый показанный кадр ниже строк и внутри высоты, блок предпросмотра — всё или ничего.
+- На бандле (`target/e2e/settings/20261205-003535-70116/zones/bottom/cursor-content-light-1.after.stdout`): внизу 936×200 `content` — 755×78, видимы `system`, `light`, `dark` с радио-кнопками, `note` 755×38 под ними, узлов предпросмотра нет.
+- Остаток: у прототипа строки, пояснение и предпросмотр прокручиваются одним `K.scroll`, в продукте не помещающийся предпросмотр скрыт и прокруткой не открывается — общего прокручиваемого контейнера в `shellio-appkit` нет. Пункт `.backlog/settings-appearance-preview-not-scrollable-in-low-part.md`.
+- Отвергнуто: прокручиваемый контейнер тела в `shellio-appkit` — новый компонент с `unsafe` и своей раскладкой, в итерацию рубежа не помещается; размещение предпросмотра за краем тела без скрытия — кадры вне места панели.
+
+### Радиус `Chip`
+
+Не трогался: третий вариант слоя не пробовался, съёмщик `cdp.rs`, паспорта и допуски не менялись (правило плана). `conform-settings-appearance` и `conform-settings-right` — `fail` только на `radius` `chip.1`…`chip.3` 999 против 10 в четырёх ячейках; решение владельца — `.backlog/settings-chip-radius-999-fails-conformance.md`.
+
+### Прогоны
+
+- `check-fast-1.log` — `fail` нового теста: при высоте 120 три строки по 26 точек помещаются (78 из 86), высота теста сменена на 90; `check-fast-2.log` — `make check-fast PKGS="plugin-settings"`, код 0, 49 тестов.
+- `check.log` — `make check`, код 0, 2667 тестов.
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`, код 2): бандл собран заново с правкой (`Compiling plugin-settings`, подпись `Shellio Dev`), `single-instance.sh` — код 0 (`target/e2e/single-instance/20261205-003442-55968/`), `appkit.sh` — код 1 на предусловии AeroSpace, остальные не запускались — как в задачах 10 и 21.1.
+- Первый запуск копий фоновой подоболочкой (`*-detached.log`, `copies-detached.times`) отказал на предусловии «make e2e запущен не из приложения терминала»: процесс потерял предка-терминал. Копии перезапущены из оболочки инструмента по одной; каталоги `*-detached` в вердикт не входят.
+- Копии на бандле прогона `make e2e`, база — копии задачи 21.1 (журнал, «Task 21.1»), сравнение `cmp.py`:
+  - `settings-nowm.sh` (`target/e2e/settings/20261205-003535-70116/`) — код 0, 21 обязательный пункт `pass`, `zones` — `pass`.
+  - `conformance-nowm.sh` (`target/e2e/conformance/20261205-003711-80068/`) — код 1: 72 пункта, `pass` 64, `fail` 7, `not_run` 1 (`voiceover-speech`). Семь новых: `conform-settings-center`, `-filter-empty`, `-left`, `-left-content`, `-bottom` — `pass` в четырёх ячейках; `-appearance` и `-right` — `fail` радиуса (выше). Перенятые — без изменения статусов против базы: `conform-workbench-switcher` — перенятый `fail` ADR-0037 (`tabs.tab.1::after` `underline`), четыре `conform-palette-*` — та же ошибка исполнения окном 20 процесса Dock (PID 88702).
+  - `keyboard-nowm.sh` (`target/e2e/keyboard/20261205-004847-42899/`) — код 3, как в базе: не-`pass` — перенятый `fail` ADR-0037 `palette-latency` и необязательные `not_run` `exit-chord-hid`, `folder-drop-hid`.
+  - `navigator-nowm.sh` (`target/e2e/navigator/20261205-010029-80799/`), `appkit-nowm.sh` (`target/e2e/appkit/20261205-010328-93484/`), `plugins-nowm.sh` (`target/e2e/plugins/20261205-010631-5701/`), `layout-nowm.sh` (`target/e2e/layout/20261205-010855-11005/`) — код 0, как в базе; `cmp.py` расхождений статусов и причин не нашёл. Каталоги — `dirs.txt`.
+
+### Вывод
+
+Пункты этапов 2, 4 и 5 — все 21 `pass`, `zones` — `pass` после правки раскладки. Из семи новых `conform-*` пять `pass`, `conform-settings-appearance` и `conform-settings-right` — `fail` радиуса плашек, ждут решения владельца. Перенятые — как в базе предусловий (задача 21.1). Формальный `make e2e` не дошёл до сценариев из-за AeroSpace — вердикт по копиям.

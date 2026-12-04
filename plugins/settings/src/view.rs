@@ -577,17 +577,6 @@ impl Heights {
             empty: empty_block_height(false, lines.body, None, 1),
         }
     }
-
-    /// Высота пояснения и блока предпросмотра под строками.
-    #[must_use]
-    pub fn extras(&self) -> f64 {
-        self.note
-            + SECTION_MARGIN
-            + self.section
-            + 2.0 * PREVIEW_PAD
-            + CHIP_HEIGHT
-            + self.preview_row
-    }
 }
 
 /// Межстрочные интервалы темы.
@@ -621,7 +610,7 @@ pub struct Frames {
 /// Раскладка тела шириной `width` и высотой `height`: колонка разделов шириной колонки раскладки,
 /// линия и содержимое рядом, вглубь — одна колонка во всю ширину. В колонке строка контекста
 /// сверху, под ней список или пустая выдача; в «Оформлении» под строками — пояснение, заголовок
-/// предпросмотра, плашки и строка в фокусе.
+/// предпросмотра, плашки и строка в фокусе, если помещаются.
 #[must_use]
 pub fn frames(face: &Face, heights: Heights, width: f64, height: f64) -> Frames {
     let width = width.max(0.0);
@@ -661,18 +650,24 @@ pub fn frames(face: &Face, heights: Heights, width: f64, height: f64) -> Frames 
         } else if face.extras() {
             #[expect(clippy::cast_precision_loss, reason = "строк раздела единицы")]
             let rows = face.rows.len() as f64 * heights.content_row;
-            let list = rows.min((room - heights.extras()).max(0.0));
+            // Строки важнее пояснения и предпросмотра: в низкой части они не сжимаются, а то, что
+            // под ними не помещается целиком, скрыто. Предпросмотр — один блок.
+            let list = rows.min(room);
             frames.content = Some(Frame::new(content_x, bar, content_width, list));
+            let place = |y: f64, height: f64| Frame::new(content_x, y, content_width, height);
             let mut y = bar + list;
-            let mut next = |height: f64, margin: f64| {
-                let frame = Frame::new(content_x, y + margin, content_width, height);
-                y += margin + height;
-                Some(frame)
-            };
-            frames.note = next(heights.note, 0.0);
-            frames.preview_title = next(heights.section, SECTION_MARGIN);
-            frames.chips = next(2.0 * PREVIEW_PAD + CHIP_HEIGHT, 0.0);
-            frames.preview_row = next(heights.preview_row, 0.0);
+            if y + heights.note <= height {
+                frames.note = Some(place(y, heights.note));
+                y += heights.note;
+                let title = y + SECTION_MARGIN;
+                let chips = title + heights.section;
+                let row = chips + 2.0 * PREVIEW_PAD + CHIP_HEIGHT;
+                if row + heights.preview_row <= height {
+                    frames.preview_title = Some(place(title, heights.section));
+                    frames.chips = Some(place(chips, 2.0 * PREVIEW_PAD + CHIP_HEIGHT));
+                    frames.preview_row = Some(place(row, heights.preview_row));
+                }
+            }
         } else {
             frames.content = Some(Frame::new(content_x, bar, content_width, room));
         }

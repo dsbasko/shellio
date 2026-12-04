@@ -328,6 +328,55 @@ fn appearance_puts_the_note_and_the_preview_under_its_rows() {
 }
 
 #[test]
+fn low_appearance_keeps_its_rows_and_hides_what_does_not_fit() {
+    let state = content(SectionId::Appearance, RowId::Dark);
+    for (at, rows_fit) in [
+        (geometry(Zone::Bottom, 936.0, 200.0), true),
+        (geometry(Zone::Bottom, 936.0, 90.0), false),
+    ] {
+        let (face, placed) = frames_at(&screen(Model::FULL, state), &at);
+        let heights = Heights::of(LINES, &face);
+        let list = placed.content.unwrap();
+        assert_eq!(list.y, CONTEXT_HEIGHT, "{at:?}");
+        let rows = if rows_fit {
+            3.0 * heights.content_row
+        } else {
+            at.height - CONTEXT_HEIGHT
+        };
+        assert_eq!(list.height, rows, "{at:?}");
+        let parts = [
+            placed.note,
+            placed.preview_title,
+            placed.chips,
+            placed.preview_row,
+        ];
+        for frame in parts.iter().flatten() {
+            assert!(frame.y >= list.y + list.height, "{at:?} {frame:?}");
+            assert!(frame.y + frame.height <= at.height, "{at:?} {frame:?}");
+        }
+        let block = [placed.preview_title, placed.chips, placed.preview_row];
+        assert!(
+            block.iter().all(Option::is_some) || block.iter().all(Option::is_none),
+            "{at:?} {block:?}"
+        );
+        if block[0].is_some() {
+            assert!(placed.note.is_some(), "{at:?}");
+        }
+    }
+    let (_, low) = frames_at(
+        &screen(Model::FULL, state),
+        &geometry(Zone::Bottom, 936.0, 200.0),
+    );
+    assert!(low.note.is_some());
+    assert_eq!(low.preview_row, None);
+    let (_, tiny) = frames_at(
+        &screen(Model::FULL, state),
+        &geometry(Zone::Bottom, 936.0, 90.0),
+    );
+    assert_eq!((tiny.note, tiny.chips), (None, None));
+}
+
+#[test]
 fn chips_stand_in_the_pad_one_after_another() {
     let band = Frame::new(181.0, 200.0, 400.0, 44.0);
     assert_eq!(
