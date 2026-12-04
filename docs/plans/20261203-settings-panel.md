@@ -568,9 +568,11 @@
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-filter-empty.json`
 
-- [ ] состояние `settings-filter-empty` с рецептом; `make passports STATES="settings-filter-empty"`
-- [ ] дымовой прогон: рецепт исполняется на бандле до снимка
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- [x] состояние `settings-filter-empty` с рецептом; `make passports STATES="settings-filter-empty"`
+- [x] дымовой прогон: рецепт исполняется на бандле до снимка
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- рецепт — `hide_zone right`, `key "Space ,"`, `key "l"`, `filter "zzz"`: пустая выдача содержимого «Общие» с ключом `empty` («Ничего не найдено», `empty.action.1` «Сбросить фильтр»), колонка разделов полная; назначение `settings` × центр и пять списков исключений дополнены; частичный съём — четыре ячейки, два съёма совпали, перенятые паспорта не менялись; дымовой прогон — рецепт и постусловия выполнены, `unjudged` пуст; рубеж — код 0 ([журнал](journal/20261203-settings-panel.md), «Task 19»)
+- ⚠️ форма пустого состояния не приведена в этой задаче, `plugins/settings/src/` не менялся: значок `EmptyState` и блок по центру места (330 точек) против блока 90 сверху без значка у `K.empty` — правка `shellio-appkit` вне списка файлов, расхождения сверки устраняет «Рубеж» по правилу «Сверка — в «Рубеже»»; передача задаче 21 ([журнал](journal/20261203-settings-panel.md), «Task 19»)
 
 ### Task 20: Панель в центре (этап 4): пункты `settings.sh`
 
@@ -588,6 +590,7 @@
 
 Передача (из задачи 17): `conform-settings-center` дымового прогона — `fail` только на весе подписей строк контекста: `toolbar.title` и `detail.title` — 500 (`ContextItem::Text`) против 400 у `K.ctx`, вслед кадр `toolbar.title`; нужна подпись обычного веса в `ContextItem` ([журнал](journal/20261203-settings-panel.md), «Task 17»).
 Передача (из задачи 18): `conform-settings-appearance` — тот же вес подписей и ещё радиус `chip.<n>` 999 (`--r-pill`) против 10 у продукта (на экране одинаково, съёмщик не приводит радиус к половине стороны) и ширина плашек «В работе» и «Готово» на 1,6 и 2,7 точки шире прототипа — ширина `Chip` с кернингом, `.backlog/crumb-chip-width-measured-with-kerning.md` ([журнал](journal/20261203-settings-panel.md), «Task 18»).
+Передача (из задачи 19): `conform-settings-filter-empty` — тот же вес подписей и форма пустого состояния: у продукта лишний узел `empty.icon` и блок `empty` по центру места (755×330, заголовок на `y` 267), у прототипа блок 755×90 от верха содержимого без значка (заголовок на 131, кнопка на 163); правка из двух частей — место высотой блока от плагина (`plugins/settings/src/view.rs:653` отдаёт всё место под строкой контекста) и `EmptyState` без значка (`crates/shellio-appkit/src/empty_state.rs:179` центрирует блок в месте и всегда отводит место значку) ([журнал](journal/20261203-settings-panel.md), «Task 19»).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-center`, `settings-appearance`, `settings-filter-empty` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче

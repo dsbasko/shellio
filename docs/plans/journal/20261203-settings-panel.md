@@ -543,3 +543,33 @@ CLI: `shellioctl config list [--follow]`, `config get <параметр>`, `conf
 ### Рубеж
 
 `check-fast-1.log` — код 2: `shellio-conformance` `tests/repo.rs` (`inventory_matches_prototype`, `registry_passports_are_valid`) — паспорта устарели, рубеж шёл параллельно полному пересъёму. После пересъёма `check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance shellio"`, код 0, 723 теста: `shellio` добавлен за тест пути «Оформления» в `window_ui.rs`. `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 19
+
+### Реестр и рецепт
+
+- `settings-filter-empty` (P1.8, `layout`, `p17`) за `settings-appearance`; назначение `settings` × центр — `recipes = ["settings-center", "settings-appearance", "settings-filter-empty"]`; пять списков исключений, где стоят `settings-center` и `settings-appearance`, дополнены.
+- Рецепт: `hide_zone right`, `key "Space ,"`, `key "l"`, `filter "zzz"`; постусловие — как у `settings-center`. `l` в широком представлении переводит курсор в содержимое «Общие», фильтр в области содержимого фильтрует строки, а колонка разделов остаётся полной (`sectionList` прототипа фильтрует разделы только в области списка). Пустая выдача содержимого несёт ключ `empty` — «Ничего не найдено» и «Сбросить фильтр» из пункта «Сверка с прототипом». Запрос `zzz` не совпадает ни с названием, ни с подписью строк «Общие» сцены `p17`.
+- Отвергнуто: фильтр в списке разделов — пустая выдача там «Раздел не найден», а таблица состояний судит «Ничего не найдено».
+
+### Паспорта
+
+`passports.log` — `make passports STATES="settings-filter-empty"`, код 0: четыре ячейки, два съёма совпали, набор и инвентарь опубликованы; `git status` — перенятые паспорта и `inventory.json` не менялись. Тело паспорта: `toolbar`, `row.1` «Общие», `row.2` «Оформление», `divider.1`, `detail.toolbar` «Общие», `empty` 755×90 на `y` 115, `empty.title` «Ничего не найдено» на 131, `empty.action.1` «Сбросить фильтр» на 163; значка у пустого состояния нет.
+
+### Дымовой прогон
+
+`make bundle` — `bundle.log`, код 0. `smoke-conformance.sh` — копия текущего `scripts/e2e/conformance.sh` с теми же тремя отличиями, что в задачах 17 и 18 (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`, `STATES=(settings-filter-empty)`), запуск через `with-latin-input.sh`, `smoke.log`, каталог `target/e2e/conformance/20261204-222248-85474/`.
+
+- Рецепт исполнен на бандле до снимка: «окно 1180×720, шагов рецепта 4, постусловия выполнены». Отчёты ячеек: `unjudged` пуст во всех четырёх, недостающего наблюдения нет.
+- `conform-settings-filter-empty` — `fail`, 8 расхождений в каждой ячейке, передача задаче 21:
+  - шрифт `toolbar.title` и `detail.title` — 500 против 400 и вслед кадр `toolbar.title` (передача задачи 17, `ContextItem::Text`);
+  - форма пустого состояния (передача задачи 15): узел продукта `empty.icon` без элемента паспорта; `empty` — 755×330 (всё место под строкой контекста) против 755×90, заголовок, кнопка и её подпись ниже на 136 точек: плагин отдаёт компоненту всё место под строкой контекста (`view.rs:653`), `empty_state.rs:179` ставит блок по центру этого места и всегда отводит место значку, `K.empty` без `icon` значка не рисует, а `.empty` стоит от верха прокрутки.
+- В `dark-high` расхождений нижней зоны задач 17 и 18 в этот раз нет.
+
+### Решение
+
+Форма пустого состояния не правится в этой задаче: нужны место высотой блока от плагина и `EmptyState` без значка — правка `shellio-appkit` вне списка файлов задачи, а правило «Сверка — в «Рубеже»» отдаёт устранение расхождений задаче 21. `plugins/settings/src/` не менялся. Отвергнуто: убрать значок только в плагине — `EmptyCard.icon` обязателен, а положение блока задаёт компонент.
+
+### Рубеж
+
+`check-fast.log` — `make check-fast PKGS="plugin-settings shellio-conformance"`, код 0, 149 тестов. `Cargo.lock` не менялся: `make check-spikes` не нужен.
