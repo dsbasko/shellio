@@ -649,7 +649,17 @@
 Передача задачи 22: пункты `keys-*` и `unbind` в `settings.sh` прошли полным прогоном (код 0, 40 `pass`); оконная половина `panel command … settings.unbind` живьём подтверждена, отказ аккорда выхода приходит `core_error` с `details.reason` `keymap_exit_chord`.
 Передача задачи 21: `conform-settings-keys-left` и `-bottom` — те же 4 расхождения поля и состав строки у края зоны (`row.12.sub` слева, `row.6.icon|sub|key` внизу): `ItemList::inspect_keyed` отдаёт части целиком за границей списка видимыми ([журнал](journal/20261203-keymap-editor.md#task-21)).
 
-- [ ] `make check`
+- [x] `make check` — код 0, 2836 тестов
+- [x] расхождения дымовых прогонов задач 19–21 устранены в продукте: подпись «Найти команду» — кадр места (`Caption`, `CaptionKind::Label`), поле — вид `TextFieldKind::Labelled` (вес 500, `text-2`, заливка панели), части строк за краем списка без ключа (`ItemList::inspect_keyed_clipped`); рубеж `make check-fast PKGS="shellio-appkit plugin-settings"` — код 0, 522 теста
+- [x] дымовой прогон сверки четырёх состояний на бандле: `conform-settings-keys`, `-left`, `-bottom` — `pass`; `conform-settings-keys-search` — `fail` в `light-normal`: маска `row.6.icon` 0,53, строка залита `hover`, передача задаче 23.1; семь перенятых `settings-*` — как в базе (`appearance` и `right` — радиус `chip`)
+- ⚠️ `make e2e` в итерацию не уложился: пункт перенесён задачей 23.1 ➕ ([журнал](journal/20261203-keymap-editor.md#task-23))
+- ⚠️ `row.6.icon` в `light-normal`: строка под наведением, причина не установлена (гипотеза — перенос указателя AeroSpace `window-lazy-center`); проба с `AssumeInside` области слежения строки не помогла и откачена ([журнал](journal/20261203-keymap-editor.md#task-23))
+- ⚠️ Отсечение ключей у края подключено только в панели настроек: соответствие списка «Проектов» `CLIP_LISTS` не проверялось ([журнал](journal/20261203-keymap-editor.md#task-23))
+
+### Task 23.1: ➕ Рубеж поверхности «Раздел «Клавиши»»: `make e2e`
+
+Передача: `make check` задачи 23 — код 0 на коде её коммита; правка продукта здесь требует повторного `make check`. Дымовой прогон: `settings-keys`, `-left`, `-bottom` — `pass`, `settings-keys-search` — `fail` в `light-normal` (`row.6.icon`, строка залита `hover`, [журнал](journal/20261203-keymap-editor.md#task-23)): начать с прогона только этого состояния: записать положение указателя до увода и уводить его до шага `set_field`; если `light-normal` пройдёт — наведение переехало с видом строки через сужение списка.
+
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-keys`, `settings-keys-search`, `settings-keys-left`, `settings-keys-bottom` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче
 
 ### Task 24: Запись и конфликт (этап 5): видимый срез записи и замены

@@ -1224,6 +1224,32 @@ impl ItemList {
         }
         nodes
     }
+
+    /// [`ItemList::inspect_keyed`] списка из `CLIP_LISTS` съёмщика прототипа (`.set-list`): узел,
+    /// целиком лежащий за краем видимой области списка, теряет ключ сверки, как элемент `clipped`
+    /// паспорта. Часть строки у края зоны видна системе, но не человеку.
+    #[must_use]
+    pub fn inspect_keyed_clipped(
+        &self,
+        id: &str,
+        parent: Option<&str>,
+        ck: Option<&str>,
+    ) -> Vec<InspectNode> {
+        let mut nodes = self.inspect_keyed(id, parent, ck);
+        if let Some(seen) = nodes.first().map(|list| list.facts.frame) {
+            unkey_clipped(nodes.iter_mut().skip(1), seen);
+        }
+        nodes
+    }
+}
+
+/// Снимает ключ сверки с узлов вне видимой области списка `seen`.
+fn unkey_clipped<'a>(nodes: impl Iterator<Item = &'a mut InspectNode>, seen: Frame) {
+    for node in nodes {
+        if !crate::picker_view::in_view(node.facts.frame, seen) {
+            node.ck = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1273,6 +1299,25 @@ mod tests {
             control: Some(control),
             keys: None,
         }
+    }
+
+    /// Нижняя зона `settings-keys-bottom`: тело списка кончается у y 687, строка `row.6` видна
+    /// частью и ключ сохраняет, её значок у y 691,5 и подпись целиком за краем ключи теряют.
+    #[test]
+    fn parts_beyond_the_list_edge_lose_their_keys() {
+        let seen = Frame::new(400.0, 507.0, 520.0, 180.0);
+        let keyed = |id: &str, frame| {
+            inspect::rect_node(id, "Label", "list", 0, frame).with_ck(format!("b.{id}"))
+        };
+        let mut nodes = [
+            keyed("row.5", Frame::new(400.0, 640.0, 520.0, 36.0)),
+            keyed("row.6", Frame::new(400.0, 676.0, 520.0, 36.0)),
+            keyed("row.6.icon", Frame::new(412.0, 691.5, 15.0, 15.0)),
+            keyed("row.6.sub", Frame::new(435.0, 688.0, 200.0, 14.0)),
+        ];
+        unkey_clipped(nodes.iter_mut(), seen);
+        let keys: Vec<_> = nodes.iter().map(|node| node.ck.as_deref()).collect();
+        assert_eq!(keys, [Some("b.row.5"), Some("b.row.6"), None, None]);
     }
 
     /// Строка с подписью — 2 + 18 + 14 + 2 = 36, без подписи — не меньше `--row` 26.

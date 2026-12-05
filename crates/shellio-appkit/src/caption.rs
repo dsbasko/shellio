@@ -85,6 +85,15 @@ pub(crate) fn caption_keys(id: &str, ck: Option<&str>, kind: CaptionKind) -> Vec
     ]
 }
 
+/// Кадр текста с ключом сверки: у подписи поля — место целиком, блочная строка во всю ширину
+/// (`<span style="display:block">` внутри `.form-l`), у заголовка и заметки — набор текста.
+fn keyed_frame(kind: CaptionKind, place: Frame, typeset: Frame) -> Frame {
+    match kind {
+        CaptionKind::Label => place,
+        CaptionKind::Section | CaptionKind::Note => typeset,
+    }
+}
+
 /// Подпись на главном потоке. Владелец держит одну на место и меняет её текст.
 pub struct Caption {
     view: Retained<NSView>,
@@ -176,17 +185,9 @@ impl Caption {
         let (place, text) = (&keys[0], &keys[1]);
         let mut label = inspect::typeset_node(&text.id, text.class, id, &self.field);
         label.facts.label = Some(self.text.borrow().clone());
-        vec![
-            place.keyed(inspect::node(
-                &place.id,
-                place.class,
-                parent,
-                &self.view,
-                None,
-                None,
-            )),
-            text.keyed(label),
-        ]
+        let place_node = inspect::node(&place.id, place.class, parent, &self.view, None, None);
+        label.facts.frame = keyed_frame(self.kind, place_node.facts.frame, label.facts.frame);
+        vec![place.keyed(place_node), text.keyed(label)]
     }
 
     fn paint(&self) {
@@ -247,6 +248,17 @@ mod tests {
         assert_eq!(caption_pad(CaptionKind::Section), 12.0);
         assert_eq!(caption_pad(CaptionKind::Note), 12.0);
         assert_eq!(caption_pad(CaptionKind::Label), 0.0);
+    }
+
+    /// Паспорт `settings-keys-left`: подпись «Найти команду» — 346×18 у y 137, место подписи, а не
+    /// набор 92,5×15 у y 138,5.
+    #[test]
+    fn form_label_keys_its_whole_line_and_others_their_typeset() {
+        let place = Frame::new(249.0, 137.0, 346.0, 18.0);
+        let typeset = Frame::new(249.0, 138.5, 92.5, 15.0);
+        assert_eq!(keyed_frame(CaptionKind::Label, place, typeset), place);
+        assert_eq!(keyed_frame(CaptionKind::Note, place, typeset), typeset);
+        assert_eq!(keyed_frame(CaptionKind::Section, place, typeset), typeset);
     }
 
     #[test]

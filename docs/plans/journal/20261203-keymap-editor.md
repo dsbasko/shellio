@@ -630,3 +630,29 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — каркас `settings.sh` 40 пунктов, все обязательны, пять новых названы.
 
 Рубеж: `make check-fast PKGS="shellio-e2e"` — код 0, 194 теста (`check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 23
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-23/`: `bundle.log`, `bundle-2.log`, копия сценария `smoke-conformance.sh` (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`, `STATES` — четыре состояния раздела), `smoke-1.log` (бандл кода коммита), `smoke-2.log` (бандл с отвергнутой правкой слежения, ниже), `icon/` (вырезки значка и маски), `check-fast.log`, `check.log`. Каталоги прогонов сверки — `target/e2e/conformance/20261205-201827-52536/` и `target/e2e/conformance/20261205-202331-59402/`. Среда: AeroSpace (pid 46478) запущен, `dndmode --watch` запущен и снимкам не мешал.
+
+### Деление задачи
+
+- Рубеж задачи 8 занял почти всю итерацию без правок продукта; здесь сначала устранялись расхождения сверки. `make e2e` с копиями всех сценариев в остаток итерации не помещается: он перенесён задачей 23.1 ➕, `make check` прогнан на коде коммита.
+
+### Продукт
+
+- `body.form.label`: прототип ставит ключ на блочный `<span style="display:block">` внутри `.form-l` — строка во всю ширину блока, 346×18 у y 137 слева, 731×18 в центре. `Caption` подписи поля (`CaptionKind::Label`) отдавал кадр набора текста (92,5×15 у y 138,5). Теперь текст с ключом несёт кадр места подписи (`keyed_frame`), шрифт, цвет и обрезка — по-прежнему от текста. У заголовка и заметки — прежний кадр набора.
+- `body.form.field`: поле прототипа лежит внутри `<label class="form-l">` и наследует вес 500 и цвет `text-2`; `--surface` внутри `.panel:not(.flat)` равен `--panel`. Поля sheet (`workbench-new`, `workspace-edit`) в паспортах — 400, `text`, `surface`: общий `TextFieldKind::Field` менять нельзя. Добавлен вид `TextFieldKind::Labelled` (конструктор `TextField::labelled`): размеры и кегль `.field`, шрифт системный весом 500 (и плейсхолдер), цвет `text-2` (`ink`), заливка по основанию, как у строки фильтра (`FilterGround::Plate` — цвет панели). Раздел «Клавиши» берёт его для поля «Найти команду».
+- Состав у края зоны: `ItemList::inspect_keyed_clipped` снимает ключ с узлов, целиком лежащих за видимой областью списка (`picker_view::in_view`, правило `clipped` съёмщика прототипа), узлы остаются: `keys_rows` в `settings.sh` читает части по id. Подключён только в панели настроек (`.set-list` в `CLIP_LISTS`): список «Проектов» тоже на `ItemList`, его соответствие `CLIP_LISTS` не проверялось — общий `inspect_keyed` прежний.
+- Тесты: `labelled_field_takes_the_label_ink_and_the_plate_fill`, `form_label_keys_its_whole_line_and_others_their_typeset`, `parts_beyond_the_list_edge_lose_their_keys`, поле в подписи в тестах основания и буквальности.
+
+### Дымовой прогон
+
+- `make bundle` — код 0. `smoke-1.log` (`20261205-201827-52536`), код 3: `conform-settings-keys`, `conform-settings-keys-left`, `conform-settings-keys-bottom` — `pass` во всех ячейках (4 расхождения поля и состав у края зоны устранены); `conform-settings-keys-search` — `fail` только в `light-normal`: `row.6.icon` маска 0,5311 против 0,98, в остальных ячейках `pass`. То же значение, что в дымовом прогоне задачи 20: повторяется.
+- Причина: в снимке `light-normal` строка `row.6` («Показать или скрыть правую зону») залита цветом `hover` (228,227,220 в снимке, токен `#E8E5DF`), строка `row.4` — выбором; в `light-high` и тёмных ячейках строка не залита (`icon/sheet.png`, `icon/ln2-rows.png`). Маска паспорта та же, что у `dark-normal`, где значок проходит: паспорт верен, в продукте строка под наведением. `ui.inspect` наведение не отдаёт (у строки только `radius`), поэтому расходится лишь маска значка. Указатель уводится за окно до первого снимка (`park_pointer`, `2,980`), окно `key: true`, второй снимок тот же.
+- Гипотеза, не подтверждённая: AeroSpace владельца настроен `on-focus-changed = ['move-mouse window-lazy-center']` и переносит указатель в середину окна без событий; `ListRow::track` ставит `hover` по `pointer::inside`, а уход указателя `mouseExited:` не даёт. С геометрией суженного списка она не сходится: `row.6` лежит у y 391…433, середина окна 1180×720 (y 360) — в полосе соседней строки. Возможный путь — наведение получено на полном списке до набора запроса и переехало с видом строки, пережившим сужение (`row_views_created` 6 против 22–23 в остальных ячейках): `track` зовётся только из `tableView:didAddRowView:forRow:`. Различающая проверка для задачи 23.1: в копии записать положение указателя до увода и уводить его до шага `set_field`. Проба: область слежения строки ставилась заново с `NSTrackingAreaOptions::AssumeInside`, если указатель внутри (`smoke-2.log`, `20261205-202331-59402`) — та же маска 0,5311, правка отвергнута и откачена. Настоящий `make e2e` отказывает при запущенном оконном менеджере, поэтому влияние AeroSpace копии не исключают.
+
+- Перенятые состояния: отсечение ключей идёт по обоим спискам панели настроек, поэтому бандл кода коммита (`bundle-3.log`; бандл `bundle-2.log` нёс отвергнутую пробу) прошёл копией `smoke-inherited.sh` по семи состояниям `settings-*` плана `settings-panel` (`smoke-inherited.log`, `target/e2e/conformance/20261205-203201-71402/`), код 3: `settings-center`, `settings-filter-empty`, `settings-left`, `settings-left-content`, `settings-bottom` — `pass`; `settings-appearance` и `settings-right` — `fail` только по радиусу `chip.1`…`chip.3` 999 против 10, как в базе (`.backlog/settings-chip-radius-999-fails-conformance.md`). Пропавших узлов строк нет.
+- `make check` (`check.log`) — код 0, 2836 тестов, на коде коммита.
+
+Рубеж: `make check-fast PKGS="shellio-appkit plugin-settings"` — код 0, 522 теста (`check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.

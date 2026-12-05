@@ -1394,7 +1394,7 @@ impl SettingsView {
             // отложенная запись перебила бы набранное после неё. Уход из поля — следующим блоком.
             let query = {
                 let weak = weak.clone();
-                TextField::new(
+                TextField::labelled(
                     ctx.app,
                     theme,
                     TextFieldState {
@@ -1590,7 +1590,7 @@ impl PluginView for SettingsView {
             nodes.extend(
                 parts
                     .sections
-                    .inspect_keyed(&id("sections"), Some(&body), ck),
+                    .inspect_keyed_clipped(&id("sections"), Some(&body), ck),
             );
             rows = face.sections.len();
         }
@@ -1642,7 +1642,9 @@ impl PluginView for SettingsView {
             nodes.extend(keyed);
         }
         if placed.content.is_some() {
-            let mut list = parts.content.inspect_keyed(&id("content"), Some(&body), ck);
+            let mut list = parts
+                .content
+                .inspect_keyed_clipped(&id("content"), Some(&body), ck);
             shift_rows(&mut list, ck, rows);
             nodes.extend(list);
             rows += face.rows.len();

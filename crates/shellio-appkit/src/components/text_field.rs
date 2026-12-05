@@ -16,8 +16,9 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibility, NSControl, NSControlTextEditingDelegate, NSEvent, NSFocusRingType, NSFont,
-    NSFontAttributeName, NSForegroundColorAttributeName, NSImageView, NSLineBreakMode, NSResponder,
-    NSText, NSTextField, NSTextFieldDelegate, NSView, NSViewLayerContentsRedrawPolicy,
+    NSFontAttributeName, NSFontWeightMedium, NSForegroundColorAttributeName, NSImageView,
+    NSLineBreakMode, NSResponder, NSText, NSTextField, NSTextFieldDelegate, NSView,
+    NSViewLayerContentsRedrawPolicy,
 };
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSNotification, NSPoint, NSRange, NSRect, NSSize, NSString,
@@ -90,6 +91,10 @@ pub enum TextFieldKind {
     /// Поле формы (`.field` прототипа).
     #[default]
     Field,
+    /// Поле формы внутри подписи `.form-l` на плитке панели (поле «Найти команду» раздела
+    /// «Клавиши», `settings.js`): размеры `.field`, вес и цвет текста подписи (вес 500, `text-2`),
+    /// заливка по основанию — `--surface` внутри плитки равен цвету панели (`.panel:not(.flat)`).
+    Labelled,
     /// Строка фильтра панели (`.pfilter` прототипа): значок перед текстом, подложка поднята над
     /// плиткой — тени токена и кольцо снаружи кадра вместо линии слоя.
     Filter,
@@ -125,7 +130,7 @@ pub struct FieldMetrics {
 impl TextFieldKind {
     pub const fn metrics(self) -> FieldMetrics {
         match self {
-            TextFieldKind::Field => FieldMetrics {
+            TextFieldKind::Field | TextFieldKind::Labelled => FieldMetrics {
                 pad_x: FIELD_PAD_X,
                 pad_y: FIELD_PAD_Y,
                 icon: 0.0,
@@ -157,15 +162,15 @@ impl TextFieldKind {
         }
     }
 
-    /// Заливка подложки. У строки фильтра её задаёт основание `ground`, остальные виды красятся
-    /// цветом поверхности.
+    /// Заливка подложки. У строки фильтра и поля в подписи её задаёт основание `ground`, остальные
+    /// виды красятся цветом поверхности.
     pub const fn fill(self, colors: &Colors, ground: FilterGround) -> Srgb8 {
         match self {
             TextFieldKind::Field
             | TextFieldKind::Palette
             | TextFieldKind::Command
             | TextFieldKind::Inline => colors.surface,
-            TextFieldKind::Filter => ground.fill(colors),
+            TextFieldKind::Filter | TextFieldKind::Labelled => ground.fill(colors),
         }
     }
 
@@ -174,6 +179,7 @@ impl TextFieldKind {
     pub const fn filled(self) -> bool {
         match self {
             TextFieldKind::Field
+            | TextFieldKind::Labelled
             | TextFieldKind::Filter
             | TextFieldKind::Palette
             | TextFieldKind::Command => true,
@@ -185,7 +191,7 @@ impl TextFieldKind {
     /// текста панели: паспорт `panel-filter` несёт у `<input>` 13 точек.
     pub const fn font_size(self, theme: &AppTheme) -> f64 {
         match self {
-            TextFieldKind::Field => theme.metrics.font.tab,
+            TextFieldKind::Field | TextFieldKind::Labelled => theme.metrics.font.tab,
             TextFieldKind::Filter | TextFieldKind::Inline => theme.metrics.font.body,
             TextFieldKind::Palette => theme.metrics.font.title,
             TextFieldKind::Command => theme.metrics.font.small,
@@ -193,11 +199,16 @@ impl TextFieldKind {
     }
 
     /// Шрифт текста и плейсхолдера: у командной строки моноширинный (`font: var(--t-sm)
-    /// var(--mono)`), у остальных системный.
+    /// var(--mono)`), у поля в подписи — системный вес подписи, у остальных системный.
     fn font(self, theme: &AppTheme) -> Retained<NSFont> {
         let size = self.font_size(theme);
         match self {
             TextFieldKind::Command => crate::font::mono(size),
+            TextFieldKind::Labelled => {
+                // SAFETY: вес шрифта — неизменяемая константа AppKit.
+                let medium = unsafe { NSFontWeightMedium };
+                NSFont::systemFontOfSize_weight(size, medium)
+            }
             TextFieldKind::Field
             | TextFieldKind::Filter
             | TextFieldKind::Palette
@@ -212,7 +223,19 @@ impl TextFieldKind {
     pub const fn literal(self) -> bool {
         match self {
             TextFieldKind::Palette | TextFieldKind::Command | TextFieldKind::Inline => true,
-            TextFieldKind::Field | TextFieldKind::Filter => false,
+            TextFieldKind::Field | TextFieldKind::Labelled | TextFieldKind::Filter => false,
+        }
+    }
+
+    /// Цвет текста: поле в подписи наследует цвет подписи `.form-l`.
+    pub const fn ink(self, colors: &Colors) -> Srgb8 {
+        match self {
+            TextFieldKind::Labelled => colors.text_2,
+            TextFieldKind::Field
+            | TextFieldKind::Filter
+            | TextFieldKind::Palette
+            | TextFieldKind::Command
+            | TextFieldKind::Inline => colors.text,
         }
     }
 
@@ -368,6 +391,18 @@ impl TextField {
         on_intent: impl Fn(TextFieldIntent) + 'static,
     ) -> TextField {
         TextField::of_kind(app, theme, TextFieldKind::Field, state, label, on_intent)
+    }
+
+    /// Поле формы внутри подписи на плитке панели, вид [`TextFieldKind::Labelled`]. Аргументы — как
+    /// у [`TextField::new`].
+    pub fn labelled(
+        app: &App,
+        theme: &AppTheme,
+        state: TextFieldState,
+        label: &str,
+        on_intent: impl Fn(TextFieldIntent) + 'static,
+    ) -> TextField {
+        TextField::of_kind(app, theme, TextFieldKind::Labelled, state, label, on_intent)
     }
 
     /// Строка фильтра панели с текстом `value`: редактируемое поле вида
@@ -613,6 +648,7 @@ impl TextField {
         let whole = self.view.view();
         let (mut nodes, mut node) = match self.kind() {
             TextFieldKind::Field
+            | TextFieldKind::Labelled
             | TextFieldKind::Palette
             | TextFieldKind::Command
             | TextFieldKind::Inline => {
@@ -659,6 +695,7 @@ impl TextField {
         if matches!(
             self.kind(),
             TextFieldKind::Field
+                | TextFieldKind::Labelled
                 | TextFieldKind::Palette
                 | TextFieldKind::Command
                 | TextFieldKind::Inline
@@ -774,7 +811,7 @@ impl TextField {
     fn apply_theme(&self) {
         let theme = self.view.rust().theme.get();
         let field = self.field();
-        field.setTextColor(Some(&layer::ns_color(theme.colors.text)));
+        field.setTextColor(Some(&layer::ns_color(self.kind().ink(&theme.colors))));
         field.setFont(Some(&self.kind().font(&theme)));
         self.apply_placeholder();
         let view = self.view.view();
@@ -1391,6 +1428,7 @@ mod tests {
         assert!(TextFieldKind::Command.literal());
         assert!(TextFieldKind::Inline.literal());
         assert!(!TextFieldKind::Field.literal());
+        assert!(!TextFieldKind::Labelled.literal());
         assert!(!TextFieldKind::Filter.literal());
     }
 
@@ -1507,6 +1545,39 @@ mod tests {
         assert_eq!(TextFieldKind::default(), TextFieldKind::Field);
     }
 
+    /// Поле «Найти команду» в паспорте `settings-keys`: размеры и кегль `.field`, вес 500 и цвет
+    /// `text-2` подписи `.form-l`, заливка панели на плитке; поле формы sheet прежнее.
+    #[test]
+    fn labelled_field_takes_the_label_ink_and_the_plate_fill() {
+        assert_eq!(
+            TextFieldKind::Labelled.metrics(),
+            TextFieldKind::Field.metrics()
+        );
+        for cell in shellio_theme::Cell::ALL {
+            let theme = AppTheme::for_cell(cell);
+            let colors = &theme.colors;
+            assert_eq!(
+                TextFieldKind::Labelled.font_size(&theme),
+                TextFieldKind::Field.font_size(&theme)
+            );
+            assert_eq!(
+                TextFieldKind::Labelled.ink(colors),
+                colors.text_2,
+                "{cell:?}"
+            );
+            assert_eq!(TextFieldKind::Field.ink(colors), colors.text, "{cell:?}");
+            assert_eq!(
+                TextFieldKind::Labelled.fill(colors, FilterGround::default()),
+                colors.panel,
+                "{cell:?}"
+            );
+            let medium = crate::style::font_facts(&TextFieldKind::Labelled.font(&theme));
+            let regular = crate::style::font_facts(&TextFieldKind::Field.font(&theme));
+            assert_eq!(medium.weight, 500.0, "{cell:?}");
+            assert_eq!(regular.weight, 400.0, "{cell:?}");
+        }
+    }
+
     #[test]
     fn palette_query_spans_the_whole_box_with_the_title_size() {
         let metrics = TextFieldKind::Palette.metrics();
@@ -1616,8 +1687,13 @@ mod tests {
                 for under in &raised.shadows {
                     assert_eq!(style::layer_style(under).fill, fill, "{cell:?} {ground:?}");
                 }
-                // Остальные виды основание не читают.
+                // Поле в подписи красится по основанию, как строка фильтра; остальные виды основание
+                // не читают.
                 assert_eq!(TextFieldKind::Field.fill(colors, ground), colors.surface);
+                assert_eq!(
+                    TextFieldKind::Labelled.fill(colors, ground),
+                    ground.fill(colors)
+                );
             }
         }
         assert_eq!(FilterGround::default(), FilterGround::Plate);
