@@ -36,6 +36,13 @@
 # списка, плашки, «Не назначено», поле и баннер судит ui.inspect, полный состав — обход страницами Ctrl-d против
 # таблицы целей KEYS_ROWS и плашек по query.keymap.
 #
+# За ними, тоже до config-cli, — пункты записи сочетания плана keymap-editor (этап 5): record, record-edit,
+# record-capture, record-refusals и record-late. Sheet записи открывает r на строке раздела, аккорды получает слой
+# захвата без квитанций: свидетель каждого — запись sheet в ui.overlay, сохранение — уход sheet, баннер раздела и
+# query.keymap. «Очистить запись» нажимается AXPress по ключу сверки. Системные Cmd-Space, Ctrl-Space и Cmd-Tab в
+# sheet не нажимаются: их перехватывает macOS. record-capture закрывает окно и выходит Cmd-w и Cmd-q, record —
+# перезапускает владельца; record-late держит запись службы, подменяя keymap.toml на FIFO.
+#
 # Каталог прогона — target/e2e/settings/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
 # его именем. Пробы предусловий пишут в preconditions/, уборка — в cleanup/.
@@ -108,6 +115,11 @@ K_BACKSLASH=42
 K_I=34
 K_D=2
 K_DELETE=51
+K_R=15
+K_F=3
+K_C=8
+K_V=9
+K_E=14
 
 # Тексты интерфейса, которые судят пункты.
 NOTE_UNREADABLE="settings.toml не прочитан: "
@@ -149,6 +161,15 @@ COLUMNS_FROM=620
 NOT_BOUND="Не назначено"
 EXIT_REFUSAL="Аккорд выхода нельзя оставить без клавиши."
 UNBOUND_NOTE="снята."
+# Запись сочетания (план keymap-editor, этап 5): отказы проверок записи (crates/shellio-keymap/src/editor.rs,
+# Refusal::message), хвост баннера «Сохранено» и кнопка «Очистить запись» тела sheet записи по ключу сверки.
+REC_EMPTY="Нажмите сочетание или последовательность клавиш."
+REC_OVERFLOW="Последовательность длиннее четырёх клавиш. Сократите её."
+REC_RESERVED="Сочетание занято системой или переключением режима. Запишите другое."
+REC_PANEL="Первую клавишу используют панели или режим ввода. Начните с сочетания с модификатором или Space."
+SAVED_TAIL="Привязка уже действует."
+REC_CLEAR_CK="sheet.body.content.record.action.2"
+REC_CLEAR="Очистить запись"
 KEYS_ROWS=(palette.open hints.open cmdline.open panel.filter history.back history.forward mode.toggle mode.input
   mode.navigation panel.open.terminal panel.open.navigator panel.open.projects panel.open.demo-list
   panel.open.demo-native panel.open.settings workbench.new workbench.switcher panel.focus.left panel.move.left
@@ -169,8 +190,9 @@ ITEMS=(persist-appearance hot-reload symlink-file bad-file bad-value unknown-key
   write-refused config-cli cross-attention open open-again open-section home-refusal general general-follows
   appearance filter restore zones bind-cli-menu bind-cli-leader bind-slot bind-conflict-cli bind-shared-exit
   bind-resurrect bind-own-prefix bind-foreign unbind-cli unbind-masked bind-keeps-file bind-unreadable bind-stale
-  bind-default keys-list keys-search keys-follows-file keys-zones unbind)
-STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4)
+  bind-default keys-list keys-search keys-follows-file keys-zones unbind record record-edit record-capture
+  record-refusals record-late)
+STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 5 5 5 5 5)
 # Этап, до которого сценарий доведён: пункты более поздних этапов не судятся.
 DONE_STAGE=5
 
@@ -2949,6 +2971,10 @@ km_reload() {
 # ошибка исполнения: следующие пункты и перезапуски идут на таблице по умолчанию.
 km_clean() {
   local dir="$1"
+  # FIFO пункта record-late: перечитывание ждало бы писателя вечно.
+  if [[ -p "$kfile" ]]; then
+    fifo_release 1000 || true
+  fi
   rm -f "$kfile" "$kfile.e2e-new"
   km_reload "$dir.clean"
   km_is "$dir.clean.stdout" '!@{$k->{diagnostics}} && !grep { $_->{source} ne "default" } @{$k->{bindings}}' ||
@@ -4136,6 +4162,481 @@ zone_zoomed() {
   jv "$1.stdout" ok.value.layout.zoomed 2>/dev/null || echo null
 }
 
+# --- запись и конфликт (план keymap-editor, этап 5) ---
+
+# Sheet записи чтения ui.overlay одной строкой для причин: владелец, цель, аккорды, ошибка, ожидание, конфликты.
+SHEET_TEXT_PERL='binmode STDOUT, ":utf8"; local $/;
+  my $o = eval { JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{overlay} } or do { print "не прочитан\n"; exit };
+  my $s = $o->{sheet} or do { print "sheet нет\n"; exit };
+  my $k = $s->{keymap} // {};
+  my @c = map { "$_->{context} $_->{sequence} $_->{action}" } @{ ($k->{effects} // {})->{conflicts} // [] };
+  printf "sheet %s, цель %s, аккорды [%s], ошибка %s, ожидание %s%s\n", $s->{owner}, $k->{action} // "-",
+    join(" ", @{ $k->{chords} // [] }), $k->{error} // "нет", ($k->{pending} ? "да" : "нет"),
+    (@c ? ", конфликты: " . join("; ", @c) : "")'
+sheet_text() {
+  /usr/bin/perl -MJSON::PP -e "$SHEET_TEXT_PERL" <"$1" 2>/dev/null || echo "не прочитан"
+}
+
+# Проверки чтения ui.overlay: rec_is <владелец> <аккорды через пробел|*> — sheet владельца, запись не ждёт службу,
+# аккорды равны («*» — не судить); rec_none — sheet нет; rec_pending — sheet записи ждёт ответа службы keymap;
+# rec_error <текст> — sheet записи без ожидания с ошибкой text.
+SHEET_PERL='my ($want, $chords) = @ARGV; local $/;
+  my $o = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{overlay} or exit 2;
+  my $s = $o->{sheet};
+  exit(defined $s ? 1 : 0) if $want eq "none";
+  exit 1 unless $s && $s->{keymap};
+  exit($s->{owner} eq "keymap-record" && $s->{keymap}{pending} ? 0 : 1) if $want eq "pending";
+  exit 1 unless $s->{owner} eq $want && !$s->{keymap}{pending};
+  exit 0 if $chords eq "*";
+  exit(join(" ", @{ $s->{keymap}{chords} }) eq $chords ? 0 : 1)'
+rec_is() {
+  /usr/bin/perl -MJSON::PP -e "$SHEET_PERL" "$1" "$2" <"$3" 2>/dev/null
+}
+rec_none() {
+  rec_is none - "$1"
+}
+rec_pending() {
+  rec_is pending - "$1"
+}
+rec_error() {
+  rec_is keymap-record '*' "$2" && [[ "$(jv "$2" ok.ui.overlay.sheet.keymap.error 2>/dev/null || echo нет)" == "$1" ]]
+}
+
+# Опрос ui.overlay до истинности проверки: rec_wait <prefix> <что ждём> <проверка> [аргумент…]; иначе WHY с
+# составом sheet.
+rec_wait() {
+  local prefix="$1" what="$2"
+  shift 2
+  wait_read "$prefix" "$what" "ui overlay" "$@" || {
+    WHY="за $MIRROR_MS мс ui.overlay не показал: $what ($(sheet_text "$prefix.stdout"))"
+    return 1
+  }
+}
+
+# r на строке под курсором раздела: квитанция settings.record от key и sheet записи с пустой записью; иначе WHY.
+rec_open() {
+  local dir="$1" name="$2"
+  press "$dir" "$name" settings.record "$K_R" || return 1
+  [[ "$OUTCOME" == ok ]] || {
+    WHY="$name: r — отказ $OUTCOME"
+    return 1
+  }
+  rec_wait "$dir/$name.sheet" "sheet записи с пустой записью" rec_is keymap-record "" || {
+    WHY="$name: $WHY"
+    return 1
+  }
+}
+
+# Аккорд в открытый sheet записи и запись после него: rec_key <каталог> <имя> <аккорды после> <код> [модификатор…].
+# Квитанции у захвата нет: свидетель — запись sheet в ui.overlay. Иначе WHY.
+rec_key() {
+  local dir="$1" name="$2" want="$3"
+  shift 3
+  send "$dir" "$@"
+  rec_wait "$dir/$name.sheet" "запись [$want]" rec_is keymap-record "$want" || {
+    WHY="$name: $WHY"
+    return 1
+  }
+}
+
+# Sheet записи или конфликта закрыт: Esc, если он открыт; отказ — ошибка исполнения, следующие клавиши ушли бы в
+# захват.
+rec_close() {
+  local dir="$1" name="$2"
+  ui_read "$profile" "$dir/$name.check" overlay || fatal "$item: ui.overlay не прочитан"
+  rec_none "$dir/$name.check.stdout" && return 0
+  send "$dir" "$K_ESC"
+  rec_wait "$dir/$name" "sheet закрыт" rec_none || fatal "$item: Esc не закрыл sheet: $WHY"
+}
+
+# Элемент AX окон владельца с действием AXPress, накрывающий середину кадра x y w h (точки CG): наименьший по площади
+# (как AX_CK_JS сценария conformance.sh). Указатель не двигается.
+AX_AT_JS='function run(argv) {
+  const [pid, x, y, w, h] = argv;
+  const cx = Number(x) + Number(w) / 2, cy = Number(y) + Number(h) / 2;
+  const proc = Application("System Events").processes.whose({unixId: Number(pid)})[0];
+  const prop = (f) => { try { const v = f(); return v === undefined ? null : v; } catch (e) { return null; } };
+  let found = null, area = Infinity;
+  function walk(e, depth) {
+    const p = prop(() => e.position()), s = prop(() => e.size());
+    const covers = p && s && p[0] <= cx && cx <= p[0] + s[0] && p[1] <= cy && cy <= p[1] + s[1];
+    if (covers && s[0] * s[1] <= area && prop(() => e.actions.byName("AXPress").name()) !== null) {
+      found = e;
+      area = s[0] * s[1];
+    }
+    if (depth >= 16 || (p && s && s[0] * s[1] > 0 && !covers)) return;
+    let kids = [];
+    try { kids = e.uiElements(); } catch (x) {}
+    for (const k of kids) walk(k, depth + 1);
+  }
+  for (const win of proc.windows()) walk(win, 0);
+  if (!found) throw new Error("нет элемента с AXPress в точке " + cx + " " + cy);
+  found.actions.byName("AXPress").perform();
+  return "press " + (prop(() => found.role()) || "?");
+}'
+
+# AXPress видимого узла ui.inspect с ключом сверки ck и подписью label: ck_press <prefix> <ck> <подпись>. Кадр узла —
+# в точках окна с началом снизу слева, кадр окна — в точках экрана с началом снизу слева главного экрана. Иначе WHY.
+ck_press() {
+  local prefix="$1" ck="$2" label="$3" node wx wy h rx ry rw rh frame
+  node="ok.ui.inspect.components[ck=$ck]"
+  if ! ui_read "$profile" "$prefix.window" window || ! ui_read "$profile" "$prefix.inspect" inspect; then
+    WHY="ui.window или ui.inspect не прочитан"
+    return 1
+  fi
+  if [[ "$(jv "$prefix.inspect.stdout" "$node.visible" 2>/dev/null || echo нет)" != true ||
+    "$(jv "$prefix.inspect.stdout" "ok.ui.inspect.components[ck=$ck.label].label" 2>/dev/null || echo нет)" != "$label" ]]; then
+    WHY="в ui.inspect нет видимой кнопки $ck «${label}»"
+    return 1
+  fi
+  wx="$(jv "$prefix.window.stdout" ok.ui.window.frame.x || true)"
+  wy="$(jv "$prefix.window.stdout" ok.ui.window.frame.y || true)"
+  h="$(jv "$prefix.window.stdout" 'ok.ui.window.screens[0].frame.height' || true)"
+  rx="$(jv "$prefix.inspect.stdout" "$node.frame.x" || true)"
+  ry="$(jv "$prefix.inspect.stdout" "$node.frame.y" || true)"
+  rw="$(jv "$prefix.inspect.stdout" "$node.frame.width" || true)"
+  rh="$(jv "$prefix.inspect.stdout" "$node.frame.height" || true)"
+  if [[ -z "$wx" || -z "$wy" || -z "$h" || -z "$rx" || -z "$ry" || -z "$rw" || -z "$rh" ]]; then
+    WHY="в ui.window или ui.inspect нет кадра окна, экрана или узла $ck"
+    return 1
+  fi
+  frame="$(awk -v wx="$wx" -v wy="$wy" -v h="$h" -v rx="$rx" -v ry="$ry" -v rw="$rw" -v rh="$rh" \
+    'BEGIN { printf "%.1f %.1f %.1f %.1f", wx + rx, h - (wy + ry + rh), rw, rh }')"
+  # shellcheck disable=SC2086
+  osascript -l JavaScript -e "$AX_AT_JS" "$owner_pid" $frame >"$prefix.press.stdout" 2>"$prefix.press.stderr" || {
+    WHY="AXPress кнопки $ck не выполнен: $(oneline "$prefix.press.stderr")"
+    return 1
+  }
+}
+
+# Видимый узел баннера раздела панели SP в чтении ui.inspect: код 0 — баннер показан.
+banner_shown() {
+  /usr/bin/perl -MJSON::PP -e 'my ($base) = @ARGV; local $/;
+    my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 2;
+    for (@{ $v->{ok}{ui}{inspect}{components} // [] }) { exit 0 if index($_->{id}, $base) == 0 && $_->{visible} }
+    exit 1' "layout.panel.$SP.banner" <"$1" 2>/dev/null
+}
+no_banner() {
+  jv "$1" ok.ui.inspect.components >/dev/null 2>&1 && ! banner_shown "$1"
+}
+
+# Метки перехода клавишами Space y: квитанция hints.open от key, наложение hints, Esc его закрывает. Иначе — в failures.
+hints_by_space_y() {
+  local dir="$1" name="$2"
+  if chord "$dir" "$name" hints.open "$K_SPACE" - "$K_Y"; then
+    [[ "$OUTCOME" == ok ]] || failures+=("$name: Space y — hints.open отказало: $OUTCOME")
+    wait_read "$dir/$name.overlay" "метки перехода открыты" "ui overlay" overlay_kind hints ||
+      failures+=("$name: Space y: $WHY")
+  else
+    failures+=("$name: Space y: $WHY")
+  fi
+  send "$dir" "$K_ESC"
+  wait_read "$dir/$name.esc" "наложения нет" "ui overlay" overlay_kind null || fatal "$item: Esc не закрыл метки: $WHY"
+}
+
+# Раздел «Клавиши» с курсором на строке цели: rec_row <каталог> <имя> <цель>. Отказ — ошибка исполнения.
+rec_row() {
+  keys_open "$1" "$2" "$3"
+  wait_ui "$1/$2.row" "курсор на $3 с привязкой" row_on "$3" ||
+    fatal "условие пункта: $WHY ($(keys_text "$1/$2.row.stdout"))"
+}
+
+# r, Space y и Enter у hints.open (f в navigation): новая клавиша действует сразу, баннер «Сохранено», после
+# перезапуска владельца привязка на месте.
+item_record() {
+  local item=record dir="$run/record" title
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  rec_row "$dir" open hints.open
+  if rec_open "$dir" r && rec_key "$dir" space "Space" "$K_SPACE" && rec_key "$dir" y "Space y" "$K_Y"; then
+    title="$(jv "$dir/y.sheet.stdout" ok.ui.overlay.sheet.keymap.title 2>/dev/null || echo нет)"
+    send "$dir" "$K_ENTER"
+    if rec_wait "$dir/enter" "sheet записи закрыт после Enter" rec_none; then
+      wait_ui "$dir/banner" "баннер «Команда «${title}»: Space y. ${SAVED_TAIL}»" banner_has \
+        "Команда «${title}»: Space y. $SAVED_TAIL" || failures+=("Enter: $WHY ($(keys_text "$dir/banner.stdout"))")
+      km_cmd "$dir/saved" list
+      km_is "$dir/saved.stdout" 'join(",", of("hints.open")) eq "navigation|Space y" && (grep { $_->{sequence} eq "Space y" && $_->{source} eq "file" } @{$k->{bindings}})' ||
+        failures+=("Enter: $(km_text "$dir/saved.stdout" hints.open), ожидалась только navigation Space y из file")
+      grep -qxF '"Space y" = "hints.open"' "$kfile" 2>/dev/null ||
+        failures+=("Enter: в keymap.toml нет строки «\"Space y\" = \"hints.open\"»")
+      hints_by_space_y "$dir" live
+    else
+      failures+=("Enter: $WHY")
+    fi
+  else
+    failures+=("запись: $WHY")
+  fi
+  rec_close "$dir" close
+  restart_owner "$dir/restart"
+  focus_panel "$dir" restart-focus "$SP"
+  km_cmd "$dir/restart-keymap" list
+  km_is "$dir/restart-keymap.stdout" 'join(",", of("hints.open")) eq "navigation|Space y"' ||
+    failures+=("после перезапуска: $(km_text "$dir/restart-keymap.stdout" hints.open)")
+  hints_by_space_y "$dir" restart
+  km_clean "$dir/end"
+  keys_reset "$dir" end
+  conclude "$item" "строка hints.open (f), r — settings.record от key, sheet записи с пустой записью; Space и y — запись [Space y]; Enter — sheet закрыт, баннер «Команда «${title}»: Space y. ${SAVED_TAIL}», query.keymap — только navigation Space y из file, строка в keymap.toml; Space y — квитанция hints.open от key, метки открыты; после перезапуска владельца привязка та же и Space y снова открывает метки"
+}
+
+# Правка записи: Ctrl-Alt-z, Ctrl-Alt-x, Backspace, Ctrl-Enter, «Очистить запись», Ctrl-Alt-c, Esc.
+item_record_edit() {
+  local item=record-edit dir="$run/record-edit"
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  rec_row "$dir" open hints.open
+  km_save "$dir/file"
+  km_cmd "$dir/before" list
+  if rec_open "$dir" r && rec_key "$dir" z "Ctrl-Alt-z" "$K_Z" control option &&
+    rec_key "$dir" x "Ctrl-Alt-z Ctrl-Alt-x" "$K_X" control option &&
+    rec_key "$dir" backspace "Ctrl-Alt-z" "$K_DELETE" &&
+    rec_key "$dir" ctrl-enter "Ctrl-Alt-z Enter" "$K_ENTER" control; then
+    if ck_press "$dir/clear" "$REC_CLEAR_CK" "$REC_CLEAR" &&
+      rec_wait "$dir/clear.sheet" "запись пуста после «${REC_CLEAR}»" rec_is keymap-record ""; then
+      rec_key "$dir" again "Ctrl-Alt-c" "$K_C" control option || failures+=("после очистки: $WHY")
+    else
+      failures+=("«${REC_CLEAR}»: $WHY")
+    fi
+    send "$dir" "$K_ESC"
+    rec_wait "$dir/esc" "sheet записи закрыт после Esc" rec_none || failures+=("Esc: $WHY")
+  else
+    failures+=("запись: $WHY")
+  fi
+  rec_close "$dir" close
+  same_file "$KM_BEFORE" "Esc"
+  km_cmd "$dir/after" list
+  [[ "$(km_lines "$dir/before.stdout")" == "$(km_lines "$dir/after.stdout")" ]] ||
+    failures+=("Esc: таблица изменилась: $(km_text "$dir/after.stdout" hints.open)")
+  km_clean "$dir/end"
+  keys_reset "$dir" end
+  conclude "$item" "sheet записи hints.open: Ctrl-Alt-z — [Ctrl-Alt-z], Ctrl-Alt-x — [Ctrl-Alt-z Ctrl-Alt-x], Backspace — [Ctrl-Alt-z], Ctrl-Enter — [Ctrl-Alt-z Enter], «${REC_CLEAR}» (AXPress) — [], Ctrl-Alt-c — [Ctrl-Alt-c]; Esc — sheet закрыт, keymap.toml не создан, таблица прежняя"
+}
+
+# Захват: Cmd-q, Cmd-w, Space и x в sheet записи не исполняют действий; после закрытия sheet те же клавиши действуют.
+item_record_capture() {
+  local item=record-capture dir="$run/record-capture" n wk
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  rec_row "$dir" open hints.open
+  km_cmd "$dir/before" list
+  if rec_open "$dir" r; then
+    mark_receipts "$dir/capture.before"
+    if rec_key "$dir" cmd-q "Cmd-q" "$K_Q" command && rec_key "$dir" cmd-w "Cmd-q Cmd-w" "$K_W" command &&
+      rec_key "$dir" space "Cmd-q Cmd-w Space" "$K_SPACE" && rec_key "$dir" x "Cmd-q Cmd-w Space x" "$K_X"; then
+      wk="$(ov "$dir/x.sheet.stdout" which_key)"
+      [[ "$wk" == null || "$wk" == нет ]] || failures+=("в захвате показана подсказка which-key: $wk")
+    else
+      failures+=("захват: $WHY")
+    fi
+    if ! alive "$owner_pid"; then
+      failures+=("владелец вышел в захвате после Cmd-q")
+      mkdir -p "$dir/relaunch"
+      launch_owner "$profile" "$dir/relaunch" || fatal "$item: владелец не поднят снова: $WHY"
+      owner_pid="$OWNER_PID"
+    else
+      if receipts_get "$dir/capture.receipts" "$BEFORE"; then
+        n="$(jv "$dir/capture.receipts.stdout" 'ok.ui.receipts.receipts[#]' 2>/dev/null || echo ?)"
+        [[ "$n" == 0 ]] || failures+=("в захвате квитанций $n: $(oneline "$dir/capture.receipts.stdout")")
+      else
+        failures+=("ui.receipts не прочитан")
+      fi
+      ui_read "$profile" "$dir/capture.window" window || failures+=("ui.window не прочитан")
+      window_hidden "$dir/capture.window.stdout" && failures+=("окно скрыто после Cmd-w в захвате")
+      rec_close "$dir" close
+      km_cmd "$dir/after" list
+      [[ "$(km_lines "$dir/before.stdout")" == "$(km_lines "$dir/after.stdout")" ]] ||
+        failures+=("таблица изменилась в захвате: $(km_text "$dir/after.stdout" hints.open)")
+      wait_read "$dir/back" "фокус у панели $SP в режиме navigation" "ui mode get" focus_on "$SP" ||
+        failures+=("после Esc: $WHY")
+      send "$dir" "$K_SPACE"
+      wk_check "$dir" space-after "[\"Space\"]" y нет "Space после sheet"
+      if press "$dir" x-after settings.unbind "$K_X"; then
+        [[ "$OUTCOME" == ok ]] || failures+=("x после sheet: отказ $OUTCOME")
+        wait_ui "$dir/x-after.row" "hints.open — «${NOT_BOUND}»" row_unbound hints.open ||
+          failures+=("x после sheet: $WHY ($(keys_text "$dir/x-after.row.stdout"))")
+      else
+        failures+=("x после sheet: $WHY")
+      fi
+      if press "$dir" cmd-w-after window.close "$K_W" command; then
+        wait_window "$dir/cmd-w-after.window" "окно скрыто" window_hidden || failures+=("Cmd-w после sheet: $WHY")
+      else
+        failures+=("Cmd-w после sheet: $WHY")
+      fi
+      restart_owner "$dir/restart"
+      to_front "$dir" || fatal "$item: $WHY"
+      key "$dir/keys.log" "$K_Q" command || fatal "$item: Cmd-q не отправлен"
+      if wait_gone "$owner_pid" "$EXIT_S"; then
+        mkdir -p "$dir/relaunch"
+        launch_owner "$profile" "$dir/relaunch" || fatal "$item: владелец не поднят после Cmd-q: $WHY"
+        owner_pid="$OWNER_PID"
+      else
+        failures+=("Cmd-q после sheet: владелец pid $owner_pid не вышел за $EXIT_S с")
+        restart_owner "$dir/restart-q"
+      fi
+    fi
+  else
+    failures+=("r: $WHY")
+    rec_close "$dir" close
+  fi
+  km_clean "$dir/end"
+  keys_reset "$dir" end
+  conclude "$item" "sheet записи hints.open: Cmd-q, Cmd-w, Space, x — запись [Cmd-q Cmd-w Space x], ни одной квитанции, подсказки which-key нет, владелец жив, окно не скрыто, таблица прежняя; после Esc: Space — подсказка [Space], x — settings.unbind от key и «${NOT_BOUND}», Cmd-w — window.close от key и окно скрыто, Cmd-q (после перезапуска) — владелец вышел"
+}
+
+# Отказ записи: rec_refusal <каталог> <имя> <текст> [код[+мод…]…] — r, аккорды, Enter; sheet открыт с ошибкой text,
+# затем Esc. Иначе — в failures.
+rec_refusal() {
+  local dir="$1" name="$2" text="$3" spec code mods
+  shift 3
+  if ! rec_open "$dir" "$name-r"; then
+    failures+=("$name: $WHY")
+    rec_close "$dir" "$name-close"
+    return 0
+  fi
+  for spec in "$@"; do
+    code="${spec%%+*}"
+    mods=()
+    if [[ "$spec" == *+* ]]; then
+      IFS=+ read -r -a mods <<<"${spec#*+}"
+    fi
+    send "$dir" "$code" ${mods[@]+"${mods[@]}"}
+  done
+  send "$dir" "$K_ENTER"
+  rec_wait "$dir/$name" "sheet записи открыт с отказом «${text}»" rec_error "$text" || failures+=("$name: $WHY")
+  rec_close "$dir" "$name-close"
+}
+
+# Отказы записи: пятый аккорд, клавиша панели, пустая запись, пересечение с аккордом выхода; зарезервированное
+# сочетание — через CLI; возврат panel.focus.left к умолчанию h проходит.
+item_record_refusals() {
+  local item=record-refusals dir="$run/record-refusals" title
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  rec_row "$dir" open hints.open
+  km_save "$dir/file"
+  rec_refusal "$dir" five "$REC_OVERFLOW" "$K_Z+control+option" "$K_X+control+option" "$K_C+control+option" \
+    "$K_V+control+option" "$K_B+control+option"
+  rec_refusal "$dir" panel-key "$REC_PANEL" "$K_X"
+  rec_refusal "$dir" empty "$REC_EMPTY"
+  same_file "$KM_BEFORE" "отказы sheet"
+  if km_refused "$dir/system" "Cmd-y Cmd-Space из CLI" keymap_reserved bind hints.open "Cmd-y Cmd-Space"; then
+    [[ "$(jv "$dir/system.stdout" error.message 2>/dev/null || echo нет)" == "$REC_RESERVED" ]] ||
+      failures+=("Cmd-y Cmd-Space из CLI: текст отказа «$(jv "$dir/system.stdout" error.message 2>/dev/null || echo нет)»")
+  fi
+  km_put "$dir/exit" $'[input]\n"Cmd-e" = "mode.navigation"\n'
+  km_reload "$dir/exit-reload"
+  km_is "$dir/exit-reload.stdout" '(rows("input", "Cmd-e"))[0] eq "mode.navigation"' ||
+    fatal "условие пункта: аккорд выхода Cmd-e не применён: $(oneline "$dir/exit-reload.stdout")"
+  km_save "$dir/exit-file"
+  focus_panel "$dir" exit-focus "$SP"
+  rec_refusal "$dir" exit-overlap "$REC_RESERVED" "$K_E+command"
+  same_file "$KM_BEFORE" "пересечение с аккордом выхода"
+  km_clean "$dir/mid"
+  if km_ok "$dir/away" "Space y у panel.focus.left" bind panel.focus.left "Space y"; then
+    rec_row "$dir" left panel.focus.left
+    if rec_open "$dir" left-r && rec_key "$dir" h "h" "$K_H"; then
+      title="$(jv "$dir/h.sheet.stdout" ok.ui.overlay.sheet.keymap.title 2>/dev/null || echo нет)"
+      send "$dir" "$K_ENTER"
+      if rec_wait "$dir/h-enter" "sheet записи закрыт после Enter" rec_none; then
+        km_cmd "$dir/back" list
+        km_is "$dir/back.stdout" 'join(",", of("panel.focus.left")) eq "navigation|h" && (grep { $_->{sequence} eq "h" && $_->{source} eq "default" && $_->{action} eq "panel.focus.left" } @{$k->{bindings}})' ||
+          failures+=("возврат к h: $(km_text "$dir/back.stdout" panel.focus.left)")
+        wait_ui "$dir/h-banner" "баннер «Команда «${title}»: h»" banner_has "Команда «${title}»: h. $SAVED_TAIL" ||
+          failures+=("возврат к h: $WHY")
+      else
+        failures+=("возврат к h: $WHY")
+      fi
+    else
+      failures+=("возврат к h: $WHY")
+    fi
+    rec_close "$dir" left-close
+  fi
+  km_clean "$dir/end"
+  keys_reset "$dir" end
+  conclude "$item" "sheet записи hints.open, Enter: пять аккордов Ctrl-Alt-… — «${REC_OVERFLOW}», x (клавиша панели настроек) — «${REC_PANEL}», пустая запись — «${REC_EMPTY}», при аккорде выхода [input] Cmd-e запись Cmd-e — «${REC_RESERVED}»; каждый раз sheet открыт, файл прежний; keymap bind hints.open «Cmd-y Cmd-Space» — keymap_reserved с тем же текстом (системные сочетания в sheet не нажимаются: их перехватывает macOS); panel.focus.left после Space y — запись h проходит, цель снова на умолчании h из default, баннер «Сохранено»"
+}
+
+# keymap.toml — FIFO: чтение файла в очереди службы keymap ждёт писателя, запись из sheet остаётся ждущей.
+fifo_hold() {
+  rm -f "$kfile"
+  mkdir -p "$conf"
+  mkfifo -m 600 "$kfile"
+}
+# Писатель FIFO без записи, пока путь — FIFO: каждое ждущее чтение получает пустой файл; код 0 — запись службы
+# заменила FIFO обычным файлом, 1 — срок вышел. Открытие без O_TRUNC обычный файл не меняет.
+FIFO_PERL='use Fcntl; use Time::HiRes qw(time sleep); my ($path, $ms) = @ARGV; my $end = time + $ms / 1000;
+  while (time < $end) {
+    exit 0 unless -p $path;
+    if (sysopen(my $fh, $path, O_WRONLY | O_NONBLOCK)) { close $fh }
+    sleep 0.02;
+  }
+  exit 1'
+fifo_release() {
+  /usr/bin/perl -e "$FIFO_PERL" "$kfile" "$1"
+}
+
+# Поздний исход: запись ждёт службу (keymap.toml — FIFO), панель закрыта или закрыта и открыта заново, затем
+# служба пишет: файл записан, новая панель сообщения «Сохранено» не показывает.
+item_record_late() {
+  local item=record-late dir="$run/record-late" spec name seq code want n seen=""
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  for spec in "closed|Ctrl-Alt-f|$K_F" "reopened|Ctrl-Alt-g|$K_G"; do
+    IFS='|' read -r name seq code <<<"$spec"
+    keys_panel "$dir"
+    rec_row "$dir" "$name-open" hints.open
+    fifo_hold
+    if rec_open "$dir" "$name-r" && rec_key "$dir" "$name-chord" "$seq" "$code" control option; then
+      send "$dir" "$K_ENTER"
+      if rec_wait "$dir/$name-pending" "запись ждёт службу keymap" rec_pending; then
+        close_panel "$dir" "$SP"
+        rec_wait "$dir/$name-gone" "sheet записи закрыт вместе с панелью" rec_none || failures+=("$name: $WHY")
+        if [[ "$name" == reopened ]]; then
+          keys_panel "$dir"
+          rec_row "$dir" "$name-new" hints.open
+        fi
+        [[ -p "$kfile" ]] || failures+=("$name: keymap.toml перестал быть FIFO до освобождения: запись не ждала")
+        fifo_release "$WATCH_MS" || failures+=("$name: за $WATCH_MS мс служба не заменила FIFO файлом")
+        if km_wait "$dir/$name-written" "navigation $seq у hints.open" "join(',', of('hints.open')) eq 'navigation|$seq'"; then
+          [[ -f "$kfile" ]] && grep -qxF "\"$seq\" = \"hints.open\"" "$kfile" ||
+            failures+=("$name: в keymap.toml нет строки «\"$seq\" = \"hints.open\"»")
+          if [[ "$name" == reopened ]]; then
+            want="$(keys_expect "$dir/$name-written.stdout" | awk -F'\t' '$1 == "hints.open" { print $2 }')"
+            wait_ui "$dir/$name-row" "строка hints.open новой панели — $want" row_badges hints.open "$want" ||
+              failures+=("$name: $WHY ($(keys_text "$dir/$name-row.stdout"))")
+            for n in 1 2 3; do
+              ui_read "$profile" "$dir/$name-banner-$n" inspect || failures+=("$name: ui.inspect не прочитан")
+              no_banner "$dir/$name-banner-$n.stdout" ||
+                failures+=("$name: новая панель показала баннер (чтение $n): $(keys_text "$dir/$name-banner-$n.stdout")")
+              sleep "$POLL"
+            done
+          fi
+          seen="${seen:+$seen; }$name — $seq"
+        else
+          failures+=("$name: $WHY")
+        fi
+      else
+        failures+=("$name: $WHY")
+      fi
+    else
+      failures+=("$name: $WHY")
+    fi
+    rec_close "$dir" "$name-close"
+    km_clean "$dir/$name-clean"
+  done
+  keys_panel "$dir"
+  keys_reset "$dir" end
+  conclude "$item" "keymap.toml — FIFO (чтение службы ждёт писателя): r, аккорд, Enter — sheet записи ждёт службу (pending); panel close — sheet закрыт; у reopened панель открыта заново до ответа; затем FIFO освобождён: служба записала файл, query.keymap — navigation <аккорд> у hints.open ($seen); у новой панели строка hints.open с новой плашкой и без баннера в трёх чтениях"
+}
+
 prepare
 preconditions
 setup_main
@@ -4178,6 +4679,11 @@ item_keys_search
 item_keys_follows_file
 item_keys_zones
 item_unbind
+item_record
+item_record_edit
+item_record_capture
+item_record_refusals
+item_record_late
 item_config_cli
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"

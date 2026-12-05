@@ -733,7 +733,21 @@
 **Files:**
 - Modify: `scripts/e2e/settings.sh`
 
-- [ ] пункты `record`, `record-edit`, `record-capture`, `record-refusals`, `record-late`
+- [x] пункты `record`, `record-edit`, `record-capture`, `record-refusals`, `record-late` — этап 5 в `STAGE`, после `unbind` и до `config-cli`; свидетель аккорда в захвате — запись sheet в `ui.overlay` (квитанций у захвата нет), «Очистить запись» — AXPress по ключу `sheet.body.content.record.action.2`
+- [x] прогон `settings.sh`: пункты задачи `pass` — копия без проверки оконных менеджеров, код 0, 45 `pass`
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` — код 0, 194 теста
+- ⚠️ Пункты `conflict`, `exit-chord`, `flow-13` и вторая часть `bind-unreadable` в итерацию не уложились: перенесены задачей 26.1 ➕ ([журнал](journal/20261203-keymap-editor.md#task-26))
+- ⚠️ Системные `Cmd-Space`, `Ctrl-Space` и `Cmd-Tab` в sheet записи не нажимаются: у владельца включены оба сочетания пространства `Space` (источник ввода и Spotlight), `Cmd-Tab` — переключатель приложений; отказ «зарезервировано» в sheet — пересечением с аккордом выхода `[input] "Cmd-e"`, системное сочетание — `keymap bind … "Cmd-y Cmd-Space"` с тем же текстом ([журнал](journal/20261203-keymap-editor.md#task-26))
+- ⚠️ `record-late` держит запись службы FIFO на месте `keymap.toml`: чтение в очереди ждёт писателя, панель закрывается (и открывается заново) до ответа, затем писатель без записи отпускает чтения; `km_clean` отпускает FIFO перед уборкой ([журнал](journal/20261203-keymap-editor.md#task-26))
+- ⚠️ Вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — каркас `settings.sh` 45 пунктов, все обязательны ([журнал](journal/20261203-keymap-editor.md#task-26))
+
+### Task 26.1: ➕ Запись и конфликт (этап 5): пункты `settings.sh` конфликта, аккорда выхода и потока 13
+
+Передача: помощники записи в `settings.sh` — `rec_open`, `rec_key`, `rec_wait` с проверками `rec_is`, `rec_none`, `rec_pending`, `rec_error`, `rec_close`, `ck_press`, `sheet_text`; аккорды в захвате судятся записью sheet, не квитанцией. Для `conflict` годится обстановка `bind-conflict-cli` (умолчание `Cmd-k` в `global` и ручная `[navigation] "Cmd-k x"`), для `exit-chord` — «Демо: поле» и снятие взвода из `bind-shared-exit`; текст sheet в `bind-unreadable` сверяется с `error.message` ответа CLI на тот же файл.
+
+**Files:**
+- Modify: `scripts/e2e/settings.sh`, `crates/shellio-e2e/tests/codes.rs`
+
 - [ ] пункты `conflict`, `exit-chord`, `flow-13`, вторая часть `bind-unreadable`
 - [ ] прогон `settings.sh`: пункты задачи `pass`
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
