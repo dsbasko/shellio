@@ -557,3 +557,26 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Судья: 4 расхождения в каждой ячейке, передаются задаче 23: `body.form.label` — рамка продукта 92,5×15 у y 138,5 (текст подписи) против 731×18 паспорта (строка подписи во всю ширину, как у остальных подписей `.form-l`); `body.form.field` — шрифт 400 против 500, цвет `text` против `text-2` и заливка против `--surface`: поле прототипа лежит внутри `<label class="form-l">` и наследует его вес и цвет.
 
 Рубеж: `make check-fast PKGS="shellio shellio-conformance plugin-settings"` — код 0, 807 тестов (`check-fast.log`); первый запуск упал на `cargo fmt --check` в тесте модели, после `cargo fmt` — код 0. `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 20
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-20/`: `passports.log`, `bundle.log`, копия сценария `smoke-conformance.sh`, `smoke.log`, `check-fast.log`; каталог дымового прогона — `target/e2e/conformance/20261205-193403-3082/`.
+
+### Состояние
+
+- Рецепт `settings-keys-search` — шаги `settings-keys` и `set_field` в `zone.center.part.1.body.form.field` с текстом `layout.toggle`. Запрос — печатный ASCII, отбор по имени действия (правило «Запрос состояния поиска»): в мире сцены и в продукте он оставляет пять строк по порядку таблицы целей — `layout.toggle.navigator`, `.bottom`, `.side` с клавишами и `.plate`, `.right` с «Не назначено»; строке «Все клавиши» (`help.keys`) он не соответствует ни подстрокой, ни буквами по порядку. Совпадение выдачи продукта с паспортом проверяет тест `projections::tests::search_state_query_narrows_the_defaults_like_the_passport` (каталог умолчаний, `plugin_settings::model::key_matches`).
+- Реестр: запись состояния, назначение `settings` × центр, пять списков исключений — как у `settings-keys`.
+- `make passports STATES="settings-keys-search"` — код 0, два съёма каждой ячейки совпали. Светлая: поле со значением `layout.toggle`, строки row.4–row.8 у y 203…371, у row.7 и row.8 текст `.trail` «Не назначено»; прототип прежний, перенятые паспорта не менялись.
+
+### Конец ячейки
+
+- `scripts/e2e/conformance.sh`: набор текста в поле вынесен из `surface_step` в общий `field_fill` (фокус через AX, Delete по числу знаков, набор, свидетель — значение в `ui.inspect`). `surface_fields_mark` в `surface_open` запоминает ключи полей панели (`zone.*`) из шагов `set_field` и панель с фокусом до шагов (`ui mode get`, режим обязан быть `navigation`); поле наложения (`sheet.*`) уходит с наложением и сюда не входит — `root-taken` и `add-scan-results` идут прежним путём.
+- `surface_field_reset` после снимка и после `surface_keys_reset`: каждое поле очищается `field_fill` с пустым текстом, пока в фокусе, затем `Escape`; ожидание — пустые поля с `first_responder: false`, `ui.mode` — `navigation` у прежней панели, состав id видимых узлов равен составу до шагов. Отказ продукта (`STEP_KIND=fail`) — `fail` пункта, ошибка исполнения — `broken`. Затем `surface_close` уже ничего не нажимает: состав прежний.
+- Ячейка с `surface_key` и полем панели: `surface_keys_reset` идёт раньше (наложение и баннер закрываются до фокуса поля), и при непустом `SURFACE_FIELDS` его ожидание сверяет только подпись `query.keymap`: суженный текстом список иначе не дал бы прежний состав до очистки поля. Состав сверяет `surface_field_reset`. Состояний с обоими шагами пока нет — путь живьём не прогонялся, передача задаче 24. `SURFACE_FIELDS` обновляет `surface_open`, который зовётся для каждого состояния с непустым `SURFACE_STEPS` (`conformance.sh`, вызов в цикле ячеек); при его отказе ячейки прерываются раньше сброса.
+
+### Дымовой прогон
+
+- `make bundle` — код 0. `smoke-conformance.sh` — копия сценария: абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`, `STATES=(settings-keys-search)`; запуск через `with-latin-input.sh`, итог — код 3 (расхождения судьи), ошибок исполнения нет.
+- Все четыре ячейки прошли цикл «рецепт → снимок → очистка»: после каждой, в том числе `dark-high`, `field-mode` — `navigation` у панели настроек, поле пустое без фокуса, видимых строк тела 9 (3 раздела и 6 команд) против 8 в выдаче (3 и 5), как до шагов; следующая ячейка начинала с полного списка (`surface-base` у всех ячеек — 9 строк).
+- Судья: те же 4 расхождения, что у `settings-keys` (`body.form.label` — рамка, `body.form.field` — шрифт, цвет, заливка), во всех ячейках; в `light-normal` пятое — `row.6.icon` (`sideR`, «Показать или скрыть правую зону») маска 0,53 против порога 0,98, в остальных ячейках этот значок проходит; причина не выяснена (артефакт снимка или продукт), задача 23 начинает с повторного прогона. Передаются задаче 23.
+Рубеж: `make check-fast PKGS="plugin-settings shellio-conformance shellio-e2e shellio"` — код 0, 1002 теста (`check-fast.log`); `shellio` добавлен ради теста выдачи запроса в `projections.rs`. `Cargo.lock` не менялся: `make check-spikes` не нужен.

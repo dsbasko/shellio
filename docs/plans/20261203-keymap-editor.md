@@ -608,10 +608,13 @@
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`, `scripts/e2e/conformance.sh`
 - Create: `conformance/recipes/settings-keys-search.json`
 
-- [ ] состояние `settings-keys-search` с рецептом; `make passports STATES="settings-keys-search"`
-- [ ] очистка поля после снимка по правилу «Конец ячейки» в `scripts/e2e/conformance.sh`
-- [ ] прогон состояния по всем четырём ячейкам на бандле полным циклом «рецепт → снимок → очистка»: после каждой ячейки, в том числе последней, поле пустое, Навигация и фокус на списке, состав полный; следующая ячейка начинает с полного списка
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance shellio-e2e"`
+- [x] состояние `settings-keys-search` с рецептом; `make passports STATES="settings-keys-search"` — запрос `layout.toggle`: пять строк, две «Не назначено»; код 0, перенятые паспорта не менялись
+- [x] очистка поля после снимка по правилу «Конец ячейки» в `scripts/e2e/conformance.sh` — `surface_fields_mark`, `surface_field_reset`, общий `field_fill`
+- [x] прогон состояния по всем четырём ячейкам на бандле полным циклом «рецепт → снимок → очистка»: после каждой ячейки, в том числе последней, поле пустое, Навигация и фокус на списке, состав полный; следующая ячейка начинает с полного списка — ошибок исполнения нет, 9 видимых строк до шагов и после очистки в каждой ячейке; судья — 4 расхождения поля (как у `settings-keys`) и в `light-normal` маска `row.6.icon` (одна ячейка из четырёх, причина не выяснена: снимок или продукт), передача задаче 23
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance shellio-e2e"` вместе с `shellio` (тест выдачи запроса) — код 0, 1002 теста
+- ⚠️ Очистка касается только полей панели (ключ `zone.*`) из шагов `set_field`: поле наложения уходит с ним, `root-taken` и `add-scan-results` идут прежним путём; отказ продукта при очистке — `fail` пункта ([журнал](journal/20261203-keymap-editor.md#task-20))
+- ⚠️ Ячейка с `surface_key` и `set_field` в поле панели: ожидание `surface_keys_reset` сверяет только `query.keymap`, состав сверяет следующий `surface_field_reset`; такого состояния ещё нет, путь живьём не прогонялся ([журнал](journal/20261203-keymap-editor.md#task-20))
+- ⚠️ Вне списка файлов: тест `apps/shellio/src/projections.rs` — выдача запроса продукта по умолчаниям равна паспорту; `plugins/settings/src/` правок не потребовал ([журнал](journal/20261203-keymap-editor.md#task-20))
 
 ### Task 21: Раздел «Клавиши» (этап 4): левая и нижняя зоны
 
@@ -643,6 +646,8 @@
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-keys`, `settings-keys-search`, `settings-keys-left`, `settings-keys-bottom` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче
 
 ### Task 24: Запись и конфликт (этап 5): видимый срез записи и замены
+
+Передача: рецепт с `surface_key` и `set_field` в поле «Найти команду» идёт порядком `surface_keys_reset` (наложение, баннер, `keymap.toml`, только `query.keymap`) → `surface_field_reset` (поле, `Esc`, режим, состав); первый живой прогон такой ячейки — здесь или в задаче 25.
 
 **Files:**
 - Modify: `apps/shellio/src/` (подключение записи), `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `conformance/registry.toml`

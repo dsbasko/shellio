@@ -618,6 +618,33 @@ mod tests {
         );
     }
 
+    /// Запрос состояния сверки `settings-keys-search` по таблице умолчаний даёт те же строки, что
+    /// паспорт прототипа: пять переключателей зон по порядку таблицы, две последние без клавиш.
+    #[test]
+    fn search_state_query_narrows_the_defaults_like_the_passport() {
+        let registry = crate::plugins::registry().unwrap();
+        let projection = keymap(
+            &registry,
+            &KeymapSnapshot::of(shellio_keymap::Keymap::defaults(&[]).unwrap()),
+        );
+        let found: Vec<(&str, bool)> = projection
+            .rows
+            .iter()
+            .filter(|row| plugin_settings::model::key_matches(row, "", "layout.toggle"))
+            .map(|row| (row.action.as_str(), row.unbound()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("layout.toggle.navigator", false),
+                ("layout.toggle.bottom", false),
+                ("layout.toggle.side", false),
+                ("layout.toggle.plate", true),
+                ("layout.toggle.right", true),
+            ]
+        );
+    }
+
     #[test]
     fn replies_without_a_preview_answer_done() {
         let removed = CommandValue::Removed {

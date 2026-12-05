@@ -31,7 +31,9 @@
 # surface_key — аккорды по одному через System Events тому, у кого ввод (наложению, захвату клавиш, полю), свидетель
 # каждого — изменившееся чтение ui.overlay без pid. После снимка ячейки с surface_key наложение закрывает Escape,
 # баннер раздела — его кнопка «Закрыть», keymap.toml возвращается к байтам до шагов с keymap reload, и сценарий ждёт
-# прежних query.keymap (без version) и состава видимых узлов.
+# прежних query.keymap (без version) и состава видимых узлов. Поле панели (ключ zone.*), в которое писал set_field,
+# после снимка очищается, пока оно в фокусе, затем Escape возвращает Навигацию к списку; сценарий ждёт пустых полей
+# без фокуса, режима navigation у прежней панели и прежнего состава видимых узлов.
 #
 # Шаги split_refused, open_menu и open_picker — нажатия в окне, а не команды: штатным CLI шаг только переводит
 # фокус в свою часть, а само нажатие идёт через AX в каждой ячейке после её осей и до снимка. split_refused —
@@ -2278,11 +2280,79 @@ ck_frame() {
     'BEGIN { printf "%.1f %.1f %.1f %.1f", wx + rx, h - (wy + ry + rh), rw, rh }')"
 }
 
+# Текст <text> в поле <ck> окна владельца: фокус полю через AX, стирание прежнего текста и набор нового, свидетель —
+# значение поля в ui.inspect. Чтение ui.inspect с кадром поля — <prefix>.inspect.stdout (ck_frame). Отказ — причина
+# в WHY и род в STEP_KIND, как у surface_step.
+field_fill() {
+  local prefix="$1" ck="$2" text="$3" node old deadline
+  node="ok.ui.inspect.components[ck=$ck]"
+  if [[ "$(jv "$prefix.inspect.stdout" "$node.state.text_field.editable" 2>/dev/null || echo ?)" != true ]]; then
+    STEP_KIND=fail
+    WHY="узел $ck — не редактируемое поле"
+    return 1
+  fi
+  # shellcheck disable=SC2086
+  osascript -l JavaScript -e "$AX_CK_JS" "$owner_pid" $CK_FRAME focus >"$prefix.focus.stdout" \
+    2>"$prefix.focus.stderr" || {
+    WHY="фокус полю $ck не отдан: $(oneline "$prefix.focus.stderr")"
+    return 1
+  }
+  deadline=$(($(now_ms) + MIRROR_MS))
+  until ui_read "$profile" "$prefix.focused" inspect &&
+    [[ "$(jv "$prefix.focused.stdout" "$node.first_responder" 2>/dev/null || echo ?)" == true ]]; do
+    if (($(now_ms) >= deadline)); then
+      STEP_KIND=fail
+      WHY="за $MIRROR_MS мс поле $ck не стало первым ответчиком по ui.inspect"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+  # Прежний текст поля стирает Delete по числу его знаков: поле, получившее фокус, выделено целиком или держит
+  # курсор в конце, а «Выделить всё» у владельца нет. Свидетель — пустое значение в ui.inspect.
+  old="$(jv "$prefix.focused.stdout" "$node.state.text_field.value" 2>/dev/null || true)"
+  if [[ -n "$old" ]]; then
+    printf '%s key code 51 × %s\n' "$(now_ms)" "${#old}" >>"$prefix.keys.log"
+    osascript -e "tell application \"System Events\" to repeat ${#old} times" -e "key code 51" -e "end repeat" \
+      >>"$prefix.keys.log" 2>&1 || {
+      WHY="Delete не отправлен: $(oneline "$prefix.keys.log")"
+      return 1
+    }
+    deadline=$(($(now_ms) + MIRROR_MS))
+    until ui_read "$profile" "$prefix.cleared" inspect &&
+      [[ "$(jv "$prefix.cleared.stdout" "$node.state.text_field.value" 2>/dev/null || echo ?)" == "" ]]; do
+      if (($(now_ms) >= deadline)); then
+        STEP_KIND=fail
+        WHY="за $MIRROR_MS мс поле $ck не очищено: «$(jv "$prefix.cleared.stdout" "$node.state.text_field.value" 2>/dev/null || echo "не читается")»"
+        return 1
+      fi
+      sleep "$POLL"
+    done
+  fi
+  if [[ -n "$text" ]]; then
+    printf '%s keystroke %s\n' "$(now_ms)" "$text" >>"$prefix.keys.log"
+    osascript -e 'on run argv' -e 'tell application "System Events" to keystroke (item 1 of argv)' -e 'end run' \
+      "$text" >>"$prefix.keys.log" 2>&1 || {
+      WHY="текст поля $ck не набран: $(oneline "$prefix.keys.log")"
+      return 1
+    }
+  fi
+  deadline=$(($(now_ms) + MIRROR_MS))
+  until ui_read "$profile" "$prefix.after" inspect &&
+    [[ "$(jv "$prefix.after.stdout" "$node.state.text_field.value" 2>/dev/null || echo)" == "$text" ]]; do
+    if (($(now_ms) >= deadline)); then
+      STEP_KIND=fail
+      WHY="за $MIRROR_MS мс значение поля $ck — «$(jv "$prefix.after.stdout" "$node.state.text_field.value" 2>/dev/null || echo "не читается")», а не «${text}»"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
 # Шаг поверхности N рецепта в окне владельца: press — AXPress контрола с ключом шага, свидетель — изменившееся
 # чтение ui.inspect; field — фокус полю с ключом шага, стирание и набор текста шага, свидетель — значение поля в
 # ui.inspect. Отказ — причина в WHY и род в STEP_KIND: fail — продукт шаг не исполнил, broken — ошибка исполнения.
 surface_step() {
-  local kind="$1" recipe="$2" n="$3" prefix="$4" ck text node before deadline job old
+  local kind="$1" recipe="$2" n="$3" prefix="$4" ck text node before deadline job
   STEP_KIND=broken
   WHY=""
   ck="$(recipe_plan field "$recipe" "$n" ck 2>"$prefix.stderr")" || {
@@ -2334,66 +2404,7 @@ surface_step() {
         WHY="текст поля $ck шага $n — не печатные знаки ASCII: System Events его не наберёт"
         return 1
       fi
-      if [[ "$(jv "$prefix.inspect.stdout" "$node.state.text_field.editable" 2>/dev/null || echo ?)" != true ]]; then
-        STEP_KIND=fail
-        WHY="узел $ck — не редактируемое поле"
-        return 1
-      fi
-      # shellcheck disable=SC2086
-      osascript -l JavaScript -e "$AX_CK_JS" "$owner_pid" $CK_FRAME focus >"$prefix.focus.stdout" \
-        2>"$prefix.focus.stderr" || {
-        WHY="фокус полю $ck не отдан: $(oneline "$prefix.focus.stderr")"
-        return 1
-      }
-      deadline=$(($(now_ms) + MIRROR_MS))
-      until ui_read "$profile" "$prefix.focused" inspect &&
-        [[ "$(jv "$prefix.focused.stdout" "$node.first_responder" 2>/dev/null || echo ?)" == true ]]; do
-        if (($(now_ms) >= deadline)); then
-          STEP_KIND=fail
-          WHY="за $MIRROR_MS мс поле $ck не стало первым ответчиком по ui.inspect"
-          return 1
-        fi
-        sleep "$POLL"
-      done
-      # Прежний текст поля стирает Delete по числу его знаков: поле, получившее фокус, выделено целиком или держит
-      # курсор в конце, а «Выделить всё» у владельца нет. Свидетель — пустое значение в ui.inspect.
-      old="$(jv "$prefix.focused.stdout" "$node.state.text_field.value" 2>/dev/null || true)"
-      if [[ -n "$old" ]]; then
-        printf '%s key code 51 × %s\n' "$(now_ms)" "${#old}" >>"$prefix.keys.log"
-        osascript -e "tell application \"System Events\" to repeat ${#old} times" -e "key code 51" -e "end repeat" \
-          >>"$prefix.keys.log" 2>&1 || {
-          WHY="Delete не отправлен: $(oneline "$prefix.keys.log")"
-          return 1
-        }
-        deadline=$(($(now_ms) + MIRROR_MS))
-        until ui_read "$profile" "$prefix.cleared" inspect &&
-          [[ "$(jv "$prefix.cleared.stdout" "$node.state.text_field.value" 2>/dev/null || echo ?)" == "" ]]; do
-          if (($(now_ms) >= deadline)); then
-            STEP_KIND=fail
-            WHY="за $MIRROR_MS мс поле $ck не очищено: «$(jv "$prefix.cleared.stdout" "$node.state.text_field.value" 2>/dev/null || echo "не читается")»"
-            return 1
-          fi
-          sleep "$POLL"
-        done
-      fi
-      if [[ -n "$text" ]]; then
-        printf '%s keystroke %s\n' "$(now_ms)" "$text" >>"$prefix.keys.log"
-        osascript -e 'on run argv' -e 'tell application "System Events" to keystroke (item 1 of argv)' -e 'end run' \
-          "$text" >>"$prefix.keys.log" 2>&1 || {
-          WHY="текст поля $ck не набран: $(oneline "$prefix.keys.log")"
-          return 1
-        }
-      fi
-      deadline=$(($(now_ms) + MIRROR_MS))
-      until ui_read "$profile" "$prefix.after" inspect &&
-        [[ "$(jv "$prefix.after.stdout" "$node.state.text_field.value" 2>/dev/null || echo)" == "$text" ]]; do
-        if (($(now_ms) >= deadline)); then
-          STEP_KIND=fail
-          WHY="за $MIRROR_MS мс значение поля $ck — «$(jv "$prefix.after.stdout" "$node.state.text_field.value" 2>/dev/null || echo "не читается")», а не «${text}»"
-          return 1
-        fi
-        sleep "$POLL"
-      done
+      field_fill "$prefix" "$ck" "$text" || return 1
       ;;
     *)
       WHY="шаг поверхности $kind не разобран"
@@ -2498,6 +2509,109 @@ surface_keys_mark() {
   fi
 }
 
+# Поле панели (ключ zone.*), в которое пишет шаг set_field, переживает Escape вместе с текстом: Escape только
+# возвращает панель в Навигацию, а суженный текстом список остаётся. Ключи таких полей ячейки — в SURFACE_FIELDS по
+# одному на строку, панель с фокусом до шагов — в SURFACE_FIELD_PANEL; до шагов панель в Навигации. Поле наложения
+# (ключ sheet.*, chrome.*) уходит вместе с наложением и сюда не входит. Иначе WHY.
+SURFACE_FIELDS=""
+SURFACE_FIELD_PANEL=""
+surface_fields_mark() {
+  local dir="$1" recipe="$2" steps="$3" n kind ck
+  WHY=""
+  SURFACE_FIELDS=""
+  SURFACE_FIELD_PANEL=""
+  while IFS=$'\t' read -r n kind <&4; do
+    [[ "$kind" == field ]] || continue
+    ck="$(recipe_plan field "$recipe" "$n" ck 2>"$dir/fields-mark.stderr")" || {
+      WHY="ключ шага $n не прочитан: $(oneline "$dir/fields-mark.stderr")"
+      return 1
+    }
+    [[ "$ck" == zone.* ]] || continue
+    grep -qxF -- "$ck" <<<"$SURFACE_FIELDS" || SURFACE_FIELDS="${SURFACE_FIELDS:+$SURFACE_FIELDS$'\n'}$ck"
+  done 4<"$steps"
+  [[ -n "$SURFACE_FIELDS" ]] || return 0
+  ctl "$profile" "$dir/fields-mode" --json --timeout "$CTL_TIMEOUT_MS" ui mode get || {
+    WHY="ui mode до шагов поверхности не прочитан: $(oneline "$dir/fields-mode.stdout") $(oneline "$dir/fields-mode.stderr")"
+    return 1
+  }
+  if [[ "$(jv "$dir/fields-mode.stdout" ok.ui.mode.mode 2>/dev/null || echo ?)" != navigation ]]; then
+    WHY="до шагов поверхности панель не в Навигации: $(oneline "$dir/fields-mode.stdout")"
+    return 1
+  fi
+  SURFACE_FIELD_PANEL="$(jv "$dir/fields-mode.stdout" ok.ui.mode.panel 2>/dev/null || echo null)"
+}
+
+# Поля SURFACE_FIELDS в чтении ui.inspect <файл> пусты и без фокуса: код 0. Иначе причина в WHY.
+surface_fields_settled() {
+  local file="$1" ck node value responder
+  while IFS= read -r ck; do
+    node="ok.ui.inspect.components[ck=$ck]"
+    value="$(jv "$file" "$node.state.text_field.value" 2>/dev/null || echo "не читается")"
+    responder="$(jv "$file" "$node.first_responder" 2>/dev/null || echo ?)"
+    if [[ -n "$value" ]]; then
+      WHY="поле $ck не пусто: «$value»"
+      return 1
+    fi
+    if [[ "$responder" != false ]]; then
+      WHY="поле $ck осталось первым ответчиком ($responder)"
+      return 1
+    fi
+  done <<<"$SURFACE_FIELDS"
+}
+
+# Конец ячейки с set_field в поле панели (правило плана keymap-editor «Конец ячейки»): каждое поле очищается, пока
+# оно в фокусе, затем Escape возвращает Навигацию к списку. Ожидание — пустые поля без фокуса, режим navigation у
+# панели с фокусом до шагов и состав видимых узлов до шагов: сравнение по id режим, фокус и значение поля не
+# различает. Ячейка без такого шага сюда не заходит. Иначе WHY и род в STEP_KIND.
+surface_field_reset() {
+  local dir="$1" ck at=0 deadline mode="" panel="" why=""
+  STEP_KIND=broken
+  WHY=""
+  [[ -n "$SURFACE_FIELDS" ]] || return 0
+  while IFS= read -r ck <&4; do
+    at=$((at + 1))
+    front_ok "$owner_pid" "$dir" || return 1
+    ck_frame "$dir/field-reset-$at" "$ck" || return 1
+    field_fill "$dir/field-reset-$at" "$ck" "" || {
+      WHY="очистка поля после снимка: $WHY"
+      return 1
+    }
+  done 4<<<"$SURFACE_FIELDS"
+  front_ok "$owner_pid" "$dir" || return 1
+  se_key "$KEY_ESC" "$dir/keys.log" || {
+    WHY="Escape не отправлен: $(oneline "$dir/keys.log")"
+    return 1
+  }
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    why=""
+    if ! ctl "$profile" "$dir/field-mode" --json --timeout "$CTL_TIMEOUT_MS" ui mode get; then
+      why="ui mode не прочитан"
+    else
+      mode="$(jv "$dir/field-mode.stdout" ok.ui.mode.mode 2>/dev/null || echo ?)"
+      panel="$(jv "$dir/field-mode.stdout" ok.ui.mode.panel 2>/dev/null || echo null)"
+      if [[ "$mode" != navigation || "$panel" != "$SURFACE_FIELD_PANEL" ]]; then
+        why="режим $mode у панели $panel, а не navigation у $SURFACE_FIELD_PANEL"
+      elif ! ui_read "$profile" "$dir/field-left" inspect; then
+        why="ui.inspect не прочитан"
+      elif ! surface_fields_settled "$dir/field-left.stdout"; then
+        why="$WHY"
+      elif [[ "$(inspect_sig "$dir/field-left.stdout" ids || true)" != "$SURFACE_BASE" ]]; then
+        why="состав окна не вернулся к составу до шагов поверхности"
+      fi
+    fi
+    [[ -n "$why" ]] || break
+    if (($(now_ms) >= deadline)); then
+      STEP_KIND=fail
+      WHY="за $MIRROR_MS мс после очистки поля и Escape: $why"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+  STEP_KIND=""
+  WHY=""
+}
+
 # Шаги поверхности состояния в ячейке после её осей, по порядку рецепта. Состав видимых узлов до шагов — в
 # SURFACE_BASE: по нему surface_close судит, что поверхность снята.
 SURFACE_BASE=""
@@ -2517,6 +2631,7 @@ surface_open() {
     surface_keys_mark "$dir" || return 1
     SURFACE_KEYS=1
   fi
+  surface_fields_mark "$dir" "$recipe" "$steps" || return 1
   while IFS=$'\t' read -r n kind <&4; do
     if [[ "$kind" == key ]]; then
       surface_keys "$recipe" "$n" "$dir/surface-$n" || {
@@ -2610,8 +2725,11 @@ surface_keys_reset() {
   deadline=$(($(now_ms) + MIRROR_MS))
   until ctl "$profile" "$dir/keys-after" --json --timeout "$CTL_TIMEOUT_MS" keymap list &&
     sig="$(keymap_sig "$dir/keys-after.stdout")" && [[ "$sig" == "$SURFACE_KEYMAP" ]] &&
-    ui_read "$profile" "$dir/keys-left" inspect &&
-    ids="$(inspect_sig "$dir/keys-left.stdout" ids)" && [[ "$ids" == "$SURFACE_BASE" ]]; do
+    # Текст поля панели держит список суженным до surface_field_reset: состав сверяет она.
+    { [[ -n "$SURFACE_FIELDS" ]] || {
+      ui_read "$profile" "$dir/keys-left" inspect &&
+        ids="$(inspect_sig "$dir/keys-left.stdout" ids)" && [[ "$ids" == "$SURFACE_BASE" ]]
+    }; }; do
     if (($(now_ms) >= deadline)); then
       if [[ "$sig" != "$SURFACE_KEYMAP" ]]; then
         WHY="за $MIRROR_MS мс query.keymap не вернулся к таблице до шагов поверхности"
@@ -3753,7 +3871,20 @@ item_conform() {
         broken="${broken:+$broken; }$cell: $snap_reason"
         ;;
     esac
-    if [[ -s "$SURFACE_STEPS" ]] && ! { surface_keys_reset "$dir" && surface_close "$dir" && surface_world_reset "$dir"; }; then
+    if [[ -s "$SURFACE_STEPS" ]] && ! surface_keys_reset "$dir"; then
+      broken="${broken:+$broken; }$cell: $WHY"
+      break
+    fi
+    # Поле панели, не очищенное к следующей ячейке, — дефект продукта, если он не исполнил очистку или Escape.
+    if [[ -s "$SURFACE_STEPS" ]] && ! surface_field_reset "$dir"; then
+      if [[ "$STEP_KIND" == fail ]]; then
+        failures+=("$cell: $WHY")
+      else
+        broken="${broken:+$broken; }$cell: $WHY"
+      fi
+      break
+    fi
+    if [[ -s "$SURFACE_STEPS" ]] && ! { surface_close "$dir" && surface_world_reset "$dir"; }; then
       broken="${broken:+$broken; }$cell: $WHY"
       break
     fi
