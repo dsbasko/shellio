@@ -2195,27 +2195,34 @@ strip_geometry() {
 
 # AXPress кнопки «Действия панели» в группе вкладок с описанием group окна pid через System Events в фоне;
 # задание — в bg_job. В таблицы и деревья поиск не заходит: System Events отдаёт детьми таблицы все
-# её строки, и обход 10 000 строк списка галереи не укладывается в срок.
+# её строки, и обход 10 000 строк списка галереи не укладывается в срок. Поиск идёт по уровням: каждое
+# обращение к System Events стоит около 25 мс, и обход вглубь соседей группы съедал срок STATE_MS до AXPress.
 press_strip_menu() {
   local pid="$1" group="$2" out="$3"
   osascript -l JavaScript -e "
     const se = Application('System Events');
     const w = se.processes.whose({unixId: $pid})[0].windows[0];
     function prop(f) { try { return f(); } catch (x) { return null; } }
-    function find(e, depth, test) {
-      let kids = [];
-      try { kids = e.uiElements(); } catch (x) {}
-      for (const k of kids) {
-        if (test(k)) return k;
-        const role = prop(() => k.role());
-        if (role === 'AXTable' || role === 'AXOutline') continue;
-        if (depth < 6) { const hit = find(k, depth + 1, test); if (hit) return hit; }
+    function find(root, role, description) {
+      let level = [root];
+      for (let depth = 1; depth <= 6 && level.length; depth++) {
+        const next = [];
+        for (const e of level) {
+          let kids = [];
+          try { kids = e.uiElements(); } catch (x) {}
+          for (const k of kids) {
+            const r = prop(() => k.role());
+            if (r === role && prop(() => k.description()) === description) return k;
+            if (r !== 'AXTable' && r !== 'AXOutline') next.push(k);
+          }
+        }
+        level = next;
       }
       return null;
     }
-    const g = find(w, 1, k => prop(() => k.role()) === 'AXTabGroup' && prop(() => k.description()) === '$group');
+    const g = find(w, 'AXTabGroup', '$group');
     if (!g) throw new Error('нет группы $group');
-    const b = find(g, 1, k => prop(() => k.role()) === 'AXButton' && prop(() => k.description()) === 'Действия панели');
+    const b = find(g, 'AXButton', 'Действия панели');
     if (!b) throw new Error('нет кнопки «Действия панели» в $group');
     b.actions.byName('AXPress').perform();
     'pressed'" >"$out.stdout" 2>"$out.stderr" &

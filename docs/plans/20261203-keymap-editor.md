@@ -677,9 +677,11 @@
 
 Передача: `make e2e` с копиями задачи 23.2 на коде задачи 23.1 — все пункты как в базе или `pass`, кроме `appkit.sh` `tabstrip-regimes`: AXPress «…» полосы `gallery.tabs.half` проходит, `state.menu.open` остаётся `false`; в задаче 8 (`36a9c953`) пункт `pass`. Начать с копии `appkit-nowm.sh` задачи 23.2 на бандле `36a9c953` и на текущем, затем делением коммитов ([журнал](journal/20261203-keymap-editor.md#task-232)).
 
-- [ ] причина `fail` `tabstrip-regimes` установлена и устранена в продукте; рубеж `make check-fast` пакетов правки
-- [ ] `make check`
-- [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-keys`, `settings-keys-search`, `settings-keys-left`, `settings-keys-bottom` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче
+- [x] причина `fail` `tabstrip-regimes` установлена и устранена: продукт не регрессировал, меню открывается за 38 мс после AXPress; срок `STATE_MS` 3000 мс отсчитывался от запуска osascript, а поиск кнопки `press_strip_menu` шёл вглубь (около 25 мс на обращение System Events) и после баннеров и списка «Клавиши» галереи задачи 10 доходил до AXPress за 3,2 с (база задачи 8 — у края, 3,05 с). Поиск переведён на обход по уровням, срок не менялся; урезанная копия — `pass`; правка только в `scripts/e2e/appkit.sh`, пакетов Rust нет
+- [x] `make check` — код 0, 2837 тестов
+- [x] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-keys`, `settings-keys-search`, `settings-keys-left`, `settings-keys-bottom` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче — цель: код 2 на предусловии AeroSpace, как в задачах 8 и 23.2; копии без проверки оконных менеджеров: `settings.sh` — код 0, 40 `pass`; `conformance.sh` — код 1, четыре `conform-settings-keys*` и `conform-workbench-switcher` `pass`, прочие не-`pass` как в базе; `keyboard.sh` — код 3 как в базе; `appkit.sh` — код 0, `tabstrip-regimes` `pass`; `navigator.sh`, `plugins.sh`, `layout.sh` — код 0
+- ⚠️ Причина `tabstrip-regimes` — в сценарии, а не в продукте: правка поиска `press_strip_menu` в `scripts/e2e/appkit.sh` без смены срока, пункт плана «устранена в продукте» закрыт этой правкой ([журнал](journal/20261203-keymap-editor.md#task-233))
+- ⚠️ Вне списка файлов: `.backlog/layout-strip-ax-search-walks-depth-first.md` — тот же поиск вглубь в `layout.sh` ([журнал](journal/20261203-keymap-editor.md#task-233))
 
 ### Task 24: Запись и конфликт (этап 5): видимый срез записи и замены
 
