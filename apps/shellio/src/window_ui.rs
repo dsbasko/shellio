@@ -38,7 +38,9 @@ use shellio::home::{self, HomeRequest, HomeSheet, HomeTicket, KeyTarget, Manage}
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::intents::{self, HostIntent, Routed};
 use shellio::key_actions::{self, KeyAction, SettingsAction};
-use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
+use shellio::key_router::{
+    Action, Capture, Decision, Focus, KeyRouter, Modal, OverlaySource, PanelFocus, Responder,
+};
 use shellio::keymap_service::{KeymapChange, KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, WindowMode};
 use shellio::move_sheet::{self, MoveLock, MoveSheet};
@@ -3299,7 +3301,8 @@ fn on_key_event(app: &App, event: MonitorEvent) -> Verdict {
             | Decision::Close(_)
             | Decision::Popover(_)
             | Decision::Sheet(_)
-            | Decision::Switcher(_),
+            | Decision::Switcher(_)
+            | Decision::Capture(_),
         ) => Verdict::Swallow,
         Some(Decision::Pass | Decision::Run(_) | Decision::Replay { .. }) | None => Verdict::Pass,
     }
@@ -3526,6 +3529,20 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
             defer_measured(event, move |app| {
                 forget_status(seen);
                 on_switcher_key(app, intent);
+            });
+            Verdict::Swallow
+        }
+        // Захват открывает оконная модель записи; без неё клавиша сеанса никуда не идёт.
+        Some(Decision::Capture(Capture::Key(_))) => {
+            defer(move |_| forget_status(seen));
+            Verdict::Swallow
+        }
+        // `Esc` снял захват и sheet под ним: вид sheet прячется, источник получает ввод.
+        Some(Decision::Capture(Capture::Close(source))) => {
+            defer_measured(event, move |_| {
+                forget_status(seen);
+                with_window(|owner| owner.bump());
+                return_input(source);
             });
             Verdict::Swallow
         }
@@ -7993,9 +8010,14 @@ fn close_overlay(kind: OverlayKind) {
 fn restore_source(modal: Modal<ModeReceiver>) {
     OVERLAY.with(|state| *state.borrow_mut() = OverlayState::default());
     show_palette();
-    let input = modal.source.mode == Mode::Input;
-    let in_filter = modal.source.in_filter;
-    match modal.source.receiver {
+    return_input(modal.source);
+}
+
+/// Источнику снятого слоя возвращаются режим и ввод.
+fn return_input(source: OverlaySource<ModeReceiver>) {
+    let input = source.mode == Mode::Input;
+    let in_filter = source.in_filter;
+    match source.receiver {
         Some(ModeReceiver::Panel(panel)) => with_window(|owner| {
             if let Some(layout) = owner.layout.as_ref() {
                 if input {

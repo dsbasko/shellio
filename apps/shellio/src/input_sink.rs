@@ -194,7 +194,8 @@ mod tests {
                 | Decision::Close(_)
                 | Decision::Popover(_)
                 | Decision::Sheet(_)
-                | Decision::Switcher(_) => {}
+                | Decision::Switcher(_)
+                | Decision::Capture(_) => {}
             }
             decision
         }

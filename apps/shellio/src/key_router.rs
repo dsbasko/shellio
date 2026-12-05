@@ -16,6 +16,11 @@
 //! Sheet — свой модальный слой окна (`S.sheet` прототипа): его клавиши разбирает
 //! [`sheet_key_intent`], под него не проходит ничего, кроме `Cmd-q`, `Cmd-w` и номеров воркспейсов
 //! `Cmd-<n>`: номера принадлежат приложению и получают отказ `sheet_open` у обработчика.
+//!
+//! Захват — слой над sheet «Записать сочетание» (ADR-0010, «Уточнено в P1.8 (планирование):
+//! редактор клавиш»): пока он открыт, каждое нажатие идёт сеансу записи и действий не исполняет,
+//! даже `Cmd-q` и `Cmd-w`. Автоповтор поглощается, составление текста в IME проходит к нему.
+//! `Esc` снимает захват вместе с sheet под ним, а закрытие и замена sheet снимают захват.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,7 +31,9 @@ use shellio_appkit::{
     switcher_key_intent,
 };
 use shellio_core::OverlayKind;
-use shellio_keymap::{Cancel, Chord, Context, ExitChord, KeyCode, KeyDown, Keymap, Lookup, Mode};
+use shellio_keymap::{
+    Cancel, Chord, Context, ExitChord, KeyCode, KeyDown, Keymap, Lookup, Mode, RecordKey,
+};
 
 /// Перевести панель с фокусом в `Navigation`.
 pub const MODE_NAVIGATION: &str = "mode.navigation";
@@ -129,6 +136,18 @@ pub enum Decision<R, E> {
     Sheet(SheetIntent),
     /// Клавиша открытого переключателя «Проект и рабочая область». `Cancel` уже снял слой.
     Switcher(SwitcherIntent),
+    /// Клавиша слоя захвата.
+    Capture(Capture<R>),
+}
+
+/// Нажатие при открытом захвате.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Capture<R> {
+    /// Клавиша идёт сеансу записи: аккорд, `Ctrl-Enter`, `Backspace` или `Enter`. Слой открыт:
+    /// закрывает ли его сохранение, решает владелец.
+    Key(RecordKey),
+    /// `Esc` снял захват и sheet под ним: источнику возвращаются фокус и режим.
+    Close(OverlaySource<R>),
 }
 
 /// Открытый sheet: действия подвала в порядке кнопок.
@@ -188,6 +207,8 @@ pub struct KeyRouter<R, E> {
     /// держит его модель.
     switcher: bool,
     sheet: Option<SheetLayer>,
+    /// Открытый захват: кому вернуть фокус и режим после него.
+    capture: Option<OverlaySource<R>>,
 }
 
 impl<R, E> Default for KeyRouter<R, E> {
@@ -203,6 +224,7 @@ impl<R, E> Default for KeyRouter<R, E> {
             popover_keys: Vec::new(),
             switcher: false,
             sheet: None,
+            capture: None,
         }
     }
 }
@@ -360,7 +382,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         // Поле наложения или sheet держит ввод вместо поля источника: режим источника ждёт
         // закрытия, а закрытие sheet само возвращает ввод прежнему ответчику. Поповер режим не
         // держит: ввод уходит к нему и возвращается полю обычной сменой ответчика.
-        if self.modal.is_some() || self.sheet.is_some() {
+        if self.modal.is_some() || self.sheet.is_some() || self.capture.is_some() {
             return false;
         }
         let mut visible = self.input.keys().filter(|receiver| shown(receiver));
@@ -537,6 +559,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     pub fn open_sheet(&mut self, actions: Vec<SheetAction>) {
         self.cancel(Cancel::Overlay);
         self.popover = None;
+        self.capture = None;
         self.sheet = Some(SheetLayer { actions });
     }
 
@@ -547,9 +570,55 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         }
     }
 
-    /// Закрыть sheet. `None` — его не было.
+    /// Закрыть sheet. `None` — его не было. Захват над ним снимается тоже.
     pub fn close_sheet(&mut self) -> Option<SheetLayer> {
+        self.capture = None;
         self.sheet.take()
+    }
+
+    /// Открытый захват: источник, которому вернутся фокус и режим.
+    pub fn capture(&self) -> Option<&OverlaySource<R>> {
+        self.capture.as_ref()
+    }
+
+    /// Открыть захват над открытым sheet записи. Открытие снимает ожидание аккорда выхода,
+    /// префикс и поповер. Открытый захват не меняется. `false` — sheet нет или захват уже открыт.
+    pub fn open_capture(&mut self, focus: &Focus<R>) -> bool {
+        if self.sheet.is_none() || self.capture.is_some() {
+            return false;
+        }
+        self.cancel(Cancel::Overlay);
+        self.popover = None;
+        self.capture = Some(self.source_of(focus));
+        true
+    }
+
+    /// Снять захват: источнику возвращается режим, первого ответчика возвращает окно по
+    /// [`OverlaySource`]. Sheet под ним закрывает владелец. `None` — захвата не было.
+    pub fn close_capture(&mut self) -> Option<OverlaySource<R>> {
+        let source = self.capture.take()?;
+        if let Some(receiver) = &source.receiver {
+            self.set_mode(receiver.clone(), source.mode);
+        }
+        Some(source)
+    }
+
+    /// Клавиша при открытом захвате: автоповтор поглощается, `Esc` снимает захват и sheet под
+    /// ним, остальное идёт сеансу записи.
+    fn decide_capture(&mut self, chord: Chord, repeat: bool) -> Option<Decision<R, E>> {
+        self.capture.as_ref()?;
+        Some(match RecordKey::of(chord, repeat, false) {
+            RecordKey::Ignore => Decision::Swallow,
+            RecordKey::Cancel => {
+                self.sheet = None;
+                let source = self.close_capture()?;
+                Decision::Capture(Capture::Close(source))
+            }
+            key @ (RecordKey::Add(_)
+            | RecordKey::AddEnter
+            | RecordKey::Backspace
+            | RecordKey::Save) => Decision::Capture(Capture::Key(key)),
+        })
     }
 
     /// Клавиша открытого sheet: `Cmd-q`, `Cmd-w` и `Cmd-<n>` действуют, другие аккорды таблицы
@@ -747,7 +816,7 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
         repeat: bool,
         event: E,
     ) -> Decision<R, E> {
-        let modal_before = self.modal.is_some() || self.sheet.is_some();
+        let modal_before = self.modal.is_some() || self.sheet.is_some() || self.capture.is_some();
         let decision = self.decide(keymap, focus, chord, repeat, event);
         // Клавиша, которая закрыла поповер или исполнила его строку, автоповтором под него не идёт.
         let popover_done = matches!(
@@ -782,7 +851,8 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
             | Decision::Close(_)
             | Decision::Popover(_)
             | Decision::Sheet(_)
-            | Decision::Switcher(_) => {
+            | Decision::Switcher(_)
+            | Decision::Capture(_) => {
                 self.held.insert(chord.key);
             }
         }
@@ -799,6 +869,10 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     ) -> Decision<R, E> {
         if focus.composing {
             return Decision::Pass;
+        }
+        // Захват стоит над sheet: `Cmd-q`, `Cmd-w` и клавиши кнопок sheet он забирает себе.
+        if let Some(decision) = self.decide_capture(chord, repeat) {
+            return decision;
         }
         if self.modal.is_some() {
             return self.decide_modal(keymap, focus, chord, repeat);
@@ -992,14 +1066,20 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     }
 
     fn forget_source(&mut self, alive: impl Fn(&R) -> bool) {
-        if let Some(modal) = self.modal.as_mut()
-            && modal
-                .source
+        let sources = self
+            .modal
+            .as_mut()
+            .map(|modal| &mut modal.source)
+            .into_iter()
+            .chain(self.capture.as_mut());
+        for source in sources {
+            if source
                 .receiver
                 .as_ref()
-                .is_some_and(|source| !alive(source))
-        {
-            modal.source.receiver = None;
+                .is_some_and(|receiver| !alive(receiver))
+            {
+                source.receiver = None;
+            }
         }
     }
 }
@@ -2713,5 +2793,170 @@ mod tests {
             sheet_key(chord("Ctrl-Enter")),
             SheetKey::Other("Ctrl-Enter".to_owned())
         );
+    }
+
+    fn captured(name: &str) -> Decision<u8, &'static str> {
+        Decision::Capture(Capture::Key(RecordKey::Add(chord(name))))
+    }
+
+    fn capturing(router: &mut Router, from: &Focus<u8>) {
+        router.open_sheet(sheet_actions());
+        assert!(router.open_capture(from));
+    }
+
+    /// Захват забирает каждое нажатие: `Cmd-q`, `Cmd-w`, номер воркспейса, лидер, клавиша панели и
+    /// клавиши кнопок sheet идут сеансу, ни одно действие не исполняется, префикс не набирается.
+    #[test]
+    fn capture_takes_every_key_and_runs_no_action() {
+        let mut router = Router::default();
+        capturing(&mut router, &body(LIST));
+        for from in [body(LIST), focus(Responder::Button, LIST)] {
+            for key in [
+                "Cmd-q",
+                "Cmd-w",
+                "Cmd-2",
+                "Cmd-k",
+                "Space",
+                ",",
+                "u",
+                "j",
+                "Tab",
+                "Cmd-Enter",
+                "Cmd-Backspace",
+            ] {
+                assert_eq!(down(&mut router, &from, key), captured(key), "{key}");
+                assert!(router.pending().is_empty(), "{key}");
+            }
+            assert_eq!(
+                down(&mut router, &from, "Enter"),
+                Decision::Capture(Capture::Key(RecordKey::Save))
+            );
+            assert_eq!(
+                down(&mut router, &from, "Ctrl-Enter"),
+                Decision::Capture(Capture::Key(RecordKey::AddEnter))
+            );
+            assert_eq!(
+                down(&mut router, &from, "Backspace"),
+                Decision::Capture(Capture::Key(RecordKey::Backspace))
+            );
+        }
+        assert!(router.capture().is_some(), "сохранение слой не снимает");
+        assert!(router.sheet().is_some());
+        assert_eq!(router.modal(), None);
+    }
+
+    /// Автоповтор в захвате поглощается и до меню не доходит, составление текста в IME идёт
+    /// получателю: в запись не попадает ни то, ни другое.
+    #[test]
+    fn capture_swallows_autorepeat_and_lets_composition_through() {
+        let mut router = Router::default();
+        capturing(&mut router, &body(LIST));
+        for key in ["Cmd-q", "j", "Enter", "Esc"] {
+            assert_eq!(
+                held(&mut router, &body(LIST), key),
+                Decision::Swallow,
+                "{key}"
+            );
+        }
+        assert!(router.capture().is_some());
+        let mut composing = body(LIST);
+        composing.composing = true;
+        assert_eq!(down(&mut router, &composing, "Cmd-q"), Decision::Pass);
+        assert_eq!(down(&mut router, &composing, "Esc"), Decision::Pass);
+        assert!(router.capture().is_some());
+    }
+
+    /// `Esc` снимает захват вместе с sheet: источник получает прежние режим и поле, его автоповтор
+    /// под слой не идёт, и клавиши снова исполняют действия.
+    #[test]
+    fn esc_closes_capture_with_its_sheet_and_returns_the_mode() {
+        let mut router = Router::default();
+        router.set_mode(FIELD, Mode::Input);
+        let source = focus(Responder::Field, FIELD);
+        capturing(&mut router, &source);
+        router.set_mode(FIELD, Mode::Navigation);
+        assert_eq!(down(&mut router, &body(FIELD), "j"), captured("j"));
+        assert_eq!(
+            down(&mut router, &body(FIELD), "Esc"),
+            Decision::Capture(Capture::Close(OverlaySource {
+                receiver: Some(FIELD),
+                mode: Mode::Input,
+                field: true,
+                in_filter: false,
+            }))
+        );
+        assert_eq!(router.capture(), None);
+        assert_eq!(router.sheet(), None);
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+        assert_eq!(held(&mut router, &source, "Esc"), Decision::Swallow);
+        assert_eq!(router.key_up(chord("Esc").key), Decision::Swallow);
+        assert_eq!(down(&mut router, &source, "Cmd-q"), ran("app.quit"));
+        assert_eq!(down(&mut router, &body(LIST), "u"), ran("demo-list.back"));
+        assert_eq!(down(&mut router, &body(LIST), "Space"), Decision::Swallow);
+        assert_eq!(router.pending(), [chord("Space")]);
+    }
+
+    /// Отпускание поглощённой захватом клавиши получателю не идёт, даже если слой снят между
+    /// нажатием и отпусканием; клавиша, нажатая до захвата, отпускается получателю.
+    #[test]
+    fn key_up_follows_its_captured_key_down() {
+        let mut router = Router::default();
+        router.set_mode(FIELD, Mode::Input);
+        let field = focus(Responder::Field, FIELD);
+        assert_eq!(down(&mut router, &field, "a"), Decision::Pass);
+        capturing(&mut router, &field);
+        assert_eq!(down(&mut router, &field, "j"), captured("j"));
+        assert_eq!(router.key_up(chord("a").key), Decision::Pass);
+        assert!(router.close_capture().is_some());
+        router.close_sheet();
+        assert_eq!(router.key_up(chord("j").key), Decision::Swallow);
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+    }
+
+    /// Захват живёт только над sheet: без sheet не открывается, закрытие и замена sheet снимают
+    /// его, повторное открытие источник не меняет, уход приложения его не снимает.
+    #[test]
+    fn capture_lives_only_over_its_sheet() {
+        let mut router = Router::default();
+        assert!(!router.open_capture(&body(LIST)));
+        capturing(&mut router, &body(LIST));
+        assert!(!router.open_capture(&body(FIELD)));
+        assert_eq!(
+            router.capture().and_then(|source| source.receiver),
+            Some(LIST)
+        );
+        router.cancel(Cancel::Resigned);
+        assert!(router.capture().is_some());
+        assert!(!router.follow_field(Some(&FIELD)));
+        assert_eq!(router.mode(&FIELD), Mode::Navigation);
+        router.open_sheet(sheet_actions());
+        assert_eq!(router.capture(), None, "sheet конфликта захвата не держит");
+        assert!(router.open_capture(&body(LIST)));
+        router.close_sheet();
+        assert_eq!(router.capture(), None);
+        assert_eq!(down(&mut router, &body(LIST), "Cmd-q"), ran("app.quit"));
+    }
+
+    /// Открытие захвата снимает набранный префикс и ожидание второго аккорда выхода; закрытая
+    /// панель источником больше не считается.
+    #[test]
+    fn opening_capture_drops_the_prefix_and_a_closed_source() {
+        let mut router = Router::default();
+        router.open_sheet(sheet_actions());
+        router.set_mode(FIELD, Mode::Input);
+        assert!(router.open_capture(&body(FIELD)));
+        assert!(router.pending().is_empty());
+        assert_eq!(router.exit_armed(), None);
+        router.closed(&FIELD);
+        assert_eq!(
+            router.close_capture(),
+            Some(OverlaySource {
+                receiver: None,
+                mode: Mode::Input,
+                field: false,
+                in_filter: false,
+            })
+        );
+        assert_eq!(router.mode(&FIELD), Mode::Navigation);
     }
 }

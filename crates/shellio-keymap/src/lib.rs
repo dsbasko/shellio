@@ -3,7 +3,7 @@
 //! `keymap.toml`, автомат аккорда выхода, история переходов и чистые модели наложений: выдача
 //! палитры, продолжения which-key, метки `f` и командная строка `:`, а также чистая часть
 //! редактора клавиш: слоты цели, проверки записи, конфликты и правка `keymap.toml` с сохранением
-//! формата.
+//! формата, сеанс записи сочетания.
 //!
 //! Имена действий здесь строки: их проверяет приложение по реестру плагинов и командам хоста.
 
@@ -20,6 +20,7 @@ mod hints;
 mod jump_list;
 mod keymap;
 mod palette;
+mod record;
 mod sequence;
 mod toml;
 mod which_key;
@@ -44,6 +45,7 @@ pub use palette::{
     Args, Axis, COMMANDS as PALETTE_COMMANDS, Candidate, Category, Group, PALETTE_LIMIT,
     PANELS as PALETTE_PANELS, Palette, PaletteRow, PaletteSource, PaletteView, Section, ViewGroup,
 };
+pub use record::{RecordKey, RecordSession, RecordStep};
 pub use sequence::{MAX_SEQUENCE, Match, Overlap, Sequence, SequenceError, SequenceTree};
 pub use toml::{ActionCheck, ActionError};
 pub use which_key::{

@@ -399,12 +399,16 @@
 **Files:**
 - Modify: `crates/shellio-keymap/src/` (сеанс записи), `apps/shellio/src/key_router.rs`
 
-- [ ] чистая модель сеанса записи по правилу «Сеанс записи»: добавление аккорда, `Backspace`, `Ctrl-Enter`, очистка, сохранение с проверками, ошибка
-- [ ] слой захвата `KeyRouter`: пока он открыт, нажатия идут сеансу и действий не исполняют; автоповтор и составление текста в IME пропускаются; закрытие слоя возвращает фокус и режим
-- [ ] тесты на синтетических событиях: `Cmd-q`, `Cmd-w`, лидер и клавиша панели в захвате, отпускание поглощённой клавиши, закрытие слоя
-- [ ] рубеж `make check-fast PKGS="shellio-keymap shellio"`
+- [x] чистая модель сеанса записи по правилу «Сеанс записи»: добавление аккорда, `Backspace`, `Ctrl-Enter`, очистка, сохранение с проверками, ошибка — `RecordSession`, `RecordKey`, `RecordStep` в `crates/shellio-keymap/src/record.rs`
+- [x] слой захвата `KeyRouter`: пока он открыт, нажатия идут сеансу и действий не исполняют; автоповтор и составление текста в IME пропускаются; закрытие слоя возвращает фокус и режим — `open_capture`, `close_capture`, `Decision::Capture`
+- [x] тесты на синтетических событиях: `Cmd-q`, `Cmd-w`, лидер и клавиша панели в захвате, отпускание поглощённой клавиши, закрытие слоя
+- [x] рубеж `make check-fast PKGS="shellio-keymap shellio"` — код 0, 733 теста
+- ⚠️ Захват живёт только над sheet: `open_sheet` и `close_sheet` его снимают, `Esc` снимает его вместе со слоем sheet; IME — `Pass`, автоповтор — `Swallow` ([журнал](journal/20261203-keymap-editor.md#task-9))
+- ⚠️ Исчерпывающие `match` по `Decision` потребовали правки вне списка файлов: `apps/shellio/src/window_ui.rs` (до задачи 13 `Capture::Key` поглощается, `Capture::Close` возвращает ввод через вынесенный `return_input`) и `apps/shellio/src/input_sink.rs` ([журнал](journal/20261203-keymap-editor.md#task-9))
 
 ### Task 10: Компоненты (этап 3): `Banner` и плашки клавиш строки
+
+Передача: сеанс записи — `shellio_keymap::RecordSession` (`press(RecordKey) -> RecordStep`, `save(&Editor)`, `fail`, `clear`), разбор нажатия — `RecordKey::of`. Слой захвата — `KeyRouter::open_capture(focus)` над открытым sheet, `close_capture()`, решение `Decision::Capture(Capture::Key | Capture::Close)`; сеанс и сохранение подключает оконная модель задачи 13.
 
 **Files:**
 - Create: `crates/shellio-appkit/src/banner.rs`
