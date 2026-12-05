@@ -1,9 +1,11 @@
 //! Служба keymap владельца (ADR-0007 и ADR-0018, «Уточнено в P1.6 (планирование)»): единственный
 //! владелец действующей таблицы клавиш.
 //!
-//! Наблюдение за каталогом конфигурации ([`crate::config_watch`]) и `keymap.reload` идут одной
-//! очередью, поэтому два разбора не пересекаются. Файл читается и разбирается вне главного потока,
-//! служба публикует целый неизменяемый снимок через `watch`. Доменную ревизию таблица не трогает.
+//! Наблюдение за каталогом конфигурации ([`crate::config_watch`]), `keymap.reload` и запись
+//! редактора клавиш (ADR-0018, «Уточнено в P1.8 (планирование): редактор клавиш») идут одной
+//! очередью, поэтому чтения и записи не пересекаются. Файл читается, правится и пишется вне главного
+//! потока, служба публикует целый неизменяемый снимок через `watch`. Доменную ревизию таблица не
+//! трогает.
 
 use std::fs;
 use std::future::Future;
@@ -14,7 +16,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use shellio_control::{KeymapDiagnostic, KeymapHandler, KeymapRow, KeymapSource, KeymapView};
 use shellio_keymap::{
-    ActionError, Context, Diagnostic, KeyDefault, Keymap, PanelKeys, Source as KeySource,
+    ActionError, Change as KeyChange, Context, Diagnostic, Edit, EditError, Effects, KeyDefault,
+    Keymap, PanelKeys, Refusal, Replace, Sequence, SequenceError, Source as KeySource, Target,
 };
 use shellio_plugin_api::Registry;
 use tokio::runtime::Handle;
@@ -22,6 +25,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::spawn_blocking;
 
 use crate::config_watch::ConfigWatch;
+use crate::settings_service::{Read, read as read_config, replace};
 
 /// Имя файла в каталоге конфигурации профиля.
 pub const KEYMAP_FILE: &str = "keymap.toml";
@@ -318,7 +322,35 @@ impl Actions {
                 .map_err(|refusal| ActionError::Args(refusal.message)),
         }
     }
+
+    /// Входит ли цель в таблицу целей редактора: действие хоста или открытие панели реестра без
+    /// `args`, `layout.split` по оси. Без строки остаются действия по номеру, действия с `args` от
+    /// панели-источника, действия плагинов и служебные записи настроек и keymap.
+    pub fn editable(&self, action: &str, args: Option<&Value>) -> bool {
+        if let Some(plugin) = action.strip_prefix(PANEL_OPEN) {
+            return args.is_none() && self.registry.iter().any(|p| p.id().as_str() == plugin);
+        }
+        if UNTITLED.contains(&action) {
+            return false;
+        }
+        match HOST_ACTIONS.iter().find(|(name, _)| *name == action) {
+            Some((_, HostArgs::None | HostArgs::FilterText)) => args.is_none(),
+            Some((_, HostArgs::SplitAxis)) => {
+                args.and_then(|args| args.as_object()).is_some_and(|args| {
+                    args.len() == 1
+                        && matches!(
+                            args.get("axis").and_then(Value::as_str),
+                            Some("row" | "stack")
+                        )
+                })
+            }
+            Some(_) | None => false,
+        }
+    }
 }
+
+/// Действия хоста без строки редактора (решение планирования «Что в редактор не входит»).
+const UNTITLED: [&str; 2] = ["keymap.reload", "settings.reload"];
 
 /// Содержимое `keymap.toml`: текст, отсутствие файла или причина, по которой он не прочитан.
 fn read(path: &Path) -> Result<Option<String>, String> {
@@ -343,13 +375,96 @@ pub fn load(current: &Keymap, path: &Path, actions: &Actions) -> Result<Keymap, 
         .map_err(|error| error.to_string())
 }
 
-/// Задание очереди службы: перечитать файл. Ответ получает таблицу после применения.
-struct Reload(Option<oneshot::Sender<Arc<KeymapSnapshot>>>);
+/// Изменение привязок цели редактором. Последовательность — текст в записи `query.keymap`:
+/// `<leader>` раскрывается лидером файла, прочитанного в очереди прямо перед записью.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeymapChange {
+    Bind {
+        target: Target,
+        sequence: String,
+        replace: Replace,
+    },
+    Unbind {
+        target: Target,
+    },
+}
+
+/// Запись прошла: набор эффектов и снимок после публикации.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+    pub effects: Effects,
+    pub snapshot: Arc<KeymapSnapshot>,
+}
+
+/// Отказ записи `keymap.toml`. Файл и таблица при отказе прежние.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeymapEditError {
+    /// Проверки записи или снятия.
+    Refused(Refusal),
+    /// Запись без замены пересекается с действующими привязками: набор для подтверждения.
+    Conflict(Box<Effects>),
+    /// Отпечаток подтверждения не совпал с набором по файлу на момент записи: новый набор.
+    Stale(Box<Effects>),
+    /// Файл не прочитан или не разобран: нечитаемый файл не перезаписывается.
+    Unreadable(String),
+    /// Ошибка ввода-вывода, ссылка в никуда или путь, часть которого — не каталог.
+    WriteFailed(String),
+    /// Текст после правки не выполняет постусловий.
+    EditFailed(String),
+    /// Цель вне таблицы редактора или неразборная последовательность.
+    InvalidArgument(String),
+    /// Служба остановлена.
+    Unavailable,
+}
+
+impl KeymapEditError {
+    /// Код отказа управляющего API.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Refused(Refusal::Empty) | Self::InvalidArgument(_) => "invalid_argument",
+            Self::Refused(Refusal::TooLong(_)) => "keymap_too_long",
+            Self::Refused(Refusal::System(_) | Refusal::ExitOverlap(_)) => "keymap_reserved",
+            Self::Refused(Refusal::ExitChord | Refusal::ExitUnbind) => "keymap_exit_chord",
+            Self::Refused(Refusal::PanelKey(_)) => "keymap_panel_overlap",
+            Self::Refused(Refusal::Foreign(_)) => "keymap_foreign_binding",
+            Self::Conflict(_) | Self::Stale(_) => "keymap_conflict",
+            Self::Unreadable(_) => "keymap_unreadable",
+            Self::WriteFailed(_) => "keymap_write_failed",
+            Self::EditFailed(_) => "keymap_edit_failed",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    /// Текст отказа. Путь к файлу в него не входит.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Refused(refusal) => refusal.message(),
+            Self::Conflict(effects) | Self::Stale(effects) => {
+                EditError::Conflict(effects.clone()).to_string()
+            }
+            Self::Unreadable(reason) | Self::WriteFailed(reason) | Self::EditFailed(reason) => {
+                format!("{KEYMAP_FILE} не записан: {reason}")
+            }
+            Self::InvalidArgument(reason) => reason.clone(),
+            Self::Unavailable => "служба keymap остановлена".to_owned(),
+        }
+    }
+}
+
+type EditReply = Result<Written, KeymapEditError>;
+
+/// Задание очереди службы.
+enum Job {
+    /// Перечитать файл. Ответ получает таблицу после применения.
+    Reload(Option<oneshot::Sender<Arc<KeymapSnapshot>>>),
+    /// Записать изменение. Ответ — набор эффектов и снимок после публикации или отказ.
+    Edit(KeymapChange, oneshot::Sender<EditReply>),
+}
 
 /// Порт службы для сервера управления и главного потока.
 #[derive(Clone, Debug)]
 pub struct KeymapPort {
-    jobs: mpsc::UnboundedSender<Reload>,
+    jobs: mpsc::UnboundedSender<Job>,
     snapshots: watch::Receiver<Arc<KeymapSnapshot>>,
 }
 
@@ -367,7 +482,7 @@ impl KeymapPort {
     /// Применить `keymap.toml` и вернуть снимок после применения.
     pub async fn apply_file(&self) -> Arc<KeymapSnapshot> {
         let (reply, applied) = oneshot::channel();
-        if self.jobs.send(Reload(Some(reply))).is_err() {
+        if self.jobs.send(Job::Reload(Some(reply))).is_err() {
             return self.current();
         }
         match applied.await {
@@ -386,6 +501,17 @@ impl KeymapPort {
     ) {
         let port = self.clone();
         runtime.spawn(async move { done(port.apply_file().await) });
+    }
+
+    /// Изменить привязки цели в `keymap.toml` и вернуть набор эффектов и снимок после публикации.
+    /// Без замены запись с конфликтами не идёт: отказ несёт набор и его отпечаток (метка
+    /// предпросмотра), подтверждение с отпечатком пересчитывается по файлу на момент записи.
+    pub async fn edit(&self, change: KeymapChange) -> EditReply {
+        let (reply, done) = oneshot::channel();
+        self.jobs
+            .send(Job::Edit(change, reply))
+            .map_err(|_| KeymapEditError::Unavailable)?;
+        done.await.unwrap_or(Err(KeymapEditError::Unavailable))
     }
 }
 
@@ -427,7 +553,7 @@ impl KeymapService {
             let jobs = jobs.downgrade();
             ConfigWatch::start(config_dir, KEYMAP_FILE, move || {
                 jobs.upgrade()
-                    .is_some_and(|jobs| jobs.send(Reload(None)).is_ok())
+                    .is_some_and(|jobs| jobs.send(Job::Reload(None)).is_ok())
             })
         });
         let first = {
@@ -452,37 +578,178 @@ impl KeymapService {
     }
 }
 
-/// Очередь службы: задания по одному, скопившиеся к началу разбора получают один общий разбор.
+/// Очередь службы: задания по одному. Соседние перечитывания получают один общий разбор, каждая
+/// запись — своё чтение, правку и запись в порядке очереди.
 async fn work(
-    mut queue: mpsc::UnboundedReceiver<Reload>,
+    mut queue: mpsc::UnboundedReceiver<Job>,
     publish: watch::Sender<Arc<KeymapSnapshot>>,
     path: PathBuf,
     actions: Arc<Actions>,
 ) {
-    while let Some(Reload(reply)) = queue.recv().await {
-        let mut replies: Vec<_> = reply.into_iter().collect();
-        while let Ok(Reload(reply)) = queue.try_recv() {
-            replies.extend(reply);
-        }
-        let current = Arc::clone(&publish.borrow());
-        let (file, rules) = (path.clone(), Arc::clone(&actions));
-        let loaded = spawn_blocking(move || load(&current.keymap, &file, &rules)).await;
-        // Привязки по умолчанию собраны при старте и от файла не зависят: отказ здесь невозможен,
-        // а паника разбора оставляет прежний снимок.
-        if let Ok(Ok(keymap)) = loaded {
-            publish.send_if_modified(|snapshot| {
-                if snapshot.keymap == keymap {
-                    return false;
+    let mut next = queue.recv().await;
+    while let Some(job) = next.take() {
+        match job {
+            Job::Reload(reply) => {
+                let mut replies: Vec<_> = reply.into_iter().collect();
+                while let Ok(job) = queue.try_recv() {
+                    match job {
+                        Job::Reload(reply) => replies.extend(reply),
+                        edit @ Job::Edit(..) => {
+                            next = Some(edit);
+                            break;
+                        }
+                    }
                 }
-                *snapshot = Arc::new(KeymapSnapshot::of(keymap));
-                true
-            });
+                let current = Arc::clone(&publish.borrow());
+                let (file, rules) = (path.clone(), Arc::clone(&actions));
+                let loaded = spawn_blocking(move || load(&current.keymap, &file, &rules)).await;
+                // Привязки по умолчанию собраны при старте и от файла не зависят: отказ здесь
+                // невозможен, а паника разбора оставляет прежний снимок.
+                if let Ok(Ok(keymap)) = loaded {
+                    publish_changed(&publish, keymap);
+                }
+                let applied = Arc::clone(&publish.borrow());
+                for reply in replies {
+                    let _ = reply.send(Arc::clone(&applied));
+                }
+            }
+            Job::Edit(change, reply) => {
+                let current = Arc::clone(&publish.borrow());
+                let (file, rules) = (path.clone(), Arc::clone(&actions));
+                let written =
+                    spawn_blocking(move || write(&current.keymap, &file, &rules, &change)).await;
+                let result = match written {
+                    Ok(Ok(Edit {
+                        effects, keymap, ..
+                    })) => {
+                        publish_changed(&publish, keymap);
+                        Ok(Written {
+                            effects,
+                            snapshot: Arc::clone(&publish.borrow()),
+                        })
+                    }
+                    Ok(Err(refusal)) => Err(refusal),
+                    Err(error) => Err(KeymapEditError::WriteFailed(format!(
+                        "запись прервана: {error}"
+                    ))),
+                };
+                let _ = reply.send(result);
+            }
         }
-        let applied = Arc::clone(&publish.borrow());
-        for reply in replies {
-            let _ = reply.send(Arc::clone(&applied));
+        if next.is_none() {
+            next = queue.recv().await;
         }
     }
+}
+
+/// Опубликовать таблицу, если она отличается от действующей: эхо собственной записи от наблюдения
+/// подписчиков не будит.
+fn publish_changed(publish: &watch::Sender<Arc<KeymapSnapshot>>, keymap: Keymap) {
+    publish.send_if_modified(|snapshot| {
+        if snapshot.keymap == keymap {
+            return false;
+        }
+        *snapshot = Arc::new(KeymapSnapshot::of(keymap));
+        true
+    });
+}
+
+/// Записать изменение: правка байтов, прочитанных прямо сейчас, постусловия, временный файл в
+/// каталоге цели ссылки и переименование на место. Правка без изменения текста файл не пишет и не
+/// создаёт; таблица тогда — применённый файл как он есть.
+fn write(
+    current: &Keymap,
+    path: &Path,
+    actions: &Actions,
+    change: &KeymapChange,
+) -> Result<Edit, KeymapEditError> {
+    let (target, read) = read_config(path);
+    let text = match read {
+        Read::Text(text) => Some(text),
+        Read::Absent => None,
+        Read::BrokenLink(reason) => return Err(KeymapEditError::WriteFailed(reason.to_owned())),
+        Read::Failed(reason) => {
+            return Err(KeymapEditError::Unreadable(format!(
+                "файл не прочитан: {reason}"
+            )));
+        }
+    };
+    let change = resolve(current, text.as_deref(), actions, change)?;
+    let check = |_: &Context, action: &str, args: Option<&Value>| actions.check(action, args);
+    let editable = |action: &str, args: Option<&Value>| actions.editable(action, args);
+    let edit = shellio_keymap::edit(
+        current,
+        text.as_deref(),
+        &change,
+        actions.panels(),
+        &check,
+        &editable,
+    )
+    .map_err(|error| match error {
+        EditError::Refused(refusal) => KeymapEditError::Refused(refusal),
+        EditError::Conflict(effects) => KeymapEditError::Conflict(effects),
+        EditError::Stale(effects) => KeymapEditError::Stale(effects),
+        EditError::Unreadable { .. } => {
+            KeymapEditError::Unreadable(format!("файл не прочитан: {error}"))
+        }
+        EditError::Failed(reason) => KeymapEditError::EditFailed(reason),
+    })?;
+    if edit.changed {
+        replace(&target, text.is_some(), &edit.text)
+            .map_err(|error| KeymapEditError::WriteFailed(error.to_string()))?;
+    }
+    Ok(edit)
+}
+
+/// Изменение для правки: цель в таблице редактора, последовательность с лидером файла `text`.
+fn resolve(
+    current: &Keymap,
+    text: Option<&str>,
+    actions: &Actions,
+    change: &KeymapChange,
+) -> Result<KeyChange, KeymapEditError> {
+    let target = match change {
+        KeymapChange::Bind { target, .. } | KeymapChange::Unbind { target } => target,
+    };
+    if !actions.editable(&target.action, target.args.as_ref()) {
+        return Err(KeymapEditError::InvalidArgument(format!(
+            "цели «{}» нет в таблице редактора",
+            target.action
+        )));
+    }
+    let KeymapChange::Bind {
+        sequence, replace, ..
+    } = change
+    else {
+        return Ok(KeyChange::Unbind {
+            target: target.clone(),
+        });
+    };
+    // Лидер файла на момент записи; нечитаемый файл правка отвергнет сама.
+    let leader = current
+        .apply(
+            text,
+            actions.panels(),
+            &|_: &Context, _: &str, _: Option<&Value>| Ok(()),
+        )
+        .map_or_else(|_| current.leader(), |keymap| keymap.leader());
+    let chords = match Sequence::parse(sequence, leader) {
+        Ok(sequence) => sequence.chords().to_vec(),
+        Err(SequenceError::Empty) => return Err(KeymapEditError::Refused(Refusal::Empty)),
+        Err(SequenceError::TooLong(len)) => {
+            return Err(KeymapEditError::Refused(Refusal::TooLong(len)));
+        }
+        Err(error @ SequenceError::Chord(_)) => {
+            return Err(KeymapEditError::InvalidArgument(format!(
+                "последовательность «{sequence}»: {error}"
+            )));
+        }
+    };
+    Ok(KeyChange::Bind {
+        target: target.clone(),
+        chords,
+        replace: replace.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -506,7 +773,7 @@ mod tests {
     }
 
     struct Fixture {
-        _dir: TempDir,
+        dir: TempDir,
         profile: Profile,
     }
 
@@ -514,7 +781,7 @@ mod tests {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let profile = Profile::isolated(dir.path().canonicalize().unwrap().join("state"));
-            Self { _dir: dir, profile }
+            Self { dir, profile }
         }
 
         /// Профиль в `/tmp` без разрешения ссылки: путь остаётся `/tmp/…`.
@@ -524,7 +791,7 @@ mod tests {
                 .tempdir_in("/tmp")
                 .unwrap();
             let profile = Profile::isolated(dir.path().join("state"));
-            Self { _dir: dir, profile }
+            Self { dir, profile }
         }
 
         fn file(&self) -> PathBuf {
@@ -729,6 +996,511 @@ mod tests {
             .map(|d| (d.line, d.kind.as_str()))
             .collect();
         assert_eq!(found, [(Some(3), "bad_args")]);
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn bind(action: &str, sequence: &str, replace: Replace) -> KeymapChange {
+        KeymapChange::Bind {
+            target: Target::new(action, None),
+            sequence: sequence.to_owned(),
+            replace,
+        }
+    }
+
+    fn text(fixture: &Fixture) -> String {
+        fs::read_to_string(fixture.file()).unwrap()
+    }
+
+    /// Запись создаёт каталог `0700` и файл `0600`, публикует снимок до ответа и не оставляет
+    /// временных файлов.
+    #[tokio::test]
+    async fn write_creates_the_directory_and_the_file_with_private_rights() {
+        let fixture = Fixture::new();
+        let service = fixture.service(false).await;
+        let port = service.port();
+        let mut seen = port.subscribe();
+        seen.borrow_and_update();
+
+        let written = port
+            .edit(bind("layout.zoom", "Cmd-u", Replace::No))
+            .await
+            .unwrap();
+        assert_eq!(text(&fixture), "[global]\n\"Cmd-u\" = \"layout.zoom\"\n");
+        assert_eq!(mode(fixture.profile.config_dir()), 0o700);
+        assert_eq!(mode(&fixture.file()), 0o600);
+        let names: Vec<_> = fs::read_dir(fixture.profile.config_dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [KEYMAP_FILE]);
+
+        assert!(Arc::ptr_eq(&port.current(), &written.snapshot));
+        assert!(seen.has_changed().unwrap());
+        let row = row(&written.snapshot.view, "global", "Cmd-u").unwrap();
+        assert_eq!(
+            (row.action.as_str(), row.source),
+            ("layout.zoom", KeymapSource::File)
+        );
+        // Привязка другого слота прежняя.
+        assert!(row_of(
+            &written.snapshot.view,
+            "navigation",
+            "Ctrl-w z",
+            "layout.zoom"
+        ));
+        let write = written.effects.write.unwrap();
+        assert_eq!(
+            (write.context, write.sequence.to_string()),
+            (Context::Global, "Cmd-u".to_owned())
+        );
+    }
+
+    fn row_of(view: &KeymapView, context: &str, sequence: &str, action: &str) -> bool {
+        row(view, context, sequence).is_some_and(|row| row.action == action)
+    }
+
+    /// Запись действующей привязки текста не меняет: файл и каталог не создаются, снимок прежний.
+    #[tokio::test]
+    async fn write_of_the_effective_binding_touches_nothing() {
+        let fixture = Fixture::new();
+        let service = fixture.service(false).await;
+        let port = service.port();
+        let before = port.current();
+
+        let written = port
+            .edit(bind("mode.navigation", "Ctrl-\\", Replace::No))
+            .await
+            .unwrap();
+        assert!(
+            written.effects.conflicts.is_empty(),
+            "общий Ctrl-\\ — не конфликт"
+        );
+        assert!(Arc::ptr_eq(&written.snapshot, &before));
+        assert!(!fixture.profile.config_dir().exists());
+    }
+
+    /// Снятие: умолчания цели получают `false`, строка цели из файла удаляется.
+    #[tokio::test]
+    async fn unbind_holds_defaults_and_drops_file_lines() {
+        let fixture = Fixture::new();
+        fixture.write("[global]\n\"Cmd-u\" = \"layout.zoom\"\n");
+        let service = fixture.service(false).await;
+        let port = service.port();
+
+        let written = port
+            .edit(KeymapChange::Unbind {
+                target: Target::new("layout.zoom", None),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            text(&fixture),
+            "[global]\n\n[navigation]\n\"Ctrl-w z\" = false\n"
+        );
+        let view = &written.snapshot.view;
+        assert!(!view.bindings.iter().any(|row| row.action == "layout.zoom"));
+        assert!(view.diagnostics.is_empty());
+    }
+
+    /// Последовательность через `<leader>` раскрывается лидером файла на момент записи.
+    #[tokio::test]
+    async fn leader_of_the_file_on_disk_expands_the_sequence() {
+        let fixture = Fixture::new();
+        let service = fixture.service(false).await;
+        let port = service.port();
+        // Правка руками, ещё не перечитанная службой.
+        fixture.write("leader = \"Ctrl-a\"\n");
+        assert_eq!(port.current().view.leader, "Space");
+
+        let written = port
+            .edit(bind("layout.zoom", "<leader>q", Replace::No))
+            .await
+            .unwrap();
+        assert_eq!(
+            text(&fixture),
+            "leader = \"Ctrl-a\"\n\n[navigation]\n\"Ctrl-a q\" = \"layout.zoom\"\n\
+             \"Ctrl-w z\" = false\n"
+        );
+        assert_eq!(written.snapshot.view.leader, "Ctrl-a");
+        assert!(row_of(
+            &written.snapshot.view,
+            "navigation",
+            "Ctrl-a q",
+            "layout.zoom"
+        ));
+    }
+
+    #[tokio::test]
+    async fn write_goes_to_the_link_target_and_keeps_the_link() {
+        let fixture = Fixture::new();
+        let elsewhere = fixture.dir.path().canonicalize().unwrap().join("dotfiles");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::create_dir_all(fixture.profile.config_dir()).unwrap();
+        let real = elsewhere.join("keys.toml");
+        fs::write(&real, "# мои клавиши\n").unwrap();
+        std::os::unix::fs::symlink("../../dotfiles/keys.toml", fixture.file()).unwrap();
+        let service = fixture.service(false).await;
+        let port = service.port();
+
+        port.edit(bind("layout.zoom", "Cmd-u", Replace::No))
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&real).unwrap(),
+            "# мои клавиши\n\n[global]\n\"Cmd-u\" = \"layout.zoom\"\n"
+        );
+        let link = fs::symlink_metadata(fixture.file()).unwrap();
+        assert!(link.file_type().is_symlink(), "ссылка осталась ссылкой");
+        let names: Vec<_> = fs::read_dir(&elsewhere)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["keys.toml"]);
+    }
+
+    #[tokio::test]
+    async fn dangling_link_refuses_the_write_and_creates_nothing() {
+        let fixture = Fixture::new();
+        fs::create_dir_all(fixture.profile.config_dir()).unwrap();
+        let missing = fixture
+            .dir
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("gone/keys.toml");
+        std::os::unix::fs::symlink(&missing, fixture.file()).unwrap();
+        let service = fixture.service(false).await;
+        let port = service.port();
+        let before = port.current();
+
+        let refusal = port
+            .edit(bind("layout.zoom", "Cmd-u", Replace::No))
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.code(), "keymap_write_failed");
+        assert!(
+            !missing.parent().unwrap().exists(),
+            "файл по ссылке не создан"
+        );
+        assert!(
+            fs::symlink_metadata(fixture.file())
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(Arc::ptr_eq(&port.current(), &before));
+    }
+
+    /// Нечитаемый файл не перезаписывается: ни неразборный TOML, ни байты не текста.
+    #[tokio::test]
+    async fn unreadable_file_is_not_overwritten() {
+        let fixture = Fixture::new();
+        fixture.write("[navigation]\n\"Ctrl-w m\" = \"layout.zoom\"\n");
+        let service = fixture.service(false).await;
+        let port = service.port();
+        let good = port.current();
+
+        let broken = "[navigation\n\"Ctrl-w n\" = \"layout.zoom\"\n";
+        fixture.write(broken);
+        for change in [
+            bind("layout.zoom", "Cmd-u", Replace::No),
+            KeymapChange::Unbind {
+                target: Target::new("layout.zoom", None),
+            },
+        ] {
+            let refusal = port.edit(change).await.unwrap_err();
+            assert_eq!(refusal.code(), "keymap_unreadable");
+            assert!(refusal.message().starts_with("keymap.toml не записан: "));
+            assert_eq!(text(&fixture), broken);
+        }
+        assert_eq!(port.current().view.bindings, good.view.bindings);
+
+        fs::write(fixture.file(), [0xff, 0xfe, 0x00]).unwrap();
+        let refusal = port
+            .edit(bind("layout.zoom", "Cmd-u", Replace::No))
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.code(), "keymap_unreadable");
+        assert_eq!(fs::read(fixture.file()).unwrap(), [0xff, 0xfe, 0x00]);
+    }
+
+    #[tokio::test]
+    async fn write_error_leaves_the_table_unchanged() {
+        let fixture = Fixture::new();
+        // Часть пути каталога конфигурации — обычный файл.
+        fs::write(fixture.profile.state_dir(), "не каталог").unwrap();
+        let service = fixture.service(false).await;
+        let port = service.port();
+        let before = port.current();
+
+        let refusal = port
+            .edit(bind("layout.zoom", "Cmd-u", Replace::No))
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.code(), "keymap_write_failed");
+        assert!(Arc::ptr_eq(&port.current(), &before));
+        assert_eq!(
+            fs::read_to_string(fixture.profile.state_dir()).unwrap(),
+            "не каталог"
+        );
+    }
+
+    /// Отказы проверок и цели: файл не создаётся, код — по разделу «Команды, чтения и CLI».
+    #[tokio::test]
+    async fn refusals_carry_their_codes_and_leave_the_file() {
+        let fixture = Fixture::new();
+        let service = fixture.service(false).await;
+        let port = service.port();
+        let cases = [
+            (bind("layout.zoom", "", Replace::No), "invalid_argument"),
+            (
+                bind("layout.zoom", "Cmd-u Cmd-u Cmd-u Cmd-u Cmd-u", Replace::No),
+                "keymap_too_long",
+            ),
+            (
+                bind("layout.zoom", "Cmd-y Cmd-Tab", Replace::No),
+                "keymap_reserved",
+            ),
+            (
+                bind("mode.navigation", "Alt-j", Replace::No),
+                "keymap_exit_chord",
+            ),
+            (
+                bind("layout.zoom", "Cmd-1", Replace::Current),
+                "keymap_foreign_binding",
+            ),
+            (
+                bind("layout.zoom", "Ctrl-w h", Replace::No),
+                "keymap_conflict",
+            ),
+            (bind("tab.select", "Cmd-u", Replace::No), "invalid_argument"),
+            (
+                bind("demo-list.back", "Cmd-u", Replace::No),
+                "invalid_argument",
+            ),
+            (bind("no.such", "Cmd-u", Replace::No), "invalid_argument"),
+            (
+                bind("layout.zoom", "Cmd-u Hyper-q", Replace::No),
+                "invalid_argument",
+            ),
+            (
+                KeymapChange::Unbind {
+                    target: Target::new("mode.navigation", None),
+                },
+                "keymap_exit_chord",
+            ),
+        ];
+        for (change, code) in cases {
+            let refusal = port.edit(change.clone()).await.unwrap_err();
+            assert_eq!(refusal.code(), code, "{change:?}: {refusal:?}");
+            assert!(!fixture.profile.config_dir().exists(), "{change:?}");
+        }
+    }
+
+    /// Две записи подряд и перечитывание между ними: порядок очереди сохраняется, вторая запись
+    /// правит файл первой.
+    #[tokio::test]
+    async fn two_writes_in_a_row_both_reach_the_file() {
+        let fixture = Fixture::new();
+        let service = fixture.service(false).await;
+        let port = service.port();
+
+        let (first, reloaded, second) = tokio::join!(
+            port.edit(bind("layout.zoom", "Cmd-u", Replace::No)),
+            port.apply_file(),
+            port.edit(bind("layout.only", "Cmd-y", Replace::No)),
+        );
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert!(row_of(
+            &first.snapshot.view,
+            "global",
+            "Cmd-u",
+            "layout.zoom"
+        ));
+        assert!(row_of(&reloaded.view, "global", "Cmd-u", "layout.zoom"));
+        assert!(row_of(
+            &second.snapshot.view,
+            "global",
+            "Cmd-u",
+            "layout.zoom"
+        ));
+        assert!(row_of(
+            &second.snapshot.view,
+            "global",
+            "Cmd-y",
+            "layout.only"
+        ));
+        assert_eq!(
+            text(&fixture),
+            "[global]\n\"Cmd-u\" = \"layout.zoom\"\n\"Cmd-y\" = \"layout.only\"\n"
+        );
+        assert!(Arc::ptr_eq(&port.current(), &second.snapshot));
+    }
+
+    /// Событие наблюдения после своей записи перечитывает тот же файл: новый снимок не
+    /// публикуется. Наблюдение заменено перечитыванием: тесты от него не зависят.
+    #[tokio::test]
+    async fn reload_after_own_write_publishes_nothing() {
+        let fixture = Fixture::new();
+        let service = fixture.service(false).await;
+        let port = service.port();
+        let mut seen = port.subscribe();
+
+        let written = port
+            .edit(bind("layout.zoom", "Cmd-u", Replace::No))
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&seen.borrow_and_update(), &written.snapshot));
+        let echo = port.apply_file().await;
+        assert!(Arc::ptr_eq(&echo, &written.snapshot));
+        assert!(!seen.has_changed().unwrap());
+    }
+
+    /// Конфликт без замены — набор с отпечатком, файл не меняется; «Заменить» с отпечатком пишет
+    /// перечисленное.
+    #[tokio::test]
+    async fn conflict_preview_then_confirmation_writes() {
+        let fixture = Fixture::new();
+        let base = "[navigation]\n\"Ctrl-w x\" = \"layout.zoom\"\n";
+        fixture.write(base);
+        let service = fixture.service(false).await;
+        let port = service.port();
+
+        let Err(KeymapEditError::Conflict(effects)) = port
+            .edit(bind("layout.zoom", "Ctrl-w h", Replace::No))
+            .await
+        else {
+            panic!("конфликт с panel.focus.left");
+        };
+        assert_eq!(text(&fixture), base);
+        let removed: Vec<_> = effects
+            .conflicts
+            .iter()
+            .map(|c| (c.binding.context.to_string(), c.binding.action.as_str()))
+            .collect();
+        assert_eq!(removed, [("navigation".to_owned(), "panel.focus.left")]);
+
+        let written = port
+            .edit(bind(
+                "layout.zoom",
+                "Ctrl-w h",
+                Replace::Base(effects.fingerprint()),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(written.effects, *effects);
+        let view = &written.snapshot.view;
+        assert!(row_of(view, "navigation", "Ctrl-w h", "layout.zoom"));
+        assert!(row(view, "navigation", "Ctrl-w x").is_none());
+    }
+
+    /// Пункт `bind-stale`: подтверждение с прежним отпечатком после каждой правки руками.
+    /// Комментарий, привязка цели в другом слоте и смена лидера при явной последовательности набор
+    /// не меняют — запись идёт; привязка цели в заменяемом слоте, новая чужая привязка в конфликте
+    /// и смена лидера при последовательности через `<leader>` меняют — новый набор, файл прежний.
+    #[tokio::test]
+    async fn confirmation_after_each_hand_edit_of_bind_stale() {
+        let fixture = Fixture::new();
+        let service = fixture.service(false).await;
+        let port = service.port();
+        let base = "[navigation]\n\"Ctrl-w x\" = \"layout.zoom\"\n";
+
+        let preview = |sequence: &'static str| {
+            let port = port.clone();
+            async move {
+                match port.edit(bind("layout.zoom", sequence, Replace::No)).await {
+                    Err(KeymapEditError::Conflict(effects)) => effects.fingerprint(),
+                    other => panic!("{sequence}: конфликт, а не {other:?}"),
+                }
+            }
+        };
+        let cases: [(&str, &str, bool); 6] = [
+            ("Ctrl-w h", "# правка руками\n", true),
+            ("Ctrl-w h", "[global]\n\"Cmd-u\" = \"layout.zoom\"\n", true),
+            ("Ctrl-w h", "leader = \"Ctrl-a\"\n", true),
+            (
+                "Ctrl-w h",
+                "[navigation]\n\"Ctrl-w y\" = \"layout.zoom\"\n",
+                false,
+            ),
+            (
+                "Ctrl-w h",
+                "[global]\n\"Ctrl-w\" = \"layout.only\"\n",
+                false,
+            ),
+            ("<leader>z", "leader = \"Ctrl-a\"\n", false),
+        ];
+        for (sequence, hand, writes) in cases {
+            fixture.write(base);
+            let fingerprint = preview(sequence).await;
+            // Правка руками: дописанная таблица `[navigation]` повторяет заголовок, поэтому
+            // строка цели в том же слоте идёт в существующую таблицу.
+            let edited = if let Some(line) = hand.strip_prefix("[navigation]\n") {
+                format!("{base}{line}")
+            } else if hand.starts_with('[') {
+                format!("{base}{hand}")
+            } else {
+                format!("{hand}{base}")
+            };
+            fixture.write(&edited);
+            let confirmed = port
+                .edit(bind(
+                    "layout.zoom",
+                    sequence,
+                    Replace::Base(fingerprint.clone()),
+                ))
+                .await;
+            if writes {
+                let written = confirmed.unwrap_or_else(|e| panic!("{hand:?}: {e:?}"));
+                assert_eq!(written.effects.fingerprint(), fingerprint, "{hand:?}");
+                assert_ne!(text(&fixture), edited, "{hand:?}");
+                assert!(written.snapshot.view.diagnostics.is_empty(), "{hand:?}");
+            } else {
+                let Err(KeymapEditError::Stale(fresh)) = confirmed else {
+                    panic!("{hand:?}: новый набор, а не {confirmed:?}");
+                };
+                assert_ne!(fresh.fingerprint(), fingerprint, "{hand:?}");
+                assert_eq!(text(&fixture), edited, "{hand:?}: файл прежний");
+            }
+        }
+    }
+
+    #[test]
+    fn editor_targets_follow_the_exclusions_of_the_plan() {
+        let actions = actions();
+        let editable = |action: &str, args: Option<Value>| actions.editable(action, args.as_ref());
+        for (action, args) in [
+            ("layout.zoom", None),
+            ("mode.navigation", None),
+            ("palette.open", None),
+            ("panel.open.settings", None),
+            ("panel.filter", None),
+            ("layout.split", Some(json!({"axis": "row"}))),
+            ("layout.split", Some(json!({"axis": "stack"}))),
+        ] {
+            assert!(editable(action, args.clone()), "{action} {args:?}");
+        }
+        for (action, args) in [
+            ("layout.zoom", Some(json!({}))),
+            ("layout.split", None),
+            ("layout.split", Some(json!({"axis": "row", "x": 1}))),
+            ("tab.select", Some(json!({"index": 1}))),
+            ("workspace.focus.index", Some(json!({"index": 1}))),
+            ("settings.set", None),
+            ("settings.reload", None),
+            ("keymap.reload", None),
+            ("project.add", None),
+            ("panel.select", Some(json!({"panel": "p"}))),
+            ("panel.filter", Some(json!({"text": "a"}))),
+            ("panel.open.none", None),
+            ("demo-list.back", None),
+        ] {
+            assert!(!editable(action, args.clone()), "{action} {args:?}");
+        }
     }
 
     #[tokio::test]

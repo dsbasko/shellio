@@ -334,8 +334,8 @@ fn publish_changed(publish: &watch::Sender<Arc<Settings>>, settings: Settings) {
     });
 }
 
-/// Что прочитано по пути файла.
-enum Read {
+/// Что прочитано по пути файла конфигурации. Общее для служб настроек и keymap.
+pub(crate) enum Read {
     Text(String),
     /// Файла нет: действуют значения по умолчанию без диагностики.
     Absent,
@@ -347,7 +347,7 @@ enum Read {
 }
 
 /// Путь, который читается и пишется (последняя цель ссылок), и то, что по нему прочитано.
-fn read(file: &Path) -> (PathBuf, Read) {
+pub(crate) fn read(file: &Path) -> (PathBuf, Read) {
     let chain = link_chain(file);
     let linked = chain.len() > 1;
     let target = chain.last().cloned().unwrap_or_else(|| file.to_owned());
@@ -433,10 +433,10 @@ fn write(current: &Settings, file: &Path, change: Change) -> Result<Settings, Se
 
 /// Положить `text` на место `target` через временный файл в том же каталоге. Новый файл получает
 /// права `0600`, а его каталог, если его нет, — `0700`; прежний файл сохраняет свои права.
-fn replace(target: &Path, existed: bool, text: &str) -> io::Result<()> {
-    let dir = target
-        .parent()
-        .ok_or_else(|| io::Error::other("у файла нет каталога"))?;
+pub(crate) fn replace(target: &Path, existed: bool, text: &str) -> io::Result<()> {
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
+        return Err(io::Error::other("у файла нет каталога"));
+    };
     let mode = if existed {
         fs::metadata(target)?.permissions().mode() & 0o7777
     } else {
@@ -446,7 +446,11 @@ fn replace(target: &Path, existed: bool, text: &str) -> io::Result<()> {
             .create(dir)?;
         FILE_MODE
     };
-    let temp = dir.join(format!(".{SETTINGS_FILE}.{}.tmp", std::process::id()));
+    let temp = dir.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
     // Остаток прерванной записи того же процесса.
     let _ = fs::remove_file(&temp);
     let written = (|| {
