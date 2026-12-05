@@ -28,7 +28,7 @@ use objc2_app_kit::{
     NSScrollerStyle, NSTableCellView, NSTableColumn, NSTableColumnResizingOptions, NSTableRowView,
     NSTableView, NSTableViewAnimationOptions, NSTableViewDataSource, NSTableViewDelegate,
     NSTableViewGridLineStyle, NSTableViewSelectionHighlightStyle, NSTableViewStyle, NSTextField,
-    NSUserInterfaceItemIdentification, NSView,
+    NSTrackingArea, NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{
     NSEdgeInsets, NSIndexSet, NSInteger, NSMutableIndexSet, NSPoint, NSRange, NSRect, NSRunLoop,
@@ -391,8 +391,14 @@ impl VirtualList {
                 ListOp::Label(label) => {
                     table.setAccessibilityLabel(Some(&NSString::from_str(&label)));
                 }
-                ListOp::Fill => table.reloadData(),
-                ListOp::Rows(diff) => apply_rows(table, &diff, model.views.is_some()),
+                ListOp::Fill => {
+                    table.reloadData();
+                    self.follow_pointer();
+                }
+                ListOp::Rows(diff) => {
+                    apply_rows(table, &diff, model.views.is_some());
+                    self.follow_pointer();
+                }
                 ListOp::Select(index) => {
                     let selected = model
                         .shown
@@ -483,6 +489,19 @@ impl VirtualList {
         });
         self.table.enumerateAvailableRowViewsUsingBlock(&block);
         self.reshow_rows();
+    }
+
+    /// Виды строк, сдвинутые заменой набора под неподвижным указателем, сверяют наведение с ним:
+    /// переиспользованный вид иначе уносит наведение на чужую строку.
+    fn follow_pointer(&self) {
+        let block = RcBlock::new(|row: NonNull<NSTableRowView>, _index: NSInteger| {
+            // SAFETY: AppKit передаёт живой вид строки на время вызова блока.
+            let row = unsafe { row.as_ref() };
+            if let Some(row) = row.downcast_ref::<ListRow>() {
+                row.follow();
+            }
+        });
+        self.table.enumerateAvailableRowViewsUsingBlock(&block);
     }
 
     /// Строки поставщика вида в видимых и подготовленных видах показываются заново: сменились
@@ -1234,8 +1253,8 @@ struct RowIvars {
     owner: Callback<ListModel>,
     /// Эпоха цветов, с которой вид последний раз перекрашен.
     epoch: Cell<u64>,
-    /// Строка следит за указателем: область слежения добавлена.
-    tracking: Cell<bool>,
+    /// Область слежения строки, которая следит за указателем.
+    area: RefCell<Option<Retained<NSTrackingArea>>>,
     /// Указатель над строкой.
     hover: Cell<bool>,
 }
@@ -1294,6 +1313,15 @@ define_class!(
             self.set_hover(false);
         }
 
+        // SAFETY: селектор — как у `updateTrackingAreas` NSView; AppKit зовёт его при смене
+        // геометрии вида, области слежения в нём заменяются.
+        #[unsafe(method(updateTrackingAreas))]
+        fn update_tracking_areas(&self) {
+            // SAFETY: `updateTrackingAreas` у NSTableRowView без аргументов.
+            let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
+            self.follow();
+        }
+
         // SAFETY: селектор и аргумент — как у `drawSelectionInRect:` NSTableRowView.
         #[unsafe(method(drawSelectionInRect:))]
         fn draw_selection(&self, _dirty: NSRect) {
@@ -1326,7 +1354,7 @@ impl ListRow {
             _live: LIST_ROW.live(),
             owner,
             epoch: Cell::new(epoch),
-            tracking: Cell::new(false),
+            area: RefCell::new(None),
             hover: Cell::new(false),
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
@@ -1342,10 +1370,25 @@ impl ListRow {
             self.set_hover(false);
             return;
         }
-        if !self.ivars().tracking.replace(true) {
-            pointer::add_area(self);
+        self.retrack();
+    }
+
+    /// Строка, которая следит за указателем, сверяет наведение с указателем после сдвига вида.
+    fn follow(&self) {
+        if self.ivars().area.borrow().is_some() {
+            self.retrack();
         }
-        self.set_hover(pointer::inside(self));
+    }
+
+    /// Наведение по текущему указателю. Вид, сдвинутый под неподвижным указателем, событий
+    /// входа и выхода не получает, поэтому область ставится заново и знает, где указатель.
+    fn retrack(&self) {
+        let inside = pointer::inside(self);
+        let area = pointer::area(self, inside);
+        if let Some(old) = self.ivars().area.replace(Some(area)) {
+            self.removeTrackingArea(&old);
+        }
+        self.set_hover(inside);
     }
 
     fn set_hover(&self, hover: bool) {

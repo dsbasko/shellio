@@ -656,3 +656,36 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - `make check` (`check.log`) — код 0, 2836 тестов, на коде коммита.
 
 Рубеж: `make check-fast PKGS="shellio-appkit plugin-settings"` — код 0, 522 теста (`check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 23.1
+
+Итерация 2026-12-05, 20:34–20:52. Сырые данные — `target/runs/20261203-keymap-editor/task-23.1/`: `make-copies.py` и копии `*-nowm.sh` (в копии `conformance` перед уводом пишется положение указателя `<cur>.pointer-before`, только наблюдение), `run.sh`, `copies.times`, `e2e-1.log`, `settings-1.log`, `make-smoke.py` и копии `smoke-log.sh` (одно состояние, положение указателя перед уводом и перед `set_field`), `smoke-park.sh` (то же и увод указателя перед `set_field`), `smoke-all.sh` (одиннадцать состояний `settings-*`), их журналы `smoke-*.log`, `check-fast-appkit.log`, `bundle.log`, `check.log`, `check.code`. Среда: AeroSpace (pid 46478), `dndmode --watch`.
+
+### Прерванный прогон
+
+- Первым был запущен `run.sh`: `make e2e` (код 2 на предусловии AeroSpace, как в задаче 8) и копии сценариев. `settings-nowm.sh` — код 0 (20:36–20:38), на `conformance-nowm.sh` прогон остановлен: правка продукта после него обесценила бы вердикт, а весь прогон с правкой в итерацию не помещается. `with-latin-input.sh` при остановке источник не вернул — RussianWin выбран заново тем же мостом JXA. Вердиктом прогон не считается.
+
+### Причина `row.6.icon`
+
+- `smoke-log.sh` на коде задачи 23 (`target/e2e/conformance/20261205-204013-6030/`) — код 3, тот же `fail` `light-normal` 0,5311. Указатель первой ячейки до увода и перед `set_field` — `756,451` (координаты CG), окно — `166,91` 1180×720 в тех же координатах: ровно центр окна, перенос AeroSpace `window-lazy-center` при фокусе нового окна. В остальных ячейках указатель уже уведён (`2,980`).
+- В координатах окна (низ — 0) центр — y 360: это полоса `row.7` (349…391), а залита `row.6` (391…433), на одну строку выше указателя.
+- `smoke-park.sh` (`20261205-204136-8569`): увод указателя перед `set_field` — `pass` во всех четырёх ячейках. Наведение возникает при сужении списка под неподвижным указателем.
+- Механизм: `apply_rows` меняет набор `removeRowsAtIndexes`/`insertRowsAtIndexes` с переиспользованием видов. Вид строки, который был под указателем в полосе `row.7`, после удаления строки выше сдвигается на место `row.6`; `tableView:didAddRowView:forRow:` для сдвинутого вида не зовётся, `ListRow::track` не повторяется, наведение уезжает с видом. Область слежения после сдвига указатель внутри не видит, поэтому выход при уводе за окно не приходит. Проба задачи 23 с `AssumeInside` правила только `track`, которого сдвинутый вид не получает, — поэтому она ничего не изменила.
+
+### Продукт
+
+- `pointer::area(view, assume_inside)` добавляет область и возвращает её; `AssumeInside` — когда указатель уже над видом (`area_options`, тест `area_assumes_the_pointer_inside_only_when_asked`). `add_area` остался для прочих видов.
+- `ListRow` держит свою область (`area` вместо `tracking`). `retrack` берёт `pointer::inside`, ставит область заново с этим знанием и заменяет прежнюю, затем ставит наведение. Зовётся из `track` (добавление вида), из `updateTrackingAreas` (смена геометрии вида) и из `VirtualList::follow_pointer` после `Fill` и `Rows` по видам строк `enumerateAvailableRowViewsUsingBlock` — сдвиг заменой набора сверяется сразу, не дожидаясь AppKit.
+- Тест вида в `shellio-appkit` не пишется: у crate нет тестов на AppKit с главным потоком, а положение указателя тестом не задаётся; свидетель — дымовой прогон с указателем в центре окна.
+
+### Дымовой прогон
+
+- `make bundle` — код 0 (`bundle.log`, `shellio-appkit` пересобран).
+- `smoke-log.sh` на бандле правки (`20261205-204453-11894`): указатель первой ячейки — тот же `756,451`, `conform-settings-keys-search` — `pass` во всех четырёх ячейках.
+- `smoke-all.sh` (`20261205-204549-14319`), код 3: `settings-keys`, `-search`, `-left`, `-bottom`, `settings-center`, `-filter-empty`, `-left`, `-left-content`, `-bottom` — `pass`; `settings-appearance` и `settings-right` — `fail` только по радиусу `chip.1`…`chip.3` 999 против 10, как в базе (`.backlog/settings-chip-radius-999-fails-conformance.md`).
+
+### Деление задачи
+
+- После правки продукта нужны `make check` и полный `make e2e` с копиями (около 40 минут по задаче 8) на коде коммита — в остаток итерации не помещается. Пункт `make e2e` перенесён задачей 23.2 ➕.
+
+Рубеж: `make check-fast PKGS="shellio-appkit"` — код 0 (`check-fast-appkit.log`). `make check` (`check.log`) — код 0, 2837 тестов, на коде коммита. `Cargo.lock` не менялся: `make check-spikes` не нужен.

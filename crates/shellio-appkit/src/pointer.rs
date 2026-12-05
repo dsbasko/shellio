@@ -5,6 +5,7 @@
 use std::cell::Cell;
 
 use objc2::AnyThread;
+use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2_app_kit::{NSButton, NSTrackingArea, NSTrackingAreaOptions, NSView};
 use objc2_foundation::NSRect;
@@ -233,9 +234,26 @@ pub fn toast_n(colors: &Colors) -> Tones {
 
 /// Добавляет виду область слежения за входом и выходом указателя по видимой части вида.
 pub(crate) fn add_area(view: &NSView) {
+    area(view, false);
+}
+
+/// Параметры области слежения. Область, созданная с указателем внутри без `AssumeInside`,
+/// считает его снаружи: выход из неё не придёт.
+fn area_options(assume_inside: bool) -> NSTrackingAreaOptions {
     let options = NSTrackingAreaOptions::MouseEnteredAndExited
         | NSTrackingAreaOptions::ActiveInKeyWindow
         | NSTrackingAreaOptions::InVisibleRect;
+    if assume_inside {
+        options | NSTrackingAreaOptions::AssumeInside
+    } else {
+        options
+    }
+}
+
+/// Добавляет виду область слежения по видимой части вида и возвращает её; `assume_inside` —
+/// указатель уже над видом, и первым событием области будет выход.
+pub(crate) fn area(view: &NSView, assume_inside: bool) -> Retained<NSTrackingArea> {
+    let options = area_options(assume_inside);
     let owner: &NSObject = view;
     // SAFETY: владелец области — сам вид, он держит область до освобождения; область не держит
     // владельца, и после освобождения вида события ей не приходят.
@@ -249,6 +267,7 @@ pub(crate) fn add_area(view: &NSView) {
         )
     };
     view.addTrackingArea(&area);
+    area
 }
 
 /// Указатель внутри видимого вида `view` его окна.
@@ -290,6 +309,17 @@ pub(crate) fn paint_button(button: &NSButton, tone: Tone, radius: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Область над указателем считает его внутри, иначе — снаружи; остальное у обеих одно.
+    #[test]
+    fn area_assumes_the_pointer_inside_only_when_asked() {
+        assert!(area_options(true).contains(NSTrackingAreaOptions::AssumeInside));
+        assert!(!area_options(false).contains(NSTrackingAreaOptions::AssumeInside));
+        assert_eq!(
+            area_options(true) & !NSTrackingAreaOptions::AssumeInside,
+            area_options(false)
+        );
+    }
 
     const A: Srgb8 = Srgb8::new(1, 2, 3);
     const B: Srgb8 = Srgb8::new(4, 5, 6);
