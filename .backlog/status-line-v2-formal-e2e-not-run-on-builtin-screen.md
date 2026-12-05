@@ -16,4 +16,4 @@ added: 2026-12-04
 - Тёмный тон снимков вне сверки на внешнем экране (медиана #111415 против #101011): `snapshot-dark`, `contrast-cells`, `appearance-live` (`appkit.sh`), `demo-snapshot` (`plugins.sh`), `layout-snapshot` (`layout.sh`).
 - `tabstrip-regimes` (`.backlog/tabstrip-regimes-menu-deadline-includes-ax-walk.md`) и `key-latency-60` (`.backlog/key-latency-item-has-no-witness-of-desktop-state.md`) в `appkit.sh`: в базе P1.7 `appkit.sh` — код 0.
 
-Сделать: прогнать `scripts/e2e/with-latin-input.sh make e2e` в условиях плана и сравнить с базой P1.7. Ожидаемый перенятый `fail` сверки — линия `workbench-switcher` (`.backlog/conform-overlay-shadow-darkens-chrome-ink.md`), в `keyboard.sh` — `palette-latency` (`.backlog/palette-close-latency-over-budget.md`); любой другой не-`pass` — новый отказ.
+Сделать: прогнать `scripts/e2e/with-latin-input.sh make e2e` в условиях плана и сравнить с базой P1.7. Перенятый `fail` сверки линии `workbench-switcher` снят задачей 11 плана `keymap-editor` (правило «Мера под наложением» ADR-0037), в `keyboard.sh` ожидаемый — `palette-latency` (`.backlog/palette-close-latency-over-budget.md`); любой другой не-`pass` — новый отказ.

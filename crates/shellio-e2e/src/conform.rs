@@ -1762,7 +1762,7 @@ fn veil_base(product: &Product, ck: &str) -> Option<(Rect, Rgba)> {
             Some(0)
         } else if key
             .strip_prefix(tab.as_str())
-            .is_some_and(|rest| !rest.contains('.'))
+            .is_some_and(|rest| !rest.contains('.') && !rest.contains("::"))
         {
             Some(1)
         } else if key == stub {
@@ -1875,8 +1875,8 @@ fn shadow_reach(plate: &Element) -> impl Iterator<Item = Rect> + '_ {
 
 /// Наложение над участком меры поля: видимая плашка [`overlay_plate`], которая стоит выше
 /// элемента по слоям (позже в паспорте: съёмщик пишет элементы в порядке документа, а наложения
-/// лежат после окна) и не содержит его. Сначала кадр плашки, затем — только у участка цвета —
-/// досягаемость её тени.
+/// лежат после окна) и не содержит его. Сначала кадр плашки, затем — у участка цвета, маски
+/// значка и столбца линии вкладки — досягаемость её тени.
 fn overlay_over(
     passport: &Passport,
     check: &SnapshotCheck,
@@ -1892,15 +1892,71 @@ fn overlay_over(
     if let Some(plate) = plates.iter().find(|plate| overlaps(area, &plate.frame)) {
         return Some((plate.ck.clone(), Cover::Plate));
     }
-    let colour = matches!(
+    let shaded = matches!(
         (check.kind, check.field),
-        (SnapshotKind::Region, Field::Fill) | (SnapshotKind::IconColor, _)
+        (SnapshotKind::Region, Field::Fill)
+            | (
+                SnapshotKind::IconColor | SnapshotKind::Mask | SnapshotKind::Underline,
+                _
+            )
     );
     plates
         .iter()
-        .filter(|_| colour)
+        .filter(|_| shaded)
         .find(|plate| shadow_reach(plate).any(|reach| overlaps(area, &reach)))
         .map(|plate| (plate.ck.clone(), Cover::Shadow))
+}
+
+/// Линия под вкладкой в досягаемости тени плашки: судится по узлу слоя линии `<вкладка>::after`
+/// в `ui.inspect`, а не по снимку — кадр в допуске кадра, заливка точно равна заливке паспорта
+/// (ADR-0037, «Мера под наложением»). Узла нет при линии в паспорте — расхождение.
+fn underline_by_node(
+    ck: &str,
+    element: Option<&Element>,
+    product: &Product,
+) -> Result<Option<Mismatch>, String> {
+    let (element, fill) = element
+        .and_then(|e| Some((e, e.fill?)))
+        .ok_or_else(|| "нет заливки линии в паспорте".to_owned())?;
+    let want = format!(
+        "слой {}, заливка {}",
+        rect_text(element.frame),
+        rgba_text(fill)
+    );
+    let Some(node) = product.keyed(ck).filter(|n| n.visible) else {
+        return Ok(Some(Mismatch {
+            ck: ck.to_owned(),
+            field: Field::Underline,
+            expected: want,
+            actual: "нет узла слоя линии".to_owned(),
+            difference: None,
+        }));
+    };
+    let got = product.frame(node);
+    let gap = [
+        element.frame.x - got.x,
+        element.frame.y - got.y,
+        element.frame.w - got.w,
+        element.frame.h - got.h,
+    ]
+    .into_iter()
+    .map(f64::abs)
+    .fold(0.0, f64::max);
+    let drawn = node.style.as_ref().and_then(|style| style.fill);
+    if gap <= FRAME_TOLERANCE && drawn == Some(fill) {
+        return Ok(None);
+    }
+    Ok(Some(Mismatch {
+        ck: ck.to_owned(),
+        field: Field::Underline,
+        expected: want,
+        actual: format!(
+            "слой {}, заливка {}",
+            rect_text(got),
+            drawn.map_or_else(|| "нет".to_owned(), rgba_text)
+        ),
+        difference: (gap > FRAME_TOLERANCE).then_some(gap),
+    }))
 }
 
 /// Стадия снимка: судит поля [`Report::snapshot`] по снимку окна. Маска значка — против эталонной
@@ -1912,8 +1968,9 @@ fn overlay_over(
 /// заливкой псевдоэлемента паспорта; в полосе без промежутка основа — вкладка, затем заглушка на
 /// месте тела. Ожидание участка окна владельца под затемнением sheet — под [`sheet_veil`], как и
 /// фон, против которого ищутся чернила значка. Поле, чей участок меры закрыт плашкой наложения
-/// или лежит под её тенью, попадает в [`Staged::covered`] и не судится; поле, которому не хватило
-/// входа, попадает в [`Staged::unjudged`].
+/// или лежит под её тенью, попадает в [`Staged::covered`] и не судится; линию вкладки под тенью
+/// судит узел её слоя ([`underline_by_node`]). Поле, которому не хватило входа, попадает в
+/// [`Staged::unjudged`].
 pub fn snapshot_stage(
     passport: &Passport,
     product: &Product,
@@ -1932,7 +1989,9 @@ pub fn snapshot_stage(
         let veil = sheet_veil(passport, ck, snapshot.scrim);
         let cover = measure_area(passport, check, element, node, product, snapshot.scale)
             .and_then(|area| overlay_over(passport, check, &area));
-        if let Some((plate, cover)) = cover {
+        let shaded_line =
+            check.kind == SnapshotKind::Underline && matches!(cover, Some((_, Cover::Shadow)));
+        if let Some((plate, cover)) = cover.filter(|_| !shaded_line) {
             let reason = match cover {
                 Cover::Plate => format!("закрыто наложением «{plate}»"),
                 Cover::Shadow => format!("под тенью наложения «{plate}»"),
@@ -1948,6 +2007,7 @@ pub fn snapshot_stage(
             continue;
         }
         let judged: Result<Option<Mismatch>, String> = match (check.kind, check.field) {
+            (SnapshotKind::Underline, _) if shaded_line => underline_by_node(ck, element, product),
             (SnapshotKind::Mask, _) => {
                 node.ok_or_else(|| "нет узла продукта".to_owned())
                     .and_then(|node| {
@@ -2213,6 +2273,42 @@ mod tests {
                 part: 1
             })
         );
+    }
+
+    /// Узел слоя линии `<вкладка>::after` с непрозрачной заливкой основой вуали не становится:
+    /// основа — полоса, её вкладка или заглушка тела.
+    #[test]
+    fn underline_layer_node_is_not_a_veil_base() {
+        let fill = serde_json::json!({"r": 72, "g": 103, "b": 140, "a": 1.0});
+        let tree = |line: bool| {
+            let mut components = vec![
+                serde_json::json!({"id": "strip", "ck": "zone.center.part.1.tabs",
+                 "frame": {"x": 0.0, "y": 170.0, "width": 100.0, "height": 30.0}, "visible": true}),
+                serde_json::json!({"id": "tab", "parent": "strip", "ck": "zone.center.part.1.tabs.tab.1",
+                 "frame": {"x": 0.0, "y": 170.0, "width": 100.0, "height": 30.0}, "visible": true}),
+            ];
+            if line {
+                components.push(serde_json::json!({"id": "tab.underline", "parent": "tab",
+                 "class": "TabUnderline", "ck": "zone.center.part.1.tabs.tab.1::after",
+                 "frame": {"x": 8.0, "y": 171.0, "width": 84.0, "height": 2.0}, "visible": true,
+                 "style": {"fill": fill}}));
+            }
+            let tree = serde_json::json!({
+                "content": {"width": 400.0, "height": 200.0},
+                "components": components,
+            });
+            Product::parse(&tree.to_string()).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let product = tree(true);
+        let line = product
+            .keyed("zone.center.part.1.tabs.tab.1::after")
+            .unwrap_or_else(|| panic!("узел линии"));
+        assert!(
+            free_strip(&product, line).is_ok(),
+            "у линии есть свой промежуток"
+        );
+        assert_eq!(veil_base(&product, "zone.center.part.1::after"), None);
+        assert_eq!(veil_base(&tree(false), "zone.center.part.1::after"), None);
     }
 
     /// Узел дерева `ui.inspect` с кадром 10×10 у начала.

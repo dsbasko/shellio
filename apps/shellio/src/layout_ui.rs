@@ -2255,6 +2255,7 @@ fn plate_ck(base: &str, suffix: &str, class: &str, tab: u32) -> Option<String> {
         (_, "TabIcon") => Some(format!("{base}.tabs.tab.{tab}.icon")),
         (_, "TabLabel") => Some(format!("{base}.tabs.tab.{tab}.label")),
         (_, "TabClose") => Some(format!("{base}.tabs.tab.{tab}.close")),
+        (_, "TabUnderline") => Some(format!("{base}.tabs.tab.{tab}::after")),
         _ => None,
     }
 }
@@ -2758,6 +2759,7 @@ mod tests {
                 (".tabs.tab.a.label", "TabLabel", 1),
                 (".tabs.tab.a.close", "TabClose", 1),
                 (".tabs.tab.a.close.icon", "TabCloseIcon", 1),
+                (".tabs.tab.a.underline", "TabUnderline", 1),
                 (".tabs.split.icon", "ButtonIcon", 2),
                 (".tabs.zoom.icon", "ButtonIcon", 2),
                 (".tabs.restore.icon", "ButtonIcon", 2),
@@ -2872,6 +2874,14 @@ mod tests {
                 node("p.tabs.tab.1c", "p.tabs", Frame::new(0.0, 0.0, 1.0, 1.0)),
             ),
             classed(
+                "TabUnderline",
+                node(
+                    "p.tabs.tab.1c.underline",
+                    "p.tabs.tab.1c",
+                    Frame::new(0.0, 0.0, 1.0, 1.0),
+                ),
+            ),
+            classed(
                 "TabClose",
                 node(
                     "p.tabs.tab.1c.close",
@@ -2892,6 +2902,7 @@ mod tests {
             Some("zone.right.part.1.tabs.tab.1"),
             Some("zone.right.part.1.tabs.tab.1.label"),
             Some("zone.right.part.1.tabs.tab.2"),
+            Some("zone.right.part.1.tabs.tab.2::after"),
             Some("zone.right.part.1.tabs.tab.2.close"),
             None,
             Some("zone.right.part.1.tabs.zoom"),

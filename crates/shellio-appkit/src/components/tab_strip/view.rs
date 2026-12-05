@@ -405,9 +405,24 @@ impl TabStrip {
                 node = node.with_ring_layer(ring);
             }
             nodes.push(node);
-            // Части вкладки для сверки: значок, название и кнопка закрытия, пока они показаны.
             let tab_id = format!("{id}.tab.{}", tab.id);
             let tab_parts = tab_view.ivars();
+            // Линия под вкладкой рисуется слоем без своего вида: узел — кадр и заливка слоя, пока
+            // линия показана (ADR-0037, «Мера под наложением»).
+            let underline = &tab_parts.underline;
+            if shown && !underline.isHidden() {
+                let frame = inspect::frame_of(tab_view.convertRect_toView(underline.frame(), None));
+                let mut line = inspect::rect_node(
+                    &format!("{tab_id}.underline"),
+                    "TabUnderline",
+                    &tab_id,
+                    inspect::object_id(&**underline),
+                    frame,
+                );
+                line.style = Some(crate::style::layer_style(underline)).filter(|s| !s.is_empty());
+                nodes.push(line);
+            }
+            // Части вкладки для сверки: значок, название и кнопка закрытия, пока они показаны.
             let part = |suffix: &str, class: &'static str, view: &NSView| {
                 let mut node = inspect::node(
                     &format!("{tab_id}.{suffix}"),

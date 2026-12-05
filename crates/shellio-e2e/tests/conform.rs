@@ -133,13 +133,20 @@ fn style(e: &Element) -> Value {
     Value::Object(style)
 }
 
-/// Дерево продукта, равное паспорту: по узлу на видимый элемент, кадры от нижнего края окна.
+/// Линия под вкладкой: псевдоэлемент `<вкладка>::after` с заливкой. У продукта её несёт узел
+/// слоя линии.
+fn tab_line(e: &Element) -> bool {
+    e.ck.contains(".tabs.tab.") && e.ck.ends_with("::after") && e.fill.is_some()
+}
+
+/// Дерево продукта, равное паспорту: по узлу на видимый элемент и на линию под вкладкой (узел её
+/// слоя), кадры от нижнего края окна.
 fn mirror(passport: &Passport) -> Value {
     let composition = &passport.composition;
     let mut menu = composition.menu.clone();
     let mut components = Vec::new();
     for e in &passport.elements {
-        if e.ck.contains("::") || hidden(passport, e) {
+        if (e.ck.contains("::") && !tab_line(e)) || hidden(passport, e) {
             continue;
         }
         let mut state = Value::Null;
@@ -180,7 +187,7 @@ fn mirror(passport: &Passport) -> Value {
         }
         components.push(json!({
             "id": e.ck,
-            "class": "View",
+            "class": if tab_line(e) { "TabUnderline" } else { "View" },
             "parent": e.parent,
             "ck": e.ck,
             "frame": {
@@ -2398,6 +2405,186 @@ fn veil_within_the_shadow_reach_is_covered_and_beyond_it_is_judged() {
         let (_, staged) = staged_in(state, &short, &tree, [255, 255, 255]);
         assert_eq!(cover_of(&staged, bottom), None, "{cell}");
         assert!(judged_field(&staged, bottom), "{cell}");
+    }
+}
+
+const SWITCHER: &str = "chrome.switcher";
+/// Значки вне кадра переключателя, но в досягаемости его тени.
+const SHADED_MASKS: [&str; 2] = [
+    "chrome.search.icon",
+    "zone.bottom.part.1.tabs.tab.1.close.icon",
+];
+
+/// Тот же паспорт, но тень переключателя не достаёт ни до линии центра, ни до значков вне кадра.
+fn short_shadow(passport: &Passport) -> Passport {
+    let mut short = passport.clone();
+    for shadow in &mut element_mut(&mut short, SWITCHER).shadow {
+        shadow.blur = 2.0;
+        shadow.y = 0.0;
+    }
+    short
+}
+
+fn line_mismatch(staged: &Staged) -> Option<Mismatch> {
+    staged
+        .mismatches
+        .iter()
+        .find(|m| m.ck == CENTER_LINE.0 && m.field == Field::Underline)
+        .cloned()
+}
+
+/// Снимок, на котором линия центра нарисована цветом паспорта по его строкам, а всё остальное —
+/// белое. Тон части над линией того же цвета, что линия, и её не меняет.
+fn line_painted(passport: &Passport) -> impl Fn(u32, u32) -> Option<[u8; 3]> + use<> {
+    let line = element(passport, CENTER_LINE.0);
+    let fill = line.fill.unwrap_or_else(|| panic!("заливка линии"));
+    let dpr = passport.window.dpr;
+    let rows =
+        (line.frame.y * dpr).round() as u32..((line.frame.y + line.frame.h) * dpr).round() as u32;
+    move |_, y| {
+        Some(if rows.contains(&y) {
+            [fill.r, fill.g, fill.b]
+        } else {
+            [255, 255, 255]
+        })
+    }
+}
+
+/// Остаток `workbench-switcher`: линия центра в досягаемости тени переключателя судится по узлу
+/// её слоя, а не по снимку, и на снимке без линии проходит во всех ячейках. Слой другого цвета,
+/// со сдвинутым кадром или без узла — расхождение.
+#[test]
+fn underline_within_the_shadow_reach_is_judged_by_its_layer_node() {
+    let state = "workbench-switcher";
+    for cell in CELLS {
+        let passport = passport(state, cell);
+        let tree = mirror(&passport);
+        let (report, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+        assert!(
+            report.snapshot.iter().any(|c| c.ck == CENTER_LINE.0),
+            "{cell}: линия в списке снимка"
+        );
+        assert_eq!(cover_of(&staged, CENTER_LINE), None, "{cell}");
+        assert_eq!(line_mismatch(&staged), None, "{cell}");
+        assert!(
+            staged.unjudged.iter().all(|u| u.ck != CENTER_LINE.0),
+            "{cell}: {:#?}",
+            staged.unjudged
+        );
+        let judged = |edit: &dyn Fn(&mut Value)| {
+            let mut tree = tree.clone();
+            edit(&mut tree);
+            line_mismatch(&staged_in(state, &passport, &tree, [255, 255, 255]).1)
+        };
+        let recolored = judged(&|tree| {
+            node(tree, CENTER_LINE.0)["style"]["fill"] =
+                json!({"r": 70, "g": 99, "b": 135, "a": 1.0});
+        })
+        .unwrap_or_else(|| panic!("{cell}: слой другого цвета не пойман"));
+        assert!(
+            recolored.actual.ends_with("заливка (70, 99, 135, 1.00)"),
+            "{cell}: {}",
+            recolored.actual
+        );
+        assert_eq!(recolored.difference, None, "{cell}");
+        let shift = |by: f64| {
+            move |tree: &mut Value| {
+                let x = node(tree, CENTER_LINE.0)["frame"]["x"]
+                    .as_f64()
+                    .unwrap_or_else(|| panic!("кадр"));
+                node(tree, CENTER_LINE.0)["frame"]["x"] = json!(x + by);
+            }
+        };
+        assert_eq!(judged(&shift(1.0)), None, "{cell}: сдвиг в допуске кадра");
+        let shifted = judged(&shift(2.0)).unwrap_or_else(|| panic!("{cell}: сдвиг не пойман"));
+        assert_eq!(shifted.difference, Some(2.0), "{cell}");
+        let absent = judged(&|tree| remove(tree, CENTER_LINE.0))
+            .unwrap_or_else(|| panic!("{cell}: нет узла — не поймано"));
+        assert_eq!(absent.actual, "нет узла слоя линии", "{cell}");
+    }
+}
+
+/// Линия вне досягаемости тени судится по снимку, как раньше: нарисованная линия находится при
+/// любом узле слоя, на белом снимке её нет.
+#[test]
+fn underline_beyond_the_shadow_reach_is_judged_by_the_snapshot() {
+    let state = "workbench-switcher";
+    for cell in CELLS {
+        let passport = short_shadow(&passport(state, cell));
+        let mut tree = mirror(&passport);
+        node(&mut tree, CENTER_LINE.0)["style"]["fill"] =
+            json!({"r": 70, "g": 99, "b": 135, "a": 1.0});
+        let staged = staged_with_masks(state, cell, &passport, &tree, &line_painted(&passport));
+        assert_eq!(cover_of(&staged, CENTER_LINE), None, "{cell}");
+        assert_eq!(
+            line_mismatch(&staged),
+            None,
+            "{cell}: линия на снимке найдена"
+        );
+        let (_, white) = staged_in(state, &passport, &tree, [255, 255, 255]);
+        let missing =
+            line_mismatch(&white).unwrap_or_else(|| panic!("{cell}: линии нет на снимке"));
+        assert!(
+            !missing.actual.contains("слой"),
+            "{cell}: {}",
+            missing.actual
+        );
+    }
+}
+
+/// Маска значка в досягаемости тени по снимку не судится, исход — «под тенью»; имя и размер
+/// значка из `ui.inspect` судятся как раньше. Вне досягаемости маска судится по снимку.
+#[test]
+fn icon_mask_within_the_shadow_reach_is_covered_and_its_name_and_size_are_judged() {
+    let state = "workbench-switcher";
+    for cell in CELLS {
+        let passport = passport(state, cell);
+        let tree = mirror(&passport);
+        let (report, staged) = staged_in(state, &passport, &tree, [255, 255, 255]);
+        for ck in SHADED_MASKS {
+            assert_eq!(
+                cover_of(&staged, (ck, Field::IconMask)),
+                Some((SWITCHER.to_owned(), Cover::Shadow)),
+                "{cell} {ck}"
+            );
+            assert!(!judged_field(&staged, (ck, Field::IconMask)), "{cell} {ck}");
+            assert!(
+                fields(&report, ck).is_empty(),
+                "{cell} {ck}: {:#?}",
+                report.mismatches
+            );
+            for (name, size) in [("plus", None), ("", Some(20.0))] {
+                let mut other = tree.clone();
+                let icon = &mut node(&mut other, ck)["style"]["icon"];
+                if !name.is_empty() {
+                    icon["name"] = json!(name);
+                }
+                if let Some(size) = size {
+                    icon["size"] = json!(size);
+                }
+                let (report, staged) = staged_in(state, &passport, &other, [255, 255, 255]);
+                assert_eq!(
+                    cover_of(&staged, (ck, Field::IconMask)),
+                    Some((SWITCHER.to_owned(), Cover::Shadow)),
+                    "{cell} {ck}"
+                );
+                assert_eq!(
+                    fields(&report, ck),
+                    vec![Field::Icon],
+                    "{cell} {ck} {name} {size:?}"
+                );
+            }
+        }
+        let short = short_shadow(&passport);
+        let (_, staged) = staged_in(state, &short, &tree, [255, 255, 255]);
+        for ck in SHADED_MASKS {
+            assert_eq!(
+                cover_of(&staged, (ck, Field::IconMask)),
+                None,
+                "{cell} {ck}"
+            );
+            assert!(judged_field(&staged, (ck, Field::IconMask)), "{cell} {ck}");
+        }
     }
 }
 
