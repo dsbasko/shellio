@@ -33,9 +33,12 @@ fn read(values: &mut Values, key: Key, value: &toml::Value) -> Result<(), String
         Key::AppearanceTheme => {
             let text = value
                 .as_str()
-                .ok_or_else(|| format!("{key}: ожидается строка system, light или dark"))?;
+                .ok_or_else(|| format!("{key}: ожидается строка {}", key.expected()))?;
             let theme = Theme::parse(text).ok_or_else(|| {
-                format!("{key}: неизвестное оформление «{text}», ожидается system, light или dark")
+                format!(
+                    "{key}: неизвестное оформление «{text}», ожидается {}",
+                    key.expected()
+                )
             })?;
             values.theme = Entry {
                 value: theme,
@@ -45,7 +48,7 @@ fn read(values: &mut Values, key: Key, value: &toml::Value) -> Result<(), String
         Key::WorkspacesCrossAttention => {
             let on = value
                 .as_bool()
-                .ok_or_else(|| format!("{key}: ожидается true или false"))?;
+                .ok_or_else(|| format!("{key}: ожидается {}", key.expected()))?;
             values.cross_attention = Entry {
                 value: on,
                 source: Source::File,

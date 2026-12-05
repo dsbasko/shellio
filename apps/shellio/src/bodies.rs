@@ -879,7 +879,6 @@ impl Bodies {
         }
     }
 
-    /// Вид тела панели, если оно построено.
     /// Новый снимок службы настроек: тело, получившее другой снимок (версию или значения), получает
     /// его один раз, новое тело — при построении.
     pub fn set_settings(&mut self, settings: SettingsProjection) {
@@ -896,6 +895,7 @@ impl Bodies {
         }
     }
 
+    /// Вид тела панели, если оно построено.
     pub fn view(&self, panel: PanelId) -> Option<&dyn PluginView> {
         self.live(panel).map(|live| live.body.view())
     }

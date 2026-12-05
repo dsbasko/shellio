@@ -304,11 +304,10 @@ async fn work(
                 let path = file.clone();
                 let written = spawn_blocking(move || write(&current, &path, change)).await;
                 let result = match written {
-                    Ok(Ok(Some(settings))) => {
+                    Ok(Ok(settings)) => {
                         publish_changed(&publish, settings);
                         Ok(Arc::clone(&publish.borrow()))
                     }
-                    Ok(Ok(None)) => Ok(Arc::clone(&publish.borrow())),
                     Ok(Err(refusal)) => Err(refusal),
                     Err(error) => Err(SettingsError::WriteFailed(format!(
                         "запись прервана: {error}"
@@ -385,12 +384,10 @@ pub fn load(current: &Settings, file: &Path) -> Settings {
 }
 
 /// Записать изменение в файл: правка байтов, прочитанных прямо сейчас, временный файл в каталоге
-/// цели, переименование на место. `None` — значение уже действует, файл не тронут.
-fn write(
-    current: &Settings,
-    file: &Path,
-    change: Change,
-) -> Result<Option<Settings>, SettingsError> {
+/// цели, переименование на место. Правка, которая не меняет ни значений, ни находок файла, его не
+/// трогает: снимок тогда — применённый файл как он есть. Решение принимает файл, а не снимок:
+/// снимок держит прежнее значение при неверном в файле и отстаёт от внешней правки.
+fn write(current: &Settings, file: &Path, change: Change) -> Result<Settings, SettingsError> {
     let (key, value) = match change {
         Change::Set(key, value) => (key, value),
         Change::CycleTheme => (
@@ -402,9 +399,6 @@ fn write(
         return Err(SettingsError::InvalidArgument(
             EditError::WrongKind { key, value }.to_string(),
         ));
-    }
-    if current.value(key) == value {
-        return Ok(None);
     }
     let (target, read) = read(file);
     let text = match read {
@@ -425,9 +419,16 @@ fn write(
             EditError::WrongKind { .. } => SettingsError::InvalidArgument(error.to_string()),
             EditError::Conflict { .. } => SettingsError::WriteFailed(error.to_string()),
         })?;
+    let fresh = Settings::new();
+    if fresh
+        .apply(text.as_deref())
+        .same_effect(&fresh.apply(Some(&edited)))
+    {
+        return Ok(current.apply(text.as_deref()));
+    }
     replace(&target, text.is_some(), &edited)
         .map_err(|error| SettingsError::WriteFailed(error.to_string()))?;
-    Ok(Some(current.apply(Some(&edited))))
+    Ok(current.apply(Some(&edited)))
 }
 
 /// Положить `text` на место `target` через временный файл в том же каталоге. Новый файл получает
@@ -726,11 +727,74 @@ mod tests {
         assert_eq!(fixture.text(), broken);
         assert!(Arc::ptr_eq(&port.current(), &before));
 
+        // Удержанное значение получает тот же отказ, что и любое другое.
+        let refusal = port
+            .set(Key::AppearanceTheme, Value::Theme(Theme::Light))
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.code(), "settings_unreadable");
+        assert_eq!(fixture.text(), broken);
+
         // Не текст: тот же отказ.
         fs::write(fixture.file(), [0xff, 0xfe, 0x00]).unwrap();
         let refusal = port.change(Change::CycleTheme).await.unwrap_err();
         assert_eq!(refusal.code(), "settings_unreadable");
         assert_eq!(fs::read(fixture.file()).unwrap(), [0xff, 0xfe, 0x00]);
+    }
+
+    #[tokio::test]
+    async fn write_of_the_held_value_replaces_a_bad_value_in_the_file() {
+        let fixture = Fixture::new();
+        fixture.write("[appearance]\ntheme = \"dark\"\n");
+        let service = fixture.service().await;
+        let port = service.port();
+        fixture.write("[appearance]\ntheme = \"drak\"   # опечатка\n");
+        let held = port.reload().await;
+        assert_eq!(held.theme(), Theme::Dark);
+        assert_eq!(held.diagnostics()[0].kind, DiagnosticKind::BadValue);
+
+        let applied = port.set(Key::AppearanceTheme, dark()).await.unwrap();
+        assert_eq!(
+            fixture.text(),
+            "[appearance]\ntheme = \"dark\"   # опечатка\n"
+        );
+        assert_eq!(applied.theme(), Theme::Dark);
+        assert!(applied.diagnostics().is_empty());
+        assert_eq!(load(&Settings::new(), &fixture.file()).theme(), Theme::Dark);
+
+        // Неверное значение и выбор умолчания: строка тоже исправляется.
+        fixture.write("[appearance]\ntheme = \"drak\"\n");
+        port.reload().await;
+        let applied = port
+            .set(Key::AppearanceTheme, Value::Theme(Theme::System))
+            .await
+            .unwrap();
+        assert_eq!(fixture.text(), "[appearance]\ntheme = \"system\"\n");
+        assert!(applied.diagnostics().is_empty());
+    }
+
+    #[tokio::test]
+    async fn write_follows_the_file_ahead_of_a_pending_reload() {
+        let fixture = Fixture::new();
+        fixture.write("[appearance]\ntheme = \"dark\"\n");
+        let service = fixture.service().await;
+        let port = service.port();
+        // Внешняя правка, перечитывание которой ещё не пришло: снимок отстаёт от файла.
+        fixture.write("[appearance]\ntheme = \"light\"\n");
+        assert_eq!(port.current().theme(), Theme::Dark);
+
+        let applied = port.set(Key::AppearanceTheme, dark()).await.unwrap();
+        assert_eq!(fixture.text(), "[appearance]\ntheme = \"dark\"\n");
+        assert_eq!(applied.theme(), Theme::Dark);
+
+        // Файл уже держит выбор, а снимок — нет: файл не трогается, снимок догоняет файл.
+        fixture.write("[appearance]\ntheme = \"light\"\n");
+        let applied = port
+            .set(Key::AppearanceTheme, Value::Theme(Theme::Light))
+            .await
+            .unwrap();
+        assert_eq!(fixture.text(), "[appearance]\ntheme = \"light\"\n");
+        assert_eq!(applied.theme(), Theme::Light);
     }
 
     #[tokio::test]

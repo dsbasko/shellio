@@ -18,7 +18,7 @@ const LAYOUT: LayoutMetrics = LayoutMetrics {
     side_pad: 8,
 };
 
-/// Модель со скрытым «Оформлением»: признак раздела до его видимой задачи.
+/// Модель со скрытым «Оформлением»: раздел, видимая задача которого ещё не пришла.
 const HIDDEN: Model = Model { appearance: false };
 
 fn shipped() -> DynModel {
@@ -27,10 +27,6 @@ fn shipped() -> DynModel {
 
 fn hidden() -> DynModel {
     DynModel::new(HIDDEN)
-}
-
-fn full() -> DynModel {
-    DynModel::new(Model::FULL)
 }
 
 fn text(state: State) -> String {
@@ -94,7 +90,7 @@ fn manifest_is_one_per_app_in_the_center_with_host_lists_and_filter() {
 fn manifest_registers_and_every_example_parses() {
     Registry::build(vec![Entry::new(Model::SHIPPED, VARIANTS)]).unwrap();
     shipped().check_examples().unwrap();
-    full().check_examples().unwrap();
+    shipped().check_examples().unwrap();
 }
 
 #[test]
@@ -107,7 +103,9 @@ fn new_panel_starts_in_the_section_list_on_general() {
     );
     model.check(&initial).unwrap();
     assert_eq!(model.init(Some(json!({}))).unwrap(), initial);
-    let opened = full().init(Some(json!({"section": "appearance"}))).unwrap();
+    let opened = shipped()
+        .init(Some(json!({"section": "appearance"})))
+        .unwrap();
     assert_eq!(opened, text(State::content(SectionId::Appearance)));
     for args in [
         json!({"section": "keys"}),
@@ -123,7 +121,6 @@ fn new_panel_starts_in_the_section_list_on_general() {
 fn appearance_is_hidden_until_the_model_shows_it() {
     assert_eq!(HIDDEN.all_sections(), [SectionId::General]);
     assert_eq!(Model::SHIPPED.all_sections(), SectionId::ALL);
-    assert_eq!(Model::FULL.all_sections(), SectionId::ALL);
     let refusal = hidden()
         .init(Some(json!({"section": "appearance"})))
         .unwrap_err();
@@ -150,7 +147,7 @@ fn appearance_is_hidden_until_the_model_shows_it() {
 
 #[test]
 fn reopen_with_a_section_opens_it_and_without_changes_nothing() {
-    let model = full();
+    let model = shipped();
     let current = text(State::list(SectionId::General));
     assert_eq!(model.reopen(&current, None).unwrap(), Step::Unchanged);
     assert_eq!(
@@ -191,7 +188,7 @@ fn reopen_with_a_section_opens_it_and_without_changes_nothing() {
 
 #[test]
 fn section_back_and_cursor_commands_move_the_cursor() {
-    let model = full();
+    let model = shipped();
     let start = text(State::list(SectionId::General));
     let opened = changed(
         model
@@ -253,7 +250,7 @@ impl State {
 #[test]
 fn unknown_actions_and_loose_args_are_refused() {
     let current = text(State::list(SectionId::General));
-    let model = full();
+    let model = shipped();
     let refusal = model.command(&current, "settings.open", None).unwrap_err();
     assert_eq!(refusal.reason, Refusal::COMMAND_UNKNOWN);
     for (name, args) in [
@@ -273,7 +270,7 @@ fn unknown_actions_and_loose_args_are_refused() {
 
 #[test]
 fn stored_data_must_keep_the_row_in_its_section() {
-    let model = full();
+    let model = shipped();
     for section in SectionId::ALL {
         for &row in section.rows() {
             for area in [Area::List, Area::Content] {
@@ -516,7 +513,7 @@ fn filter_matches_substrings_and_letters_in_order_ignoring_case() {
 
 #[test]
 fn filter_narrows_sections_only_in_the_list_and_rows_always() {
-    let model = Model::FULL;
+    let model = Model::SHIPPED;
     let facts = facts();
     let list = State::list(SectionId::General);
     assert_eq!(model.sections(&list, "оф"), [SectionId::Appearance]);
@@ -546,7 +543,7 @@ fn filter_narrows_sections_only_in_the_list_and_rows_always() {
 
 #[test]
 fn empty_result_names_its_area() {
-    let model = Model::FULL;
+    let model = Model::SHIPPED;
     let facts = facts();
     let list = State::list(SectionId::General);
     assert_eq!(model.empty(&list, &facts, "", Area::List), None);
@@ -569,7 +566,7 @@ fn empty_result_names_its_area() {
 
 #[test]
 fn list_moves_walk_the_sections_and_reset_the_row() {
-    let model = Model::FULL;
+    let model = Model::SHIPPED;
     let facts = facts();
     let at_general = State::list(SectionId::General).with_row(RowId::Cross);
     let down = model.step(&at_general, &facts, "", Move::Down);
@@ -608,7 +605,7 @@ fn list_moves_walk_the_sections_and_reset_the_row() {
 
 #[test]
 fn content_moves_walk_the_visible_rows() {
-    let model = Model::FULL;
+    let model = Model::SHIPPED;
     let facts = facts();
     let start = State::content(SectionId::General);
     let mut state = start;
@@ -655,7 +652,7 @@ fn content_moves_walk_the_visible_rows() {
 
 #[test]
 fn refilter_moves_the_cursor_onto_the_result() {
-    let model = Model::FULL;
+    let model = Model::SHIPPED;
     let facts = facts();
     let list = State::list(SectionId::General);
     assert_eq!(model.refilter(&list, &facts, "общ"), list);
@@ -681,7 +678,7 @@ fn refilter_moves_the_cursor_onto_the_result() {
 
 #[test]
 fn activation_opens_the_section_or_asks_for_the_row() {
-    let model = Model::FULL;
+    let model = Model::SHIPPED;
     let facts = facts();
     let list = State::list(SectionId::Appearance);
     assert_eq!(
@@ -727,7 +724,7 @@ fn cursor_args_are_the_cursor_command() {
     let from = text(State::list(SectionId::General));
     assert_eq!(
         changed(
-            full()
+            shipped()
                 .command(&from, CURSOR, Some(state.cursor_args()))
                 .unwrap()
         ),
@@ -782,7 +779,7 @@ fn layout_puts_columns_from_620_points_in_the_center_and_the_bottom() {
 
 #[test]
 fn regions_show_one_area_deep_and_both_in_columns() {
-    let model = full();
+    let model = shipped();
     let frames = |zone, width, height, state: State| -> Vec<(&'static str, Rect)> {
         model
             .adapt(&Geometry::of(zone, width, height), &text(state))
@@ -848,7 +845,7 @@ const TABLE: [(Zone, [&str; 4]); 4] = [
 
 #[test]
 fn every_zone_and_size_class_gets_the_variant_of_the_table() {
-    let model = full();
+    let model = shipped();
     for state in [
         State::list(SectionId::General),
         State::content(SectionId::Appearance),

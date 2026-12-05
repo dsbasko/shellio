@@ -172,11 +172,17 @@ impl Place {
     /// ближайший существующий каталог его пути и имена этого пути: изменение звена, появление его
     /// каталога и замена ссылки касаются файла. Пока каталога звена нет, наблюдается его предок, и
     /// соседние записи предка (например `state.db` изолированного профиля) службу не будят.
+    ///
+    /// Каталог входит одним путём: FSEvents сводит пути к каноническому, и снятие одного из двух
+    /// путей к одному каталогу (`config` и `config/../config`) сняло бы наблюдение с обоих.
     fn wanted(file: &Path) -> Self {
         let mut place = Self::default();
+        let mut canonical = BTreeSet::new();
         for link in link_chain(file) {
             place.names.extend(link.iter().map(OsStr::to_owned));
-            if let Some(dir) = link.parent().and_then(existing) {
+            if let Some(dir) = link.parent().and_then(existing)
+                && canonical.insert(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned()))
+            {
                 place.dirs.insert(dir.to_owned());
             }
         }
@@ -414,6 +420,29 @@ mod tests {
         let place = Place::wanted(&config.join("keymap.toml"));
         assert_eq!(place.dirs.len(), 3);
         assert!(place.names.contains(OsStr::new("hop.toml")));
+    }
+
+    /// Цель ссылки в том же каталоге другим путём: каталог наблюдается одним путём, и замена ссылки
+    /// файлом наблюдение с него не снимает.
+    #[test]
+    fn link_to_the_same_directory_by_another_path_is_watched_once() {
+        let root = root();
+        let config = root.path().join("config");
+        fs::create_dir(&config).unwrap();
+        fs::write(config.join("real.toml"), "").unwrap();
+        symlink("../config/real.toml", config.join("keymap.toml")).unwrap();
+
+        let watched = Place::wanted(&config.join("keymap.toml"));
+        assert_eq!(watched.dirs, BTreeSet::from([config.clone()]));
+
+        let fake = Fake::default();
+        let mut backend = fake.clone();
+        let watched = settle(&mut backend, Place::default(), &config.join("keymap.toml"));
+        fs::remove_file(config.join("keymap.toml")).unwrap();
+        fs::write(config.join("keymap.toml"), "").unwrap();
+        let replaced = settle(&mut backend, watched, &config.join("keymap.toml"));
+        assert_eq!(replaced.dirs, BTreeSet::from([config.clone()]));
+        assert_eq!(*fake.0.lock().unwrap(), BTreeSet::from([config]));
     }
 
     /// Ссылка в никуда: наблюдается ближайший существующий каталог пути цели, появление цели будит

@@ -26,8 +26,6 @@ use crate::config_watch::ConfigWatch;
 /// Имя файла в каталоге конфигурации профиля.
 pub const KEYMAP_FILE: &str = "keymap.toml";
 
-pub use crate::config_watch::WATCH_DEBOUNCE;
-
 /// Снимок службы: скомпилированная таблица и её представление для управляющего API.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeymapSnapshot {

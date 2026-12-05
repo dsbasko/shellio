@@ -149,6 +149,38 @@ pub enum Out {
     Ask(PanelRequest),
 }
 
+/// Порядок запросов тела. Хост отдаёт исход только последнему запросу тела, поэтому намерение
+/// строки, отправленное за записью курсора, ждёт её исхода: иначе отказ записи не дошёл бы до
+/// [`Shown::done`], и курсор тела остался бы впереди данных панели.
+#[derive(Debug, Default)]
+pub struct Outbox {
+    cursor_pending: bool,
+    held: Vec<PanelRequest>,
+}
+
+impl Outbox {
+    /// Запрос, который уходит хосту сейчас; `None` — намерение придержано до исхода курсора.
+    pub fn post(&mut self, out: Out) -> Option<Out> {
+        match out {
+            Out::Cursor(_) => {
+                self.cursor_pending = true;
+                Some(out)
+            }
+            Out::Ask(request) if self.cursor_pending => {
+                self.held.push(request);
+                None
+            }
+            Out::Ask(_) => Some(out),
+        }
+    }
+
+    /// Исход записи курсора пришёл: придержанные намерения уходят по порядку.
+    pub fn settle(&mut self) -> Vec<PanelRequest> {
+        self.cursor_pending = false;
+        std::mem::take(&mut self.held)
+    }
+}
+
 fn command(name: &str, args: Value) -> PanelRequest {
     PanelRequest::Command {
         name: name.to_owned(),
@@ -758,6 +790,7 @@ struct Shared {
     placed: Cell<Option<Frames>>,
     face: RefCell<Option<Face>>,
     sink: PanelSink,
+    outbox: RefCell<Outbox>,
     me: Weak<Shared>,
 }
 
@@ -850,12 +883,13 @@ impl Shared {
     }
 
     /// Запросы уходят хосту после того, как тело показало свой курсор: исход может прийти раньше,
-    /// чем вернётся отправка.
+    /// чем вернётся отправка. Порядок держит [`Outbox`].
     fn send(&self, outs: Vec<Out>) {
         self.show();
         for out in outs {
-            match out {
-                Out::Cursor(request) => {
+            let posted = self.outbox.borrow_mut().post(out);
+            match posted {
+                Some(Out::Cursor(request)) => {
                     let me = self.me.clone();
                     self.sink.send(
                         request,
@@ -863,11 +897,16 @@ impl Shared {
                             if let Some(shared) = me.upgrade() {
                                 shared.screen.borrow_mut().shown.done(outcome.is_ok());
                                 shared.show();
+                                let held = shared.outbox.borrow_mut().settle();
+                                for request in held {
+                                    shared.sink.send(request, Box::new(|_| {}));
+                                }
                             }
                         }),
                     );
                 }
-                Out::Ask(request) => self.sink.send(request, Box::new(|_| {})),
+                Some(Out::Ask(request)) => self.sink.send(request, Box::new(|_| {})),
+                None => {}
             }
         }
     }
@@ -1021,6 +1060,7 @@ impl SettingsView {
                 placed: Cell::new(None),
                 face: RefCell::new(None),
                 sink: ctx.sink.clone(),
+                outbox: RefCell::new(Outbox::default()),
                 me: weak.clone(),
             }
         });

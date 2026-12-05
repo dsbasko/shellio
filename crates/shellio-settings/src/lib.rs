@@ -326,6 +326,18 @@ impl Settings {
         }
     }
 
+    /// Те же значения и те же находки без учёта строк. Источник значения не сравнивается: файл без
+    /// параметра и файл с его значением по умолчанию действуют одинаково.
+    pub fn same_effect(&self, other: &Self) -> bool {
+        let finding = |diagnostic: &Diagnostic| (diagnostic.kind, diagnostic.reason.clone());
+        self.values.same_values(&other.values)
+            && self
+                .diagnostics
+                .iter()
+                .map(finding)
+                .eq(other.diagnostics.iter().map(finding))
+    }
+
     fn next(&self, values: Values, mut diagnostics: Vec<Diagnostic>) -> Self {
         diagnostics.sort_by_key(|diagnostic| diagnostic.line);
         let changed = !self.values.same_values(&values);

@@ -96,7 +96,7 @@ fn column(bar: Option<Frame>, under: [Option<Frame>; 2]) -> Option<Frame> {
 #[test]
 fn side_zone_goes_deep_from_the_list_to_the_content() {
     let at = geometry(Zone::Left, 300.0, 600.0);
-    let list = screen(Model::FULL, State::list(SectionId::General));
+    let list = screen(Model::SHIPPED, State::list(SectionId::General));
     let (face, placed) = frames_at(&list, &at);
     assert!(face.layout.columns.is_none());
     assert_eq!(
@@ -116,7 +116,7 @@ fn side_zone_goes_deep_from_the_list_to_the_content() {
     assert_eq!(placed.content, None);
     assert_eq!(placed.divider, None);
 
-    let deep = screen(Model::FULL, content(SectionId::General, RowId::ZoneLeft));
+    let deep = screen(Model::SHIPPED, content(SectionId::General, RowId::ZoneLeft));
     let (face, placed) = frames_at(&deep, &at);
     assert_eq!(placed.sections_bar, None);
     assert_eq!(placed.sections, None);
@@ -153,7 +153,7 @@ fn side_zone_goes_deep_from_the_list_to_the_content() {
 
 #[test]
 fn back_button_follows_the_narrow_class_of_the_prototype() {
-    let deep = screen(Model::FULL, content(SectionId::General, RowId::ZoneLeft));
+    let deep = screen(Model::SHIPPED, content(SectionId::General, RowId::ZoneLeft));
     // Правая зона класса `Regular` и центр уже 620 точек — вглубь, кнопки нет: прототип рисует её
     // только при `geo.size === 'Narrow'`, назад ведёт `h`.
     for at in [
@@ -165,7 +165,7 @@ fn back_button_follows_the_narrow_class_of_the_prototype() {
         assert!(placed.content.is_some(), "{at:?}");
         assert!(face.content_bar().right.is_empty(), "{at:?}");
     }
-    let list = screen(Model::FULL, State::list(SectionId::General));
+    let list = screen(Model::SHIPPED, State::list(SectionId::General));
     assert!(
         face_at(&list, &geometry(Zone::Left, 300.0, 600.0))
             .sections_bar()
@@ -178,7 +178,7 @@ fn back_button_follows_the_narrow_class_of_the_prototype() {
 fn center_puts_the_section_column_beside_the_content_from_620_points() {
     let state = State::list(SectionId::General);
     let regular = geometry(Zone::Center, COLUMNS_FROM, 600.0);
-    let (face, placed) = frames_at(&screen(Model::FULL, state), &regular);
+    let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &regular);
     assert_eq!(face.layout.columns, Some(SECTIONS_COLUMN));
     assert!(face.layout.tall);
     assert_eq!(
@@ -208,7 +208,7 @@ fn center_puts_the_section_column_beside_the_content_from_620_points() {
     assert_eq!(face.sections_state().selected.as_deref(), Some("general"));
 
     let wide = geometry(Zone::Center, 1200.0, 700.0);
-    let (face, placed) = frames_at(&screen(Model::FULL, state), &wide);
+    let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &wide);
     assert_eq!(face.layout.columns, Some(SECTIONS_COLUMN_WIDE));
     assert_eq!(
         placed.divider.map(|frame| frame.x),
@@ -221,7 +221,7 @@ fn bottom_bar_keeps_the_columns_with_plain_rows() {
     let state = content(SectionId::General, RowId::Cross);
     let at = geometry(Zone::Bottom, 900.0, 200.0);
     assert_eq!(at.size, SizeClass::ShortBar);
-    let (face, placed) = frames_at(&screen(Model::FULL, state), &at);
+    let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &at);
     assert_eq!(face.layout.columns, Some(SECTIONS_COLUMN));
     assert!(!face.layout.tall);
     assert!(placed.sections.is_some() && placed.content.is_some());
@@ -231,7 +231,7 @@ fn bottom_bar_keeps_the_columns_with_plain_rows() {
     assert_eq!(rows.selected.as_deref(), Some("cross"));
     // В центре те же строки высокие.
     let center = face_at(
-        &screen(Model::FULL, state),
+        &screen(Model::SHIPPED, state),
         &geometry(Zone::Center, 900.0, 600.0),
     );
     assert!(center.content_state().height.tall);
@@ -257,8 +257,8 @@ fn frames_take_the_regions_of_the_model_presentation() {
     ];
     for state in states {
         for at in geometries {
-            let (_, placed) = frames_at(&screen(Model::FULL, state), &at);
-            let presentation = Model::FULL.adapt(&at, &state);
+            let (_, placed) = frames_at(&screen(Model::SHIPPED, state), &at);
+            let presentation = Model::SHIPPED.adapt(&at, &state);
             let region = |name| {
                 presentation
                     .regions
@@ -285,7 +285,7 @@ fn frames_take_the_regions_of_the_model_presentation() {
 fn appearance_puts_the_note_and_the_preview_under_its_rows() {
     let state = content(SectionId::Appearance, RowId::Light);
     let at = geometry(Zone::Center, 900.0, 600.0);
-    let (face, placed) = frames_at(&screen(Model::FULL, state), &at);
+    let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &at);
     assert!(face.extras());
     let heights = Heights::of(LINES, &face);
     let list = placed.content.unwrap();
@@ -320,7 +320,7 @@ fn appearance_puts_the_note_and_the_preview_under_its_rows() {
     assert_eq!(preview.selected.as_deref(), Some(PREVIEW_ID));
     assert_eq!(preview.rows[0].title, PREVIEW_ROW);
     // «Общие» пояснения и предпросмотра не дают.
-    let general = screen(Model::FULL, content(SectionId::General, RowId::Cross));
+    let general = screen(Model::SHIPPED, content(SectionId::General, RowId::Cross));
     let (_, placed) = frames_at(&general, &at);
     assert_eq!(placed.note, None);
     assert_eq!(placed.chips, None);
@@ -334,7 +334,7 @@ fn low_appearance_keeps_its_rows_and_hides_what_does_not_fit() {
         (geometry(Zone::Bottom, 936.0, 200.0), true),
         (geometry(Zone::Bottom, 936.0, 90.0), false),
     ] {
-        let (face, placed) = frames_at(&screen(Model::FULL, state), &at);
+        let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &at);
         let heights = Heights::of(LINES, &face);
         let list = placed.content.unwrap();
         assert_eq!(list.y, CONTEXT_HEIGHT, "{at:?}");
@@ -364,13 +364,13 @@ fn low_appearance_keeps_its_rows_and_hides_what_does_not_fit() {
         }
     }
     let (_, low) = frames_at(
-        &screen(Model::FULL, state),
+        &screen(Model::SHIPPED, state),
         &geometry(Zone::Bottom, 936.0, 200.0),
     );
     assert!(low.note.is_some());
     assert_eq!(low.preview_row, None);
     let (_, tiny) = frames_at(
-        &screen(Model::FULL, state),
+        &screen(Model::SHIPPED, state),
         &geometry(Zone::Bottom, 936.0, 90.0),
     );
     assert_eq!((tiny.note, tiny.chips), (None, None));
@@ -392,7 +392,7 @@ fn chips_stand_in_the_pad_one_after_another() {
 #[test]
 fn empty_results_show_their_card_with_the_plain_clear_button() {
     let state = State::list(SectionId::General);
-    let mut filtered = screen(Model::FULL, state);
+    let mut filtered = screen(Model::SHIPPED, state);
     filtered.intent(&filter("щщщ"), 4);
     let at = geometry(Zone::Center, 900.0, 600.0);
     let (face, placed) = frames_at(&filtered, &at);
@@ -435,7 +435,7 @@ fn empty_results_show_their_card_with_the_plain_clear_button() {
 
 #[test]
 fn list_moves_write_the_cursor_and_open_and_back_name_their_actions() {
-    let mut s = screen(Model::FULL, State::list(SectionId::General));
+    let mut s = screen(Model::SHIPPED, State::list(SectionId::General));
     assert_eq!(
         s.intent(&list(ListMove::Down), 4),
         [cursor(
@@ -487,7 +487,7 @@ fn list_moves_write_the_cursor_and_open_and_back_name_their_actions() {
 
 #[test]
 fn enter_on_a_row_sends_its_intent_through_the_host() {
-    let mut s = screen(Model::FULL, content(SectionId::General, RowId::ZoneLeft));
+    let mut s = screen(Model::SHIPPED, content(SectionId::General, RowId::ZoneLeft));
     assert_eq!(
         s.intent(&list(ListMove::Activate), 4),
         [intent(Intent::LayoutToggleNavigator, json!({}))]
@@ -505,7 +505,7 @@ fn enter_on_a_row_sends_its_intent_through_the_host() {
             SettingsProjection::set_args(SETTING_CROSS_ATTENTION, json!(true))
         )]
     );
-    let mut appearance = screen(Model::FULL, content(SectionId::Appearance, RowId::Dark));
+    let mut appearance = screen(Model::SHIPPED, content(SectionId::Appearance, RowId::Dark));
     assert_eq!(
         appearance.intent(&list(ListMove::Activate), 4),
         [intent(
@@ -524,7 +524,7 @@ fn enter_on_a_row_sends_its_intent_through_the_host() {
 #[test]
 fn control_press_changes_its_own_row_without_moving_the_cursor() {
     let state = content(SectionId::General, RowId::ZoneLeft);
-    let mut s = screen(Model::FULL, state);
+    let mut s = screen(Model::SHIPPED, state);
     assert_eq!(
         s.toggle_row("cross"),
         [intent(
@@ -540,7 +540,7 @@ fn control_press_changes_its_own_row_without_moving_the_cursor() {
 
 #[test]
 fn row_click_moves_the_cursor_to_the_row_and_changes_it() {
-    let mut s = screen(Model::FULL, State::list(SectionId::General));
+    let mut s = screen(Model::SHIPPED, State::list(SectionId::General));
     assert_eq!(
         s.press_row("zone-bottom"),
         [
@@ -566,7 +566,7 @@ fn row_click_moves_the_cursor_to_the_row_and_changes_it() {
 
 #[test]
 fn filter_narrows_the_area_and_opening_or_going_back_clears_it() {
-    let mut s = screen(Model::FULL, State::list(SectionId::General));
+    let mut s = screen(Model::SHIPPED, State::list(SectionId::General));
     // Фильтр без раздела курсора переводит курсор на первый показанный.
     assert_eq!(
         s.intent(&filter("оформ"), 4),
@@ -595,7 +595,7 @@ fn filter_narrows_the_area_and_opening_or_going_back_clears_it() {
 #[test]
 fn data_from_the_host_does_not_pull_back_a_cursor_still_on_its_way() {
     let start = State::list(SectionId::General);
-    let mut s = screen(Model::FULL, State::content(SectionId::General));
+    let mut s = screen(Model::SHIPPED, State::content(SectionId::General));
     s.intent(&list(ListMove::Down), 4);
     s.intent(&list(ListMove::Down), 4);
     let shown = s.shown.cursor();
@@ -624,7 +624,7 @@ fn data_from_the_host_does_not_pull_back_a_cursor_still_on_its_way() {
 
 #[test]
 fn facts_that_drop_the_cursor_row_move_the_cursor() {
-    let mut s = screen(Model::FULL, State::content(SectionId::General));
+    let mut s = screen(Model::SHIPPED, State::content(SectionId::General));
     assert_eq!(s.shown.cursor().row, RowId::Workbench);
     s.facts.workbench = None;
     assert_eq!(
@@ -660,7 +660,7 @@ fn every_declared_intent_is_handled_in_every_zone_and_area() {
 
 #[test]
 fn keys_resolve_the_cursor_section_and_back() {
-    let s = screen(Model::FULL, content(SectionId::Appearance, RowId::Light));
+    let s = screen(Model::SHIPPED, content(SectionId::Appearance, RowId::Light));
     assert_eq!(s.resolve(BACK), Some(json!({})));
     assert_eq!(s.resolve(SECTION), Some(json!({"id": "appearance"})));
     assert_eq!(
@@ -705,7 +705,7 @@ fn rows_of_the_body_count_through_both_columns() {
 
 #[test]
 fn rows_carry_the_icon_title_sub_and_control_of_the_model() {
-    let s = screen(Model::FULL, State::content(SectionId::General));
+    let s = screen(Model::SHIPPED, State::content(SectionId::General));
     let face = face_at(&s, &geometry(Zone::Center, 900.0, 600.0));
     let rows = face.content_state();
     assert_eq!(rows.label, "Общие");
@@ -746,6 +746,39 @@ fn rows_carry_the_icon_title_sub_and_control_of_the_model() {
     assert_eq!(hidden.sections, [SectionId::General]);
     assert_eq!(face.sections_bar().label, SECTIONS_TITLE);
     assert_eq!(face.content_bar().label, "Общие");
+}
+
+#[test]
+fn row_intent_waits_for_the_cursor_outcome() {
+    let mut s = screen(Model::SHIPPED, State::list(SectionId::General));
+    let data = s.shown.cursor();
+    let mut outbox = Outbox::default();
+    let outs = s.press_row("zone-bottom");
+    let posted: Vec<Out> = outs
+        .into_iter()
+        .filter_map(|out| outbox.post(out))
+        .collect();
+    assert_eq!(
+        posted,
+        [cursor(
+            CURSOR,
+            json!({"section": "general", "area": "content", "row": "zone-bottom"})
+        )],
+        "намерение строки не вытесняет исход записи курсора"
+    );
+
+    // Отказ записи курсора доходит до тела: курсор возвращается к данным, намерение уходит.
+    s.shown.done(false);
+    assert_eq!(s.shown.cursor(), data);
+    let Out::Ask(held) = intent(Intent::LayoutToggleBottom, json!({})) else {
+        unreachable!("намерение строки")
+    };
+    assert_eq!(outbox.settle(), [held]);
+
+    // Без записи курсора в пути намерение уходит сразу.
+    let ask = intent(Intent::LayoutToggleBottom, json!({}));
+    assert_eq!(outbox.post(ask.clone()), Some(ask));
+    assert!(outbox.settle().is_empty());
 }
 
 #[test]

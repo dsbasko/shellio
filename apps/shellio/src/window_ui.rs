@@ -144,6 +144,9 @@ thread_local! {
     static SETTINGS: RefCell<Option<Arc<Settings>>> = const { RefCell::new(None) };
     /// Сообщение ошибки `settings.toml`, показанное последним снимком: исправный снимок убирает его.
     static SETTINGS_NOTE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Показанный отказ записи настроек из интерфейса: его убирает следующий снимок службы или
+    /// действие пользователя, но не перерисовка раскладки.
+    static SETTINGS_REFUSAL: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Служба настроек и runtime её задач: `settings.*` и `ui.appearance.*` окна.
     static SETTINGS_CONTROL: RefCell<Option<(owner::SettingsControl, tokio::runtime::Handle)>> =
         const { RefCell::new(None) };
@@ -608,23 +611,20 @@ fn run_host_then(
         )));
     }
     submit_settings(settings_job(action), move |outcome| {
-        finish(outcome.map_err(|error| {
-            let message = error.message();
-            with_window(|owner| owner.show_status(Some(&message)));
-            SETTINGS_NOTE.with(|slot| slot.replace(Some(message.clone())));
-            Refusal::new("", settings_reason(&error), message)
-        }));
+        finish(
+            outcome.map_err(|error| Refusal::new("", error.code(), show_settings_refusal(&error))),
+        );
     });
 }
 
-/// Код отказа записи настроек: тот же, что получает CLI.
-const fn settings_reason(error: &SettingsError) -> &'static str {
-    match error {
-        SettingsError::Unreadable(_) => "settings_unreadable",
-        SettingsError::WriteFailed(_) => "settings_write_failed",
-        SettingsError::InvalidArgument(_) => "invalid_argument",
-        SettingsError::Unavailable => "unavailable",
-    }
+/// Отказ записи настроек из интерфейса в строке статуса; возвращает показанное сообщение. Его
+/// убирает следующий снимок службы ([`OwnerWindow::forget_settings_refusal`]) или действие
+/// пользователя.
+fn show_settings_refusal(error: &SettingsError) -> String {
+    let message = error.message();
+    with_window(|owner| owner.show_status(Some(&message)));
+    SETTINGS_REFUSAL.with(|slot| slot.replace(Some(message.clone())));
+    message
 }
 
 /// Оконное намерение панели воркспейса `source` с полями `args`. Квитанцию пишет вызывающий.
@@ -1754,6 +1754,21 @@ impl OwnerWindow {
                 .map(shellio_settings::Diagnostic::message)
         });
         self.show_file_note(&SETTINGS_NOTE, note, fresh)
+    }
+
+    /// Новый снимок настроек убирает показанный отказ записи, если строка статуса всё ещё его
+    /// показывает. `true` — строка изменилась.
+    fn forget_settings_refusal(&self) -> bool {
+        let Some(refusal) = SETTINGS_REFUSAL.with(RefCell::take) else {
+            return false;
+        };
+        match &self.status {
+            Some(status) if status.message() == refusal => {
+                status.set_message(None);
+                true
+            }
+            Some(_) | None => false,
+        }
     }
 
     /// Сообщение файла конфигурации `note` в строке статуса; `last` — ячейка сообщения этого файла,
@@ -3901,14 +3916,12 @@ fn submit_settings(
 }
 
 /// Квитанция действия настроек из интерфейса. Отказ записи показывает строка статуса, действие не
-/// подействовало. Сообщение отказа уходит со следующим исправным снимком, как сообщение файла.
+/// подействовало.
 fn settings_ending(outcome: &Result<(), SettingsError>) -> Ending<'static> {
     match outcome {
         Ok(()) => Ending::Done,
         Err(error) => {
-            let message = error.message();
-            with_window(|owner| owner.show_status(Some(&message)));
-            SETTINGS_NOTE.with(|slot| slot.replace(Some(message)));
+            show_settings_refusal(error);
             Ending::NotApplicable
         }
     }
@@ -4230,7 +4243,8 @@ pub fn set_settings(snapshot: Arc<Settings>) {
             owner.show_attention();
             owner.sync_workspace_popover();
         }
-        if (owner.show_settings_note(true) || attention) && !chosen {
+        let forgot = owner.forget_settings_refusal();
+        if (owner.show_settings_note(true) || forgot || attention) && !chosen {
             owner.bump();
         }
     });
