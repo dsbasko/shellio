@@ -284,6 +284,7 @@ mod tests {
                     row.trail,
                     row.button.as_ref().map(|button| &button.title)
                 ),
+                SheetPart::Pad { text } => format!("[{text}]"),
                 SheetPart::Option(option) => format!("({}) {}", option.on, option.id),
             })
             .collect();

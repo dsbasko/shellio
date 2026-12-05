@@ -7,15 +7,17 @@
 
 use shellio::bodies::SheetBody;
 use shellio::home::HomeSheet;
-use shellio::key_record::{self, RecordAction, RecordButton};
+use shellio::key_record::{self, ConflictAction, RecordAction, RecordButton, Surface};
 use shellio::restore_sheet::RestorePrompt;
 use shellio::workspace_form::Form;
 use shellio_appkit::{
     App, BannerState, BannerTone, BarButton, ButtonKind, InspectNode, MainWindow, Sheet,
-    SheetAction, SheetBodyContent, SheetButton, SheetContent, SheetFormIntent, SheetRecord,
+    SheetAction, SheetBodyContent, SheetButton, SheetContent, SheetFormIntent, SheetPart,
+    SheetRecord, SheetRow,
 };
 use shellio_control::{KeymapSheetView, SheetActionView, SheetOwnerView, SheetStateView};
 use shellio_core::ProjectId;
+use shellio_keymap::{Context, context_title};
 use shellio_plugin_view::SheetEvent;
 use shellio_theme::AppTheme;
 
@@ -351,6 +353,122 @@ pub fn record_content(view: &KeymapSheetView) -> SheetContent {
     }
 }
 
+/// Состав открытого sheet записи `surface` по записи сеанса `view`: одна дорога для показа и
+/// перерисовки. `title_of` — название цели в общей таблице.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "окно открывает sheet записи с задачи 24 плана keymap-editor"
+    )
+)]
+pub fn keymap_content(
+    surface: Surface,
+    view: &KeymapSheetView,
+    title_of: impl Fn(&str, Option<&serde_json::Value>) -> Option<String>,
+) -> SheetContent {
+    match surface {
+        Surface::Record => record_content(view),
+        Surface::Conflict => conflict_content(view, title_of),
+    }
+}
+
+/// Состав sheet «Конфликт клавиш» по записи сеанса `view` с набором эффектов: последовательность
+/// записи под заголовком; раздел «Изменяемая команда» с названием цели; раздел «Будут сняты
+/// пересекающиеся привязки» строками «название — клавиши — контекст»: одна строка на цель в одном
+/// контексте, её клавиши через запятую в порядке набора; без снимаемых привязок раздела нет.
+/// Отказ службы после «Заменить» — примечание подвала. Подвал «Отменить», «Записать другое» и
+/// главная «Заменить». `title_of` — название цели в общей таблице, без него — имя действия.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "окно открывает sheet конфликта с задачи 24 плана keymap-editor"
+    )
+)]
+pub fn conflict_content(
+    view: &KeymapSheetView,
+    title_of: impl Fn(&str, Option<&serde_json::Value>) -> Option<String>,
+) -> SheetContent {
+    let sequence = view
+        .effects
+        .as_ref()
+        .and_then(|effects| effects.write.as_ref())
+        .map_or_else(|| view.chords.join(" "), |write| write.sequence.clone());
+    let mut groups: Vec<(&str, Option<&serde_json::Value>, &str, Vec<&str>)> = Vec::new();
+    for conflict in view.effects.iter().flat_map(|effects| &effects.conflicts) {
+        let key = (
+            conflict.action.as_str(),
+            conflict.args.as_ref(),
+            conflict.context.as_str(),
+        );
+        match groups
+            .iter_mut()
+            .find(|(action, args, context, _)| (*action, *args, *context) == key)
+        {
+            Some((.., sequences)) => sequences.push(&conflict.sequence),
+            None => groups.push((key.0, key.1, key.2, vec![&conflict.sequence])),
+        }
+    }
+    let mut parts = vec![
+        SheetPart::Section {
+            title: key_record::CONFLICT_CHANGED.to_owned(),
+            count: None,
+        },
+        SheetPart::Pad {
+            text: view.title.clone(),
+        },
+    ];
+    if !groups.is_empty() {
+        parts.push(SheetPart::Section {
+            title: key_record::CONFLICT_REMOVED.to_owned(),
+            count: None,
+        });
+    }
+    parts.extend(
+        groups
+            .into_iter()
+            .enumerate()
+            .map(|(n, (action, args, context, sequences))| {
+                SheetPart::Row(SheetRow {
+                    id: (n + 1).to_string(),
+                    icon: None,
+                    title: title_of(action, args).unwrap_or_else(|| action.to_owned()),
+                    sub: Some(sequences.join(", ")),
+                    trail: Some(
+                        Context::parse(context)
+                            .as_ref()
+                            .and_then(context_title)
+                            .map_or_else(|| context.to_owned(), str::to_owned),
+                    ),
+                    button: None,
+                })
+            }),
+    );
+    SheetContent {
+        ck: key_record::CK.to_owned(),
+        icon: Some(key_record::ICON.to_owned()),
+        title: key_record::CONFLICT_TITLE.to_owned(),
+        sub: Some(key_record::conflict_sub(&sequence)),
+        note: view.error.clone(),
+        width: Some(key_record::CONFLICT_WIDTH),
+        body: SheetBodyContent::Parts(parts),
+        buttons: ConflictAction::ALL
+            .iter()
+            .map(|action| SheetButton {
+                title: action.title().to_owned(),
+                kind: if action.primary() {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Plain
+                },
+                enabled: true,
+                key: Some(action.key().to_owned()),
+            })
+            .collect(),
+    }
+}
+
 /// Имя вида кнопки на проводе: классы `K.btn` прототипа.
 fn kind_name(kind: ButtonKind) -> &'static str {
     match kind {
@@ -543,6 +661,325 @@ mod tests {
                 "sheet.body.content.banner.icon",
                 "sheet.body.content.banner.title",
                 "sheet.body.content.banner.text",
+            ]
+        );
+    }
+
+    fn chord(name: &str) -> shellio_keymap::Chord {
+        shellio_keymap::Chord::parse(name).unwrap()
+    }
+
+    fn sequence(text: &str) -> shellio_keymap::Sequence {
+        shellio_keymap::Sequence::new(text.split(' ').map(chord).collect()).unwrap()
+    }
+
+    /// Набор эффектов записи `written` цели `palette.open` в `global` с конфликтами
+    /// `(контекст, последовательность, действие, своя)` по порядку редактора.
+    fn conflict_effects(
+        written: &str,
+        conflicts: &[(Context, &str, &str, bool)],
+    ) -> Box<shellio_keymap::Effects> {
+        let target = shellio_keymap::Target::new("palette.open", None);
+        Box::new(shellio_keymap::Effects {
+            target: target.clone(),
+            write: Some(shellio_keymap::Write {
+                context: Context::Global,
+                sequence: sequence(written),
+            }),
+            replaced: Vec::new(),
+            conflicts: conflicts
+                .iter()
+                .map(|(context, keys, action, own)| shellio_keymap::Conflict {
+                    binding: shellio_keymap::Binding {
+                        context: context.clone(),
+                        sequence: sequence(keys),
+                        action: (*action).to_owned(),
+                        args: None,
+                        source: shellio_keymap::Source::Default,
+                    },
+                    own: *own,
+                })
+                .collect(),
+        })
+    }
+
+    fn title_of(action: &str, _: Option<&serde_json::Value>) -> Option<String> {
+        match action {
+            "palette.open" => Some("Палитра команд".to_owned()),
+            "layout.equal" => Some("Выровнять части".to_owned()),
+            "layout.zoom" => Some("Развернуть часть".to_owned()),
+            _ => None,
+        }
+    }
+
+    fn parts_of(content: &SheetContent) -> Vec<String> {
+        let SheetBodyContent::Parts(parts) = &content.body else {
+            panic!("тело sheet конфликта — строки: {:?}", content.body);
+        };
+        parts
+            .iter()
+            .map(|part| match part {
+                SheetPart::Section { title, count } => format!("§ {title} {count:?}"),
+                SheetPart::Pad { text } => format!("[{text}]"),
+                SheetPart::Row(row) => format!(
+                    "{}: {} | {} | {}",
+                    row.id,
+                    row.title,
+                    row.sub.as_deref().unwrap_or("-"),
+                    row.trail.as_deref().unwrap_or("-"),
+                ),
+                SheetPart::Option(option) => format!("( ) {}", option.id),
+            })
+            .collect()
+    }
+
+    fn conflict_view(effects: &shellio_keymap::Effects, error: Option<&str>) -> KeymapSheetView {
+        KeymapSheetView {
+            effects: Some(shellio::keymap_service::effects_view(effects)),
+            ..keymap_view(&["Cmd-y"], error)
+        }
+    }
+
+    /// Sheet «Конфликт клавиш» перечисляет все снимаемые привязки строками «название — клавиши —
+    /// контекст»: привязки одной цели в одном контексте — одна строка с клавишами через запятую,
+    /// своя привязка-препятствие — строкой с названием цели, действие без названия — своим именем.
+    #[test]
+    fn conflict_sheet_lists_every_binding_with_its_context() {
+        let effects = conflict_effects(
+            "Cmd-y",
+            &[
+                (Context::Global, "Cmd-y", "layout.equal", false),
+                (Context::Navigation, "Cmd-y x", "layout.zoom", false),
+                (Context::Navigation, "Cmd-y z", "layout.zoom", false),
+                (Context::Navigation, "Cmd-y", "palette.open", true),
+                (Context::Global, "Cmd-y q", "layout.zoom", false),
+                (Context::Global, "Cmd-y w", "demo.unknown", false),
+            ],
+        );
+        let content = conflict_content(&conflict_view(&effects, None), title_of);
+        assert_eq!(content.ck, "sheet");
+        assert_eq!(content.icon.as_deref(), Some("keys"));
+        assert_eq!(content.title, "Конфликт клавиш");
+        assert_eq!(
+            content.sub.as_deref(),
+            Some("Последовательность Cmd-y пересекается с существующими привязками.")
+        );
+        assert_eq!(content.width, Some(480.0));
+        assert_eq!(content.note, None);
+        assert_eq!(
+            parts_of(&content),
+            [
+                "§ Изменяемая команда None",
+                "[Палитра команд]",
+                "§ Будут сняты пересекающиеся привязки None",
+                "1: Выровнять части | Cmd-y | Везде",
+                "2: Развернуть часть | Cmd-y x, Cmd-y z | Навигация",
+                "3: Палитра команд | Cmd-y | Навигация",
+                "4: Развернуть часть | Cmd-y q | Везде",
+                "5: demo.unknown | Cmd-y w | Везде",
+            ]
+        );
+        let footer: Vec<(&str, ButtonKind, bool, Option<&str>)> = content
+            .buttons
+            .iter()
+            .map(|button| {
+                (
+                    button.title.as_str(),
+                    button.kind,
+                    button.enabled,
+                    button.key.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            footer,
+            [
+                ("Отменить", ButtonKind::Plain, true, Some("Esc")),
+                ("Записать другое", ButtonKind::Plain, true, Some("r")),
+                ("Заменить", ButtonKind::Primary, true, Some("Enter")),
+            ]
+        );
+        for (index, button) in content.buttons.iter().enumerate() {
+            let action = ConflictAction::at(index).expect("кнопка подвала");
+            assert_eq!(button.title, action.title());
+        }
+        assert_eq!(ConflictAction::at(3), None);
+        // Ввод в контексте `input` называется «Ввод».
+        let input = conflict_effects("Cmd-y", &[(Context::Input, "Cmd-y", "layout.equal", false)]);
+        assert_eq!(
+            parts_of(&conflict_content(&conflict_view(&input, None), title_of))[3],
+            "1: Выровнять части | Cmd-y | Ввод"
+        );
+    }
+
+    /// Отказ службы после «Заменить» — примечание подвала при прежнем наборе; набор без снимаемых
+    /// привязок раздела «Будут сняты» не показывает.
+    #[test]
+    fn conflict_sheet_shows_the_refusal_and_drops_an_empty_section() {
+        let effects = conflict_effects(
+            "Cmd-y",
+            &[(Context::Global, "Cmd-y", "layout.equal", false)],
+        );
+        let error = "keymap.toml не записан: нет места.";
+        let content = conflict_content(&conflict_view(&effects, Some(error)), title_of);
+        assert_eq!(content.note.as_deref(), Some(error));
+        assert_eq!(parts_of(&content).len(), 4);
+        let empty = conflict_effects("Cmd-y", &[]);
+        assert_eq!(
+            parts_of(&conflict_content(&conflict_view(&empty, None), title_of)),
+            ["§ Изменяемая команда None", "[Палитра команд]"]
+        );
+    }
+
+    /// Переходы оконной модели меняют состав одной дорогой: запись → конфликт после отказа службы
+    /// → «Записать другое» → пустая запись → конфликт → «Заменить» с отпечатком → новый набор при
+    /// расхождении в том же sheet конфликта → «Заменить» с новым отпечатком.
+    #[test]
+    fn conflict_sheet_follows_the_record_model_and_its_stale_set() {
+        use shellio::key_record::{Effect, Recorder};
+        use shellio::keymap_service::{KeymapChange, KeymapEditError};
+        use shellio_keymap::{Editor, Keymap, RecordKey, Replace, Target};
+
+        let keymap = Keymap::defaults(&[]).unwrap();
+        let editable = |_: &str, _: Option<&serde_json::Value>| true;
+        let editor = Editor::new(&keymap, &editable).unwrap();
+        let press = |name: &str| RecordKey::of(chord(name), false, false);
+        let content = |recorder: &Recorder| {
+            let surface = recorder.surface().expect("sheet записи открыт");
+            let (owner, view) = recorder.view().expect("запись сеанса");
+            assert_eq!(owner, surface.owner());
+            keymap_content(surface, &view, title_of)
+        };
+        let submitted = |effects: Vec<Effect>| match effects.as_slice() {
+            [Effect::Submit(ticket, change), Effect::Redraw] => (ticket.clone(), change.clone()),
+            other => panic!("ожидался запрос записи: {other:?}"),
+        };
+
+        let mut recorder = Recorder::new();
+        recorder.open(None, Target::new("palette.open", None), "Палитра команд");
+        assert_eq!(content(&recorder), record_content(&keymap_view(&[], None)));
+        recorder.press(press("Cmd-y"), &editor);
+        let (ticket, _) = submitted(recorder.press(press("Enter"), &editor));
+        let first = conflict_effects(
+            "Cmd-y",
+            &[(Context::Global, "Cmd-y", "layout.equal", false)],
+        );
+        assert_eq!(
+            recorder.resolve(
+                &ticket,
+                Err(KeymapEditError::Conflict(first.clone())),
+                |_| true
+            ),
+            [Effect::Show(Surface::Conflict)]
+        );
+        let shown = content(&recorder);
+        assert_eq!(shown.title, "Конфликт клавиш");
+        assert_eq!(parts_of(&shown)[3], "1: Выровнять части | Cmd-y | Везде");
+
+        // «Записать другое» — снова sheet записи той же цели, пустой.
+        assert_eq!(
+            recorder.conflict_action(ConflictAction::RecordOther),
+            [Effect::Show(Surface::Record)]
+        );
+        assert_eq!(content(&recorder), record_content(&keymap_view(&[], None)));
+
+        recorder.press(press("Cmd-y"), &editor);
+        let (ticket, _) = submitted(recorder.press(press("Enter"), &editor));
+        recorder.resolve(
+            &ticket,
+            Err(KeymapEditError::Conflict(first.clone())),
+            |_| true,
+        );
+        let (ticket, change) = submitted(recorder.conflict_action(ConflictAction::Replace));
+        assert!(matches!(
+            &change,
+            KeymapChange::Bind { replace: Replace::Base(base), .. } if *base == first.fingerprint()
+        ));
+        let pending = content(&recorder);
+        assert_eq!(pending, shown, "ожидание подтверждения состав не меняет");
+        assert!(recorder.view().unwrap().1.pending);
+
+        // Набор по файлу на момент записи другой: тот же sheet, новые строки и отпечаток.
+        let second = conflict_effects(
+            "Cmd-y",
+            &[
+                (Context::Global, "Cmd-y", "layout.equal", false),
+                (Context::Navigation, "Cmd-y x", "layout.zoom", false),
+            ],
+        );
+        assert_eq!(
+            recorder.resolve(&ticket, Err(KeymapEditError::Stale(second.clone())), |_| {
+                true
+            }),
+            [Effect::Redraw]
+        );
+        assert_eq!(recorder.surface(), Some(Surface::Conflict));
+        let fresh = recorder.view().unwrap().1;
+        assert_eq!(
+            fresh
+                .effects
+                .as_ref()
+                .map(|effects| effects.fingerprint.clone()),
+            Some(second.fingerprint())
+        );
+        assert_eq!(
+            parts_of(&content(&recorder))[3..],
+            [
+                "1: Выровнять части | Cmd-y | Везде",
+                "2: Развернуть часть | Cmd-y x | Навигация",
+            ]
+        );
+        let (_, change) = submitted(recorder.conflict_action(ConflictAction::Replace));
+        assert!(matches!(
+            &change,
+            KeymapChange::Bind { replace: Replace::Base(base), .. } if *base == second.fingerprint()
+        ));
+        assert_eq!(
+            recorder.conflict_action(ConflictAction::Cancel),
+            [Effect::Close]
+        );
+        assert_eq!(recorder.surface(), None);
+    }
+
+    /// Каждый ключ тела sheet конфликта — шаблон таблицы ключей сверки, ключи не повторяются.
+    #[test]
+    fn conflict_body_keys_are_conformance_templates() {
+        let parent = "sheet.body.content";
+        let effects = conflict_effects(
+            "Cmd-y",
+            &[
+                (Context::Global, "Cmd-y", "layout.equal", false),
+                (Context::Navigation, "Cmd-y x", "layout.zoom", false),
+            ],
+        );
+        let content = conflict_content(&conflict_view(&effects, None), title_of);
+        let SheetBodyContent::Parts(parts) = &content.body else {
+            panic!("тело sheet конфликта — строки");
+        };
+        let keys = shellio_appkit::sheet_rows_keys(parent, parts);
+        for key in &keys {
+            assert!(
+                shellio_conformance::keys::template_of(key).is_some(),
+                "{key}"
+            );
+        }
+        shellio_conformance::keys::check_unique(keys.iter().map(String::as_str))
+            .expect("ключи тела не повторяются");
+        assert_eq!(
+            keys,
+            [
+                "sheet.body.content.section.1.title",
+                "sheet.body.content.pad.1",
+                "sheet.body.content.pad.1.label",
+                "sheet.body.content.section.2.title",
+                "sheet.body.content.row.1",
+                "sheet.body.content.row.1.label",
+                "sheet.body.content.row.1.sub",
+                "sheet.body.content.row.1.trail",
+                "sheet.body.content.row.2",
+                "sheet.body.content.row.2.label",
+                "sheet.body.content.row.2.sub",
+                "sheet.body.content.row.2.trail",
             ]
         );
     }

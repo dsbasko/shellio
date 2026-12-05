@@ -317,6 +317,9 @@ pub const TEMPLATES: &[&str] = &[
     "sheet.body.content.row.{n}.trail",
     "sheet.body.content.row.{n}.button.{n}",
     "sheet.body.content.row.{n}.button.{n}.label",
+    // Текст в поле `K.pad` по порядку тела и его набор.
+    "sheet.body.content.pad.{n}",
+    "sheet.body.content.pad.{n}.label",
     "sheet.body.content.opt.{n}",
     "sheet.body.content.opt.{n}.radio",
     "sheet.body.content.opt.{n}.toggle",

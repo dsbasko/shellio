@@ -252,6 +252,7 @@ mod tests {
                         .as_deref()
                         .map_or("-", |trail| if trail.is_empty() { "''" } else { trail }),
                 ),
+                SheetPart::Pad { text } => format!("[{text}]"),
                 SheetPart::Option(option) => format!("( ) {}: {}", option.id, option.title),
             })
             .collect()

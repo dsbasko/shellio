@@ -505,12 +505,17 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/` (строки sheet), `apps/shellio/src/sheet_ui.rs`, модуль записи в `apps/shellio/src/`
 
-- [ ] sheet из строк sheet: разделы «Изменяемая команда» и «Будут сняты пересекающиеся привязки» со строками «название — клавиши — контекст», подвал «Отменить», «Записать другое», «Заменить»
-- [ ] переход от sheet записи к sheet конфликта и обратно; подтверждение с отпечатком, новый набор при расхождении показывается в том же sheet
-- [ ] тесты раскладки, переходов и чтения набора эффектов в `ui.overlay`
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
+- [x] sheet из строк sheet: разделы «Изменяемая команда» и «Будут сняты пересекающиеся привязки» со строками «название — клавиши — контекст», подвал «Отменить», «Записать другое», «Заменить» — `sheet_ui::conflict_content(view, title_of)`, новая часть `SheetPart::Pad` (`K.pad`) в `crates/shellio-appkit/src/sheet_rows.rs`, `key_record::{CONFLICT_*, conflict_sub, ConflictAction}`
+- [x] переход от sheet записи к sheet конфликта и обратно; подтверждение с отпечатком, новый набор при расхождении показывается в том же sheet — переходы `Recorder` задачи 13, кнопки подвала `Recorder::conflict_action`, состав по `Surface` одной дорогой `sheet_ui::keymap_content`
+- [x] тесты раскладки, переходов и чтения набора эффектов в `ui.overlay`
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio"` с `shellio-conformance` (шаблоны ключей `pad`) и `plugin-projects` (рукав нового варианта `SheetPart`) — код 0, 1265 тестов
+- ⚠️ Строка привязки — `SheetRow`: клавиши через запятую в `sub`, как `K.row` прототипа (`settings.js:185`), название контекста в `trail`; одна строка на цель в одном контексте; «Изменяемая команда» — `K.pad` с названием цели, ключи `sheet.body.content.pad.<n>` и `.label` — задача 25 даёт их прототипу, задача 24 добавляет контекст в `trail` строки прототипа ([журнал](journal/20261203-keymap-editor.md#task-15))
+- ⚠️ Отказ службы после «Заменить» — примечание подвала, как блокер формы воркспейса: у прототипа состояния нет; набор без снимаемых привязок раздел «Будут сняты» не показывает ([журнал](journal/20261203-keymap-editor.md#task-15))
+- ⚠️ Вне списка файлов: `crates/shellio-appkit/src/lib.rs` (`sheet_rows_keys`), `crates/shellio-conformance/src/keys.rs`, тестовые разборы `plugins/projects/src/sheet.rs` и `apps/shellio/src/catalog_ui.rs` ([журнал](journal/20261203-keymap-editor.md#task-15))
 
 ### Task 16: Контракт вида (этап 3): строки редактора и намерения
+
+Передача: состав sheet записи и конфликта — `sheet_ui::keymap_content(Surface, &KeymapSheetView, title_of)`, `title_of` в окне — `targets::find(registry, …).title`; кнопки подвала конфликта — `ConflictAction::at` → `Recorder::conflict_action`. Исход записи виду — `Effect::Saved { origin, message }` с поколением панели.
 
 **Files:**
 - Modify: `crates/shellio-plugin-api/src/projection.rs`, `crates/shellio-plugin-api/src/intent.rs`, `crates/shellio-plugin-view/src/lib.rs`, `apps/shellio/src/projections.rs`, `apps/shellio/src/intents.rs`, `apps/shellio/tests/plugin_contract.rs`

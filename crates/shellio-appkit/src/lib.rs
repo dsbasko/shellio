@@ -257,7 +257,8 @@ pub use sheet_record::{
 };
 pub use sheet_rows::{
     OptionControl, RowControl, SheetBodyContent, SheetLines, SheetOption, SheetPart, SheetRow,
-    option_text_room, rows_intent, sheet_option_slots, sheet_rows_layout, sheet_rows_lead,
+    option_text_room, rows_intent, sheet_option_slots, sheet_rows_keys, sheet_rows_layout,
+    sheet_rows_lead,
 };
 pub use sheet_view::{Sheet, SheetButton, SheetContent};
 pub use split_view::{

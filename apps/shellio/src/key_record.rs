@@ -30,6 +30,19 @@ pub const RECORD_NOTE: &str = "Enter сохраняет запись, Backspace 
 /// Заголовок баннера ошибки записи; текст баннера — ошибка сеанса.
 pub const RECORD_ERROR: &str = "Сочетание не записано";
 
+/// Заголовок и ширина sheet «Конфликт клавиш» (`settings.js:183` прототипа).
+pub const CONFLICT_TITLE: &str = "Конфликт клавиш";
+pub const CONFLICT_WIDTH: f64 = 480.0;
+/// Заголовок раздела с изменяемой командой.
+pub const CONFLICT_CHANGED: &str = "Изменяемая команда";
+/// Заголовок раздела с привязками, которые снимает замена.
+pub const CONFLICT_REMOVED: &str = "Будут сняты пересекающиеся привязки";
+
+/// Пояснение под заголовком sheet конфликта.
+pub fn conflict_sub(sequence: &str) -> String {
+    format!("Последовательность {sequence} пересекается с существующими привязками.")
+}
+
 /// Малая кнопка тела sheet записи по порядку слева направо.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordButton {
@@ -97,6 +110,51 @@ impl RecordAction {
 
     pub const fn primary(self) -> bool {
         matches!(self, Self::Save)
+    }
+}
+
+/// Кнопка подвала sheet конфликта по порядку.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictAction {
+    /// «Отменить», `Esc` — [`Recorder::cancel`].
+    Cancel,
+    /// «Записать другое», `r` — [`Recorder::record_other`].
+    RecordOther,
+    /// «Заменить», `Enter`, главная — [`Recorder::replace`].
+    Replace,
+}
+
+impl ConflictAction {
+    pub const ALL: [ConflictAction; 3] = [
+        ConflictAction::Cancel,
+        ConflictAction::RecordOther,
+        ConflictAction::Replace,
+    ];
+
+    /// Действие по номеру кнопки подвала.
+    pub fn at(index: usize) -> Option<ConflictAction> {
+        Self::ALL.get(index).copied()
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Cancel => "Отменить",
+            Self::RecordOther => "Записать другое",
+            Self::Replace => "Заменить",
+        }
+    }
+
+    /// Клавиша кнопки записью keymap.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Cancel => "Esc",
+            Self::RecordOther => "r",
+            Self::Replace => "Enter",
+        }
+    }
+
+    pub const fn primary(self) -> bool {
+        matches!(self, Self::Replace)
     }
 }
 
@@ -356,6 +414,15 @@ impl Recorder {
             title: open.title.clone(),
         };
         vec![Effect::Submit(ticket, change), Effect::Redraw]
+    }
+
+    /// Кнопка подвала sheet конфликта `action`.
+    pub fn conflict_action(&mut self, action: ConflictAction) -> Vec<Effect> {
+        match action {
+            ConflictAction::Cancel => self.cancel(),
+            ConflictAction::RecordOther => self.record_other(),
+            ConflictAction::Replace => self.replace(),
+        }
     }
 
     /// Окно закрыто или пересоздано: сеанс закрывается без изменения. `true` — сеанс был.

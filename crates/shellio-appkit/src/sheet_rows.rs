@@ -1,6 +1,7 @@
-//! Строки тела sheet — `.sec`, `.row.quiet` и `.opt` прототипа в `.sheet-b` (`K.sec`, `K.row`,
-//! `K.radio`, `K.toggle`): заголовок раздела с числом справа, строка со значком, названием,
-//! подписью под ним и текстом или малой кнопкой справа, выбор с радио или переключателем. Курсора
+//! Строки тела sheet — `.sec`, `.row.quiet`, `.pad` и `.opt` прототипа в `.sheet-b` (`K.sec`,
+//! `K.row`, `K.pad`, `K.radio`, `K.toggle`): заголовок раздела с числом справа, строка со значком,
+//! названием, подписью под ним и текстом или малой кнопкой справа, текст в поле 12, выбор с радио
+//! или переключателем. Курсора
 //! строки не держат: нажимаются выбор и малая кнопка строки. Чистая часть — раскладка [`sheet_rows_layout`] и намерение
 //! [`rows_intent`], вид — [`SheetRows`] в содержимом тела sheet.
 
@@ -55,6 +56,8 @@ const KNOB_INSET: f64 = 2.0;
 const KNOB_SHIFT: f64 = 12.0;
 /// Недоступный выбор приглушён, как недоступная кнопка (`.opt.dis { opacity: .45 }`).
 const OPTION_DISABLED_ALPHA: f64 = 0.45;
+/// Поле текста `.pad { padding: 12px }`.
+const PAD_INSET: f64 = 12.0;
 
 /// Строка `.row.quiet` тела sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +130,10 @@ pub enum SheetPart {
         count: Option<String>,
     },
     Row(SheetRow),
+    /// Текст `K.pad` во всю ширину с полем 12: одна строка набором `t-body` цветом `text`.
+    Pad {
+        text: String,
+    },
     Option(SheetOption),
 }
 
@@ -169,14 +176,15 @@ pub fn sheet_rows_lead(parts: &[SheetPart]) -> f64 {
     match parts.first() {
         Some(SheetPart::Section { .. }) => SECTION_MARGIN,
         Some(SheetPart::Option(option)) => option.space(),
-        Some(SheetPart::Row(_)) | None => 0.0,
+        Some(SheetPart::Row(_) | SheetPart::Pad { .. }) | None => 0.0,
     }
 }
 
 /// Кадры частей шириной `width` в точках с началом сверху слева и высота всех частей. Заголовок —
 /// во всю ширину ниже отступа `margin-top: 4px`; у первого заголовка отступ схлопнут за край
 /// содержимого ([`sheet_rows_lead`]). Строка — без полей по краям (`margin: 0 4px`),
-/// высотой не меньше `--row`; строка с подписью выше на строку подписи. Выбор — во всю ширину
+/// высотой не меньше `--row`; строка с подписью выше на строку подписи. Текст — во всю ширину
+/// высотой строки `--lh-body` с полем 12 сверху и снизу. Выбор — во всю ширину
 /// ниже своего поля, высотой полей и текста, но не ниже контрола с полями: название и подпись под
 /// ним. Высота подписи `n`-го выбора — `subs[n]`, без неё — одна строка `--lh-sm`.
 #[must_use]
@@ -208,6 +216,12 @@ pub fn sheet_rows_layout(
                     };
                 let height = (2.0 * ROW_PAD_Y + text).max(lines.row);
                 let frame = Frame::new(ROW_MARGIN, y, (width - 2.0 * ROW_MARGIN).max(0.0), height);
+                y += height;
+                frame
+            }
+            SheetPart::Pad { .. } => {
+                let height = 2.0 * PAD_INSET + lines.body;
+                let frame = Frame::new(0.0, y, width, height);
                 y += height;
                 frame
             }
@@ -277,7 +291,7 @@ pub fn rows_intent(parts: &[SheetPart], control: RowControl) -> Option<SheetForm
             .iter()
             .filter_map(|part| match part {
                 SheetPart::Option(option) => Some(option),
-                SheetPart::Section { .. } | SheetPart::Row(_) => None,
+                SheetPart::Section { .. } | SheetPart::Row(_) | SheetPart::Pad { .. } => None,
             })
             .nth(at)
             .filter(|option| option.enabled)
@@ -286,7 +300,7 @@ pub fn rows_intent(parts: &[SheetPart], control: RowControl) -> Option<SheetForm
             .iter()
             .filter_map(|part| match part {
                 SheetPart::Row(row) => Some(row),
-                SheetPart::Section { .. } | SheetPart::Option(_) => None,
+                SheetPart::Section { .. } | SheetPart::Pad { .. } | SheetPart::Option(_) => None,
             })
             .nth(at)
             .filter(|row| row.button.as_ref().is_some_and(|button| button.enabled))
@@ -327,6 +341,12 @@ struct RowViews {
     button: Retained<PushButton>,
 }
 
+/// Виды текста: подложка без переворота оси во весь текст с полями и набор в ней.
+struct PadViews {
+    fill: Retained<NSView>,
+    text: Retained<NSTextField>,
+}
+
 /// Виды выбора: кнопка во весь выбор без переворота оси, внутри — контрол (радио или дорожка
 /// переключателя с ручкой) и тексты. Элемент доступности и нажатие — сама кнопка.
 struct OptionViews {
@@ -342,6 +362,7 @@ struct OptionViews {
 enum Slot {
     Section(usize),
     Row(usize),
+    Pad(usize),
     Option(usize),
 }
 
@@ -368,6 +389,7 @@ pub(crate) struct SheetRows {
     targets: RefCell<Detach>,
     sections: RefCell<Vec<SectionViews>>,
     rows: RefCell<Vec<RowViews>>,
+    pads: RefCell<Vec<PadViews>>,
     options: RefCell<Vec<OptionViews>>,
     slots: RefCell<Vec<Slot>>,
 }
@@ -390,6 +412,7 @@ impl SheetRows {
             targets: RefCell::new(Detach::default()),
             sections: RefCell::new(Vec::new()),
             rows: RefCell::new(Vec::new()),
+            pads: RefCell::new(Vec::new()),
             options: RefCell::new(Vec::new()),
             slots: RefCell::new(Vec::new()),
         }
@@ -418,9 +441,10 @@ impl SheetRows {
         let mtm = self.host.mtm();
         let mut sections = self.sections.borrow_mut();
         let mut rows = self.rows.borrow_mut();
+        let mut pads = self.pads.borrow_mut();
         let mut options = self.options.borrow_mut();
         let mut slots = Vec::with_capacity(parts.len());
-        let (mut section_at, mut row_at, mut option_at) = (0, 0, 0);
+        let (mut section_at, mut row_at, mut pad_at, mut option_at) = (0, 0, 0, 0);
         for part in parts {
             match part {
                 SheetPart::Section { title, count } => {
@@ -472,6 +496,18 @@ impl SheetRows {
                     slots.push(Slot::Row(row_at));
                     row_at += 1;
                 }
+                SheetPart::Pad { text } => {
+                    if pads.len() <= pad_at {
+                        pads.push(self.pad_views(mtm));
+                    }
+                    let views = &pads[pad_at];
+                    views.fill.setHidden(false);
+                    let text = NSString::from_str(text);
+                    views.fill.setAccessibilityLabel(Some(&text));
+                    views.text.setStringValue(&text);
+                    slots.push(Slot::Pad(pad_at));
+                    pad_at += 1;
+                }
                 SheetPart::Option(option) => {
                     if options.len() <= option_at {
                         let views = self.option_views(mtm, option_at);
@@ -516,10 +552,13 @@ impl SheetRows {
             views.fill.setHidden(true);
             views.button.setHidden(true);
         }
+        for views in pads.iter().skip(pad_at) {
+            views.fill.setHidden(true);
+        }
         for views in options.iter().skip(option_at) {
             views.fill.setHidden(true);
         }
-        drop((sections, rows, options));
+        drop((sections, rows, pads, options));
         *self.press.parts.borrow_mut() = parts.to_vec();
         *self.slots.borrow_mut() = slots;
         self.apply_theme();
@@ -563,6 +602,22 @@ impl SheetRows {
         views.button.setHidden(true);
         self.host.addSubview(&views.button);
         self.bind(&views.button, RowControl::Button(at));
+        views
+    }
+
+    fn pad_views(&self, mtm: MainThreadMarker) -> PadViews {
+        let fill = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+        layered(&fill);
+        fill.setAccessibilityElement(true);
+        // SAFETY: роль доступности — неизменяемая константа AppKit.
+        fill.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+        let views = PadViews {
+            fill,
+            text: single(mtm),
+        };
+        views.text.setAccessibilityElement(false);
+        views.fill.addSubview(&views.text);
+        self.host.addSubview(&views.fill);
         views
     }
 
@@ -629,9 +684,15 @@ impl SheetRows {
         }
         let parts = self.press.parts.borrow();
         let rows = self.rows.borrow();
+        let pads = self.pads.borrow();
         let options = self.options.borrow();
         for (part, slot) in parts.iter().zip(self.slots.borrow().iter()) {
             match (part, slot) {
+                (SheetPart::Pad { .. }, Slot::Pad(at)) => {
+                    if let Some(views) = pads.get(*at) {
+                        set(&views.text, &body, colors.text, 0.0);
+                    }
+                }
                 (SheetPart::Row(row), Slot::Row(at)) => {
                     let Some(views) = rows.get(*at) else {
                         continue;
@@ -727,7 +788,7 @@ impl SheetRows {
                 _ => {}
             }
         }
-        drop((parts, rows, options));
+        drop((parts, rows, pads, options));
         self.place();
     }
 
@@ -811,6 +872,7 @@ impl SheetRows {
         let parts = self.press.parts.borrow();
         let sections = self.sections.borrow();
         let rows = self.rows.borrow();
+        let pads = self.pads.borrow();
         let options = self.options.borrow();
         let subs = self.subs(width, &parts, &options);
         let (frames, _) = sheet_rows_layout(width, &parts, sheet, &subs);
@@ -905,6 +967,20 @@ impl SheetRows {
                             _ => {}
                         }
                     }
+                    (SheetPart::Pad { .. }, Slot::Pad(at)) => {
+                        let Some(views) = pads.get(*at) else {
+                            continue;
+                        };
+                        views.fill.setFrame(ns_rect(*frame));
+                        let room = (frame.width - 2.0 * PAD_INSET).max(0.0);
+                        let slot = Frame::new(
+                            PAD_INSET,
+                            PAD_INSET,
+                            typeset(&views.text).min(room),
+                            lines.body,
+                        );
+                        put_in(&views.text, &views.fill, slot, frame.height);
+                    }
                     (SheetPart::Option(option), Slot::Option(at)) => {
                         let Some(views) = options.get(*at) else {
                             continue;
@@ -954,7 +1030,8 @@ impl SheetRows {
 
     /// Узлы частей для `ui.inspect` под узлом `parent`: заголовки `<parent>.section.<n>` с
     /// `.title` (имя узла — название как есть) и `.detail`, строки `<parent>.row.<id>` с `.icon`,
-    /// `.title`, `.sub`, `.trail` и кнопкой `.button.1` с `.label`, выборы `<parent>.opt.<id>` с
+    /// `.title`, `.sub`, `.trail` и кнопкой `.button.1` с `.label`, тексты `<parent>.pad.<n>` с
+    /// `.label`, выборы `<parent>.opt.<id>` с
     /// `.radio` или `.toggle` и его `.knob`, `.title` и `.sub`. Пустой текст справа узла не даёт. Ключи сверки — как у
     /// `bodyKeys` прототипа: заголовки, строки и выборы нумеруются по порядку тела, подпись —
     /// `<ключ>.label`.
@@ -963,6 +1040,7 @@ impl SheetRows {
         let parts = self.press.parts.borrow();
         let sections = self.sections.borrow();
         let rows = self.rows.borrow();
+        let pads = self.pads.borrow();
         let options = self.options.borrow();
         let mut nodes = Vec::new();
         let keys = part_keys(parent, &parts);
@@ -1057,6 +1135,22 @@ impl SheetRows {
                         );
                     }
                 }
+                (SheetPart::Pad { text }, Slot::Pad(at)) => {
+                    let Some(views) = pads.get(*at) else {
+                        continue;
+                    };
+                    let id = key;
+                    let mut node =
+                        inspect::node(&id, "SheetPad", Some(parent), &views.fill, None, None)
+                            .with_ck(id.clone());
+                    node.facts.label = Some(text.clone());
+                    nodes.push(node);
+                    let label = format!("{id}.label");
+                    nodes.push(
+                        inspect::typeset_node(&label, "Label", &id, &views.text)
+                            .with_ck(label.clone()),
+                    );
+                }
                 (SheetPart::Option(option), Slot::Option(at)) => {
                     let Some(views) = options.get(*at) else {
                         continue;
@@ -1117,12 +1211,66 @@ impl SheetRows {
     }
 }
 
+/// Ключи сверки всех узлов частей `parts` под узлом `parent` в порядке чтения
+/// ([`SheetRows::inspect`]): заголовок `.title` и `.detail`, строка со значком `.icon`, `.label`,
+/// `.sub` и кнопкой `.button.1` с `.label` или непустым текстом справа `.trail`, текст с `.label`,
+/// выбор с контролом, `.label` и `.sub`.
+#[must_use]
+pub fn sheet_rows_keys(parent: &str, parts: &[SheetPart]) -> Vec<String> {
+    let mut keys = Vec::new();
+    for (part, key) in parts.iter().zip(part_keys(parent, parts)) {
+        match part {
+            SheetPart::Section { count, .. } => {
+                keys.push(format!("{key}.title"));
+                if count.is_some() {
+                    keys.push(format!("{key}.detail"));
+                }
+            }
+            SheetPart::Row(row) => {
+                keys.push(key.clone());
+                if row.icon.is_some() {
+                    keys.push(format!("{key}.icon"));
+                }
+                keys.push(format!("{key}.label"));
+                if row.sub.is_some() {
+                    keys.push(format!("{key}.sub"));
+                }
+                if row.button.is_some() {
+                    keys.push(format!("{key}.button.1"));
+                    keys.push(format!("{key}.button.1.label"));
+                } else if row.trail.as_deref().is_some_and(|trail| !trail.is_empty()) {
+                    keys.push(format!("{key}.trail"));
+                }
+            }
+            SheetPart::Pad { .. } => {
+                let label = format!("{key}.label");
+                keys.extend([key, label]);
+            }
+            SheetPart::Option(option) => {
+                keys.push(key.clone());
+                match option.control {
+                    OptionControl::Radio => keys.push(format!("{key}.radio")),
+                    OptionControl::Toggle => {
+                        keys.push(format!("{key}.toggle"));
+                        keys.push(format!("{key}.toggle.knob"));
+                    }
+                }
+                keys.push(format!("{key}.label"));
+                if option.sub.is_some() {
+                    keys.push(format!("{key}.sub"));
+                }
+            }
+        }
+    }
+    keys
+}
+
 /// Ключи сверки частей тела под узлом `parent` по `bodyKeys` прототипа: заголовки —
-/// `<parent>.section.<n>`, строки — `<parent>.row.<n>`, выборы — `<parent>.opt.<n>`, каждый ряд
-/// нумеруется по порядку тела.
+/// `<parent>.section.<n>`, строки — `<parent>.row.<n>`, тексты — `<parent>.pad.<n>`, выборы —
+/// `<parent>.opt.<n>`, каждый ряд нумеруется по порядку тела.
 #[must_use]
 pub(crate) fn part_keys(parent: &str, parts: &[SheetPart]) -> Vec<String> {
-    let (mut sections, mut rows, mut options) = (0, 0, 0);
+    let (mut sections, mut rows, mut pads, mut options) = (0, 0, 0, 0);
     parts
         .iter()
         .map(|part| match part {
@@ -1133,6 +1281,10 @@ pub(crate) fn part_keys(parent: &str, parts: &[SheetPart]) -> Vec<String> {
             SheetPart::Row(_) => {
                 rows += 1;
                 format!("{parent}.row.{rows}")
+            }
+            SheetPart::Pad { .. } => {
+                pads += 1;
+                format!("{parent}.pad.{pads}")
             }
             SheetPart::Option(_) => {
                 options += 1;
@@ -1276,6 +1428,72 @@ mod tests {
         let (frames, height) = sheet_rows_layout(442.0, &[bare], LINES, &[]);
         assert_eq!(frames, vec![Frame::new(0.0, 0.0, 442.0, 34.0)]);
         assert_eq!(height, 34.0);
+    }
+
+    /// Sheet «Конфликт клавиш»: текст `K.pad` во всю ширину высотой строки с полем 12 сверху и
+    /// снизу между заголовками, верхнего поля у первого текста нет; строки с подписью — под вторым
+    /// заголовком. Ключи нумеруют тексты своим рядом, нажимать в тексте нечего.
+    #[test]
+    fn pad_takes_the_whole_width_with_its_padding() {
+        let pad = SheetPart::Pad {
+            text: "Палитра команд".to_owned(),
+        };
+        assert_eq!(sheet_rows_lead(std::slice::from_ref(&pad)), 0.0);
+        let parts = [
+            section("Изменяемая команда", None),
+            pad.clone(),
+            section("Будут сняты пересекающиеся привязки", None),
+            row("1", Some("Cmd-k")),
+            row("2", Some("Space Space")),
+        ];
+        let (frames, height) = sheet_rows_layout(442.0, &parts, LINES, &[]);
+        assert_eq!(
+            frames,
+            vec![
+                Frame::new(0.0, 0.0, 442.0, 30.0),
+                Frame::new(0.0, 30.0, 442.0, 42.0),
+                Frame::new(0.0, 76.0, 442.0, 30.0),
+                Frame::new(4.0, 106.0, 434.0, 37.0),
+                Frame::new(4.0, 143.0, 434.0, 37.0),
+            ]
+        );
+        assert_eq!(height, 180.0);
+        assert_eq!(
+            SheetBodyContent::Parts(parts.to_vec()).height(LINES),
+            Some(180.0)
+        );
+        let (frames, height) = sheet_rows_layout(442.0, std::slice::from_ref(&pad), LINES, &[]);
+        assert_eq!(frames, vec![Frame::new(0.0, 0.0, 442.0, 42.0)]);
+        assert_eq!(height, 42.0);
+        assert_eq!(
+            part_keys("sheet.body.content", &[pad.clone(), parts[0].clone(), pad]),
+            [
+                "sheet.body.content.pad.1",
+                "sheet.body.content.section.1",
+                "sheet.body.content.pad.2",
+            ]
+        );
+        assert_eq!(rows_intent(&parts, RowControl::Button(0)), None);
+        assert_eq!(rows_intent(&parts, RowControl::Option(0)), None);
+        let mut trailed = row("1", Some("Cmd-k"));
+        if let SheetPart::Row(row) = &mut trailed {
+            row.trail = Some("Везде".to_owned());
+        }
+        assert_eq!(
+            sheet_rows_keys(
+                "sheet.body.content",
+                &[parts[0].clone(), parts[1].clone(), trailed]
+            ),
+            [
+                "sheet.body.content.section.1.title",
+                "sheet.body.content.pad.1",
+                "sheet.body.content.pad.1.label",
+                "sheet.body.content.row.1",
+                "sheet.body.content.row.1.label",
+                "sheet.body.content.row.1.sub",
+                "sheet.body.content.row.1.trail",
+            ]
+        );
     }
 
     /// Недоступный выбор не нажимается; доступный переключатель нажимается с id выбора.
