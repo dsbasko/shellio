@@ -490,12 +490,17 @@
 **Files:**
 - Modify: `crates/shellio-appkit/src/` (тело sheet записи), `apps/shellio/src/sheet_ui.rs`
 
-- [ ] тело sheet из безопасных компонентов: плашка записи или «Нажмите клавиши по порядку.», пояснение, баннер ошибки, кнопки «Добавить Enter» и «Очистить запись»; подвал «Отменить» и «Сохранить»
-- [ ] узлы и ключи тела в чтении; тело строится из оконной модели записи
-- [ ] тесты раскладки тела в обеих темах и узлов чтения
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
+- [x] тело sheet из безопасных компонентов: плашка записи или «Нажмите клавиши по порядку.», пояснение, баннер ошибки, кнопки «Добавить Enter» и «Очистить запись»; подвал «Отменить» и «Сохранить» — `SheetRecord`, `SheetRecordView`, `sheet_record_layout` в `crates/shellio-appkit/src/sheet_record.rs`, вариант `SheetBodyContent::Record`
+- [x] узлы и ключи тела в чтении; тело строится из оконной модели записи — `sheet_record_keys`, шаблоны `sheet.body.content.record.*` в `crates/shellio-conformance/src/keys.rs`; `sheet_ui::record_content(&KeymapSheetView)` по `Recorder::view()`, тексты и кнопки — `key_record::{RecordButton, RecordAction}`
+- [x] тесты раскладки тела в обеих темах и узлов чтения
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio"` с `shellio-conformance` (таблица шаблонов ключей) — код 0, 1181 тест
+- ⚠️ Кнопки тела — `SheetFormIntent::RowButton { row: "record", button: n }` через общий `on_form` и фокус не берут: ввод остаётся у плашки для слоя захвата; новый вариант намерения отвергнут ([журнал](journal/20261203-keymap-editor.md#task-14))
+- ⚠️ Пояснение — `p` с полем браузера `1em` кеглем `t-cap` сверху и снизу, кнопки — через пробел 3,5859375 по замеру `settings-appearance`; высота строки места записи с инлайновыми `kbd` — оценка до сверки задачи 27 ([журнал](journal/20261203-keymap-editor.md#task-14))
+- ⚠️ Вид на экране не запускался: окно не открывает sheet записи до задачи 24; `record_content` до неё под `expect(dead_code)` вне тестов ([журнал](journal/20261203-keymap-editor.md#task-14))
 
 ### Task 15: Запись (этап 3): sheet «Конфликт клавиш»
+
+Передача: тело записи — `SheetBodyContent::Record(SheetRecord)`, состав — `sheet_ui::record_content(&KeymapSheetView)`, тексты и порядок кнопок — `key_record::{RECORD_*, RecordButton, RecordAction}`; нажатие кнопки тела — `SheetFormIntent::RowButton { row: RECORD_ROW, button }`. Ключи тела — `sheet.body.content.record.*` и `sheet.body.content.banner.*`; прототип получает их `data-ck` в задаче 24.
 
 **Files:**
 - Modify: `crates/shellio-appkit/src/` (строки sheet), `apps/shellio/src/sheet_ui.rs`, модуль записи в `apps/shellio/src/`

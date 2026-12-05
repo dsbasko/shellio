@@ -15,6 +15,91 @@ use shellio_keymap::{Editor, Effects, RecordKey, RecordSession, RecordStep, Repl
 use crate::bodies::SheetBody;
 use crate::keymap_service::{KeymapChange, KeymapEditError, Written, effects_view};
 
+/// Ключ сверки плашки sheet записи.
+pub const CK: &str = "sheet";
+/// Значок шапки sheet записи и конфликта.
+pub const ICON: &str = "keys";
+/// Заголовок и ширина sheet «Записать сочетание» (`recordKey` прототипа); пояснение под
+/// заголовком — название цели.
+pub const RECORD_TITLE: &str = "Записать сочетание";
+pub const RECORD_WIDTH: f64 = 480.0;
+/// Подсказка места записи, пока аккордов нет.
+pub const RECORD_HINT: &str = "Нажмите клавиши по порядку.";
+/// Пояснение под местом записи.
+pub const RECORD_NOTE: &str = "Enter сохраняет запись, Backspace удаляет последнюю клавишу. Ctrl-Enter добавляет Enter в последовательность.";
+/// Заголовок баннера ошибки записи; текст баннера — ошибка сеанса.
+pub const RECORD_ERROR: &str = "Сочетание не записано";
+
+/// Малая кнопка тела sheet записи по порядку слева направо.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordButton {
+    /// «Добавить Enter» — [`Recorder::add_enter`].
+    AddEnter,
+    /// «Очистить запись» — [`Recorder::clear`].
+    Clear,
+}
+
+impl RecordButton {
+    pub const ALL: [RecordButton; 2] = [RecordButton::AddEnter, RecordButton::Clear];
+
+    /// Кнопка по номеру слева направо.
+    pub fn at(index: usize) -> Option<RecordButton> {
+        Self::ALL.get(index).copied()
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::AddEnter => "Добавить Enter",
+            Self::Clear => "Очистить запись",
+        }
+    }
+
+    /// Клавиша кнопки записью keymap.
+    pub const fn key(self) -> Option<&'static str> {
+        match self {
+            Self::AddEnter => Some("Ctrl-Enter"),
+            Self::Clear => None,
+        }
+    }
+}
+
+/// Кнопка подвала sheet записи по порядку.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordAction {
+    /// «Отменить», `Esc` — [`Recorder::cancel`].
+    Cancel,
+    /// «Сохранить», `Enter`, главная — [`Recorder::save`].
+    Save,
+}
+
+impl RecordAction {
+    pub const ALL: [RecordAction; 2] = [RecordAction::Cancel, RecordAction::Save];
+
+    /// Действие по номеру кнопки подвала.
+    pub fn at(index: usize) -> Option<RecordAction> {
+        Self::ALL.get(index).copied()
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Cancel => "Отменить",
+            Self::Save => "Сохранить",
+        }
+    }
+
+    /// Клавиша кнопки записью keymap.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Cancel => "Esc",
+            Self::Save => "Enter",
+        }
+    }
+
+    pub const fn primary(self) -> bool {
+        matches!(self, Self::Save)
+    }
+}
+
 /// Открытый sheet записи.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {

@@ -83,6 +83,7 @@ mod runloop;
 mod sheet;
 mod sheet_folders;
 mod sheet_form;
+mod sheet_record;
 mod sheet_rows;
 mod sheet_view;
 mod split_view;
@@ -249,6 +250,10 @@ pub use sheet_folders::{
 pub use sheet_form::{
     SheetForm, SheetFormButton, SheetFormChoices, SheetFormIntent, SheetFormLayout, SheetFormOrder,
     SheetFormSpec, sheet_form_layout,
+};
+pub use sheet_record::{
+    RECORD_ROW, SheetRecord, SheetRecordLayout, SheetRecordSpec, sheet_record_keys,
+    sheet_record_layout,
 };
 pub use sheet_rows::{
     OptionControl, RowControl, SheetBodyContent, SheetLines, SheetOption, SheetPart, SheetRow,

@@ -42,6 +42,7 @@ use crate::sheet::{
 };
 use crate::sheet_folders::SheetFoldersView;
 use crate::sheet_form::{FORM_LEAD, SheetFormIntent, SheetFormView};
+use crate::sheet_record::SheetRecordView;
 use crate::sheet_rows::{SheetBodyContent, SheetPart, SheetRows, sheet_lines, sheet_rows_lead};
 use crate::status_line::key_badges;
 use crate::style::{self, Side};
@@ -284,6 +285,10 @@ pub struct Sheet {
     /// строится при первой форме папок.
     folders_host: Retained<SheetBox>,
     folders: RefCell<Option<SheetFoldersView>>,
+    /// Запись сочетания из состава ([`SheetBodyContent::Record`]) в своём виде внутри содержимого;
+    /// строится при первой записи.
+    record_host: Retained<SheetBox>,
+    record: RefCell<Option<SheetRecordView>>,
     on_form: Rc<Box<dyn Fn(SheetFormIntent)>>,
     app: App,
     footer: Retained<SheetBox>,
@@ -360,6 +365,9 @@ impl Sheet {
         let folders_host = SheetBox::document(mtm);
         folders_host.setHidden(true);
         document.addSubview(&folders_host);
+        let record_host = SheetBox::document(mtm);
+        record_host.setHidden(true);
+        document.addSubview(&record_host);
         let footer = SheetBox::new(mtm);
         skin.addSubview(&footer);
         let footer_line = SheetBox::new(mtm);
@@ -390,6 +398,8 @@ impl Sheet {
             form: RefCell::new(None),
             folders_host,
             folders: RefCell::new(None),
+            record_host,
+            record: RefCell::new(None),
             on_form,
             app: *app,
             footer,
@@ -434,7 +444,9 @@ impl Sheet {
         let parts: Option<&[SheetPart]> = match &content.body {
             SheetBodyContent::Parts(parts) => Some(parts),
             SheetBodyContent::Form(form) => form.choices.as_ref().map(|choices| &choices.parts[..]),
-            SheetBodyContent::Blank(_) | SheetBodyContent::Folders(_) => None,
+            SheetBodyContent::Blank(_)
+            | SheetBodyContent::Folders(_)
+            | SheetBodyContent::Record(_) => None,
         };
         self.rows_host.setHidden(parts.is_none());
         self.rows.set_parts(parts.unwrap_or_default());
@@ -465,6 +477,20 @@ impl Sheet {
                 )
             });
             view.set_folders(folders);
+        }
+        self.record_host
+            .setHidden(!matches!(content.body, SheetBodyContent::Record(_)));
+        if let SheetBodyContent::Record(record) = &content.body {
+            let mut view = self.record.borrow_mut();
+            let view = view.get_or_insert_with(|| {
+                SheetRecordView::new(
+                    &self.app,
+                    Retained::into_super(self.record_host.clone()),
+                    &self.theme.get(),
+                    &self.on_form,
+                )
+            });
+            view.set_record(record);
         }
         // Другой sheet открывается с начала тела; тот же, пересобранный по состоянию (галочка,
         // доступность кнопки, примечание), сдвиг держит, как `scrollTop` браузера.
@@ -532,6 +558,9 @@ impl Sheet {
         if let Some(folders) = self.folders.borrow().as_ref() {
             folders.set_theme(theme);
         }
+        if let Some(record) = self.record.borrow().as_ref() {
+            record.set_theme(theme);
+        }
         self.apply_theme();
     }
 
@@ -565,7 +594,10 @@ impl Sheet {
                 .borrow()
                 .as_ref()
                 .is_some_and(SheetFoldersView::focus),
-            SheetBodyContent::Blank(_) | SheetBodyContent::Parts(_) => false,
+            // Тело записи поля не держит: ввод остаётся у плашки, нажатия получает слой захвата.
+            SheetBodyContent::Blank(_)
+            | SheetBodyContent::Parts(_)
+            | SheetBodyContent::Record(_) => false,
         }
     }
 
@@ -901,6 +933,11 @@ impl Sheet {
                     .borrow()
                     .as_ref()
                     .map_or(0.0, |folders| folders.height(sub_width(sheet_width))),
+                SheetBodyContent::Record(_) => self
+                    .record
+                    .borrow()
+                    .as_ref()
+                    .map_or(0.0, |record| record.height(sub_width(sheet_width))),
                 SheetBodyContent::Parts(_) => self.rows.height(sub_width(sheet_width)),
                 SheetBodyContent::Blank(_) => {
                     content.body.height(sheet_lines(&theme)).unwrap_or(0.0)
@@ -910,7 +947,7 @@ impl Sheet {
                 SheetBodyContent::Form(_) => FORM_LEAD,
                 SheetBodyContent::Folders(folders) => folders.lead(),
                 SheetBodyContent::Parts(parts) => sheet_rows_lead(parts),
-                SheetBodyContent::Blank(_) => 0.0,
+                SheetBodyContent::Blank(_) | SheetBodyContent::Record(_) => 0.0,
             },
             note,
             buttons: widths,
@@ -991,6 +1028,10 @@ impl Sheet {
             self.folders_host.setFrame(whole);
             if let Some(folders) = self.folders.borrow().as_ref() {
                 folders.place();
+            }
+            self.record_host.setFrame(whole);
+            if let Some(record) = self.record.borrow().as_ref() {
+                record.place();
             }
             let footer = local(frames.footer);
             self.footer.setFrame(footer.rect());
@@ -1102,6 +1143,11 @@ impl Sheet {
             SheetBodyContent::Folders(_) => {
                 if let Some(folders) = self.folders.borrow().as_ref() {
                     nodes.extend(folders.inspect(&document));
+                }
+            }
+            SheetBodyContent::Record(_) => {
+                if let Some(record) = self.record.borrow().as_ref() {
+                    nodes.extend(record.inspect(&document));
                 }
             }
             SheetBodyContent::Blank(_) => {}

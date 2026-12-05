@@ -7,12 +7,14 @@
 
 use shellio::bodies::SheetBody;
 use shellio::home::HomeSheet;
+use shellio::key_record::{self, RecordAction, RecordButton};
 use shellio::restore_sheet::RestorePrompt;
 use shellio::workspace_form::Form;
 use shellio_appkit::{
-    App, ButtonKind, InspectNode, MainWindow, Sheet, SheetAction, SheetContent, SheetFormIntent,
+    App, BannerState, BannerTone, BarButton, ButtonKind, InspectNode, MainWindow, Sheet,
+    SheetAction, SheetBodyContent, SheetButton, SheetContent, SheetFormIntent, SheetRecord,
 };
-use shellio_control::{SheetActionView, SheetOwnerView, SheetStateView};
+use shellio_control::{KeymapSheetView, SheetActionView, SheetOwnerView, SheetStateView};
 use shellio_core::ProjectId;
 use shellio_plugin_view::SheetEvent;
 use shellio_theme::AppTheme;
@@ -292,6 +294,63 @@ impl SheetUi {
     }
 }
 
+/// Состав sheet «Записать сочетание» по записи сеанса `view` оконной модели записи
+/// ([`key_record::Recorder::view`]): название цели под заголовком, место записи с аккордами или
+/// подсказкой, пояснение, баннер ошибки сеанса, малые кнопки «Добавить Enter» и «Очистить запись»,
+/// подвал «Отменить» и «Сохранить».
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "окно открывает sheet записи с задачи 24 плана keymap-editor"
+    )
+)]
+pub fn record_content(view: &KeymapSheetView) -> SheetContent {
+    SheetContent {
+        ck: key_record::CK.to_owned(),
+        icon: Some(key_record::ICON.to_owned()),
+        title: key_record::RECORD_TITLE.to_owned(),
+        sub: Some(view.title.clone()),
+        note: None,
+        width: Some(key_record::RECORD_WIDTH),
+        body: SheetBodyContent::Record(SheetRecord {
+            chords: view.chords.clone(),
+            hint: key_record::RECORD_HINT.to_owned(),
+            note: key_record::RECORD_NOTE.to_owned(),
+            error: view.error.as_ref().map(|error| BannerState {
+                tone: BannerTone::Err,
+                title: key_record::RECORD_ERROR.to_owned(),
+                text: Some(error.clone()),
+                actions: Vec::new(),
+            }),
+            buttons: RecordButton::ALL
+                .iter()
+                .map(|button| BarButton {
+                    id: format!("{button:?}").to_lowercase(),
+                    title: button.title().to_owned(),
+                    icon: None,
+                    kind: ButtonKind::Plain,
+                    keys: button.key().map(str::to_owned).into_iter().collect(),
+                    tip: button.title().to_owned(),
+                })
+                .collect(),
+        }),
+        buttons: RecordAction::ALL
+            .iter()
+            .map(|action| SheetButton {
+                title: action.title().to_owned(),
+                kind: if action.primary() {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Plain
+                },
+                enabled: true,
+                key: Some(action.key().to_owned()),
+            })
+            .collect(),
+    }
+}
+
 /// Имя вида кнопки на проводе: классы `K.btn` прототипа.
 fn kind_name(kind: ButtonKind) -> &'static str {
     match kind {
@@ -321,6 +380,171 @@ mod tests {
             body: Teller::Panel(body),
             event,
         })
+    }
+
+    fn keymap_view(chords: &[&str], error: Option<&str>) -> KeymapSheetView {
+        KeymapSheetView {
+            action: "palette.open".to_owned(),
+            args: None,
+            title: "Палитра команд".to_owned(),
+            chords: chords.iter().map(|chord| (*chord).to_owned()).collect(),
+            error: error.map(str::to_owned),
+            effects: None,
+            pending: false,
+        }
+    }
+
+    fn record_of(content: &SheetContent) -> &SheetRecord {
+        match &content.body {
+            SheetBodyContent::Record(record) => record,
+            other => panic!("тело не запись: {other:?}"),
+        }
+    }
+
+    /// Пустая запись: шапка `recordKey` с названием цели, подсказка вместо плашек, пояснение без
+    /// баннера, малые кнопки «Добавить Enter» с `Ctrl-Enter` и «Очистить запись», подвал
+    /// «Отменить» с `Esc` и главная «Сохранить» с `Enter`.
+    #[test]
+    fn record_sheet_is_built_from_the_session_view() {
+        let content = record_content(&keymap_view(&[], None));
+        assert_eq!(content.ck, "sheet");
+        assert_eq!(content.icon.as_deref(), Some("keys"));
+        assert_eq!(content.title, "Записать сочетание");
+        assert_eq!(content.sub.as_deref(), Some("Палитра команд"));
+        assert_eq!(content.width, Some(480.0));
+        assert_eq!(content.note, None);
+        let record = record_of(&content);
+        assert!(record.chords.is_empty());
+        assert_eq!(record.hint, "Нажмите клавиши по порядку.");
+        assert_eq!(
+            record.note,
+            "Enter сохраняет запись, Backspace удаляет последнюю клавишу. Ctrl-Enter добавляет Enter в последовательность."
+        );
+        assert_eq!(record.error, None);
+        let buttons: Vec<(&str, &[String])> = record
+            .buttons
+            .iter()
+            .map(|button| (button.title.as_str(), button.keys.as_slice()))
+            .collect();
+        assert_eq!(
+            buttons,
+            [
+                ("Добавить Enter", &["Ctrl-Enter".to_owned()][..]),
+                ("Очистить запись", &[][..]),
+            ]
+        );
+        assert!(
+            record
+                .buttons
+                .iter()
+                .all(|button| button.kind == ButtonKind::Plain)
+        );
+        let footer: Vec<(&str, ButtonKind, bool, Option<&str>)> = content
+            .buttons
+            .iter()
+            .map(|button| {
+                (
+                    button.title.as_str(),
+                    button.kind,
+                    button.enabled,
+                    button.key.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            footer,
+            [
+                ("Отменить", ButtonKind::Plain, true, Some("Esc")),
+                ("Сохранить", ButtonKind::Primary, true, Some("Enter")),
+            ]
+        );
+    }
+
+    /// Аккорды сеанса идут в место записи как есть, их может быть больше четырёх; ошибка сеанса —
+    /// баннер тона ошибки «Сочетание не записано» с её текстом.
+    #[test]
+    fn record_sheet_shows_the_chords_and_the_session_error() {
+        let chords = ["Space", "z", "j", "k", "l"];
+        let error = "Последовательность длиннее четырёх клавиш. Сократите её.";
+        let content = record_content(&keymap_view(&chords, Some(error)));
+        let record = record_of(&content);
+        assert_eq!(record.chords, chords);
+        assert_eq!(
+            record.error,
+            Some(BannerState {
+                tone: BannerTone::Err,
+                title: "Сочетание не записано".to_owned(),
+                text: Some(error.to_owned()),
+                actions: Vec::new(),
+            })
+        );
+    }
+
+    /// Номера кнопок тела и подвала разбираются в действия модели записи в порядке состава.
+    #[test]
+    fn record_buttons_map_back_to_their_actions() {
+        let content = record_content(&keymap_view(&[], None));
+        for (index, button) in record_of(&content).buttons.iter().enumerate() {
+            let action = RecordButton::at(index).expect("кнопка тела");
+            assert_eq!(button.title, action.title());
+        }
+        assert_eq!(RecordButton::at(2), None);
+        for (index, button) in content.buttons.iter().enumerate() {
+            let action = RecordAction::at(index).expect("кнопка подвала");
+            assert_eq!(button.title, action.title());
+        }
+        assert_eq!(RecordAction::at(2), None);
+        assert_eq!(shellio_appkit::RECORD_ROW, "record");
+    }
+
+    /// Каждый ключ тела записи — с плашками, подсказкой, баннером ошибки и кнопками — шаблон
+    /// таблицы ключей сверки; плашки считаются по `K.kbd`: `Ctrl-w` — две плашки.
+    #[test]
+    fn record_body_keys_are_conformance_templates() {
+        let parent = "sheet.body.content";
+        for view in [
+            keymap_view(&[], None),
+            keymap_view(&["Cmd-k"], None),
+            keymap_view(&["Ctrl-w", "h"], Some("Сочетание занято системой.")),
+        ] {
+            let content = record_content(&view);
+            let keys = shellio_appkit::sheet_record_keys(parent, record_of(&content));
+            for key in &keys {
+                assert!(
+                    shellio_conformance::keys::template_of(key).is_some(),
+                    "{key}"
+                );
+            }
+            shellio_conformance::keys::check_unique(keys.iter().map(String::as_str))
+                .expect("ключи тела не повторяются");
+        }
+        let keys = shellio_appkit::sheet_record_keys(
+            parent,
+            record_of(&record_content(&keymap_view(
+                &["Ctrl-w", "h"],
+                Some("Сочетание занято системой."),
+            ))),
+        );
+        assert_eq!(
+            keys,
+            [
+                "sheet.body.content.record",
+                "sheet.body.content.record.key.1",
+                "sheet.body.content.record.key.2",
+                "sheet.body.content.record.key.3",
+                "sheet.body.content.record.note",
+                "sheet.body.content.record.action.1",
+                "sheet.body.content.record.action.1.label",
+                "sheet.body.content.record.action.1.key.1",
+                "sheet.body.content.record.action.1.key.2",
+                "sheet.body.content.record.action.2",
+                "sheet.body.content.record.action.2.label",
+                "sheet.body.content.banner",
+                "sheet.body.content.banner.icon",
+                "sheet.body.content.banner.title",
+                "sheet.body.content.banner.text",
+            ]
+        );
     }
 
     #[test]

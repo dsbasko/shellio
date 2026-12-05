@@ -330,6 +330,17 @@ pub const TEMPLATES: &[&str] = &[
     "sheet.body.content.banner.text",
     "sheet.body.content.banner.action.{n}",
     "sheet.body.content.banner.action.{n}.label",
+    // Запись сочетания (`recordKey` прототипа): место записи с подсказкой или плашками клавиш,
+    // пояснение, малые кнопки с подписью и плашками клавиш по порядку.
+    "sheet.body.content.record",
+    "sheet.body.content.record.hint",
+    "sheet.body.content.record.key",
+    "sheet.body.content.record.key.{n}",
+    "sheet.body.content.record.note",
+    "sheet.body.content.record.action.{n}",
+    "sheet.body.content.record.action.{n}.label",
+    "sheet.body.content.record.action.{n}.key",
+    "sheet.body.content.record.action.{n}.key.{n}",
     // Форма папок каталога: вкладки, подпись и поле с кнопкой, выбор папок, примечание, строки путей
     // с названием, подписью, кнопками по порядку и галочкой «Показать слева».
     "sheet.body.content.folders.tabs",
