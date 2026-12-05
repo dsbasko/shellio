@@ -1,0 +1,8 @@
+{
+  "code": "keymap_too_long",
+  "message": "Последовательность длиннее четырёх клавиш. Сократите её.",
+  "retryable": false,
+  "details": {
+    "chords": 5
+  }
+}

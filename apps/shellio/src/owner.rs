@@ -23,10 +23,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shellio_control::{
-    Activation, ClientError, Clock, ControlErrorCode, Exit, Expired, InstanceError, Launch,
-    LaunchHandler, LaunchReceipt, OkValue, OwnerState, Ownership, RefusedArg, RequestBody,
-    Response, Server, ServerConfig, Session, SettingsHandler, SettingsRefusal, SettingsView,
-    TokioClock, UiGate, UiHandler, UiRefusal, UiReply, UiRequest, socket_path,
+    Activation, ClientError, Clock, ControlErrorCode, Exit, Expired, InstanceError, KeymapEdit,
+    KeymapEdited, KeymapHandler, KeymapRefusal, Launch, LaunchHandler, LaunchReceipt, OkValue,
+    OwnerState, Ownership, RefusedArg, RequestBody, Response, Server, ServerConfig, Session,
+    SettingsHandler, SettingsRefusal, SettingsView, TokioClock, UiGate, UiHandler, UiRefusal,
+    UiReply, UiRequest, socket_path,
 };
 use shellio_core::{
     CauseProvider, Core, CoreHandle, Delivery, Event, FsRootResolver, MirrorStep, SystemClock,
@@ -41,7 +42,10 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::causes_fixture;
-use crate::keymap_service::{Actions, KeymapPort, KeymapService, KeymapSnapshot};
+use crate::keymap_service::{
+    self, Actions, KeymapChange, KeymapEditError, KeymapPort, KeymapService, KeymapSnapshot,
+    Written,
+};
 use crate::launch::{self, Outgoing, Run, WindowMode};
 use crate::plugins;
 use crate::settings_service::{self, Change, SettingsError, SettingsPort, SettingsService};
@@ -756,10 +760,11 @@ async fn serve<U: Ui>(
         Err(reason) => return abort(core, ownership, reason).await,
     };
     ui.keymap_port(keymap.port()).await;
-    // Главный поток получает ту же таблицу до публикации сокета и до строки готовности.
-    let _keymap_feed = {
+    // Главный поток получает ту же таблицу до публикации сокета и до строки готовности; запись
+    // `keymap.toml` отвечает после того, как он применил снимок.
+    let (keymap_control, _keymap_feed) = {
         let ui = Arc::clone(&ui);
-        feed_snapshots(keymap.port().subscribe(), move |snapshot| {
+        KeymapControl::feed(keymap.port(), move |snapshot| {
             let ui = Arc::clone(&ui);
             async move { ui.keymap(snapshot).await }
         })
@@ -803,7 +808,7 @@ async fn serve<U: Ui>(
             ui: Arc::clone(&ui),
             explicit,
         },
-        keymap.port(),
+        keymap_control,
         settings_control,
         TokioClock,
         ServerConfig {
@@ -861,14 +866,52 @@ async fn start_settings(profile: &Profile) -> Result<SettingsService, String> {
         .map_err(|reason| format!("служба настроек не запущена: {reason}"))
 }
 
+/// Снимки службы, которые главный поток уже применил. Применённый снимок отмечает единственный путь
+/// доставки — задача [`Applied::feed`], поэтому более новый снимок не перекрывается старым.
+#[derive(Clone, Debug)]
+struct Applied<T>(watch::Receiver<Arc<T>>);
+
+impl<T: Send + Sync + 'static> Applied<T> {
+    /// Доставлять снимки `table` главному потоку через `deliver` (как [`feed_snapshots`]) и
+    /// отмечать применённые: первый снимок доставлен до возврата. Задача доставки заканчивается
+    /// вместе со службой.
+    async fn feed<F, Fut>(table: watch::Receiver<Arc<T>>, deliver: F) -> (Self, JoinHandle<()>)
+    where
+        F: Fn(Arc<T>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send,
+    {
+        let (mark, applied) = watch::channel(Arc::clone(&table.borrow()));
+        let mark = Arc::new(mark);
+        let deliver = Arc::new(deliver);
+        let feed = feed_snapshots(table, move |snapshot: Arc<T>| {
+            let deliver = Arc::clone(&deliver);
+            let mark = Arc::clone(&mark);
+            async move {
+                deliver(Arc::clone(&snapshot)).await;
+                mark.send_replace(snapshot);
+            }
+        })
+        .await;
+        (Self(applied), feed)
+    }
+
+    /// Действующий снимок службы `current` после того, как главный поток его применил. Задача
+    /// доставки ушла — применять больше некому: действует снимок службы.
+    async fn wait(&self, current: impl Fn() -> Arc<T>) -> Arc<T> {
+        let mut applied = self.0.clone();
+        match applied.wait_for(|seen| Arc::ptr_eq(seen, &current())).await {
+            Ok(seen) => Arc::clone(&seen),
+            Err(_) => current(),
+        }
+    }
+}
+
 /// Порт службы настроек для сервера управления (правило «Ответ после применения»): изменение и
-/// перечитывание отвечают, когда главный поток применил действующий снимок. Применённый снимок
-/// отмечает единственный путь доставки — задача [`SettingsControl::feed`], поэтому более новый
-/// снимок не перекрывается старым.
+/// перечитывание отвечают, когда главный поток применил действующий снимок.
 #[derive(Clone, Debug)]
 pub struct SettingsControl {
     port: SettingsPort,
-    applied: watch::Receiver<Arc<Settings>>,
+    applied: Applied<Settings>,
 }
 
 impl SettingsControl {
@@ -880,18 +923,7 @@ impl SettingsControl {
         F: Fn(Arc<Settings>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send,
     {
-        let (mark, applied) = watch::channel(port.current());
-        let mark = Arc::new(mark);
-        let deliver = Arc::new(deliver);
-        let feed = feed_snapshots(port.subscribe(), move |snapshot: Arc<Settings>| {
-            let deliver = Arc::clone(&deliver);
-            let mark = Arc::clone(&mark);
-            async move {
-                deliver(Arc::clone(&snapshot)).await;
-                mark.send_replace(snapshot);
-            }
-        })
-        .await;
+        let (applied, feed) = Applied::feed(port.subscribe(), deliver).await;
         (Self { port, applied }, feed)
     }
 
@@ -908,18 +940,9 @@ impl SettingsControl {
         self.applied().await
     }
 
-    /// Действующий снимок после того, как главный поток его применил. Задача доставки ушла —
-    /// применять больше некому: действует снимок службы.
+    /// Действующий снимок после того, как главный поток его применил.
     pub async fn applied(&self) -> Arc<Settings> {
-        let mut applied = self.applied.clone();
-        let port = &self.port;
-        match applied
-            .wait_for(|seen| Arc::ptr_eq(seen, &port.current()))
-            .await
-        {
-            Ok(seen) => Arc::clone(&seen),
-            Err(_) => port.current(),
-        }
+        self.applied.wait(|| self.port.current()).await
     }
 }
 
@@ -948,6 +971,63 @@ impl SettingsHandler for SettingsControl {
         self.change(Change::Set(key, value))
             .await
             .map_err(SettingsError::refusal)
+    }
+}
+
+/// Порт службы keymap для сервера управления (ADR-0007, «Уточнено в P1.8 (планирование):
+/// редактор клавиш», «Ответ после применения»): `keymap.bind` и `keymap.unbind` отвечают, когда
+/// главный поток применил действующую таблицу — маршрутизатор, меню и открытый раздел видят новую
+/// клавишу. Чтение и перечитывание идут в службу как есть.
+#[derive(Clone, Debug)]
+pub struct KeymapControl {
+    port: KeymapPort,
+    applied: Applied<KeymapSnapshot>,
+}
+
+impl KeymapControl {
+    /// Доставлять таблицы службы порта `port` главному потоку через `deliver` (как
+    /// [`feed_snapshots`]) и отмечать применённые: первая таблица доставлена до возврата.
+    pub async fn feed<F, Fut>(port: KeymapPort, deliver: F) -> (Self, JoinHandle<()>)
+    where
+        F: Fn(Arc<KeymapSnapshot>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send,
+    {
+        let (applied, feed) = Applied::feed(port.subscribe(), deliver).await;
+        (Self { port, applied }, feed)
+    }
+
+    /// Записать изменение и вернуть набор эффектов с таблицей после того, как главный поток её
+    /// применил. Отказ оставляет таблицу и файл прежними и отвечает сразу.
+    pub async fn change(&self, change: KeymapChange) -> Result<Written, KeymapEditError> {
+        let written = self.port.edit(change).await?;
+        let snapshot = self.applied.wait(|| self.port.current()).await;
+        Ok(Written {
+            effects: written.effects,
+            snapshot,
+        })
+    }
+}
+
+impl KeymapHandler for KeymapControl {
+    type Snapshot = KeymapSnapshot;
+
+    fn watch(&self) -> watch::Receiver<Arc<KeymapSnapshot>> {
+        self.port.subscribe()
+    }
+
+    fn reload(&self) -> impl Future<Output = Arc<KeymapSnapshot>> + Send {
+        self.port.apply_file()
+    }
+
+    async fn edit(&self, edit: KeymapEdit) -> Result<KeymapEdited, KeymapRefusal> {
+        let written = self
+            .change(KeymapChange::of(edit))
+            .await
+            .map_err(|error| error.refusal())?;
+        Ok(KeymapEdited {
+            effects: keymap_service::effects_view(&written.effects),
+            keymap: written.snapshot.view.clone(),
+        })
     }
 }
 
@@ -1073,6 +1153,91 @@ mod tests {
         drop(publish);
         feed.await.unwrap();
         assert!(versions.recv().await.is_none());
+    }
+
+    /// Правило «Ответ после применения» редактора клавиш: `keymap.bind` и `keymap.unbind` сервера
+    /// отвечают только после того, как доставка главному потоку применила действующую таблицу, и
+    /// отвечают ей; отказ отвечает сразу кодом службы.
+    #[tokio::test]
+    async fn keymap_edits_answer_after_the_main_thread_applied_the_table() {
+        use shellio_control::{KeymapBind, KeymapReplace, KeymapUnbind};
+
+        let dir = tempfile::tempdir().unwrap();
+        let registry = plugins::shared_registry().unwrap();
+        let service = KeymapService::start(
+            &Handle::current(),
+            dir.path().join("config"),
+            Actions::of(registry),
+            false,
+        )
+        .await
+        .unwrap();
+        let applied: Arc<std::sync::Mutex<Vec<Arc<KeymapSnapshot>>>> = Arc::default();
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
+        let (entered, mut deliveries) = tokio::sync::mpsc::unbounded_channel();
+        let (control, _feed) = {
+            let (applied, gate) = (Arc::clone(&applied), Arc::clone(&gate));
+            KeymapControl::feed(service.port(), move |snapshot| {
+                let (applied, gate, entered) =
+                    (Arc::clone(&applied), Arc::clone(&gate), entered.clone());
+                async move {
+                    let _ = entered.send(());
+                    gate.acquire().await.unwrap().forget();
+                    applied.lock().unwrap().push(snapshot);
+                }
+            })
+            .await
+        };
+        deliveries.recv().await.unwrap();
+
+        let bind = KeymapEdit::Bind(KeymapBind {
+            action: "layout.zoom".to_owned(),
+            args: None,
+            sequence: "Cmd-Alt-z".to_owned(),
+            replace: KeymapReplace::No,
+        });
+        let task = tokio::spawn({
+            let control = control.clone();
+            async move { control.edit(bind).await }
+        });
+        // Доставка новой таблицы начата и задержана: ответа ещё нет.
+        deliveries.recv().await.unwrap();
+        assert!(!task.is_finished());
+        gate.add_permits(1);
+        let answer = task.await.unwrap().unwrap();
+        let last = Arc::clone(applied.lock().unwrap().last().unwrap());
+        assert_eq!(answer.keymap, last.view);
+        assert!(answer.keymap.bindings.iter().any(|row| {
+            row.context == "global" && row.sequence == "Cmd-Alt-z" && row.action == "layout.zoom"
+        }));
+        let write = answer.effects.write.unwrap();
+        assert_eq!(
+            (write.context.as_str(), write.sequence.as_str()),
+            ("global", "Cmd-Alt-z")
+        );
+
+        // Отказ проверок отвечает сразу, таблица прежняя.
+        let refused = control
+            .edit(KeymapEdit::Unbind(KeymapUnbind {
+                action: "mode.navigation".to_owned(),
+                args: None,
+            }))
+            .await;
+        assert!(
+            matches!(refused, Err(KeymapRefusal::ExitChord(_))),
+            "{refused:?}"
+        );
+        let missing = control
+            .edit(KeymapEdit::Unbind(KeymapUnbind {
+                action: "nobody.act".to_owned(),
+                args: None,
+            }))
+            .await;
+        assert!(
+            matches!(missing, Err(KeymapRefusal::InvalidArgument(_))),
+            "{missing:?}"
+        );
+        assert!(Arc::ptr_eq(&service.port().current(), &last));
     }
 
     /// Правило «Ответ после применения»: `settings.set` и `settings.reload` сервера отвечают только

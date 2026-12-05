@@ -1,0 +1,6 @@
+{
+  "code": "keymap_exit_chord",
+  "message": "Аккорд выхода — одно сочетание с Cmd или Ctrl.",
+  "retryable": false,
+  "details": {}
+}

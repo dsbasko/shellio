@@ -29,10 +29,10 @@ use shellio::owner::{
 use shellio_control::CausesRequest;
 use shellio_control::test_support::ManualClock;
 use shellio_control::{
-    Activation, Address, Client, ControlError, ControlErrorCode, Exit, HelloReply, KeymapSource,
-    KeymapView, Launch, LaunchReceipt, LineReader, OkValue, OwnerState, Ownership, PROTOCOL, Probe,
-    REQUEST_LINE_LIMIT, RequestBody, RequestId, Response, SettingSource, SettingsView, TokioClock,
-    encode_line, lock_path, probe_owner, socket_path,
+    Activation, Address, Client, ControlError, ControlErrorCode, Exit, HelloReply, KeymapEdited,
+    KeymapEffects, KeymapRow, KeymapSource, KeymapView, Launch, LaunchReceipt, LineReader, OkValue,
+    OwnerState, Ownership, PROTOCOL, Probe, REQUEST_LINE_LIMIT, RequestBody, RequestId, Response,
+    SettingSource, SettingsView, TokioClock, encode_line, lock_path, probe_owner, socket_path,
 };
 use shellio_core::{
     CausesView, Command as CoreCommand, CommandValue, Query, ReplyValue, Revision, TreeScope,
@@ -1628,6 +1628,254 @@ fn shellioctl_keymap_calls_work_without_a_window() {
 }
 
 impl Fixture {
+    /// Ответ записи `shellioctl keymap bind|unbind … --json`.
+    fn keymap_edit(&self, call: &[&str]) -> KeymapEdited {
+        let mut args = call.to_vec();
+        args.push("--json");
+        let output = self.ctl(&args);
+        assert_eq!(output.status.code(), Some(0), "{call:?}: {output:?}");
+        match Response::parse(text(&output.stdout).trim_end().as_bytes()).unwrap() {
+            Response::Ok {
+                value: OkValue::KeymapEdit(edited),
+                ..
+            } => *edited,
+            other => panic!("{call:?}: ожидался ответ записи, получено {other:?}"),
+        }
+    }
+
+    /// Отказ записи `shellioctl keymap … --json`: код выхода 1, файл `keymap.toml` прежний.
+    fn keymap_refused(&self, call: &[&str]) -> ControlError {
+        let before = fs::read(self.keymap_file()).ok();
+        let mut args = call.to_vec();
+        args.push("--json");
+        let output = self.ctl(&args);
+        assert_eq!(output.status.code(), Some(1), "{call:?}: {output:?}");
+        assert_eq!(
+            fs::read(self.keymap_file()).ok(),
+            before,
+            "{call:?}: файл изменён"
+        );
+        match Response::parse(text(&output.stdout).trim_end().as_bytes()).unwrap() {
+            Response::Error { error, .. } => error,
+            other => panic!("{call:?}: ожидался отказ, получено {other:?}"),
+        }
+    }
+}
+
+fn row_in(view: &KeymapView, context: &str, sequence: &str) -> Option<KeymapRow> {
+    view.bindings
+        .iter()
+        .find(|row| row.context == context && row.sequence == sequence)
+        .cloned()
+}
+
+fn conflict_effects(error: &ControlError) -> KeymapEffects {
+    assert_eq!(error.code(), ControlErrorCode::KeymapConflict, "{error}");
+    serde_json::from_value(error.detail("effects").unwrap().clone()).unwrap()
+}
+
+/// Запись `keymap.toml` у владельца без окна: `shellioctl keymap bind|unbind` отдельным процессом
+/// через настоящий сокет — запись в файл профиля, конфликт с отпечатком, подтверждение, устаревший
+/// отпечаток, снятие и каждый отказ, который достижим без подмены службы. Чтение сразу после
+/// ответа видит запись, доменная ревизия не меняется.
+#[test]
+fn shellioctl_keymap_bind_and_unbind_work_without_a_window() {
+    let fixture = Fixture::new();
+    let gone = fixture.ctl(&["keymap", "unbind", "layout.zoom", "--json"]);
+    assert_eq!(gone.status.code(), Some(69), "{gone:?}");
+
+    let mut owner = fixture.owner();
+    owner.handled();
+    let start = fixture.revision();
+
+    // Свободное `Cmd`-сочетание: контекст записи `global`, привязка другого контекста прежняя.
+    let bound = fixture.keymap_edit(&["keymap", "bind", "layout.zoom", "Cmd-Alt-z"]);
+    let write = bound.effects.write.clone().unwrap();
+    assert_eq!(
+        (write.context.as_str(), write.sequence.as_str()),
+        ("global", "Cmd-Alt-z")
+    );
+    assert!(bound.effects.replaced.is_empty() && bound.effects.conflicts.is_empty());
+    let read = fixture.keymap(&["keymap", "list"]);
+    assert_eq!(read, bound.keymap, "чтение после ответа видит запись");
+    let row = row_in(&read, "global", "Cmd-Alt-z").unwrap();
+    assert_eq!(
+        (row.action.as_str(), row.source),
+        ("layout.zoom", KeymapSource::File)
+    );
+    assert!(row_in(&read, "navigation", "Ctrl-w z").is_some());
+    let file = fs::read_to_string(fixture.keymap_file()).unwrap();
+    assert!(file.contains("\"Cmd-Alt-z\" = \"layout.zoom\""), "{file}");
+    let plain = fixture.ctl(&["keymap", "bind", "layout.zoom", "Cmd-Alt-z"]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    assert!(
+        text(&plain.stdout).starts_with("keymap записан, версия "),
+        "{plain:?}"
+    );
+
+    // Конфликт без замены: отказ с набором и отпечатком, файл прежний; подтверждение пишет.
+    let refused = fixture.keymap_refused(&["keymap", "bind", "layout.only", "Cmd-Alt-z"]);
+    assert_eq!(refused.detail("stale"), Some(&Value::Bool(false)));
+    let effects = conflict_effects(&refused);
+    assert_eq!(effects.conflicts.len(), 1, "{effects:?}");
+    assert_eq!(
+        (
+            effects.conflicts[0].context.as_str(),
+            effects.conflicts[0].action.as_str()
+        ),
+        ("global", "layout.zoom")
+    );
+    let plain = fixture.ctl(&["keymap", "bind", "layout.only", "Cmd-Alt-z"]);
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+    let complaint = text(&plain.stderr);
+    assert!(
+        complaint.starts_with("shellioctl: keymap_conflict: "),
+        "{complaint}"
+    );
+    assert!(complaint.contains(&effects.fingerprint), "{complaint}");
+    let replaced = fixture.keymap_edit(&[
+        "keymap",
+        "bind",
+        "layout.only",
+        "Cmd-Alt-z",
+        "--replace",
+        "--base",
+        &effects.fingerprint,
+    ]);
+    assert_eq!(replaced.effects, effects);
+    let row = row_in(&replaced.keymap, "global", "Cmd-Alt-z").unwrap();
+    assert_eq!(row.action, "layout.only");
+
+    // Чужая привязка в конфликте, добавленная руками после отказа: прежний отпечаток устарел.
+    let refused = fixture.keymap_refused(&["keymap", "bind", "layout.equal", "Cmd-Alt-z"]);
+    let first = conflict_effects(&refused);
+    // В том же контексте две пересекающиеся строки отключили бы друг друга: чужая привязка —
+    // в соседнем контексте цепочки поиска.
+    let mut file = fs::read_to_string(fixture.keymap_file()).unwrap();
+    assert!(!file.contains("[navigation]"), "{file}");
+    file.push_str("\n[navigation]\n\"Cmd-Alt-z x\" = \"layout.grow\"\n");
+    fixture.write_keymap(&file);
+    let stale = fixture.keymap_refused(&[
+        "keymap",
+        "bind",
+        "layout.equal",
+        "Cmd-Alt-z",
+        "--replace",
+        "--base",
+        &first.fingerprint,
+    ]);
+    assert_eq!(stale.detail("stale"), Some(&Value::Bool(true)));
+    let fresh = conflict_effects(&stale);
+    assert_ne!(fresh.fingerprint, first.fingerprint);
+    assert_eq!(fresh.conflicts.len(), 2, "{fresh:?}");
+    let current =
+        fixture.keymap_edit(&["keymap", "bind", "layout.equal", "Cmd-Alt-z", "--replace"]);
+    assert_eq!(current.effects.fingerprint, fresh.fingerprint);
+
+    // Снятие цели с `args`: умолчание получает `false`.
+    let unbound = fixture.keymap_edit(&[
+        "keymap",
+        "unbind",
+        "layout.split",
+        "--args",
+        r#"{"axis":"row"}"#,
+    ]);
+    assert_eq!(unbound.effects.write, None);
+    assert_eq!(unbound.effects.replaced.len(), 1, "{:?}", unbound.effects);
+    assert_eq!(row_in(&unbound.keymap, "navigation", "Ctrl-w v"), None);
+    let file = fs::read_to_string(fixture.keymap_file()).unwrap();
+    assert!(file.contains("\"Ctrl-w v\" = false"), "{file}");
+
+    // Отказы проверок записи: файл прежний, код свой.
+    let cases: [(&[&str], ControlErrorCode); 9] = [
+        (
+            &["keymap", "bind", "layout.zoom", "Cmd-Alt-a b c d e"],
+            ControlErrorCode::KeymapTooLong,
+        ),
+        (
+            &["keymap", "bind", "layout.zoom", "Cmd-Tab"],
+            ControlErrorCode::KeymapReserved,
+        ),
+        (
+            &[
+                "keymap",
+                "bind",
+                "layout.zoom",
+                "Cmd-y Cmd-Space",
+                "--replace",
+            ],
+            ControlErrorCode::KeymapReserved,
+        ),
+        (
+            &["keymap", "bind", "mode.navigation", "Alt-j"],
+            ControlErrorCode::KeymapExitChord,
+        ),
+        (
+            &["keymap", "unbind", "mode.navigation"],
+            ControlErrorCode::KeymapExitChord,
+        ),
+        (
+            &["keymap", "bind", "layout.zoom", "j"],
+            ControlErrorCode::KeymapPanelOverlap,
+        ),
+        (
+            &["keymap", "bind", "layout.zoom", "Cmd-1", "--replace"],
+            ControlErrorCode::KeymapForeignBinding,
+        ),
+        (
+            &["keymap", "bind", "nobody.act", "Cmd-Alt-y"],
+            ControlErrorCode::InvalidArgument,
+        ),
+        (
+            &["keymap", "bind", "layout.zoom", "Cmd-Nope"],
+            ControlErrorCode::InvalidArgument,
+        ),
+    ];
+    for (call, code) in cases {
+        let error = fixture.keymap_refused(call);
+        assert_eq!(error.code(), code, "{call:?}: {error}");
+    }
+    let foreign = fixture.keymap_refused(&["keymap", "bind", "layout.zoom", "Cmd-1"]);
+    let binding: KeymapRow =
+        serde_json::from_value(foreign.detail("binding").unwrap().clone()).unwrap();
+    assert_eq!(
+        (
+            binding.context.as_str(),
+            binding.action.as_str(),
+            binding.args.clone()
+        ),
+        (
+            "global",
+            "workspace.focus.index",
+            Some(serde_json::json!({"index": 1}))
+        )
+    );
+    let reserved = fixture.keymap_refused(&["keymap", "bind", "layout.zoom", "Cmd-Tab"]);
+    assert_eq!(reserved.detail("chord"), Some(&Value::from("Cmd-Tab")));
+
+    // Нечитаемый файл не перезаписывается; ссылка в никуда — отказ записи.
+    fixture.write_keymap("[global\n");
+    let unreadable = fixture.keymap_refused(&["keymap", "bind", "layout.zoom", "Cmd-Alt-y"]);
+    assert_eq!(unreadable.code(), ControlErrorCode::KeymapUnreadable);
+    fs::remove_file(fixture.keymap_file()).unwrap();
+    std::os::unix::fs::symlink(
+        fixture.profile().config_dir().join("nowhere.toml"),
+        fixture.keymap_file(),
+    )
+    .unwrap();
+    let dangling = fixture.keymap_refused(&["keymap", "bind", "layout.zoom", "Cmd-Alt-y"]);
+    assert_eq!(dangling.code(), ControlErrorCode::KeymapWriteFailed);
+
+    assert_eq!(
+        fixture.revision(),
+        start,
+        "запись keymap доменную ревизию не меняет"
+    );
+    let (status, rest, stderr) = owner.stop(Signal::TERM);
+    assert_clean_exit(status, &rest, &stderr, "SIGTERM");
+}
+
+impl Fixture {
     fn settings_file(&self) -> PathBuf {
         self.profile().config_dir().join("settings.toml")
     }
@@ -1846,12 +2094,12 @@ async fn previous_protocol_client_is_refused_by_the_owner() {
             .unwrap();
         Response::parse(reader.next_line().await.unwrap().unwrap()).unwrap()
     };
-    assert_eq!(PROTOCOL, 10);
-    let old = serde_json::json!({"id": 1, "hello": {"protocol": 9, "client": "old"}});
+    assert_eq!(PROTOCOL, 11);
+    let old = serde_json::json!({"id": 1, "hello": {"protocol": 10, "client": "old"}});
     match call(old).await {
         Response::Error { error, .. } => {
             assert_eq!(error.code(), ControlErrorCode::ProtocolMismatch);
-            assert_eq!(error.detail("supported"), Some(&serde_json::json!([10])));
+            assert_eq!(error.detail("supported"), Some(&serde_json::json!([11])));
         }
         other => panic!("ожидался protocol_mismatch, получено {other:?}"),
     }

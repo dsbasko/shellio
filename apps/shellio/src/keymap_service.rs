@@ -8,16 +8,19 @@
 //! трогает.
 
 use std::fs;
-use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
-use shellio_control::{KeymapDiagnostic, KeymapHandler, KeymapRow, KeymapSource, KeymapView};
+use shellio_control::{
+    KeymapConflict, KeymapDiagnostic, KeymapEdit, KeymapEffects, KeymapRefusal, KeymapReplace,
+    KeymapRow, KeymapSource, KeymapView, KeymapWrite,
+};
 use shellio_keymap::{
-    ActionError, Change as KeyChange, Context, Diagnostic, Edit, EditError, Effects, KeyDefault,
-    Keymap, PanelKeys, Refusal, Replace, Sequence, SequenceError, Source as KeySource, Target,
+    ActionError, Binding, Change as KeyChange, Context, Diagnostic, Edit, EditError, Effects,
+    KeyDefault, Keymap, PanelKeys, Refusal, Replace, Sequence, SequenceError, Source as KeySource,
+    Target,
 };
 use shellio_plugin_api::Registry;
 use tokio::runtime::Handle;
@@ -63,24 +66,28 @@ fn diagnostic_view(diagnostic: &Diagnostic) -> KeymapDiagnostic {
     }
 }
 
+const fn source_view(source: KeySource) -> KeymapSource {
+    match source {
+        KeySource::Default => KeymapSource::Default,
+        KeySource::File => KeymapSource::File,
+    }
+}
+
+fn row_of(binding: &Binding) -> KeymapRow {
+    KeymapRow {
+        context: binding.context.to_string(),
+        sequence: binding.sequence.to_string(),
+        action: binding.action.clone(),
+        args: binding.args.clone(),
+        source: source_view(binding.source),
+    }
+}
+
 fn view_of(keymap: &Keymap) -> KeymapView {
     KeymapView {
         version: keymap.version(),
         leader: keymap.leader().to_string(),
-        bindings: keymap
-            .bindings()
-            .iter()
-            .map(|binding| KeymapRow {
-                context: binding.context.to_string(),
-                sequence: binding.sequence.to_string(),
-                action: binding.action.clone(),
-                args: binding.args.clone(),
-                source: match binding.source {
-                    KeySource::Default => KeymapSource::Default,
-                    KeySource::File => KeymapSource::File,
-                },
-            })
-            .collect(),
+        bindings: keymap.bindings().iter().map(row_of).collect(),
         diagnostics: keymap.diagnostics().iter().map(diagnostic_view).collect(),
     }
 }
@@ -103,18 +110,22 @@ enum HostArgs {
     WorkspaceIndex,
     /// Обязательное изменение настроек: `{key, value}`.
     Settings,
+    /// Обязательное изменение привязок цели: тело `keymap.bind` или `keymap.unbind`.
+    KeymapEdit,
 }
 
 /// Действия хоста с именем keymap (ADR-0007 и ADR-0010, «Уточнено в P1.6 (планирование)» и
 /// «Уточнено в P1.7 (планирование)»). Имена `panel.open.<plugin>` строятся по реестру.
-const HOST_ACTIONS: [(&str, HostArgs); 84] = [
+const HOST_ACTIONS: [(&str, HostArgs); 86] = [
     ("app.quit", HostArgs::None),
     ("cmdline.open", HostArgs::None),
     ("folder.open", HostArgs::Command),
     ("hints.open", HostArgs::None),
     ("history.back", HostArgs::None),
     ("history.forward", HostArgs::None),
+    ("keymap.bind", HostArgs::KeymapEdit),
     ("keymap.reload", HostArgs::None),
+    ("keymap.unbind", HostArgs::KeymapEdit),
     ("layout.equal", HostArgs::None),
     ("layout.grow", HostArgs::None),
     ("layout.narrower", HostArgs::None),
@@ -249,6 +260,7 @@ fn host_args(name: &str, rule: HostArgs, args: Option<&Value>) -> Result<(), Str
             }
         }
         (HostArgs::Settings, args) => crate::key_actions::settings_set(args).map(drop),
+        (HostArgs::KeymapEdit, args) => crate::key_actions::keymap_edit(name, args).map(drop),
         (HostArgs::PanelTarget, args) => {
             let args = args.ok_or_else(|| "нужен panel".to_owned())?;
             only_keys(args, &["panel"])?;
@@ -350,6 +362,7 @@ impl Actions {
 }
 
 /// Действия хоста без строки редактора (решение планирования «Что в редактор не входит»).
+/// `settings.set`, `keymap.bind` и `keymap.unbind` исключает обязательность их `args`.
 const UNTITLED: [&str; 2] = ["keymap.reload", "settings.reload"];
 
 /// Содержимое `keymap.toml`: текст, отсутствие файла или причина, по которой он не прочитан.
@@ -387,6 +400,55 @@ pub enum KeymapChange {
     Unbind {
         target: Target,
     },
+}
+
+impl KeymapChange {
+    /// Изменение по запросу `keymap.bind` или `keymap.unbind` и по `args` одноимённых действий.
+    pub fn of(edit: KeymapEdit) -> Self {
+        match edit {
+            KeymapEdit::Bind(bind) => Self::Bind {
+                target: Target::new(bind.action, bind.args),
+                sequence: bind.sequence,
+                replace: match bind.replace {
+                    KeymapReplace::No => Replace::No,
+                    KeymapReplace::Current => Replace::Current,
+                    KeymapReplace::Base(base) => Replace::Base(base),
+                },
+            },
+            KeymapEdit::Unbind(unbind) => Self::Unbind {
+                target: Target::new(unbind.action, unbind.args),
+            },
+        }
+    }
+}
+
+/// Набор эффектов правки для управляющего API, с отпечатком.
+pub fn effects_view(effects: &Effects) -> KeymapEffects {
+    KeymapEffects {
+        action: effects.target.action.clone(),
+        args: effects.target.args.clone(),
+        write: effects.write.as_ref().map(|write| KeymapWrite {
+            context: write.context.to_string(),
+            sequence: write.sequence.to_string(),
+        }),
+        replaced: effects.replaced.iter().map(row_of).collect(),
+        conflicts: effects
+            .conflicts
+            .iter()
+            .map(|conflict| {
+                let row = row_of(&conflict.binding);
+                KeymapConflict {
+                    context: row.context,
+                    sequence: row.sequence,
+                    action: row.action,
+                    args: row.args,
+                    source: row.source,
+                    own: conflict.own,
+                }
+            })
+            .collect(),
+        fingerprint: effects.fingerprint(),
+    }
 }
 
 /// Запись прошла: набор эффектов и снимок после публикации.
@@ -449,6 +511,51 @@ impl KeymapEditError {
             Self::Unavailable => "служба keymap остановлена".to_owned(),
         }
     }
+
+    /// Отказ для управляющего API: код по [`Self::code`], текст по [`Self::message`] и детали
+    /// отказа — набор эффектов, привязка-препятствие, сочетание системы, число аккордов.
+    pub fn refusal(&self) -> KeymapRefusal {
+        let message = self.message();
+        match self {
+            Self::Refused(Refusal::Empty) | Self::InvalidArgument(_) => {
+                KeymapRefusal::InvalidArgument(message)
+            }
+            Self::Refused(Refusal::TooLong(chords)) => KeymapRefusal::TooLong {
+                message,
+                chords: *chords,
+            },
+            Self::Refused(Refusal::System(chord)) => KeymapRefusal::Reserved {
+                message,
+                chord: Some(chord.to_string()),
+                binding: None,
+            },
+            Self::Refused(Refusal::ExitOverlap(binding)) => KeymapRefusal::Reserved {
+                message,
+                chord: None,
+                binding: Some(row_of(binding)),
+            },
+            Self::Refused(Refusal::ExitChord | Refusal::ExitUnbind) => {
+                KeymapRefusal::ExitChord(message)
+            }
+            Self::Refused(Refusal::PanelKey(binding)) => KeymapRefusal::PanelOverlap {
+                message,
+                binding: row_of(binding),
+            },
+            Self::Refused(Refusal::Foreign(binding)) => KeymapRefusal::Foreign {
+                message,
+                binding: row_of(binding),
+            },
+            Self::Conflict(effects) | Self::Stale(effects) => KeymapRefusal::Conflict {
+                message,
+                effects: Box::new(effects_view(effects)),
+                stale: matches!(self, Self::Stale(_)),
+            },
+            Self::Unreadable(_) => KeymapRefusal::Unreadable(message),
+            Self::WriteFailed(_) => KeymapRefusal::WriteFailed(message),
+            Self::EditFailed(_) => KeymapRefusal::EditFailed(message),
+            Self::Unavailable => KeymapRefusal::Unavailable(message),
+        }
+    }
 }
 
 type EditReply = Result<Written, KeymapEditError>;
@@ -461,7 +568,8 @@ enum Job {
     Edit(KeymapChange, oneshot::Sender<EditReply>),
 }
 
-/// Порт службы для сервера управления и главного потока.
+/// Порт службы для главного потока и для порта сервера управления
+/// [`crate::owner::KeymapControl`].
 #[derive(Clone, Debug)]
 pub struct KeymapPort {
     jobs: mpsc::UnboundedSender<Job>,
@@ -512,18 +620,6 @@ impl KeymapPort {
             .send(Job::Edit(change, reply))
             .map_err(|_| KeymapEditError::Unavailable)?;
         done.await.unwrap_or(Err(KeymapEditError::Unavailable))
-    }
-}
-
-impl KeymapHandler for KeymapPort {
-    type Snapshot = KeymapSnapshot;
-
-    fn watch(&self) -> watch::Receiver<Arc<KeymapSnapshot>> {
-        self.subscribe()
-    }
-
-    fn reload(&self) -> impl Future<Output = Arc<KeymapSnapshot>> + Send {
-        self.apply_file()
     }
 }
 
@@ -889,7 +985,32 @@ mod tests {
         assert_eq!(check("tab.select", Some(json!({"index": 3}))), Ok(()));
         assert_eq!(check("panel.filter", Some(json!({"text": "a"}))), Ok(()));
         assert_eq!(check("panel.open.demo-list", None), Ok(()));
+        assert_eq!(
+            check(
+                "keymap.bind",
+                Some(json!({"action": "palette.open", "sequence": "Cmd-p", "replace": true}))
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            check(
+                "keymap.unbind",
+                Some(json!({"action": "layout.split", "args": {"axis": "row"}}))
+            ),
+            Ok(())
+        );
         for (action, args) in [
+            ("keymap.bind", None),
+            ("keymap.bind", Some(json!({"action": "palette.open"}))),
+            (
+                "keymap.bind",
+                Some(json!({"action": "palette.open", "sequence": "Cmd-p", "base": "00"})),
+            ),
+            ("keymap.unbind", None),
+            (
+                "keymap.unbind",
+                Some(json!({"action": "palette.open", "x": 1})),
+            ),
             ("layout.zoom", Some(json!({}))),
             ("layout.split", Some(json!({"axis": "column"}))),
             ("layout.split", Some(json!({"axis": "row", "x": 1}))),
@@ -1493,6 +1614,12 @@ mod tests {
             ("settings.set", None),
             ("settings.reload", None),
             ("keymap.reload", None),
+            ("keymap.bind", None),
+            (
+                "keymap.bind",
+                Some(json!({"action": "palette.open", "sequence": "Cmd-p"})),
+            ),
+            ("keymap.unbind", Some(json!({"action": "palette.open"}))),
             ("project.add", None),
             ("panel.select", Some(json!({"panel": "p"}))),
             ("panel.filter", Some(json!({"text": "a"}))),

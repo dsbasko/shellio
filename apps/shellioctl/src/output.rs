@@ -9,9 +9,9 @@ use std::io::{self, Write};
 
 use shellio_control::{
     Activation, AxisSource, ClientError, ComponentState, ComponentView, Contrast, ControlError,
-    Exit, GalleryView, HelloReply, InspectView, IntentKind, KeymapView, LaunchReceipt, Lightness,
-    Motion, OkValue, OwnerState, ReceiptsView, Rect, Response, SettingsView, StatsView, TabRegime,
-    UiReply, WindowView, encode_line,
+    Exit, GalleryView, HelloReply, InspectView, IntentKind, KeymapEdited, KeymapEffects, KeymapRow,
+    KeymapView, LaunchReceipt, Lightness, Motion, OkValue, OwnerState, ReceiptsView, Rect,
+    Response, SettingsView, StatsView, TabRegime, UiReply, WindowView, encode_line,
 };
 use shellio_control::{
     CmdlineRunView, HistoryView, HomeReceiver, InputJournalView, ModeReceiver, ModeView,
@@ -161,8 +161,86 @@ enum Text {
     Err(String),
 }
 
+/// Отказ транспорта: код и текст, затем детали отказа записи `keymap.toml` — набор эффектов с
+/// отпечатком, привязка-препятствие с действием, `args` и контекстом, сочетание системы.
 fn control_text(error: &ControlError) -> String {
-    format!("{}: {}", error.code(), error.message())
+    let mut lines = vec![format!("{}: {}", error.code(), error.message())];
+    if let Some(binding) = error
+        .detail("binding")
+        .and_then(|value| serde_json::from_value::<KeymapRow>(value.clone()).ok())
+    {
+        lines.push(format!("  занято: {}", binding_text(&binding)));
+    }
+    if let Some(chord) = error.detail("chord").and_then(serde_json::Value::as_str) {
+        lines.push(format!("  сочетание системы: {chord}"));
+    }
+    if let Some(effects) = error
+        .detail("effects")
+        .and_then(|value| serde_json::from_value::<KeymapEffects>(value.clone()).ok())
+    {
+        if error.detail("stale") == Some(&serde_json::Value::Bool(true)) {
+            lines.push("  набор изменился после подтверждения, новый:".to_owned());
+        }
+        lines.extend(effects_lines(&effects));
+    }
+    lines.join("\n")
+}
+
+/// Привязка: контекст, последовательность, действие с `args` и источник.
+fn binding_text(row: &KeymapRow) -> String {
+    let args = row
+        .args
+        .as_ref()
+        .map(|args| format!(" {args}"))
+        .unwrap_or_default();
+    format!(
+        "{}  {}  {}{args}  [{}]",
+        row.context,
+        row.sequence,
+        row.action,
+        row.source.as_str()
+    )
+}
+
+/// Набор эффектов: цель, новая привязка, снимаемые привязки цели и конфликтующие, отпечаток.
+fn effects_lines(effects: &KeymapEffects) -> Vec<String> {
+    let args = effects
+        .args
+        .as_ref()
+        .map(|args| format!(" {args}"))
+        .unwrap_or_default();
+    let mut lines = vec![format!("  цель {}{args}", effects.action)];
+    if let Some(write) = &effects.write {
+        lines.push(format!("  привязка  {}  {}", write.context, write.sequence));
+    }
+    for row in &effects.replaced {
+        lines.push(format!("  снимается  {}", binding_text(row)));
+    }
+    for conflict in &effects.conflicts {
+        let row = KeymapRow {
+            context: conflict.context.clone(),
+            sequence: conflict.sequence.clone(),
+            action: conflict.action.clone(),
+            args: conflict.args.clone(),
+            source: conflict.source,
+        };
+        let own = if conflict.own { "своя " } else { "" };
+        lines.push(format!("  {own}конфликт  {}", binding_text(&row)));
+    }
+    lines.push(format!("  отпечаток {}", effects.fingerprint));
+    lines
+}
+
+/// Ответ записи `keymap.toml`: применённый набор эффектов и версия таблицы после применения.
+fn keymap_edit_text(edited: &KeymapEdited) -> String {
+    let head = if edited.effects.write.is_some() {
+        "keymap записан"
+    } else {
+        "привязки сняты"
+    };
+    let mut lines = vec![format!("{head}, версия {}", edited.keymap.version)];
+    lines.extend(effects_lines(&edited.effects));
+    lines.join("\n")
 }
 
 fn text(frame: &Response) -> Text {
@@ -174,6 +252,7 @@ fn text(frame: &Response) -> Text {
             OkValue::Launch(receipt) => receipt_text(receipt),
             OkValue::Ui(reply) => ui_text(reply),
             OkValue::Keymap(view) => keymap_text(view),
+            OkValue::KeymapEdit(edited) => keymap_edit_text(edited),
             OkValue::Settings(view) => settings_text(view),
         }),
         Response::Snapshot { snapshot, .. } => {
@@ -203,18 +282,7 @@ fn keymap_text(view: &KeymapView) -> String {
         view.diagnostics.len()
     )];
     for row in &view.bindings {
-        let args = row
-            .args
-            .as_ref()
-            .map(|args| format!(" {args}"))
-            .unwrap_or_default();
-        lines.push(format!(
-            "  {}  {}  {}{args}  [{}]",
-            row.context,
-            row.sequence,
-            row.action,
-            row.source.as_str()
-        ));
+        lines.push(format!("  {}", binding_text(row)));
     }
     for diagnostic in &view.diagnostics {
         lines.push(format!("  ! {}", diagnostic.message));
@@ -1843,6 +1911,132 @@ mod tests {
             keymap: view,
         };
         assert_eq!(out(&frame), expected);
+    }
+
+    fn keymap_effects() -> KeymapEffects {
+        use shellio_control::{KeymapConflict, KeymapSource, KeymapWrite};
+
+        KeymapEffects {
+            action: "layout.split".to_owned(),
+            args: Some(serde_json::json!({"axis": "row"})),
+            write: Some(KeymapWrite {
+                context: "navigation".to_owned(),
+                sequence: "Space z v".to_owned(),
+            }),
+            replaced: vec![KeymapRow {
+                context: "navigation".to_owned(),
+                sequence: "Ctrl-w v".to_owned(),
+                action: "layout.split".to_owned(),
+                args: Some(serde_json::json!({"axis": "row"})),
+                source: KeymapSource::Default,
+            }],
+            conflicts: vec![
+                KeymapConflict {
+                    context: "navigation".to_owned(),
+                    sequence: "Space z".to_owned(),
+                    action: "layout.zoom".to_owned(),
+                    args: None,
+                    source: KeymapSource::Default,
+                    own: false,
+                },
+                KeymapConflict {
+                    context: "global".to_owned(),
+                    sequence: "Space z v x".to_owned(),
+                    action: "layout.split".to_owned(),
+                    args: Some(serde_json::json!({"axis": "row"})),
+                    source: KeymapSource::File,
+                    own: true,
+                },
+            ],
+            fingerprint: "5f1d0c3a9e7b2468".to_owned(),
+        }
+    }
+
+    const EFFECTS_TEXT: &str = "  цель layout.split {\"axis\":\"row\"}\n  \
+                                привязка  navigation  Space z v\n  \
+                                снимается  navigation  Ctrl-w v  layout.split {\"axis\":\"row\"}  \
+                                [default]\n  \
+                                конфликт  navigation  Space z  layout.zoom  [default]\n  \
+                                своя конфликт  global  Space z v x  layout.split \
+                                {\"axis\":\"row\"}  [file]\n  \
+                                отпечаток 5f1d0c3a9e7b2468";
+
+    #[test]
+    fn keymap_edit_text_lists_the_applied_effects_with_the_fingerprint() {
+        let edited = KeymapEdited {
+            effects: keymap_effects(),
+            keymap: KeymapView {
+                version: 4,
+                ..KeymapView::default()
+            },
+        };
+        let reply = Response::Ok {
+            id: RequestId(2),
+            value: OkValue::KeymapEdit(Box::new(edited.clone())),
+        };
+        assert_eq!(
+            out(&reply),
+            format!("keymap записан, версия 4\n{EFFECTS_TEXT}")
+        );
+        let mut unbound = edited;
+        unbound.effects.write = None;
+        unbound.effects.conflicts.clear();
+        let reply = Response::Ok {
+            id: RequestId(2),
+            value: OkValue::KeymapEdit(Box::new(unbound)),
+        };
+        assert!(out(&reply).starts_with("привязки сняты, версия 4\n  цель layout.split"));
+    }
+
+    #[test]
+    fn keymap_refusals_name_the_set_the_binding_and_the_chord() {
+        use shellio_control::{KeymapRefusal, KeymapSource};
+
+        let conflict = ControlError::from(KeymapRefusal::Conflict {
+            message: "Сочетание занято.".to_owned(),
+            effects: Box::new(keymap_effects()),
+            stale: false,
+        });
+        assert_eq!(
+            control_text(&conflict),
+            format!("keymap_conflict: Сочетание занято.\n{EFFECTS_TEXT}")
+        );
+        let stale = ControlError::from(KeymapRefusal::Conflict {
+            message: "Сочетание занято.".to_owned(),
+            effects: Box::new(keymap_effects()),
+            stale: true,
+        });
+        assert_eq!(
+            control_text(&stale),
+            format!(
+                "keymap_conflict: Сочетание занято.\n  набор изменился после подтверждения, \
+                 новый:\n{EFFECTS_TEXT}"
+            )
+        );
+        let foreign = ControlError::from(KeymapRefusal::Foreign {
+            message: "Чужая привязка.".to_owned(),
+            binding: KeymapRow {
+                context: "global".to_owned(),
+                sequence: "Cmd-1".to_owned(),
+                action: "workspace.focus.index".to_owned(),
+                args: Some(serde_json::json!({"index": 1})),
+                source: KeymapSource::Default,
+            },
+        });
+        assert_eq!(
+            control_text(&foreign),
+            "keymap_foreign_binding: Чужая привязка.\n  занято: global  Cmd-1  \
+             workspace.focus.index {\"index\":1}  [default]"
+        );
+        let reserved = ControlError::from(KeymapRefusal::Reserved {
+            message: "Система.".to_owned(),
+            chord: Some("Cmd-Tab".to_owned()),
+            binding: None,
+        });
+        assert_eq!(
+            control_text(&reserved),
+            "keymap_reserved: Система.\n  сочетание системы: Cmd-Tab"
+        );
     }
 
     #[test]

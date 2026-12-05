@@ -1,0 +1,8 @@
+{
+  "id": 76,
+  "keymap": {
+    "keymap.unbind": {
+      "action": "palette.open"
+    }
+  }
+}

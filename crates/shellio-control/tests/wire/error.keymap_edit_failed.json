@@ -1,0 +1,6 @@
+{
+  "code": "keymap_edit_failed",
+  "message": "keymap.toml не записан: после правки действует не та привязка",
+  "retryable": false,
+  "details": {}
+}

@@ -339,13 +339,17 @@
 **Files:**
 - Modify: `crates/shellio-control/src/keymap.rs`, `crates/shellio-control/src/wire.rs`, `crates/shellio-control/tests/wire.rs`, `apps/shellio/src/owner.rs`, `apps/shellioctl/src/args.rs`, `apps/shellioctl/src/output.rs`, `apps/shellio/src/keymap_service.rs` (имена действий хоста)
 
-- [ ] `keymap.bind` и `keymap.unbind` по разделу «Команды, чтения и CLI» с отказами, набором эффектов и отпечатком в ответе; ответ — по правилу «Ответ после применения»
-- [ ] `shellioctl keymap bind` с `--replace` и `--base` и `keymap unbind`; имена keymap `keymap.bind` и `keymap.unbind` с проверкой `args`
-- [ ] версия протокола и эталоны провода
-- [ ] тесты: запросы через настоящий сокет при закрытом окне, CLI отдельным процессом, каждый отказ
-- [ ] рубеж `make check-fast PKGS="shellio-control shellioctl shellio"`
+- [x] `keymap.bind` и `keymap.unbind` по разделу «Команды, чтения и CLI» с отказами, набором эффектов и отпечатком в ответе; ответ — по правилу «Ответ после применения» — `KeymapEdit`, ответ `keymap_edit`, девять кодов `keymap_*`, порт сервера `owner::KeymapControl`
+- [x] `shellioctl keymap bind` с `--replace` и `--base` и `keymap unbind`; имена keymap `keymap.bind` и `keymap.unbind` с проверкой `args` — `HostArgs::KeymapEdit`, `KeyAction::Keymap`
+- [x] версия протокола и эталоны провода — `PROTOCOL` 11
+- [x] тесты: запросы через настоящий сокет при закрытом окне, CLI отдельным процессом, каждый отказ — `keymap_edit_failed` сквозным путём не вызвать, он проверен эталоном и сервером над поддельной службой
+- [x] рубеж `make check-fast PKGS="shellio-control shellioctl shellio"` — код 0, 878 тестов
+- ⚠️ Срок записи на сервере (3 с, как у настроек) даёт `outcome_unknown`, а не повторяемый `unavailable`: запись могла пройти после срока ([журнал](journal/20261203-keymap-editor.md#task-5))
+- ⚠️ Исчерпывающие `match` потребовали правки вне списка файлов: `crates/shellio-control/src/{error,client,server}.rs`, `apps/shellio/src/key_actions.rs`, `apps/shellio/src/window_ui.rs`; отметка применённых снимков вынесена из `SettingsControl` в общий `Applied<T>` ([журнал](journal/20261203-keymap-editor.md#task-5))
 
 ### Task 6: Запись keymap (этап 2): названия, группы и таблица целей
+
+Передача: `keymap.bind` и `keymap.unbind` — `HostArgs::KeymapEdit` с обязательными `args`, `Actions::editable` их отвергает; в таблице названий оба — исключённые действия. Порт записи окна для задачи 13 — `KeymapPort::edit` (как `edit_keymap` в `window_ui.rs`), сервер отвечает через `owner::KeymapControl` после применения таблицы главным потоком. Набор эффектов провода — `keymap_service::effects_view`, отказ — `KeymapEditError::refusal`.
 
 **Files:**
 - Modify: `apps/shellio/src/which_titles.rs`, `apps/shellio/src/palette_source.rs`, новый модуль таблицы целей в `apps/shellio/src/`

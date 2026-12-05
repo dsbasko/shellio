@@ -1,0 +1,6 @@
+{
+  "code": "keymap_write_failed",
+  "message": "keymap.toml не записан: ссылка ведёт в никуда",
+  "retryable": false,
+  "details": {}
+}

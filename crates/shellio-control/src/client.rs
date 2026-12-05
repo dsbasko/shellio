@@ -85,7 +85,16 @@ impl Exit {
             | ControlErrorCode::IsolatedProfileOnly
             | ControlErrorCode::SettingsUnreadable
             | ControlErrorCode::SettingsWriteFailed
-            | ControlErrorCode::InvalidArgument => Self::Failure,
+            | ControlErrorCode::InvalidArgument
+            | ControlErrorCode::KeymapConflict
+            | ControlErrorCode::KeymapForeignBinding
+            | ControlErrorCode::KeymapReserved
+            | ControlErrorCode::KeymapPanelOverlap
+            | ControlErrorCode::KeymapTooLong
+            | ControlErrorCode::KeymapExitChord
+            | ControlErrorCode::KeymapUnreadable
+            | ControlErrorCode::KeymapWriteFailed
+            | ControlErrorCode::KeymapEditFailed => Self::Failure,
         }
     }
 
@@ -326,6 +335,7 @@ enum Expect {
     /// Ответ `ui` того же запроса.
     Ui(UiRequest),
     Keymap,
+    KeymapEdit,
     Settings,
 }
 
@@ -343,9 +353,11 @@ impl Expect {
                 | Self::EventsSince
                 | Self::Launch
                 | Self::Keymap
+                | Self::KeymapEdit
                 | Self::Settings => false,
             },
             OkValue::Keymap(_) => matches!(self, Self::Keymap),
+            OkValue::KeymapEdit(_) => matches!(self, Self::KeymapEdit),
             OkValue::Settings(_) => matches!(self, Self::Settings),
         }
     }
@@ -487,6 +499,9 @@ impl<C: Clock> Session<C> {
             RequestBody::Keymap(KeymapRequest::Query | KeymapRequest::Reload) => {
                 (Expect::Keymap, false)
             }
+            // Подтверждение с отпечатком после прошедшей записи даёт новый набор: исход не
+            // повторяем.
+            RequestBody::Keymap(KeymapRequest::Edit(_)) => (Expect::KeymapEdit, true),
             // Снимок порядка не хранится и ревизии не даёт: исход повторяем.
             // Запись значения повторяема: то же значение даёт тот же файл и тот же снимок.
             RequestBody::Settings(
@@ -787,6 +802,15 @@ mod tests {
             (ControlErrorCode::SettingsUnreadable, 1),
             (ControlErrorCode::SettingsWriteFailed, 1),
             (ControlErrorCode::InvalidArgument, 1),
+            (ControlErrorCode::KeymapConflict, 1),
+            (ControlErrorCode::KeymapForeignBinding, 1),
+            (ControlErrorCode::KeymapReserved, 1),
+            (ControlErrorCode::KeymapPanelOverlap, 1),
+            (ControlErrorCode::KeymapTooLong, 1),
+            (ControlErrorCode::KeymapExitChord, 1),
+            (ControlErrorCode::KeymapUnreadable, 1),
+            (ControlErrorCode::KeymapWriteFailed, 1),
+            (ControlErrorCode::KeymapEditFailed, 1),
         ];
         assert_eq!(expected.len(), ControlErrorCode::ALL.len());
         for (code, exit) in expected {

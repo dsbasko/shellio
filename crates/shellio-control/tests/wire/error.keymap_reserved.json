@@ -1,0 +1,8 @@
+{
+  "code": "keymap_reserved",
+  "message": "Сочетание занято системой или переключением режима. Запишите другое.",
+  "retryable": false,
+  "details": {
+    "chord": "Cmd-Tab"
+  }
+}

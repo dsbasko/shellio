@@ -1,0 +1,6 @@
+{
+  "code": "keymap_unreadable",
+  "message": "keymap.toml не записан: файл не прочитан: строка 2: нет значения",
+  "retryable": false,
+  "details": {}
+}

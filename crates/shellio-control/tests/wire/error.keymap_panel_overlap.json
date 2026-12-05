@@ -1,0 +1,13 @@
+{
+  "code": "keymap_panel_overlap",
+  "message": "Первую клавишу используют панели или режим ввода. Начните с сочетания с модификатором или Space.",
+  "retryable": false,
+  "details": {
+    "binding": {
+      "action": "git.stage",
+      "context": "panel.git",
+      "sequence": "s",
+      "source": "default"
+    }
+  }
+}

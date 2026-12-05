@@ -50,13 +50,33 @@ pub enum ControlErrorCode {
     /// `settings.toml` не записан: ошибка ввода-вывода, ссылка в никуда или путь, часть которого —
     /// не каталог.
     SettingsWriteFailed,
-    /// Неизвестный параметр настроек или значение не того вида.
+    /// Неизвестный параметр настроек или значение не того вида; цель вне таблицы редактора клавиш
+    /// или неразборная последовательность.
     InvalidArgument,
+    /// Запись привязки без замены пересекается с действующими привязками или отпечаток
+    /// подтверждения устарел: `details.effects` — набор эффектов с отпечатком, `details.stale`.
+    KeymapConflict,
+    /// Последовательность занята привязкой вне редактора клавиш: `details.binding`.
+    KeymapForeignBinding,
+    /// Сочетание системы или пересечение с аккордом выхода.
+    KeymapReserved,
+    /// Пересечение с клавишей панели.
+    KeymapPanelOverlap,
+    /// Последовательность длиннее четырёх аккордов.
+    KeymapTooLong,
+    /// Аккорд выхода — не одно сочетание с `Cmd` или `Ctrl`, или его снимают.
+    KeymapExitChord,
+    /// `keymap.toml` нечитаем: запись его не перезаписывает.
+    KeymapUnreadable,
+    /// `keymap.toml` не записан: ошибка ввода-вывода или ссылка в никуда.
+    KeymapWriteFailed,
+    /// Текст правки `keymap.toml` не выполнил постусловия.
+    KeymapEditFailed,
 }
 
 impl ControlErrorCode {
     /// Все коды.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 27] = [
         Self::HelloRequired,
         Self::ProtocolMismatch,
         Self::MalformedRequest,
@@ -75,6 +95,15 @@ impl ControlErrorCode {
         Self::SettingsUnreadable,
         Self::SettingsWriteFailed,
         Self::InvalidArgument,
+        Self::KeymapConflict,
+        Self::KeymapForeignBinding,
+        Self::KeymapReserved,
+        Self::KeymapPanelOverlap,
+        Self::KeymapTooLong,
+        Self::KeymapExitChord,
+        Self::KeymapUnreadable,
+        Self::KeymapWriteFailed,
+        Self::KeymapEditFailed,
     ];
 
     /// Имя кода в JSON.
@@ -98,6 +127,15 @@ impl ControlErrorCode {
             Self::SettingsUnreadable => "settings_unreadable",
             Self::SettingsWriteFailed => "settings_write_failed",
             Self::InvalidArgument => "invalid_argument",
+            Self::KeymapConflict => "keymap_conflict",
+            Self::KeymapForeignBinding => "keymap_foreign_binding",
+            Self::KeymapReserved => "keymap_reserved",
+            Self::KeymapPanelOverlap => "keymap_panel_overlap",
+            Self::KeymapTooLong => "keymap_too_long",
+            Self::KeymapExitChord => "keymap_exit_chord",
+            Self::KeymapUnreadable => "keymap_unreadable",
+            Self::KeymapWriteFailed => "keymap_write_failed",
+            Self::KeymapEditFailed => "keymap_edit_failed",
         }
     }
 
@@ -121,7 +159,16 @@ impl ControlErrorCode {
             | Self::IsolatedProfileOnly
             | Self::SettingsUnreadable
             | Self::SettingsWriteFailed
-            | Self::InvalidArgument => false,
+            | Self::InvalidArgument
+            | Self::KeymapConflict
+            | Self::KeymapForeignBinding
+            | Self::KeymapReserved
+            | Self::KeymapPanelOverlap
+            | Self::KeymapTooLong
+            | Self::KeymapExitChord
+            | Self::KeymapUnreadable
+            | Self::KeymapWriteFailed
+            | Self::KeymapEditFailed => false,
         }
     }
 }
@@ -169,7 +216,11 @@ impl TryFrom<WireControlError> for ControlError {
 }
 
 impl ControlError {
-    fn new(code: ControlErrorCode, message: String, details: Map<String, Value>) -> Self {
+    pub(crate) fn new(
+        code: ControlErrorCode,
+        message: String,
+        details: Map<String, Value>,
+    ) -> Self {
         Self {
             code,
             message,
@@ -386,6 +437,15 @@ mod tests {
             ("settings_unreadable", false),
             ("settings_write_failed", false),
             ("invalid_argument", false),
+            ("keymap_conflict", false),
+            ("keymap_foreign_binding", false),
+            ("keymap_reserved", false),
+            ("keymap_panel_overlap", false),
+            ("keymap_too_long", false),
+            ("keymap_exit_chord", false),
+            ("keymap_unreadable", false),
+            ("keymap_write_failed", false),
+            ("keymap_edit_failed", false),
         ];
         assert_eq!(ControlErrorCode::ALL.len(), expected.len());
         for (code, (name, retryable)) in ControlErrorCode::ALL.into_iter().zip(expected) {
@@ -476,7 +536,8 @@ mod tests {
                 ControlErrorCode::InvalidArgument,
             ),
         ];
-        assert_eq!(cases.len(), ControlErrorCode::ALL.len());
+        // Коды записи keymap строит отказ службы keymap: их проверяет модуль `keymap`.
+        assert_eq!(cases.len() + 9, ControlErrorCode::ALL.len());
         for (error, code) in cases {
             assert_eq!(error.code(), code);
             assert_eq!(error.retryable(), code.retryable());

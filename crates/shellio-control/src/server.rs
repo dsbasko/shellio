@@ -43,7 +43,9 @@ use crate::clock::{Clock, Expired, RETRY_INTERVAL};
 use crate::codec::{LineError, LineReader, REQUEST_LINE_LIMIT, encode_line};
 use crate::error::{ControlError, ControlErrorCode};
 use crate::instance::admit_peer;
-use crate::keymap::{KeymapHandler, KeymapRequest, KeymapView, WithoutKeymap};
+use crate::keymap::{
+    KEYMAP_TIMEOUT, KeymapEdit, KeymapHandler, KeymapRequest, KeymapView, WithoutKeymap,
+};
 use crate::settings::{
     SETTINGS_TIMEOUT, SettingsHandler, SettingsRefusal, SettingsRequest, SettingsView,
     WithoutSettings,
@@ -421,7 +423,16 @@ const fn names_request_kind(code: ControlErrorCode) -> bool {
         | ControlErrorCode::IsolatedProfileOnly
         | ControlErrorCode::SettingsUnreadable
         | ControlErrorCode::SettingsWriteFailed
-        | ControlErrorCode::InvalidArgument => false,
+        | ControlErrorCode::InvalidArgument
+        | ControlErrorCode::KeymapConflict
+        | ControlErrorCode::KeymapForeignBinding
+        | ControlErrorCode::KeymapReserved
+        | ControlErrorCode::KeymapPanelOverlap
+        | ControlErrorCode::KeymapTooLong
+        | ControlErrorCode::KeymapExitChord
+        | ControlErrorCode::KeymapUnreadable
+        | ControlErrorCode::KeymapWriteFailed
+        | ControlErrorCode::KeymapEditFailed => false,
     }
 }
 
@@ -590,6 +601,15 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHand
                 self.keymap_reply(id, table(&applied)).await
             }
             RequestBody::Keymap(KeymapRequest::Subscribe) => self.keymap_stream(id).await,
+            RequestBody::Keymap(KeymapRequest::Edit(edit)) => {
+                let result = self.keymap_edit(edit).await;
+                self.shared.hooks.before_reply().await;
+                let response = match result {
+                    Ok(value) => Response::Ok { id, value },
+                    Err(error) => transport_error(Some(id), error),
+                };
+                self.send(&response).await
+            }
             RequestBody::Settings(SettingsRequest::Query) => {
                 let view = S::view(&self.shared.settings.watch().borrow());
                 self.settings_reply(id, Ok(view)).await
@@ -669,6 +689,25 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHand
             value: OkValue::Keymap(view),
         })
         .await
+    }
+
+    /// Запись порта keymap до срока [`KEYMAP_TIMEOUT`]. Запись могла пройти после срока, поэтому
+    /// отказ по сроку — `outcome_unknown`, а не повторяемый `unavailable`.
+    async fn keymap_edit(&self, edit: KeymapEdit) -> Result<OkValue, ControlError> {
+        let deadline = self.shared.clock.deadline(KEYMAP_TIMEOUT);
+        match self
+            .shared
+            .clock
+            .within(deadline, self.shared.keymap.edit(edit))
+            .await
+        {
+            Ok(Ok(edited)) => Ok(OkValue::KeymapEdit(Box::new(edited))),
+            Ok(Err(refusal)) => Err(ControlError::from(refusal)),
+            Err(Expired) => Err(ControlError::outcome_unknown(format_args!(
+                "служба keymap не ответила за {} мс",
+                KEYMAP_TIMEOUT.as_millis()
+            ))),
+        }
     }
 
     /// Ответ порта настроек до срока [`SETTINGS_TIMEOUT`]: по сроку — `unavailable`.

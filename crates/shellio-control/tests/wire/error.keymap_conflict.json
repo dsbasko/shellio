@@ -1,0 +1,49 @@
+{
+  "code": "keymap_conflict",
+  "message": "Сочетание занято: layout.zoom (navigation). Подтвердите замену.",
+  "retryable": false,
+  "details": {
+    "effects": {
+      "action": "layout.split",
+      "args": {
+        "axis": "row"
+      },
+      "conflicts": [
+        {
+          "action": "layout.zoom",
+          "context": "navigation",
+          "own": false,
+          "sequence": "Space z",
+          "source": "file"
+        },
+        {
+          "action": "layout.split",
+          "args": {
+            "axis": "row"
+          },
+          "context": "global",
+          "own": true,
+          "sequence": "Space z v x",
+          "source": "file"
+        }
+      ],
+      "fingerprint": "5f1d0c3a9e7b2468",
+      "replaced": [
+        {
+          "action": "layout.split",
+          "args": {
+            "axis": "row"
+          },
+          "context": "navigation",
+          "sequence": "Ctrl-w v",
+          "source": "default"
+        }
+      ],
+      "write": {
+        "context": "navigation",
+        "sequence": "Space z v"
+      }
+    },
+    "stale": false
+  }
+}

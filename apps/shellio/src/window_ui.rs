@@ -39,7 +39,7 @@ use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::intents::{self, HostIntent, Routed};
 use shellio::key_actions::{self, KeyAction, SettingsAction};
 use shellio::key_router::{Action, Decision, Focus, KeyRouter, Modal, PanelFocus, Responder};
-use shellio::keymap_service::{KeymapPort, KeymapSnapshot};
+use shellio::keymap_service::{KeymapChange, KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, WindowMode};
 use shellio::move_sheet::{self, MoveLock, MoveSheet};
 use shellio::notifications::{self, NotificationId, Notifications, Tone};
@@ -3836,6 +3836,14 @@ fn run_action_with(
                 not_applicable();
             }
         }
+        KeyAction::Keymap(edit) => {
+            let tag = source.map(|source| Sent::action(name, source));
+            if !edit_keymap(KeymapChange::of(edit), move |ending| {
+                note_receipt(tag, ending)
+            }) {
+                not_applicable();
+            }
+        }
         KeyAction::Catalog(Some(command)) => {
             let sent = source.map(|source| Sent::command(name, &command, source));
             send_ui(app, command, sent);
@@ -3876,6 +3884,31 @@ fn reload_keymap(done: impl FnOnce() + Send + 'static) -> bool {
         defer(move |_| {
             set_keymap(table.current());
             done();
+        });
+    });
+    true
+}
+
+/// Записать изменение привязок через службу keymap, не дожидаясь её на главном потоке: тот же порт,
+/// что у запросов `keymap.bind` и `keymap.unbind`. `done` вызывается в очереди главного потока
+/// после того, как действует таблица не старше записи; отказ показывает строка статуса. `false` —
+/// порта службы нет, запись не отдана.
+fn edit_keymap(change: KeymapChange, done: impl FnOnce(Ending<'static>) + Send + 'static) -> bool {
+    let Some((port, runtime)) = KEYMAP_PORT.with(|slot| slot.borrow().clone()) else {
+        return false;
+    };
+    runtime.spawn(async move {
+        let outcome = port.edit(change).await;
+        defer(move |_| {
+            set_keymap(port.current());
+            match outcome {
+                Ok(_) => done(Ending::Done),
+                Err(error) => {
+                    let message = error.message();
+                    with_window(|owner| owner.show_status(Some(&message)));
+                    done(Ending::NotApplicable);
+                }
+            }
         });
     });
     true

@@ -1,0 +1,16 @@
+{
+  "code": "keymap_foreign_binding",
+  "message": "Сочетание занято привязкой, которую редактор не меняет: workspace.focus.index. Измените её в keymap.toml.",
+  "retryable": false,
+  "details": {
+    "binding": {
+      "action": "workspace.focus.index",
+      "args": {
+        "index": 1
+      },
+      "context": "global",
+      "sequence": "Cmd-1",
+      "source": "default"
+    }
+  }
+}

@@ -27,8 +27,9 @@ pub use instance::{
     SocketPaths, admit_peer, check_socket_path, is_own_uid, lock_path, probe_owner, socket_path,
 };
 pub use keymap::{
-    KeymapDiagnostic, KeymapHandler, KeymapRequest, KeymapRow, KeymapSource, KeymapView,
-    WithoutKeymap,
+    KEYMAP_TIMEOUT, KeymapBind, KeymapConflict, KeymapDiagnostic, KeymapEdit, KeymapEdited,
+    KeymapEffects, KeymapHandler, KeymapRefusal, KeymapReplace, KeymapRequest, KeymapRow,
+    KeymapSource, KeymapUnbind, KeymapView, KeymapWrite, WithoutKeymap,
 };
 pub use server::{LaunchHandler, SHUTDOWN_GRACE, Server, ServerConfig, UiHandler, WithoutUi};
 pub use settings::{

@@ -14,7 +14,8 @@ use std::time::Duration;
 use serde_json::Value;
 use shellio_control::{
     CLI_TIMEOUT, CellContrast, CellMotion, Contrast, GalleryCommand, GalleryFocus, GalleryStrip,
-    KeymapRequest, Lightness, Motion, PaletteCategory, SettingsRequest, TreeMutation, UiRequest,
+    KeymapBind, KeymapEdit, KeymapReplace, KeymapRequest, KeymapUnbind, Lightness, Motion,
+    PaletteCategory, SettingsRequest, TreeMutation, UiRequest,
 };
 use shellio_core::{
     AddFormTab, AppearanceChoice, Command, HistoryStep, ListAction, ModeAction, OverlayKind,
@@ -80,6 +81,8 @@ pub const USAGE: &str = "\
   plugin list
   keymap list [--follow]
   keymap reload
+  keymap bind <действие> <последовательность> [--args <json>] [--replace [--base <отпечаток>]]
+  keymap unbind <действие> [--args <json>]
   config list [--follow]
   config get <параметр>
   config set <параметр> <значение>
@@ -170,7 +173,12 @@ panel open открывает панель плагина по правилу е
 Действие у panel command — полное имя из манифеста плагина, <плагин>.<имя>. --args — объект JSON.
 keymap list — действующая таблица клавиш с диагностикой последнего разбора keymap.toml, с --follow
 — поток полных таблиц на каждое изменение. keymap reload применяет keymap.toml сейчас и печатает
-таблицу после применения. Окна оба вызова не требуют.
+таблицу после применения. keymap bind записывает в keymap.toml привязку цели редактора — действия
+с --args — к последовательности в записи keymap list, keymap unbind снимает привязки цели во всех
+контекстах; оба печатают применённый набор эффектов с отпечатком. Без --replace конфликт —
+отказ keymap_conflict с набором и отпечатком, файл не меняется; --replace снимает всё, что
+конфликтует сейчас, --replace --base <отпечаток> — только если набор по файлу на момент записи
+тот же, иначе отказ с новым набором. Окна вызовы keymap не требуют.
 config list — действующие настройки settings.toml с источником каждого значения и диагностикой
 последнего разбора, с --follow — поток полных снимков на каждое изменение. config get печатает
 значение одного параметра, config set записывает его в settings.toml и печатает применённые
@@ -315,11 +323,13 @@ enum Flag {
     Preview,
     Path,
     Tab,
+    Replace,
+    Base,
     Help,
 }
 
 impl Flag {
-    const ALL: [Self; 38] = [
+    const ALL: [Self; 40] = [
         Self::Json,
         Self::Timeout,
         Self::Socket,
@@ -357,6 +367,8 @@ impl Flag {
         Self::Preview,
         Self::Path,
         Self::Tab,
+        Self::Replace,
+        Self::Base,
         Self::Help,
     ];
 
@@ -399,6 +411,8 @@ impl Flag {
             Self::Preview => "--preview",
             Self::Path => "--path",
             Self::Tab => "--tab",
+            Self::Replace => "--replace",
+            Self::Base => "--base",
             Self::Help => "--help",
         }
     }
@@ -433,7 +447,8 @@ impl Flag {
             | Self::Offset
             | Self::Limit
             | Self::Path
-            | Self::Tab => true,
+            | Self::Tab
+            | Self::Base => true,
             Self::Json
             | Self::All
             | Self::Follow
@@ -442,6 +457,7 @@ impl Flag {
             | Self::Height
             | Self::Ticks
             | Self::Preview
+            | Self::Replace
             | Self::Help => false,
         }
     }
@@ -483,7 +499,9 @@ impl Flag {
             | Self::Limit
             | Self::Preview
             | Self::Path
-            | Self::Tab => false,
+            | Self::Tab
+            | Self::Replace
+            | Self::Base => false,
         }
     }
 
@@ -1522,6 +1540,36 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
             operands::<0>(call, rest)?;
             Ok(Action::Keymap(KeymapRequest::Reload))
         }
+        "keymap bind" => {
+            given.only(call, &[Flag::Args, Flag::Replace, Flag::Base])?;
+            let [action, sequence] = operands(call, rest)?;
+            let replace = match (given.has(Flag::Replace), given.value(Flag::Base)) {
+                (false, None) => KeymapReplace::No,
+                (true, None) => KeymapReplace::Current,
+                (true, Some(base)) => KeymapReplace::Base(base.to_owned()),
+                (false, Some(_)) => {
+                    return Err(usage(format!("{call}: --base только вместе с --replace")));
+                }
+            };
+            Ok(Action::Keymap(KeymapRequest::Edit(KeymapEdit::Bind(
+                KeymapBind {
+                    action,
+                    args: given.args()?,
+                    sequence,
+                    replace,
+                },
+            ))))
+        }
+        "keymap unbind" => {
+            given.only(call, &[Flag::Args])?;
+            let [action] = operands(call, rest)?;
+            Ok(Action::Keymap(KeymapRequest::Edit(KeymapEdit::Unbind(
+                KeymapUnbind {
+                    action,
+                    args: given.args()?,
+                },
+            ))))
+        }
         "config list" => {
             given.only(call, &[Flag::Follow])?;
             operands::<0>(call, rest)?;
@@ -2511,6 +2559,76 @@ mod tests {
             (&["keymap", "list", "--workspace", WORK], "не применим"),
             (&["keymap", "reload", "--follow"], "не применим"),
             (&["keymap", "reload", "now"], "операндов"),
+        ] {
+            let message = refused(args);
+            assert!(message.contains(reason), "{args:?}: {message}");
+        }
+    }
+
+    #[test]
+    fn keymap_bind_and_unbind_carry_target_sequence_and_replace() {
+        let bind = |args: Option<Value>, sequence: &str, replace| {
+            Action::Keymap(KeymapRequest::Edit(KeymapEdit::Bind(KeymapBind {
+                action: "layout.split".to_owned(),
+                args,
+                sequence: sequence.to_owned(),
+                replace,
+            })))
+        };
+        assert_eq!(
+            action_of(&["keymap", "bind", "layout.split", "Cmd-p"]),
+            bind(None, "Cmd-p", KeymapReplace::No)
+        );
+        assert_eq!(
+            action_of(&[
+                "keymap",
+                "bind",
+                "layout.split",
+                "<leader>z v",
+                "--args",
+                r#"{"axis":"row"}"#,
+                "--replace",
+            ]),
+            bind(
+                Some(serde_json::json!({"axis": "row"})),
+                "<leader>z v",
+                KeymapReplace::Current
+            )
+        );
+        assert_eq!(
+            action_of(&[
+                "keymap",
+                "bind",
+                "layout.split",
+                "Cmd-p",
+                "--replace",
+                "--base",
+                "00ff",
+            ]),
+            bind(None, "Cmd-p", KeymapReplace::Base("00ff".to_owned()))
+        );
+        assert_eq!(
+            action_of(&["keymap", "unbind", "palette.open"]),
+            Action::Keymap(KeymapRequest::Edit(KeymapEdit::Unbind(KeymapUnbind {
+                action: "palette.open".to_owned(),
+                args: None,
+            })))
+        );
+        for (args, reason) in [
+            (&["keymap", "bind", "palette.open"][..], "операндов"),
+            (&["keymap", "bind", "a", "Cmd-p", "x"], "операндов"),
+            (
+                &["keymap", "bind", "a", "Cmd-p", "--base", "00ff"],
+                "--base только вместе с --replace",
+            ),
+            (
+                &["keymap", "bind", "a", "Cmd-p", "--args", "[1]"],
+                "объект JSON",
+            ),
+            (&["keymap", "bind", "a", "Cmd-p", "--all"], "не применим"),
+            (&["keymap", "unbind"], "операндов"),
+            (&["keymap", "unbind", "a", "--replace"], "не применим"),
+            (&["keymap", "list", "--replace"], "не применим"),
         ] {
             let message = refused(args);
             assert!(message.contains(reason), "{args:?}: {message}");

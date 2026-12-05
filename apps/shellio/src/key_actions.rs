@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use serde_json::Value;
+use shellio_control::{KeymapBind, KeymapEdit, KeymapUnbind};
 use shellio_core::{Command, PanelId, ResizeStep, SplitAxis, State, UiCommand, WorkspaceId};
 use shellio_keymap::{Chord, Context, Keymap, Mods, Sequence};
 use shellio_layout::Direction;
@@ -108,6 +109,26 @@ pub fn settings_set(args: Option<&Value>) -> Result<SettingsAction, String> {
         .map_err(|error| error.reason().to_owned())
 }
 
+/// Изменение привязок по `args` действий `keymap.bind` и `keymap.unbind`: обязательное тело
+/// одноимённого запроса, разбор общий с проводом.
+pub fn keymap_edit(name: &str, args: Option<&Value>) -> Result<KeymapEdit, String> {
+    let Some(args) = args else {
+        return Err("нужны action и sequence".to_owned());
+    };
+    let parsed = if name == KEYMAP_BIND {
+        serde_json::from_value::<KeymapBind>(args.clone()).map(KeymapEdit::Bind)
+    } else {
+        serde_json::from_value::<KeymapUnbind>(args.clone()).map(KeymapEdit::Unbind)
+    };
+    parsed.map_err(|error| error.to_string())
+}
+
+/// Привязать последовательность к цели редактора клавиш: `args` обязательны.
+pub const KEYMAP_BIND: &str = "keymap.bind";
+
+/// Снять привязки цели редактора клавиш: `args` обязательны.
+pub const KEYMAP_UNBIND: &str = "keymap.unbind";
+
 /// Путь исполнения действия keymap.
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyAction {
@@ -132,6 +153,9 @@ pub enum KeyAction {
     Reload,
     /// `settings.set` и `settings.reload`: служба настроек.
     Settings(SettingsAction),
+    /// `keymap.bind` и `keymap.unbind`: запись `keymap.toml` службой keymap, тот же порт, что у
+    /// одноимённых запросов.
+    Keymap(KeymapEdit),
     /// Действие каталога: команда ядра из `args` привязки, тот же обработчик, что у CLI. Без
     /// `args` цель даёт вид панели (план `navigator-panel`), до него действовать не на что.
     Catalog(Option<Command>),
@@ -292,6 +316,9 @@ pub fn recognize(
     }
     if name == SETTINGS_SET {
         return Some(settings_set(args).map(KeyAction::Settings));
+    }
+    if name == KEYMAP_BIND || name == KEYMAP_UNBIND {
+        return Some(keymap_edit(name, args).map(KeyAction::Keymap));
     }
     if let Some(plugin) = name.strip_prefix(PANEL_OPEN) {
         let known = registry
@@ -483,6 +510,8 @@ mod tests {
             "panel.select" => Some(json!({ "panel": "00000000-0000-0000-0000-000000000009" })),
             WORKSPACE_INDEX => Some(json!({ "index": 2 })),
             SETTINGS_SET => Some(json!({ "key": "appearance.theme", "value": "dark" })),
+            KEYMAP_BIND => Some(json!({ "action": "palette.open", "sequence": "Cmd-p" })),
+            KEYMAP_UNBIND => Some(json!({ "action": "palette.open" })),
             _ => None,
         }
     }
@@ -770,6 +799,59 @@ mod tests {
                 Some(json!({ "key": "appearance.theme", "value": "dark", "x": 1 })),
             ),
             (SETTINGS_RELOAD, Some(json!({}))),
+        ] {
+            assert!(
+                matches!(recognize(&registry, name, args.as_ref()), Some(Err(_))),
+                "{name} {args:?}"
+            );
+        }
+    }
+
+    /// `keymap.bind` и `keymap.unbind` разбирают `args` тем же телом, что запросы провода, и идут
+    /// путём службы keymap.
+    #[test]
+    fn keymap_edit_actions_take_the_service_path() {
+        let registry = registry();
+        assert_eq!(
+            known(
+                &registry,
+                KEYMAP_BIND,
+                Some(json!({
+                    "action": "layout.split", "args": { "axis": "row" },
+                    "sequence": "<leader>z v", "replace": true, "base": "00ff"
+                }))
+            ),
+            KeyAction::Keymap(KeymapEdit::Bind(KeymapBind {
+                action: "layout.split".to_owned(),
+                args: Some(json!({ "axis": "row" })),
+                sequence: "<leader>z v".to_owned(),
+                replace: shellio_control::KeymapReplace::Base("00ff".to_owned()),
+            }))
+        );
+        assert_eq!(
+            known(
+                &registry,
+                KEYMAP_UNBIND,
+                Some(json!({ "action": "palette.open" }))
+            ),
+            KeyAction::Keymap(KeymapEdit::Unbind(KeymapUnbind {
+                action: "palette.open".to_owned(),
+                args: None,
+            }))
+        );
+        for (name, args) in [
+            (KEYMAP_BIND, None),
+            (KEYMAP_BIND, Some(json!([]))),
+            (KEYMAP_BIND, Some(json!({ "action": "palette.open" }))),
+            (
+                KEYMAP_BIND,
+                Some(json!({ "action": "palette.open", "sequence": "Cmd-p", "base": "00" })),
+            ),
+            (KEYMAP_UNBIND, None),
+            (
+                KEYMAP_UNBIND,
+                Some(json!({ "action": "palette.open", "x": 1 })),
+            ),
         ] {
             assert!(
                 matches!(recognize(&registry, name, args.as_ref()), Some(Err(_))),

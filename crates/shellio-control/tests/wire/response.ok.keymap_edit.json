@@ -1,0 +1,82 @@
+{
+  "id": 75,
+  "ok": {
+    "keymap_edit": {
+      "effects": {
+        "action": "layout.split",
+        "args": {
+          "axis": "row"
+        },
+        "write": {
+          "context": "navigation",
+          "sequence": "Space z v"
+        },
+        "replaced": [
+          {
+            "context": "navigation",
+            "sequence": "Ctrl-w v",
+            "action": "layout.split",
+            "args": {
+              "axis": "row"
+            },
+            "source": "default"
+          }
+        ],
+        "conflicts": [
+          {
+            "context": "navigation",
+            "sequence": "Space z",
+            "action": "layout.zoom",
+            "source": "file",
+            "own": false
+          },
+          {
+            "context": "global",
+            "sequence": "Space z v x",
+            "action": "layout.split",
+            "args": {
+              "axis": "row"
+            },
+            "source": "file",
+            "own": true
+          }
+        ],
+        "fingerprint": "5f1d0c3a9e7b2468"
+      },
+      "keymap": {
+        "version": 2,
+        "leader": "Space",
+        "bindings": [
+          {
+            "context": "navigation",
+            "sequence": "Ctrl-w v",
+            "action": "layout.split",
+            "args": {
+              "axis": "row"
+            },
+            "source": "default"
+          },
+          {
+            "context": "panel.demo-list",
+            "sequence": "x",
+            "action": "demo-list.back",
+            "source": "file"
+          }
+        ],
+        "diagnostics": [
+          {
+            "line": 7,
+            "kind": "unknown_action",
+            "reason": "неизвестное действие «x.y»",
+            "message": "keymap.toml, строка 7: неизвестное действие «x.y» — привязка отключена"
+          },
+          {
+            "kind": "unreadable",
+            "reason": "строка 2: нет значения",
+            "message": "keymap.toml не прочитан: строка 2: нет значения — действует прежняя таблица"
+          }
+        ]
+      }
+    }
+  }
+}

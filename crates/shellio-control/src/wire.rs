@@ -15,7 +15,7 @@ use shellio_core::{
 };
 
 use crate::error::ControlError;
-use crate::keymap::{KeymapRequest, KeymapView};
+use crate::keymap::{KeymapEdited, KeymapRequest, KeymapView};
 use crate::settings::{SettingsRequest, SettingsView};
 use crate::ui::{UiReply, UiRequest};
 
@@ -32,8 +32,10 @@ use crate::ui::{UiReply, UiRequest};
 /// версия 9 — запрос `settings`, кадр подписки настроек и отказы `settings_unreadable`,
 /// `settings_write_failed`, `invalid_argument` (ADR-0007, «Уточнено в P1.8 (планирование):
 /// настройки»), версия 10 — удалён служебный `ui.prefs`: настройку внимания других воркспейсов
-/// меняет `settings.set` (там же): смешанные версии расходятся на `hello`.
-pub const PROTOCOL: u32 = 10;
+/// меняет `settings.set` (там же), версия 11 — запись `keymap.toml`: `keymap.bind`, `keymap.unbind`,
+/// ответ `keymap_edit` и отказы `keymap_*` (ADR-0007, «Уточнено в P1.8 (планирование): редактор
+/// клавиш»): смешанные версии расходятся на `hello`.
+pub const PROTOCOL: u32 = 11;
 
 /// Номер запроса. Ответ несёт номер своего запроса, кадры подписки — номер `subscribe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -563,7 +565,7 @@ impl TryFrom<WireResponse> for Response {
 }
 
 /// Значение успешного ответа. `Reply` и `EventsSince` идут как есть, `hello`, `launch`, `ui`,
-/// `keymap` и `settings` — под своим ключом.
+/// `keymap`, `keymap_edit` и `settings` — под своим ключом.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(from = "WireOk")]
 pub enum OkValue {
@@ -579,6 +581,8 @@ pub enum OkValue {
     Ui(UiReply),
     /// Ответ `query.keymap` и `keymap.reload`: действующая таблица.
     Keymap(KeymapView),
+    /// Ответ `keymap.bind` и `keymap.unbind`: применённый набор эффектов и таблица.
+    KeymapEdit(Box<KeymapEdited>),
     /// Ответ `query.settings`, `settings.set` и `settings.reload`: действующие настройки.
     Settings(SettingsView),
 }
@@ -592,6 +596,7 @@ impl Serialize for OkValue {
             Self::Launch(receipt) => keyed(serializer, "launch", receipt),
             Self::Ui(reply) => keyed(serializer, "ui", reply),
             Self::Keymap(view) => keyed(serializer, "keymap", view),
+            Self::KeymapEdit(edited) => keyed(serializer, "keymap_edit", edited),
             Self::Settings(view) => keyed(serializer, "settings", view),
         }
     }
@@ -624,6 +629,7 @@ enum KeyedOk {
     Launch(LaunchReceipt),
     Ui(UiReply),
     Keymap(KeymapView),
+    KeymapEdit(Box<KeymapEdited>),
     Settings(SettingsView),
 }
 
@@ -634,6 +640,7 @@ impl From<WireOk> for OkValue {
             WireOk::Keyed(KeyedOk::Launch(receipt)) => Self::Launch(receipt),
             WireOk::Keyed(KeyedOk::Ui(reply)) => Self::Ui(reply),
             WireOk::Keyed(KeyedOk::Keymap(view)) => Self::Keymap(view),
+            WireOk::Keyed(KeyedOk::KeymapEdit(edited)) => Self::KeymapEdit(edited),
             WireOk::Keyed(KeyedOk::Settings(view)) => Self::Settings(view),
             WireOk::Reply(reply) => Self::Reply(reply),
             WireOk::EventsSince(since) => Self::EventsSince(since),

@@ -43,7 +43,9 @@ use shellio_control::{
     ModeReceiver, ModeView, PanelMode,
 };
 use shellio_control::{
-    KeymapDiagnostic, KeymapRequest, KeymapRow, KeymapSource, KeymapView, ReceiptSource,
+    KeymapBind, KeymapConflict, KeymapDiagnostic, KeymapEdit, KeymapEdited, KeymapEffects,
+    KeymapRefusal, KeymapReplace, KeymapRequest, KeymapRow, KeymapSource, KeymapUnbind, KeymapView,
+    KeymapWrite, ReceiptSource,
 };
 use shellio_control::{
     NotificationOutcome, NotificationRunView, NotificationTone, NotificationView, NotificationsView,
@@ -217,6 +219,8 @@ fn request_golden_static(request: &Request) -> &'static str {
         RequestBody::Keymap(KeymapRequest::Query) => "request.keymap.query",
         RequestBody::Keymap(KeymapRequest::Reload) => "request.keymap.reload",
         RequestBody::Keymap(KeymapRequest::Subscribe) => "request.keymap.subscribe",
+        RequestBody::Keymap(KeymapRequest::Edit(KeymapEdit::Bind(_))) => "request.keymap.bind",
+        RequestBody::Keymap(KeymapRequest::Edit(KeymapEdit::Unbind(_))) => "request.keymap.unbind",
         RequestBody::Settings(SettingsRequest::Query) => "request.settings.query",
         RequestBody::Settings(SettingsRequest::Set { .. }) => "request.settings.set",
         RequestBody::Settings(SettingsRequest::Reload) => "request.settings.reload",
@@ -815,6 +819,23 @@ fn requests() -> Vec<Request> {
         ),
         request(73, RequestBody::Settings(SettingsRequest::Reload)),
         request(74, RequestBody::Settings(SettingsRequest::Subscribe)),
+        // План `keymap-editor`, задача 5: запись `keymap.toml`.
+        request(
+            75,
+            RequestBody::Keymap(KeymapRequest::Edit(KeymapEdit::Bind(KeymapBind {
+                action: "layout.split".into(),
+                args: Some(json!({ "axis": "row" })),
+                sequence: "<leader>z v".into(),
+                replace: KeymapReplace::Base("5f1d0c3a9e7b2468".into()),
+            }))),
+        ),
+        request(
+            76,
+            RequestBody::Keymap(KeymapRequest::Edit(KeymapEdit::Unbind(KeymapUnbind {
+                action: "palette.open".into(),
+                args: None,
+            }))),
+        ),
     ])
     .collect()
 }
@@ -894,6 +915,10 @@ fn response_golden(response: &Response) -> &'static str {
             value: OkValue::Keymap(_),
             ..
         } => "response.ok.keymap",
+        Response::Ok {
+            value: OkValue::KeymapEdit(_),
+            ..
+        } => "response.ok.keymap_edit",
         Response::Ok {
             value: OkValue::Settings(_),
             ..
@@ -1363,7 +1388,63 @@ fn responses() -> Result<Vec<Response>, String> {
             id: RequestId(74),
             settings: settings_view(),
         },
+        // План `keymap-editor`, задача 5: ответ `keymap.bind`.
+        ok(
+            75,
+            OkValue::KeymapEdit(Box::new(KeymapEdited {
+                effects: keymap_effects(),
+                keymap: keymap_view(),
+            })),
+        ),
     ])
+}
+
+/// Набор эффектов эталона: новая привязка, снятая своя и обе формы конфликта.
+fn keymap_effects() -> KeymapEffects {
+    KeymapEffects {
+        action: "layout.split".to_owned(),
+        args: Some(json!({ "axis": "row" })),
+        write: Some(KeymapWrite {
+            context: "navigation".to_owned(),
+            sequence: "Space z v".to_owned(),
+        }),
+        replaced: vec![KeymapRow {
+            context: "navigation".to_owned(),
+            sequence: "Ctrl-w v".to_owned(),
+            action: "layout.split".to_owned(),
+            args: Some(json!({ "axis": "row" })),
+            source: KeymapSource::Default,
+        }],
+        conflicts: vec![
+            KeymapConflict {
+                context: "navigation".to_owned(),
+                sequence: "Space z".to_owned(),
+                action: "layout.zoom".to_owned(),
+                args: None,
+                source: KeymapSource::File,
+                own: false,
+            },
+            KeymapConflict {
+                context: "global".to_owned(),
+                sequence: "Space z v x".to_owned(),
+                action: "layout.split".to_owned(),
+                args: Some(json!({ "axis": "row" })),
+                source: KeymapSource::File,
+                own: true,
+            },
+        ],
+        fingerprint: "5f1d0c3a9e7b2468".to_owned(),
+    }
+}
+
+fn keymap_binding() -> KeymapRow {
+    KeymapRow {
+        context: "global".to_owned(),
+        sequence: "Cmd-1".to_owned(),
+        action: "workspace.focus.index".to_owned(),
+        args: Some(json!({ "index": 1 })),
+        source: KeymapSource::Default,
+    }
 }
 
 /// Снимок эталона: значение файла, значение по умолчанию и обе формы диагностики.
@@ -2542,6 +2623,51 @@ fn error_sample(code: ControlErrorCode) -> ControlError {
         ControlErrorCode::InvalidArgument => {
             ControlError::invalid_argument("неизвестный параметр «appearance.colour»")
         }
+        ControlErrorCode::KeymapConflict => ControlError::from(KeymapRefusal::Conflict {
+            message: "Сочетание занято: layout.zoom (navigation). Подтвердите замену.".to_owned(),
+            effects: Box::new(keymap_effects()),
+            stale: false,
+        }),
+        ControlErrorCode::KeymapForeignBinding => ControlError::from(KeymapRefusal::Foreign {
+            message: "Сочетание занято привязкой, которую редактор не меняет: \
+                      workspace.focus.index. Измените её в keymap.toml."
+                .to_owned(),
+            binding: keymap_binding(),
+        }),
+        ControlErrorCode::KeymapReserved => ControlError::from(KeymapRefusal::Reserved {
+            message: "Сочетание занято системой или переключением режима. Запишите другое."
+                .to_owned(),
+            chord: Some("Cmd-Tab".to_owned()),
+            binding: None,
+        }),
+        ControlErrorCode::KeymapPanelOverlap => ControlError::from(KeymapRefusal::PanelOverlap {
+            message: "Первую клавишу используют панели или режим ввода. Начните с сочетания с \
+                      модификатором или Space."
+                .to_owned(),
+            binding: KeymapRow {
+                context: "panel.git".to_owned(),
+                sequence: "s".to_owned(),
+                action: "git.stage".to_owned(),
+                args: None,
+                source: KeymapSource::Default,
+            },
+        }),
+        ControlErrorCode::KeymapTooLong => ControlError::from(KeymapRefusal::TooLong {
+            message: "Последовательность длиннее четырёх клавиш. Сократите её.".to_owned(),
+            chords: 5,
+        }),
+        ControlErrorCode::KeymapExitChord => ControlError::from(KeymapRefusal::ExitChord(
+            "Аккорд выхода — одно сочетание с Cmd или Ctrl.".to_owned(),
+        )),
+        ControlErrorCode::KeymapUnreadable => ControlError::from(KeymapRefusal::Unreadable(
+            "keymap.toml не записан: файл не прочитан: строка 2: нет значения".to_owned(),
+        )),
+        ControlErrorCode::KeymapWriteFailed => ControlError::from(KeymapRefusal::WriteFailed(
+            "keymap.toml не записан: ссылка ведёт в никуда".to_owned(),
+        )),
+        ControlErrorCode::KeymapEditFailed => ControlError::from(KeymapRefusal::EditFailed(
+            "keymap.toml не записан: после правки действует не та привязка".to_owned(),
+        )),
     }
 }
 
@@ -2732,7 +2858,7 @@ fn assert_malformed(line: &str, id: Option<u64>, reason: &str) {
     assert_rejected(line, ControlErrorCode::MalformedRequest, id, reason);
 }
 
-const HELLO: &str = r#"{"protocol":10,"client":"test"}"#;
+const HELLO: &str = r#"{"protocol":11,"client":"test"}"#;
 const ID: &str = "00000000-0000-0000-0000-000000000001";
 
 #[test]
@@ -2743,7 +2869,7 @@ fn extra_field_is_malformed_and_keeps_id() {
         "unknown field `extra`",
     );
     assert_malformed(
-        r#"{"id":1,"hello":{"protocol":10,"client":"test","extra":1}}"#,
+        r#"{"id":1,"hello":{"protocol":11,"client":"test","extra":1}}"#,
         Some(1),
         "unknown field `extra`",
     );
@@ -3503,7 +3629,7 @@ fn assert_response_rejected(line: &str, reason: &str) {
     }
 }
 
-const HELLO_REPLY: &str = r#"{"protocol":10,"server":"0.1.0","pid":1,"owner":"ready"}"#;
+const HELLO_REPLY: &str = r#"{"protocol":11,"server":"0.1.0","pid":1,"owner":"ready"}"#;
 const LEAVING: &str = r#"{"code":"owner_leaving","message":"","retryable":true,"details":{}}"#;
 
 #[test]
@@ -3538,9 +3664,9 @@ fn ok_value_is_strict() {
     for ok in [
         r#"{"status":{}}"#.to_owned(),
         format!(r#"{{"hello":{HELLO_REPLY},"extra":1}}"#),
-        r#"{"hello":{"protocol":10,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#
+        r#"{"hello":{"protocol":11,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#
             .to_owned(),
-        r#"{"hello":{"protocol":10,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
+        r#"{"hello":{"protocol":11,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
         r#"{"launch":{"activation":"requested","refused":[{"arg":"x","reason":"busy"}]}}"#
             .to_owned(),
         r#"{"launch":{"activation":"done","refused":[]}}"#.to_owned(),

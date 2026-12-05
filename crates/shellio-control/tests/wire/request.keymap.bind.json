@@ -1,0 +1,14 @@
+{
+  "id": 75,
+  "keymap": {
+    "keymap.bind": {
+      "action": "layout.split",
+      "args": {
+        "axis": "row"
+      },
+      "sequence": "<leader>z v",
+      "replace": true,
+      "base": "5f1d0c3a9e7b2468"
+    }
+  }
+}
