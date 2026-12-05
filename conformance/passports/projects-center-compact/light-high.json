@@ -7103,7 +7103,7 @@
   "validity": {
     "cell": "light-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "166b71f832b2e64be1dfce7ed03cf2a4e5ab102746fea53ae6139a8adadb7bc9",
+    "prototype": "c0de20e3078e93b133c2138909efe316447225b5cb7808dac84f6bbe773436a0",
     "recipe": "61caa152dfce0db4dd939c68b9b43c8e478ddb91f65148278cf000b495ca8a7e",
     "scene": "0680ee8e0ee2d268a0f3f72d659f34911898dc14942da00758d7ce38c7c48ea5",
     "schema": 9

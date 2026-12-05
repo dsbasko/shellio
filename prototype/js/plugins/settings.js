@@ -66,13 +66,14 @@
     if (el) { el.focus(); if (el.select) el.select(); }
   });
   const promptError = (text) => !text.trim() ? 'Шаблон пуст. Опишите, какое сообщение коммита нужно получить.' : text.length > 16000 ? 'Шаблон длиннее 16 000 символов. Сократите его.' : /\{\{|\}\}/.test(text) ? 'Переменные в двойных скобках не поддерживаются. Замените их обычным текстом.' : '';
-  // Контекст клавиши (решение «Контекст в прототипе»): аккорд выхода — «Ввод», клавиша с Cmd в первом
-  // аккорде — «Везде», остальные — «Навигация». Клавиши строки идут по слотам «Везде», «Навигация», «Ввод».
+  // Контекст клавиши команды (решение «Контекст в прототипе»): аккорд выхода — «Ввод», клавиша с Cmd в первом
+  // аккорде — «Везде», остальные — «Навигация»; общий `Ctrl-\` у `mode.toggle` — «Навигация». Клавиши строки идут
+  // по слотам «Везде», «Навигация», «Ввод».
   const SLOTS = ['global', 'navigation', 'input'];
-  S.keyContext = (key) => key === S.modeKey() ? 'input' : key.split(' ')[0].split('-').slice(0, -1).includes('Cmd') ? 'global' : 'navigation';
-  const bySlot = (keys) => SLOTS.flatMap((slot) => keys.filter((k) => S.keyContext(k) === slot));
+  S.keyContext = (key, id) => id === 'mode.navigation' ? 'input' : key.split(' ')[0].split('-').slice(0, -1).includes('Cmd') ? 'global' : 'navigation';
+  const bySlot = (keys, id) => SLOTS.flatMap((slot) => keys.filter((k) => S.keyContext(k, id) === slot));
   // Клавиши строки: действующие в мире, у строки аккорда выхода — сам аккорд.
-  const editorKeys = (c) => bySlot(c.id === 'mode.navigation' ? [S.modeKey()] : S.liveKeysOf(c));
+  const editorKeys = (c) => bySlot(c.id === 'mode.navigation' ? [S.modeKey()] : S.liveKeysOf(c), c.id);
   const editorRows = () => S.st.scene
     ? EDITOR_P19.map(([id, action, title]) => { const c = S.command(id); return { c, action, title: title || c.title }; })
     : S.commands.filter((c) => c.title).map((c) => ({ c, action: c.id, title: c.title }));
@@ -191,48 +192,90 @@
     });
   }
 
+  // Проверки записи в общем порядке продукта и CLI (решения «Отказы записи», «Конфликт», «Контекст в прототипе»):
+  // пустая запись, длина, зарезервированное, аккорд выхода, клавиша панели, привязка вне редактора, конфликт.
+  // Считаются по действующим привязкам мира с выведенным контекстом.
+  const MAX_CHORDS = 4;
+  const SYSTEM_CHORDS = ['Cmd-Space', 'Ctrl-Space', 'Cmd-Tab'];
+  const CONTEXT_TITLE = { global: 'Везде', navigation: 'Навигация', input: 'Ввод' };
+  const RECORD_NOTE = 'Enter сохраняет запись, Backspace удаляет последнюю клавишу. Ctrl-Enter добавляет Enter в последовательность.';
   const overlaps = (a, b) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);
-  function conflicts(seq, id) {
-    const exact = S.conflict(seq, id);
-    return [...new Set([exact, ...S.commands.filter((c) => c.id !== id && S.keysOf(c).some((k) => overlaps(k, seq)))].filter(Boolean))];
+  // Между «Вводом» и «Навигацией» конфликта нет: в одной цепочке поиска они не стоят.
+  const inChain = (a, b) => a === 'global' || b === 'global' || a === b;
+  const liveBindings = () => [
+    ...S.commands.filter((c) => c.id !== 'mode.navigation').flatMap((c) => S.liveKeysOf(c).map((key) => ({ c, key, ctx: S.keyContext(key, c.id) }))),
+    { c: S.command('mode.navigation'), key: S.modeKey(), ctx: 'input' },
+  ];
+  const panelKeys = () => Object.values(S.plugins).flatMap((def) => Object.values(def.actions || {}).flatMap((a) => (a.key ? [].concat(a.key) : [])));
+  const titleOf = (c) => (editorRows().find((r) => r.c === c) || {}).title || c.title || c.id;
+  function checkRecord(c, tokens) {
+    if (!tokens.length) return { error: 'Нажмите сочетание или последовательность клавиш.' };
+    if (tokens.length > MAX_CHORDS) return { error: 'Последовательность длиннее четырёх клавиш. Сократите её.' };
+    const reserved = 'Сочетание занято системой или переключением режима. Запишите другое.';
+    if (tokens.some((t) => SYSTEM_CHORDS.includes(t))) return { error: reserved };
+    const seq = tokens.join(' ');
+    const ctx = S.keyContext(seq, c.id);
+    const live = liveBindings();
+    if (c.id === 'mode.navigation') {
+      const mods = tokens[0].split('-').slice(0, -1);
+      if (tokens.length !== 1 || !(mods.includes('Cmd') || mods.includes('Ctrl'))) return { error: 'Аккорд выхода — одно сочетание с Cmd или Ctrl.' };
+    } else if (ctx !== 'navigation' && live.some((b) => b.c.id === 'mode.navigation' && overlaps(b.key, seq))) return { error: reserved };
+    // Возврат к умолчанию своего контекста проходит всегда.
+    const defaults = (c.keys || []).filter((k) => S.keyContext(k, c.id) === ctx);
+    if (ctx !== 'input' && !defaults.includes(seq) && panelKeys().some((k) => overlaps(k, seq))) return { error: 'Первую клавишу используют панели или режим ввода. Начните с сочетания с модификатором или Space.' };
+    // Своя привязка мешает, только если она в соседнем контексте цепочки и не равна записи.
+    const collisions = live.filter((b) => inChain(ctx, b.ctx) && overlaps(b.key, seq)).map((b) => ({ ...b, own: b.c.id === c.id })).filter((b) => !(b.own && (b.ctx === ctx || b.key === seq)));
+    const foreign = collisions.find((b) => !b.own && !editorRows().some((r) => r.c === b.c));
+    if (foreign) return { error: `Сочетание занято привязкой, которую редактор не меняет: ${foreign.c.id}. Измените её в keymap.toml.` };
+    collisions.sort((a, b) => SLOTS.indexOf(a.ctx) - SLOTS.indexOf(b.ctx) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    return { seq, ctx, collisions };
   }
-  function invalidKey(seq) {
-    const first = seq.split(' ')[0];
-    if (['Cmd-k', 'Ctrl-Space', 'Cmd-Space', 'Ctrl-\\'].includes(first)) return 'Сочетание занято системой или переключением режима. Запишите другое.';
-    if (['j', 'k', 'h', 'l', 'Enter', 'Esc', 'i', 'Up', 'Down'].includes(first)) return 'Первую клавишу используют панели или режим ввода. Начните с сочетания с модификатором или Space.';
-    if (seq.split(' ').length > 8) return 'Последовательность длиннее восьми клавиш. Сократите её.';
-    return '';
+  // Строка sheet конфликта — команда в одном контексте, её снимаемые клавиши через запятую.
+  const conflictRows = (collisions) => collisions.reduce((out, b) => {
+    const row = out.find((r) => r.c === b.c && r.ctx === b.ctx);
+    if (row) row.keys.push(b.key); else out.push({ c: b.c, ctx: b.ctx, keys: [b.key] });
+    return out;
+  }, []);
+  // Запись заменяет клавиши команды своего контекста и сохраняет клавиши других слотов.
+  function applyKey(p, row, rec, replace) {
+    if (replace) rec.collisions.forEach((b) => { S.st.keymap[b.c.id] = S.keysOf(b.c).filter((k) => k !== b.key); });
+    if (row.c.id === 'mode.navigation') S.st.keymap.escape = rec.seq;
+    else S.st.keymap[row.c.id] = [...S.keysOf(row.c).filter((k) => S.keyContext(k, row.c.id) !== rec.ctx), rec.seq];
+    S.clearPending();
+    p.state.notice = `Команда «${row.title}»: ${rec.seq}. Привязка уже действует.`; S.render();
   }
-  function applyKey(p, c, seq, replace) {
-    if (replace) conflicts(seq, c.id).forEach((other) => { S.st.keymap[other.id] = S.keysOf(other).filter((key) => !overlaps(key, seq)); });
-    S.st.keymap[c.id] = [seq]; S.clearPending();
-    p.state.notice = `Команда «${c.title}»: ${seq}. Привязка уже действует.`; S.render();
-  }
+  // Ключи тела sheet записи: место записи `<content>.record` с подсказкой `.hint` или плашками `.key[.<n>]`,
+  // пояснение `.record.note`, кнопки `.record.action.<n>`, баннер ошибки `<content>.banner`.
   function recordKey(p, id) {
-    const c = S.commands.find((x) => x.id === id); if (!c) return;
+    const row = editorRows().find((r) => r.c.id === id); if (!row) return;
     let o; let capture;
     const clearCapture = () => { if (S.kb === capture) S.kb = null; };
     const save = () => {
-      const seq = o.state.tokens.join(' ');
-      o.state.error = seq ? invalidKey(seq) : 'Нажмите сочетание или последовательность клавиш.';
+      const rec = checkRecord(row.c, o.state.tokens);
+      o.state.error = rec.error || '';
       if (o.state.error) { S.render(); return; }
-      const collisions = conflicts(seq, c.id);
       clearCapture(); S.ov.pop(o);
-      if (!collisions.length) { applyKey(p, c, seq, false); return; }
+      if (!rec.collisions.length) { applyKey(p, row, rec, false); return; }
       S.sheet({
         title: 'Конфликт клавиш', icon: 'keys', width: 480,
-        sub: `Последовательность ${esc(seq)} пересекается с существующими привязками.`,
-        body: () => `${K.sec('Изменяемая команда')}${K.pad(esc(c.title))}${K.sec('Будут сняты пересекающиеся привязки')}${collisions.map((x) => K.row({ title: esc(x.title), sub: S.keysOf(x).filter((k) => overlaps(k, seq)).map(esc).join(', ') })).join('')}`,
+        sub: `Последовательность ${esc(rec.seq)} пересекается с существующими привязками.`,
+        body: () => `${K.sec('Изменяемая команда')}${K.pad(esc(row.title))}${K.sec('Будут сняты пересекающиеся привязки')}${conflictRows(rec.collisions).map((x) => K.row({ title: esc(titleOf(x.c)), sub: x.keys.map(esc).join(', '), trail: CONTEXT_TITLE[x.ctx] })).join('')}`,
         actions: [
           { label: 'Отменить', key: 'Esc' },
-          { label: 'Записать другое', key: 'r', run: () => recordKey(p, c.id) },
-          { label: 'Заменить', kind: 'primary', key: 'Enter', run: () => applyKey(p, c, seq, true) },
+          { label: 'Записать другое', key: 'r', run: () => recordKey(p, row.c.id) },
+          { label: 'Заменить', kind: 'primary', key: 'Enter', run: () => applyKey(p, row, rec, true) },
         ],
       });
     };
     o = S.sheet({
-      title: 'Записать сочетание', icon: 'keys', width: 480, sub: esc(c.title), state: { tokens: [], error: '' },
-      body: (x) => `${K.pad(x.state.tokens.length ? K.kbd(x.state.tokens.join(' ')) : 'Нажмите клавиши по порядку.')}${note('Enter сохраняет запись, Backspace удаляет последнюю клавишу. Ctrl-Enter добавляет Enter в последовательность.')}${x.state.error ? K.banner('err', 'Сочетание не записано', esc(x.state.error)) : ''}${K.btn('Добавить Enter', { do: 'enter', small: true, key: 'Ctrl-Enter' })} ${K.btn('Очистить запись', { do: 'clear', small: true })}`,
+      ck: 'sheet', title: 'Записать сочетание', icon: 'keys', width: 480, sub: esc(row.title), state: { tokens: [], error: '' },
+      body: (x, ck) => {
+        const at = (part) => ck && `${ck}.${part}`;
+        const mark = (key) => (key ? ` data-ck="${key}"` : '');
+        const rec = at('record');
+        const place = x.state.tokens.length ? K.kbd(x.state.tokens.join(' '), rec && `${rec}.key`) : `<span${mark(at('record.hint'))} style="display:block">Нажмите клавиши по порядку.</span>`;
+        return `<div class="pad"${mark(rec)}>${place}</div><p class="row-s"${mark(at('record.note'))}>${esc(RECORD_NOTE)}</p>${x.state.error ? K.banner('err', 'Сочетание не записано', esc(x.state.error), '', at('banner')) : ''}${K.btn('Добавить Enter', { do: 'enter', small: true, key: 'Ctrl-Enter', ck: at('record.action.1'), keyCk: true })} ${K.btn('Очистить запись', { do: 'clear', small: true, ck: at('record.action.2') })}`;
+      },
       on: { enter: () => { o.state.tokens.push('Enter'); o.state.error = ''; }, clear: () => { o.state.tokens = []; o.state.error = ''; } },
       actions: [{ label: 'Отменить', key: 'Esc' }, { label: 'Сохранить', kind: 'primary', key: 'Enter', close: false, run: save }],
     });
@@ -342,7 +385,7 @@
       savePrompt: { title: 'Сохранить шаблон', key: 'Cmd-Enter', when: (p) => inSection(p, 'prompts'), run: (p) => savePrompt(p, false) },
       revertPrompt: { title: 'Вернуть сохранённый шаблон', when: (p) => inSection(p, 'prompts'), run: (p) => { W.settings.promptDraft = W.commitPrompt; W.settings.promptResult = null; S.render(); } },
       recordKey: { title: 'Записать сочетание', key: 'r', hint: 'Записать', when: (p) => inSection(p, 'keys') && !!currentRow(p), run: (p, id) => recordKey(p, id || currentRow(p).id) },
-      removeKey: { title: 'Убрать привязку команды', key: 'x', when: (p) => inSection(p, 'keys') && !!currentRow(p), run: (p) => { const row = currentRow(p); if (!row) return; S.st.keymap[row.id] = []; p.state.notice = `Привязка команды «${row.title}» снята.`; S.clearPending(); S.render(); } },
+      removeKey: { title: 'Убрать привязку команды', key: 'x', when: (p) => inSection(p, 'keys') && !!currentRow(p), run: (p) => { const row = currentRow(p); if (!row) return; if (row.id === 'mode.navigation') { S.refuse('Аккорд выхода нельзя оставить без клавиши.'); return; } S.st.keymap[row.id] = []; p.state.notice = `Привязка команды «${row.title}» снята.`; S.clearPending(); S.render(); } },
       editAccount: { title: 'Обновить токен', key: 'e', when: (p) => inSection(p, 'accounts') && !!currentRow(p), run: (p, id) => editAccount(p, id || currentRow(p).id) },
       readConfig: { title: 'Открыть ghostty.conf', when: (p) => inSection(p, 'terminal'), run: readConfig },
       terminalHistory: { title: '', menu: false, run: terminalHistory },

@@ -108,7 +108,8 @@ window.K = {};
   // Недоступный сегмент (`it.disabled`) объясняет себя подсказкой `it.tip`, как кнопка.
   K.seg = (items, ck) => `<span class="seg"${ck ? ` data-ck="${ck}"` : ''}>${items.map((it) => `<button type="button" class="${cx('seg-i', it.on && 'on')}"${data(it)}${it.disabled ? ` disabled${it.tip ? ` aria-description="${esc(it.tip)}"` : ''}` : ''}>${it.icon ? icon(it.icon, 13) : ''}${it.ck ? `<span data-ck="${it.ck}.label">${it.label}</span>` : it.label}${it.count != null ? `<span class="seg-n"${it.ck ? ` data-ck="${it.ck}.count"` : ''}>${it.count}</span>` : ''}</button>`).join('')}</span>`;
 
-  K.banner = (tone, title, text = '', actions = '') => `<div class="${cx('banner', tone)}">${icon(tone === 'err' ? 'warn' : tone === 'ok' ? 'check' : tone === 'wait' ? 'warn' : 'info', 15)}<div class="banner-m"><b>${title}</b>${text ? `<span>${text}</span>` : ''}</div>${actions ? `<div class="banner-a">${actions}</div>` : ''}</div>`;
+  // ck — ключ сверки баннера: значок `<ck>.icon`, заголовок `<ck>.title`, текст `<ck>.text`; ключи кнопок даёт вызов.
+  K.banner = (tone, title, text = '', actions = '', ck) => `<div class="${cx('banner', tone)}"${ck ? ` data-ck="${ck}"` : ''}>${icon(tone === 'err' ? 'warn' : tone === 'ok' ? 'check' : tone === 'wait' ? 'warn' : 'info', 15, ck && `${ck}.icon`)}<div class="banner-m"><b${ck ? ` data-ck="${ck}.title"` : ''}>${title}</b>${text ? `<span${ck ? ` data-ck="${ck}.text"` : ''}>${text}</span>` : ''}</div>${actions ? `<div class="banner-a">${actions}</div>` : ''}</div>`;
 
   K.empty = (o) => `<div class="empty"${o.ck ? ` data-ck="${o.ck}"` : ''}>${o.icon ? `<div class="empty-i">${icon(o.icon, 22, o.ck && `${o.ck}.icon`)}</div>` : ''}<div class="empty-t"${o.ck ? ` data-ck="${o.ck}.title"` : ''}>${o.title}</div>${o.text ? `<div class="empty-s"${o.ck ? ` data-ck="${o.ck}.hint"` : ''}>${o.text}</div>` : ''}${o.actions ? `<div class="empty-a">${o.actions}</div>` : ''}</div>`;
 
