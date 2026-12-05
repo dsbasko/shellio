@@ -46,7 +46,7 @@ where
 
 const BAD_VALUE: &str = "значение привязки — имя действия, false или таблица с action и args";
 
-enum Op {
+pub(crate) enum Op {
     Remove,
     Bind { action: String, args: Option<Value> },
 }
@@ -77,7 +77,7 @@ impl Report {
     }
 }
 
-fn line_at(text: &str, offset: usize) -> u32 {
+pub(crate) fn line_at(text: &str, offset: usize) -> u32 {
     let before = &text.as_bytes()[..offset.min(text.len())];
     let breaks = before.iter().filter(|&&byte| byte == b'\n').count();
     u32::try_from(breaks + 1).unwrap_or(u32::MAX)
@@ -100,7 +100,7 @@ fn line_of(text: &str, spans: &DeTable<'_>, path: &[&str]) -> u32 {
     line
 }
 
-fn op(value: &toml::Value) -> Option<Op> {
+pub(crate) fn op(value: &toml::Value) -> Option<Op> {
     match value {
         toml::Value::Boolean(false) => Some(Op::Remove),
         toml::Value::String(action) => Some(Op::Bind {

@@ -2,7 +2,8 @@
 //! клавише, последовательности, контексты и их порядок, привязки по умолчанию, разбор
 //! `keymap.toml`, автомат аккорда выхода, история переходов и чистые модели наложений: выдача
 //! палитры, продолжения which-key, метки `f` и командная строка `:`, а также чистая часть
-//! редактора клавиш: слоты цели, проверки записи и конфликты.
+//! редактора клавиш: слоты цели, проверки записи, конфликты и правка `keymap.toml` с сохранением
+//! формата.
 //!
 //! Имена действий здесь строки: их проверяет приложение по реестру плагинов и командам хоста.
 
@@ -11,6 +12,7 @@
 mod chord;
 mod cmdline;
 mod defaults;
+mod edit;
 mod editor;
 mod exit_chord;
 mod fuzzy;
@@ -29,6 +31,7 @@ pub use cmdline::{
     unknown_message,
 };
 pub use defaults::{DefaultsError, KeyDefault, LIST_KEYS, PanelKeys, reserved};
+pub use edit::{Change, Edit, EditError, Effects, Replace, Write, edit};
 pub use editor::{
     Conflict, EXIT_ACTION, Editable, Editor, Recording, Refusal, SLOTS, SYSTEM_CHORDS, Slot,
     Target, context_title,

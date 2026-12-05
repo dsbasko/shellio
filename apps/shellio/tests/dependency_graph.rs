@@ -264,8 +264,8 @@ fn plugins_do_not_reach_each_other_the_core_or_apps() {
 }
 
 /// Модель клавиатуры не доходит ни до одного crate workspace — ни до ядра, ни до контракта плагина
-/// — и зависит только от `serde`, `serde_json` и `toml` (ADR-0010, «Уточнено в P1.6
-/// (планирование)», «Аккорд и модель»).
+/// — и зависит только от `serde`, `serde_json`, `toml` и `toml_edit` (ADR-0010, «Уточнено в P1.6
+/// (планирование)», «Аккорд и модель»; «Уточнено в P1.8 (планирование): редактор клавиш»).
 #[test]
 fn keymap_reaches_no_workspace_crate() {
     let graph = workspace();
@@ -277,7 +277,10 @@ fn keymap_reaches_no_workspace_crate() {
         .iter()
         .map(|id| graph.name(id))
         .collect();
-    assert_eq!(direct, BTreeSet::from(["serde", "serde_json", "toml"]));
+    assert_eq!(
+        direct,
+        BTreeSet::from(["serde", "serde_json", "toml", "toml_edit"])
+    );
     assert!(graph.reaches(graph.member(CORE), PLUGIN_API));
 }
 
