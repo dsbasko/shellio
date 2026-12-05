@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Сценарий make e2e «настройки» (P1.8): поведенческие пункты матрицы приёмки плана settings-panel на подписанном
-# бандле и временных профилях.
+# Сценарий make e2e «настройки» (P1.8): поведенческие пункты матриц приёмки планов settings-panel и keymap-editor на
+# подписанном бандле и временных профилях.
 #
 #   settings.sh [<бандл>]
 #
@@ -19,7 +19,12 @@
 # воркспейса нет открытой области, затем open, open-again (создаёт область a-feat и область b-main второго
 # воркспейса), open-section, general, general-follows, appearance, filter и restore (перезапуск владельца), за ним
 # zones (этап 5): панель в центре шире и уже 620 точек, под заглушкой ниже min_size, в правой, левой и нижней зонах;
-# геометрию части судит query.layout, представление — видимость колонок в ui.inspect. Клавиши
+# геометрию части судит query.layout, представление — видимость колонок в ui.inspect. За ними, тоже до config-cli, —
+# пункты записи keymap.toml плана keymap-editor (этап 2): keymap bind и keymap unbind через CLI. Каждый начинает и
+# кончает без keymap.toml с таблицей по умолчанию (keymap reload); правку руками применяет keymap reload, ответ записи
+# приходит после применения таблицы окном, поэтому клавиши идут сразу за ним. Результат судят ответ записи,
+# query.keymap, байты keymap.toml, ui.receipts, query.layout, подсказка which-key ui.overlay и эквивалент пункта меню
+# по AX; «прежняя клавиша не действует» — ход из мёртвой и живой клавиш с одной квитанцией и одним переключением зоны. Клавиши
 # панели — коды клавиш System Events, текст фильтра набирается keystroke латиницей, кириллический запрос ставит
 # ui filter. Намерение строки на Enter своей квитанции не пишет: его исход читается опросом ui.inspect, panel get,
 # layout get и config list. Состояние панели судят panel get (раздел, область, строка) и ui.inspect (видимые строки,
@@ -85,6 +90,15 @@ K_ENTER=36
 K_ESC=53
 K_SLASH=44
 K_Z=6
+K_Y=16
+K_B=11
+K_N=45
+K_X=7
+K_U=32
+K_G=5
+K_ZERO=29
+K_ONE=18
+K_BACKSLASH=42
 
 # Тексты интерфейса, которые судят пункты.
 NOTE_UNREADABLE="settings.toml не прочитан: "
@@ -128,8 +142,10 @@ WINDOW_H=720
 # Пункты матрицы по порядку плана и этап плана settings-panel, который доводит пункт и делает его обязательным.
 ITEMS=(persist-appearance hot-reload symlink-file bad-file bad-value unknown-key write-keeps-file write-creates
   write-refused config-cli cross-attention open open-again open-section home-refusal general general-follows
-  appearance filter restore zones)
-STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5)
+  appearance filter restore zones bind-cli-menu bind-cli-leader bind-slot bind-conflict-cli bind-shared-exit
+  bind-resurrect bind-own-prefix bind-foreign unbind-cli unbind-masked bind-keeps-file bind-unreadable bind-stale
+  bind-default)
+STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5 2 2 2 2 2 2 2 2 2 2 2 2 2 2)
 # Этап, до которого сценарий доведён: пункты более поздних этапов не судятся.
 DONE_STAGE=5
 
@@ -207,6 +223,7 @@ A1=""
 # Каталог конфигурации и файл настроек основного профиля.
 conf=""
 file=""
+kfile=""
 # Значения клавиш и чтений пунктов.
 BEFORE=""
 LAST=""
@@ -1316,6 +1333,7 @@ setup_main() {
   profile="$NEW_PROFILE"
   conf="$profile/config"
   file="$conf/settings.toml"
+  kfile="$conf/keymap.toml"
   launch_normal "$profile" "$dir"
   owner_pid="$OWNER_PID"
   roots="$(mktemp -d /tmp/shellio-e2e-project.XXXXXX)" || fatal "подготовка: каталог проектов не создан"
@@ -2818,6 +2836,862 @@ item_zones() {
   conclude "$item" "по query.layout и ui.inspect: $SEEN; в каждом месте класс и вариант ui.inspect как в query.layout, l — «Общие» в содержимом, Enter на «Показывать внимание…» — cross_attention true и false, h — разделы, Enter на «Светлая тема» и «Тёмная тема» «Оформления» — выбор в config list и радио-кнопке; Ctrl-w z на заглушке — layout.zoom от key, панель развёрнута без заглушки, второй Ctrl-w z вернул заглушку"
 }
 
+# --- запись keymap.toml (план keymap-editor, этап 2) ---
+
+# Команда keymap основного профиля с --json: km_cmd <prefix> <аргумент>…; код — в CODE.
+km_cmd() {
+  local prefix="$1"
+  shift
+  CODE=0
+  ctl "$profile" "$prefix" --json --timeout "$CTL_TIMEOUT_MS" keymap "$@" || CODE=$?
+}
+
+# keymap.toml руками через временный файл и mv: km_put <prefix> <текст>; копия — <prefix>.keymap.toml. Текст пишется
+# как есть, без перевода строки в конце.
+km_put() {
+  mkdir -p "$conf"
+  printf '%s' "$2" >"$kfile.e2e-new"
+  cp "$kfile.e2e-new" "$1.keymap.toml"
+  mv "$kfile.e2e-new" "$kfile"
+}
+
+# Perl-условие над ответом shellioctl: $r — весь ответ, $k — таблица (ok.keymap или ok.keymap_edit.keymap), $e —
+# details отказа; rows(<контекст>, <последовательность>) — действия строк, of(<действие>) — «контекст|последовательность»
+# строк действия без args по порядку, conflicts() — «контекст|последовательность|действие» набора отказа по порядку.
+KM_PERL='my $cond = shift; local $/; my $r = JSON::PP->new->utf8->decode(<STDIN>);
+  my $k = $r->{ok}{keymap} // $r->{ok}{keymap_edit}{keymap} // {};
+  my $e = $r->{error}{details} // {};
+  sub rows { my ($c, $s) = @_; map { $_->{action} } grep { $_->{context} eq $c && $_->{sequence} eq $s } @{$k->{bindings} // []} }
+  sub of { my ($a) = @_; map { "$_->{context}|$_->{sequence}" } grep { $_->{action} eq $a && !defined $_->{args} } @{$k->{bindings} // []} }
+  sub conflicts { map { "$_->{context}|$_->{sequence}|$_->{action}" } @{$e->{effects}{conflicts} // []} }
+  exit(eval($cond) ? 0 : 1)'
+
+# Истинность perl-условия над файлом ответа: km_is <файл> <условие>.
+km_is() {
+  /usr/bin/perl -MJSON::PP -e "$KM_PERL" "$2" <"$1" 2>/dev/null
+}
+
+# Строки таблицы ответа «контекст|последовательность|действие|args|источник» по порядку сортировки.
+km_lines() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $r = JSON::PP->new->utf8->decode(<STDIN>);
+    my $k = $r->{ok}{keymap} // $r->{ok}{keymap_edit}{keymap} // {};
+    my $j = JSON::PP->new->canonical;
+    print map { "$_\n" } sort map { join "|", $_->{context}, $_->{sequence}, $_->{action},
+      (defined $_->{args} ? $j->encode($_->{args}) : "-"), $_->{source} } @{$k->{bindings} // []}' <"$1"
+}
+
+# Версия и строки таблицы каноническим JSON: равенство до и после нечитаемого файла.
+km_canon() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $k = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{keymap};
+    print JSON::PP->new->utf8->canonical->encode({ version => $k->{version}, bindings => $k->{bindings} }), "\n"' <"$1"
+}
+
+# Таблица ответа одной строкой для причин: строки действия.
+km_text() {
+  /usr/bin/perl -MJSON::PP -e 'my $a = shift; local $/; my $r = eval { JSON::PP->new->utf8->decode(<STDIN>) } or do { print "не JSON\n"; exit };
+    if ($r->{error}) { print "отказ $r->{error}{code}: $r->{error}{message}\n"; exit }
+    my $k = $r->{ok}{keymap} // $r->{ok}{keymap_edit}{keymap} // {};
+    my @b = map { "$_->{context} $_->{sequence} ($_->{source})" } grep { $_->{action} eq $a } @{$k->{bindings} // []};
+    my @d = map { "$_->{kind}:" . ($_->{line} // "-") } @{$k->{diagnostics} // []};
+    print "$a: ", (@b ? join(", ", @b) : "нет строк"), "; находки ", (@d ? join(" ", @d) : "-"), "\n"' "$2" <"$1" 2>/dev/null ||
+    echo "не прочитан"
+}
+
+# Опрос query.keymap до истинности perl-условия km_is; чтение — <prefix>.stdout, иначе WHY.
+km_wait() {
+  local prefix="$1" what="$2" cond="$3" deadline
+  WHY=""
+  deadline=$(($(now_ms) + WATCH_MS))
+  while :; do
+    if km_cmd "$prefix" list && km_is "$prefix.stdout" "$cond"; then
+      return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $WATCH_MS мс query.keymap не показал: $what"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# keymap reload после правки руками: таблица после применения — <prefix>.stdout; отказ — ошибка исполнения.
+km_reload() {
+  km_cmd "$1" reload
+  [[ $CODE -eq 0 ]] || fatal "$item: keymap reload: код $CODE: $(oneline "$1.stdout") $(oneline "$1.stderr")"
+}
+
+# Файла keymap.toml нет, таблица по умолчанию без диагностики, сообщения keymap.toml в строке статуса нет. Отказ —
+# ошибка исполнения: следующие пункты и перезапуски идут на таблице по умолчанию.
+km_clean() {
+  local dir="$1"
+  rm -f "$kfile" "$kfile.e2e-new"
+  km_reload "$dir.clean"
+  km_is "$dir.clean.stdout" '!@{$k->{diagnostics}} && !grep { $_->{source} ne "default" } @{$k->{bindings}}' ||
+    fatal "$item: без keymap.toml таблица не по умолчанию: $(oneline "$dir.clean.stdout")"
+  wait_ui "$dir.clean-note" "сообщение keymap.toml ушло" note_not "keymap.toml" ||
+    fatal "$item: после уборки keymap.toml: $WHY ($(note_text "$dir.clean-note.stdout"))"
+}
+
+# Код отказа ответа и проверка: файл прежний (байты равны копии <before>, «нет» — файла нет). Расхождение — в failures.
+same_file() {
+  local before="$1" label="$2"
+  if [[ "$before" == нет ]]; then
+    [[ ! -e "$kfile" ]] || failures+=("$label: keymap.toml создан: $(tr '\n' '|' <"$kfile" | cut -c 1-200)")
+  elif ! cmp -s "$before" "$kfile"; then
+    failures+=("$label: keymap.toml изменён: $(tr '\n' '|' <"$kfile" | cut -c 1-200)")
+  fi
+}
+
+# Копия keymap.toml в <prefix>.before; «нет» в KM_BEFORE, если файла нет.
+KM_BEFORE=""
+km_save() {
+  if [[ -e "$kfile" ]]; then
+    cp "$kfile" "$1.before"
+    KM_BEFORE="$1.before"
+  else
+    KM_BEFORE=нет
+  fi
+}
+
+# Запись, которая должна пройти: km_ok <prefix> <метка> <аргумент keymap>…; иначе — в failures, код 1.
+km_ok() {
+  local prefix="$1" label="$2"
+  shift 2
+  km_cmd "$prefix" "$@"
+  if [[ $CODE -ne 0 ]]; then
+    failures+=("$label: keymap $*: код $CODE: $(oneline "$prefix.stdout") $(oneline "$prefix.stderr")")
+    return 1
+  fi
+  jv "$prefix.stdout" ok.keymap_edit.effects.fingerprint >/dev/null 2>&1 || {
+    failures+=("$label: keymap $*: нет ответа keymap_edit: $(oneline "$prefix.stdout")")
+    return 1
+  }
+}
+
+# Отказ с кодом: km_refused <prefix> <метка> <код> <аргумент keymap>…; файл прежний. Иначе — в failures, код 1.
+km_refused() {
+  local prefix="$1" label="$2" want="$3"
+  shift 3
+  km_save "$prefix"
+  km_cmd "$prefix" "$@"
+  same_file "$KM_BEFORE" "$label"
+  if [[ $CODE -ne 1 || "$(error_code "$prefix.stdout")" != "$want" ]]; then
+    failures+=("$label: keymap $*: код $CODE, отказ $(error_code "$prefix.stdout"), ожидался $want: $(oneline "$prefix.stdout")")
+    return 1
+  fi
+}
+
+# Клавиша без квитанции: send <каталог> <код> [модификатор…]; отказ отправки — ошибка исполнения.
+send() {
+  local dir="$1"
+  shift
+  to_front "$dir" || fatal "$item: $WHY"
+  key "$dir/keys.log" "$@" || fatal "$item: клавиша не отправлена: $(tail -n 1 "$dir/keys.log")"
+}
+
+# Номер последней квитанции в BEFORE; отказ — ошибка исполнения.
+mark_receipts() {
+  receipts_last "$1" || fatal "$item: $WHY"
+  BEFORE="$LAST"
+}
+
+# Число квитанций действия с источником key после BEFORE: action_count <prefix> <действие>; «?» — не прочитано.
+action_count() {
+  receipts_get "$1" "$BEFORE" || {
+    echo "?"
+    return 0
+  }
+  /usr/bin/perl -MJSON::PP -e 'my $a = shift; local $/; my $r = JSON::PP->new->utf8->decode(<STDIN>);
+    print scalar(grep { $_->{action} eq $a && ($_->{source} // "") eq "key" } @{$r->{ok}{ui}{receipts}{receipts} // []}), "\n"' \
+    "$2" <"$1.stdout" 2>/dev/null || echo "?"
+}
+
+# Скрытие зоны в query.layout: zone_hidden <prefix> <navigator|right|bottom>; «?» — не прочитано.
+zone_hidden() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || {
+    echo "?"
+    return 0
+  }
+  jv "$1.stdout" "ok.value.layout.hidden.$2" 2>/dev/null || echo "?"
+}
+
+# Ход из мёртвых и живой клавиш: квитанция живой — первая и единственная квитанция действия после хода, зона
+# переключилась один раз. step_zone <каталог> <имя> <действие> <зона> <было> <клавиша…>; клавиши — «код[+мод…]» через
+# пробел. Иначе — в failures с меткой имени.
+step_zone() {
+  local dir="$1" name="$2" action="$3" zone="$4" was="$5" spec want=true code mods n
+  shift 5
+  [[ "$was" != true ]] || want=false
+  mark_receipts "$dir/$name.before"
+  for spec in "$@"; do
+    code="${spec%%+*}"
+    mods=()
+    if [[ "$spec" == *+* ]]; then
+      IFS=+ read -r -a mods <<<"${spec#*+}"
+    fi
+    send "$dir" "$code" ${mods[@]+"${mods[@]}"}
+  done
+  if ! wait_read "$dir/$name.layout" "зона $zone скрыта — $want" "layout get --all" hidden_is "$zone" "$want"; then
+    failures+=("$name: $WHY")
+    return 0
+  fi
+  n="$(action_count "$dir/$name.count" "$action")"
+  [[ "$n" == 1 ]] || failures+=("$name: квитанций $action от key — $n, ожидалась одна: $(oneline "$dir/$name.count.stdout")")
+}
+
+# Эквивалент пункта title меню bar по AX: «символ|модификаторы» (AXMenuItemCmdChar и AXMenuItemCmdModifiers: 0 — ⌘,
+# 2 — ⌥⌘) равен want; чтение — <prefix>.stdout, иначе WHY.
+AX_MENU_KEY_JS='function run(argv) {
+  const [pid, bar, title] = argv;
+  const p = Application("System Events").processes.whose({unixId: Number(pid)})[0];
+  const item = p.menuBars[0].menuBarItems.byName(bar).menus[0].menuItems.byName(title);
+  if (item.name() !== title) throw new Error("нет пункта «" + title + "»");
+  const a = n => { try { return String(item.attributes.byName(n).value()); } catch (x) { return "нет"; } };
+  return a("AXMenuItemCmdChar") + "|" + a("AXMenuItemCmdModifiers");
+}'
+wait_menu_key() {
+  local prefix="$1" bar="$2" title="$3" want="$4" deadline got="?"
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if osascript -l JavaScript -e "$AX_MENU_KEY_JS" "$owner_pid" "$bar" "$title" >"$prefix.stdout" 2>"$prefix.stderr"; then
+      got="$(tr -d '\n' <"$prefix.stdout")"
+      [[ "$got" != "$want" ]] || return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс эквивалент пункта «${title}» меню «${bar}» по AX — «${got}», ожидался «${want}» $(oneline "$prefix.stderr")"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Поле ui.overlay; «нет» — поля нет.
+ov() {
+  jv "$1" "ok.ui.overlay.$2" 2>/dev/null || echo нет
+}
+
+# Опрос подсказки which-key ui.overlay до префикса want (JSON, «нет» — подсказки нет); чтение — <prefix>.stdout, иначе
+# WHY.
+wk_wait() {
+  local prefix="$1" want="$2" deadline got="?"
+  WHY=""
+  deadline=$(($(now_ms) + MIRROR_MS))
+  while :; do
+    if ui_read "$profile" "$prefix" overlay; then
+      got="$(ov "$prefix.stdout" which_key.prefix)"
+      [[ "$got" != null ]] || got=нет
+      [[ "$got" != "$want" ]] || return 0
+    fi
+    if (($(now_ms) >= deadline)); then
+      WHY="за $MIRROR_MS мс префикс which-key ui.overlay — «${got}», ожидался «${want}»"
+      return 1
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Продолжение key подсказки чтения: «название|группа»; «нет» — продолжения нет.
+wk_item() {
+  local label
+  label="$(ov "$1" "which_key.items[key=$2].label")"
+  [[ "$label" != нет ]] || {
+    echo нет
+    return 0
+  }
+  echo "$label|$(ov "$1" "which_key.items[key=$2].group")"
+}
+
+# Префикс набран, у подсказки есть или нет продолжения: wk_check <каталог> <имя> <префикс JSON> <клавиша> <есть|нет>
+# <метка>; затем Esc снимает префикс. Расхождение — в failures.
+wk_check() {
+  local dir="$1" name="$2" prefix="$3" cont="$4" want="$5" label="$6" got
+  if wk_wait "$dir/$name.wk" "$prefix"; then
+    got="$(wk_item "$dir/$name.wk.stdout" "$cont")"
+    if [[ "$want" == есть && "$got" == нет ]]; then
+      failures+=("$label: подсказка $prefix без продолжения $cont")
+    elif [[ "$want" == нет && "$got" != нет ]]; then
+      failures+=("$label: подсказка $prefix показывает продолжение $cont «${got}»")
+    fi
+  else
+    failures+=("$label: $WHY")
+  fi
+  send "$dir" "$K_ESC"
+  wk_wait "$dir/$name.esc" нет || fatal "$item: Esc не снял префикс $prefix: $WHY"
+}
+
+# Фокус на панели настроек в режиме navigation без префикса и наложения.
+km_focus() {
+  focus_panel "$1" "focus-$2" "$SP"
+}
+
+# Режим ui.mode: wait_mode <prefix> <режим>; иначе WHY.
+wait_mode() {
+  wait_read "$1" "режим $2" "ui mode get" mode_is "$2"
+}
+
+# Терминал в зоне области пунктов, чтобы переключение зоны не отказывало на пустой зоне: zone_panel <каталог> <имя>
+# <зона>; id — в ZP. Отказ — ошибка исполнения.
+ZP=""
+zone_panel() {
+  core_cmd "$profile" "$1/$2" panel open terminal --workbench "$A1" --zone "$3" --all || fatal "условие пункта: $WHY"
+  ZP="$(jv "$1/$2.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  [[ "$ZP" != нет ]] || fatal "условие пункта: panel open terminal не назвал панель"
+}
+
+# Свободное Cmd-сочетание цели с пунктом меню: Cmd-Alt-b для layout.toggle.bottom (Cmd-j, «Вид → Нижняя зона»).
+item_bind_cli_menu() {
+  local item=bind-cli-menu dir="$run/bind-cli-menu" was zp
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  zone_panel "$dir" bottom bottom
+  zp="$ZP"
+  km_focus "$dir" start
+  wait_menu_key "$dir/menu-before" "$VIEW_MENU" "Нижняя зона" "J|0" || failures+=("до записи: $WHY")
+  if km_ok "$dir/bind" "keymap bind" bind layout.toggle.bottom Cmd-Alt-b; then
+    km_is "$dir/bind.stdout" '$r->{ok}{keymap_edit}{effects}{write}{context} eq "global" && $r->{ok}{keymap_edit}{effects}{write}{sequence} eq "Cmd-Alt-b"' ||
+      failures+=("ответ: запись не «global Cmd-Alt-b»: $(oneline "$dir/bind.stdout")")
+    km_cmd "$dir/read" list
+    km_is "$dir/read.stdout" 'join(",", sort(of("layout.toggle.bottom"))) eq "global|Cmd-Alt-b,navigation|Space z j"' ||
+      failures+=("query.keymap: $(km_text "$dir/read.stdout" layout.toggle.bottom), ожидались global Cmd-Alt-b и navigation Space z j")
+    km_is "$dir/read.stdout" '(grep { $_->{context} eq "global" && $_->{sequence} eq "Cmd-Alt-b" && $_->{source} eq "file" } @{$k->{bindings}}) && !rows("global", "Cmd-j")' ||
+      failures+=("query.keymap: строка Cmd-Alt-b не из file или Cmd-j осталась: $(km_text "$dir/read.stdout" layout.toggle.bottom)")
+    wait_menu_key "$dir/menu-after" "$VIEW_MENU" "Нижняя зона" "B|2" || failures+=("после записи: $WHY")
+    was="$(zone_hidden "$dir/zone" bottom)"
+    [[ "$was" == true || "$was" == false ]] || fatal "$item: query.layout не прочитан"
+    step_zone "$dir" cmd-j-then-new layout.toggle.bottom bottom "$was" "$K_J+command" "$K_B+command+option"
+    step_zone "$dir" new-back layout.toggle.bottom bottom "$([[ "$was" == true ]] && echo false || echo true)" \
+      "$K_B+command+option"
+  fi
+  close_panel "$dir" "$zp"
+  km_clean "$dir/end"
+  wait_menu_key "$dir/menu-end" "$VIEW_MENU" "Нижняя зона" "J|0" || failures+=("после уборки: $WHY")
+  conclude "$item" "keymap bind layout.toggle.bottom Cmd-Alt-b: ответ — запись global Cmd-Alt-b, query.keymap — строка global Cmd-Alt-b из file, Cmd-j в global нет, Space z j прежняя; пункт «Вид → Нижняя зона» по AX — ⌥⌘B (до записи ⌘J); ход Cmd-j, Cmd-Alt-b — одна квитанция layout.toggle.bottom от key и одно переключение нижней зоны, второй Cmd-Alt-b вернул зону; без файла пункт снова ⌘J"
+}
+
+# Свободная последовательность за лидером: Space y для layout.toggle.side (Space z l, Cmd-Alt-0).
+item_bind_cli_leader() {
+  local item=bind-cli-leader dir="$run/bind-cli-leader" was zp
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  zone_panel "$dir" right right
+  zp="$ZP"
+  km_focus "$dir" start
+  if km_ok "$dir/bind" "keymap bind" bind layout.toggle.side "Space y"; then
+    km_is "$dir/bind.stdout" 'join(",", sort(of("layout.toggle.side"))) eq "global|Cmd-Alt-0,navigation|Space y"' ||
+      failures+=("ответ: $(km_text "$dir/bind.stdout" layout.toggle.side), ожидались global Cmd-Alt-0 и navigation Space y")
+    send "$dir" "$K_SPACE"
+    wk_check "$dir" space "[\"Space\"]" y есть "Space"
+    send "$dir" "$K_SPACE"
+    send "$dir" "$K_Z"
+    wk_check "$dir" space-z "[\"Space\",\"z\"]" l нет "Space z"
+    was="$(zone_hidden "$dir/zone" right)"
+    [[ "$was" == true || "$was" == false ]] || fatal "$item: query.layout не прочитан"
+    step_zone "$dir" old-then-new layout.toggle.side right "$was" "$K_SPACE" "$K_Z" "$K_L" "$K_SPACE" "$K_Y"
+    wk_wait "$dir/old-then-new.wk" нет || failures+=("после хода: $WHY")
+    step_zone "$dir" new-back layout.toggle.side right "$([[ "$was" == true ]] && echo false || echo true)" "$K_SPACE" "$K_Y"
+  fi
+  close_panel "$dir" "$zp"
+  km_clean "$dir/end"
+  conclude "$item" "keymap bind layout.toggle.side «Space y»: query.keymap — navigation Space y и прежняя global Cmd-Alt-0, Space z l нет; подсказка which-key [Space] показывает продолжение y, подсказка [Space, z] — без l; ход Space z l, Space y — одна квитанция layout.toggle.side от key и одно переключение правой зоны, второй Space y вернул зону"
+}
+
+# Слоты: последовательность за лидером у цели с Cmd-сочетанием (layout.toggle.bottom), Cmd-сочетание у цели с
+# последовательностью за лидером (layout.toggle.navigator), цель с двумя умолчаниями navigation (panel.focus.left).
+item_bind_slot() {
+  local item=bind-slot dir="$run/bind-slot" was not zp
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  zone_panel "$dir" bottom bottom
+  zp="$ZP"
+  km_focus "$dir" start
+  if km_ok "$dir/leader" "Space y у layout.toggle.bottom" bind layout.toggle.bottom "Space y"; then
+    km_is "$dir/leader.stdout" 'join(",", sort(of("layout.toggle.bottom"))) eq "global|Cmd-j,navigation|Space y"' ||
+      failures+=("Space y у layout.toggle.bottom: $(km_text "$dir/leader.stdout" layout.toggle.bottom), ожидались global Cmd-j и navigation Space y")
+    was="$(zone_hidden "$dir/zone" bottom)"
+    [[ "$was" == true || "$was" == false ]] || fatal "$item: query.layout не прочитан"
+    not="$([[ "$was" == true ]] && echo false || echo true)"
+    step_zone "$dir" nav-cmd-j layout.toggle.bottom bottom "$was" "$K_J+command"
+    step_zone "$dir" nav-space-y layout.toggle.bottom bottom "$not" "$K_SPACE" "$K_Y"
+    if press "$dir" slash panel.filter "$K_SLASH" && wait_mode "$dir/slash.mode" input; then
+      step_zone "$dir" input-cmd-j layout.toggle.bottom bottom "$was" "$K_J+command"
+      wait_mode "$dir/input-cmd-j.mode" input || failures+=("Cmd-j из поля ввода: $WHY")
+      step_zone "$dir" input-cmd-j-back layout.toggle.bottom bottom "$not" "$K_J+command"
+      send "$dir" "$K_ESC"
+      wait_mode "$dir/esc.mode" navigation || fatal "$item: Esc не вернул Навигацию: $WHY"
+    else
+      failures+=("/ в панели: $WHY")
+    fi
+  fi
+  close_panel "$dir" "$zp"
+  km_clean "$dir/mid"
+  km_focus "$dir" mid
+  if km_ok "$dir/cmd" "Cmd-Alt-n у layout.toggle.navigator" bind layout.toggle.navigator Cmd-Alt-n; then
+    km_is "$dir/cmd.stdout" 'join(",", sort(of("layout.toggle.navigator"))) eq "global|Cmd-Alt-n,navigation|Space z h"' ||
+      failures+=("Cmd-Alt-n у layout.toggle.navigator: $(km_text "$dir/cmd.stdout" layout.toggle.navigator), ожидались global Cmd-Alt-n и navigation Space z h")
+    was="$(zone_hidden "$dir/nzone" navigator)"
+    [[ "$was" == true || "$was" == false ]] || fatal "$item: query.layout не прочитан"
+    not="$([[ "$was" == true ]] && echo false || echo true)"
+    step_zone "$dir" cmd0-then-new layout.toggle.navigator navigator "$was" "$K_ZERO+command" "$K_N+command+option"
+    step_zone "$dir" nav-space-z-h layout.toggle.navigator navigator "$not" "$K_SPACE" "$K_Z" "$K_H"
+    km_focus "$dir" input
+    if press "$dir" slash2 panel.filter "$K_SLASH" && wait_mode "$dir/slash2.mode" input; then
+      step_zone "$dir" input-new layout.toggle.navigator navigator "$was" "$K_N+command+option"
+      step_zone "$dir" input-new-back layout.toggle.navigator navigator "$not" "$K_N+command+option"
+      send "$dir" "$K_ESC"
+      wait_mode "$dir/esc2.mode" navigation || fatal "$item: Esc не вернул Навигацию: $WHY"
+    else
+      failures+=("/ в панели: $WHY")
+    fi
+  fi
+  km_clean "$dir/mid2"
+  km_focus "$dir" mid2
+  if km_ok "$dir/two" "Space y у panel.focus.left" bind panel.focus.left "Space y"; then
+    km_is "$dir/two.stdout" 'join(",", of("panel.focus.left")) eq "navigation|Space y" && !rows("navigation", "Ctrl-w h") && !rows("navigation", "h")' ||
+      failures+=("Space y у panel.focus.left: $(km_text "$dir/two.stdout" panel.focus.left), ожидалась только navigation Space y")
+    grep -qxF '"Ctrl-w h" = false' "$kfile" && grep -qxF '"h" = false' "$kfile" ||
+      failures+=("Space y у panel.focus.left: в keymap.toml нет строк false обоих умолчаний: $(tr '\n' '|' <"$kfile")")
+    send "$dir" "$K_W" control
+    wk_check "$dir" ctrl-w "[\"Ctrl-w\"]" h нет "Ctrl-w"
+    if chord "$dir" space-y panel.focus.left "$K_SPACE" - "$K_Y"; then
+      [[ "$OUTCOME" == ok ]] || failures+=("Space y: panel.focus.left отказало: $OUTCOME")
+    else
+      failures+=("Space y: $WHY")
+    fi
+  fi
+  km_clean "$dir/end"
+  km_focus "$dir" end
+  conclude "$item" "Space y у layout.toggle.bottom — навигационная привязка заменена, global Cmd-j прежняя и переключает нижнюю зону из Навигации и из поля фильтра (режим input), Space y тоже; Cmd-Alt-n у layout.toggle.navigator — global заменена (ход Cmd-0, Cmd-Alt-n — одна квитанция), Space z h из Навигации действует, Cmd-Alt-n действует из поля ввода; Space y у panel.focus.left — оба умолчания navigation (Ctrl-w h и h) сняты строками false, подсказка [Ctrl-w] без h, Space y — panel.focus.left от key"
+}
+
+# Занятая последовательность без --replace и с ним: Cmd-k у layout.equal при ручной [navigation] «Cmd-k x».
+item_bind_conflict_cli() {
+  local item=bind-conflict-cli dir="$run/bind-conflict-cli" want
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  km_focus "$dir" start
+  km_put "$dir/file" $'[navigation]\n"Cmd-k x" = "layout.only"\n'
+  km_reload "$dir/file-reload"
+  km_is "$dir/file-reload.stdout" '(rows("navigation", "Cmd-k x"))[0] eq "layout.only"' ||
+    fatal "условие пункта: ручная строка Cmd-k x не применена: $(oneline "$dir/file-reload.stdout")"
+  want="global|Cmd-k|palette.open,navigation|Cmd-k x|layout.only"
+  if km_refused "$dir/plain" "без --replace" keymap_conflict bind layout.equal Cmd-k; then
+    km_is "$dir/plain.stdout" "join(',', sort(conflicts())) eq '$want'" ||
+      failures+=("без --replace: набор конфликтов — $(jv "$dir/plain.stdout" error.details.effects.conflicts 2>/dev/null || echo нет), ожидался $want")
+    [[ "$(jv "$dir/plain.stdout" error.details.stale 2>/dev/null || echo нет)" == false ]] ||
+      failures+=("без --replace: stale не false")
+    [[ "$(jv "$dir/plain.stdout" error.details.effects.fingerprint 2>/dev/null || echo нет)" != нет ]] ||
+      failures+=("без --replace: в наборе нет отпечатка")
+  fi
+  if km_ok "$dir/replace" "--replace" bind layout.equal Cmd-k --replace; then
+    km_is "$dir/replace.stdout" '(rows("global", "Cmd-k"))[0] eq "layout.equal" && !rows("navigation", "Cmd-k x") && join(",", of("palette.open")) eq "navigation|Space Space"' ||
+      failures+=("--replace: $(km_text "$dir/replace.stdout" layout.equal); $(km_text "$dir/replace.stdout" palette.open)")
+    ! grep -qF 'Cmd-k x' "$kfile" || failures+=("--replace: строка Cmd-k x осталась в keymap.toml")
+    if press "$dir" cmd-k layout.equal "$K_K" command; then
+      :
+    else
+      failures+=("Cmd-k: $WHY")
+    fi
+  fi
+  km_clean "$dir/end"
+  conclude "$item" "ручная [navigation] «Cmd-k x» = layout.only; keymap bind layout.equal Cmd-k без --replace — keymap_conflict с набором global Cmd-k palette.open и navigation Cmd-k x layout.only, stale false, отпечаток, файл прежний; с --replace — Cmd-k у layout.equal, строка Cmd-k x удалена, у palette.open осталась Space Space; Cmd-k — квитанция layout.equal от key"
+}
+
+# Действующий Ctrl-\ цели mode.navigation: записи нет, оба перехода режима работают.
+item_bind_shared_exit() {
+  local item=bind-shared-exit dir="$run/bind-shared-exit" zp
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  km_focus "$dir" start
+  if km_ok "$dir/bind" "keymap bind" bind mode.navigation 'Ctrl-\'; then
+    km_is "$dir/bind.stdout" '!@{$r->{ok}{keymap_edit}{effects}{conflicts}} && !@{$r->{ok}{keymap_edit}{effects}{replaced}} && (rows("input", "Ctrl-\\"))[0] eq "mode.navigation" && (rows("navigation", "Ctrl-\\"))[0] eq "mode.toggle"' ||
+      failures+=("ответ: конфликты или снятия есть, либо Ctrl-\\ не у обеих целей: $(oneline "$dir/bind.stdout")")
+    [[ ! -e "$kfile" ]] || failures+=("keymap.toml создан: $(tr '\n' '|' <"$kfile")")
+    if press "$dir" slash panel.filter "$K_SLASH" && wait_mode "$dir/slash.mode" input; then
+      if press "$dir" exit mode.navigation "$K_BACKSLASH" control; then
+        [[ "$OUTCOME" == ok ]] || failures+=("Ctrl-\\ из Ввода: mode.navigation отказало: $OUTCOME")
+        wait_mode "$dir/exit.mode" navigation || failures+=("Ctrl-\\ из Ввода: $WHY")
+      else
+        failures+=("Ctrl-\\ из Ввода: $WHY")
+      fi
+      send "$dir" "$K_ESC"
+      wait_mode "$dir/esc.mode" navigation || fatal "$item: Esc не вернул Навигацию: $WHY"
+    else
+      failures+=("/ в панели: $WHY")
+    fi
+    # У панели настроек нет получателя Input, mode.toggle в ней не действует: переход Навигация → Ввод — в терминале.
+    zone_panel "$dir" term right
+    zp="$ZP"
+    core_cmd "$profile" "$dir/term-focus" panel focus "$zp" --all || fatal "$item: panel focus: $WHY"
+    ui_cmd "$profile" "$dir/term-nav" ui mode navigation || fatal "$item: ui mode navigation: $WHY"
+    wait_read "$dir/term-mode" "фокус у терминала $zp в режиме navigation" "ui mode get" focus_on "$zp" || fatal "$item: $WHY"
+    # Переход в Навигацию взводит аккорд выхода: следующий Ctrl-\ вернул бы пару без действия. Ожидание снимает j.
+    press "$dir" disarm panel.focus.down "$K_J" || failures+=("j в терминале: $WHY")
+    wait_read "$dir/disarm-mode" "фокус у терминала $zp в режиме navigation" "ui mode get" focus_on "$zp" ||
+      fatal "$item: $WHY"
+    if press "$dir" toggle mode.toggle "$K_BACKSLASH" control; then
+      [[ "$OUTCOME" == ok ]] || failures+=("Ctrl-\\ из Навигации: mode.toggle отказало: $OUTCOME")
+      wait_mode "$dir/toggle.mode" input || failures+=("Ctrl-\\ из Навигации: $WHY")
+    else
+      failures+=("Ctrl-\\ из Навигации: $WHY")
+    fi
+    ui_cmd "$profile" "$dir/term-back" ui mode navigation || fatal "$item: ui mode navigation: $WHY"
+    close_panel "$dir" "$zp"
+  fi
+  km_clean "$dir/end"
+  km_focus "$dir" end
+  conclude "$item" "keymap bind mode.navigation «Ctrl-\\»: ответ без конфликтов и снятий, keymap.toml не создан, Ctrl-\\ — mode.navigation в input и mode.toggle в navigation; в поле фильтра панели (/, режим input) Ctrl-\\ — квитанция mode.navigation от key, режим navigation; в терминале правой зоны (у панели настроек нет получателя Input) Ctrl-\\ из Навигации — квитанция mode.toggle от key, режим input"
+}
+
+# Ручная строка заменила умолчание Ctrl-w h; запись общего префикса Ctrl-w у layout.equal с заменой.
+item_bind_resurrect() {
+  local item=bind-resurrect dir="$run/bind-resurrect" extra missing
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  km_focus "$dir" start
+  km_put "$dir/file" $'[navigation]\n"Ctrl-w h" = "layout.only"\n'
+  km_reload "$dir/file-reload"
+  km_is "$dir/file-reload.stdout" '(rows("navigation", "Ctrl-w h"))[0] eq "layout.only"' ||
+    fatal "условие пункта: ручная строка Ctrl-w h не применена: $(oneline "$dir/file-reload.stdout")"
+  km_lines "$dir/file-reload.stdout" | grep -v '^navigation|Ctrl-w ' >"$dir/expected"
+  printf 'navigation|Ctrl-w|layout.equal|-|file\n' >>"$dir/expected"
+  LC_ALL=C sort -o "$dir/expected" "$dir/expected"
+  if km_ok "$dir/replace" "--replace" bind layout.equal Ctrl-w --replace; then
+    km_lines "$dir/replace.stdout" | LC_ALL=C sort >"$dir/after"
+    extra="$(LC_ALL=C comm -13 "$dir/expected" "$dir/after" | tr '\n' ';')"
+    missing="$(LC_ALL=C comm -23 "$dir/expected" "$dir/after" | tr '\n' ';')"
+    [[ -z "$extra$missing" ]] ||
+      failures+=("таблица после замены: лишние строки «${extra}», недостающие «${missing}»")
+    km_is "$dir/replace.stdout" '!rows("navigation", "Ctrl-w h")' ||
+      failures+=("скрытое умолчание Ctrl-w h вернулось: $(km_text "$dir/replace.stdout" panel.focus.left)")
+    if press "$dir" ctrl-w layout.equal "$K_W" control; then
+      :
+    else
+      failures+=("Ctrl-w: $WHY")
+    fi
+  fi
+  km_clean "$dir/end"
+  km_focus "$dir" end
+  conclude "$item" "ручная [navigation] «Ctrl-w h» = layout.only; keymap bind layout.equal Ctrl-w --replace: таблица после ответа — прежняя без привязок Ctrl-w … (в том числе Ctrl-w = самой цели и ручной Ctrl-w h), с navigation Ctrl-w layout.equal из file, остальные строки и источники прежние; умолчание Ctrl-w h panel.focus.left не вернулось; Ctrl-w — квитанция layout.equal от key"
+}
+
+# Снятие цели с умолчаниями в двух контекстах и привязкой из файла: layout.toggle.bottom.
+item_unbind_cli() {
+  local item=unbind-cli dir="$run/unbind-cli"
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  km_put "$dir/file" $'[navigation]\n"Space y" = "layout.toggle.bottom"\n'
+  km_reload "$dir/file-reload"
+  km_is "$dir/file-reload.stdout" 'join(",", sort(of("layout.toggle.bottom"))) eq "global|Cmd-j,navigation|Space y,navigation|Space z j"' ||
+    fatal "условие пункта: $(km_text "$dir/file-reload.stdout" layout.toggle.bottom)"
+  if km_ok "$dir/unbind" "keymap unbind" unbind layout.toggle.bottom; then
+    km_is "$dir/unbind.stdout" '!of("layout.toggle.bottom")' ||
+      failures+=("после снятия: $(km_text "$dir/unbind.stdout" layout.toggle.bottom)")
+    grep -qxF '"Cmd-j" = false' "$kfile" && grep -qxF '"Space z j" = false' "$kfile" ||
+      failures+=("в keymap.toml нет строк false обоих умолчаний: $(tr '\n' '|' <"$kfile")")
+    ! grep -qF '"Space y"' "$kfile" || failures+=("строка Space y осталась: $(tr '\n' '|' <"$kfile")")
+  fi
+  km_clean "$dir/end"
+  conclude "$item" "умолчания global Cmd-j и navigation Space z j, ручная navigation Space y; keymap unbind layout.toggle.bottom: строк цели в query.keymap нет, в keymap.toml «\"Cmd-j\" = false» и «\"Space z j\" = false», строки Space y нет"
+}
+
+# Файл с комментариями, чужой и неверной строкой и привязкой через <leader>: запись и снятие layout.zoom.
+KEEPS_TEXT='# Файл пункта bind-keeps-file: чужие байты остаются
+[global]
+# чужая строка
+"Cmd-Alt-p" = "palette.open" # хвост чужой строки
+
+[navigation]
+"Ctrl-w y" = "no.such.action"
+"<leader>y" = "layout.zoom"
+
+# хвост файла
+'
+# Файл без строк цели layout.zoom: строки с её действием и строка false её умолчания убраны.
+keeps_rest() {
+  grep -vF '"layout.zoom"' "$1" | grep -vxF '"Ctrl-w z" = false' || true
+}
+# Причины диагностики «вид:причина» через «;».
+km_reasons() {
+  /usr/bin/perl -MJSON::PP -e 'local $/; my $r = JSON::PP->new->utf8->decode(<STDIN>);
+    my $k = $r->{ok}{keymap} // $r->{ok}{keymap_edit}{keymap} // {};
+    binmode STDOUT, ":utf8";
+    print join(";", map { "$_->{kind}:$_->{reason}" } @{$k->{diagnostics} // []}), "\n"' <"$1" 2>/dev/null || echo "?"
+}
+item_bind_keeps_file() {
+  local item=bind-keeps-file dir="$run/bind-keeps-file" reasons got
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  km_put "$dir/file" "$KEEPS_TEXT"
+  km_reload "$dir/file-reload"
+  km_is "$dir/file-reload.stdout" '(rows("navigation", "Space y"))[0] eq "layout.zoom" && @{$k->{diagnostics}} == 1' ||
+    fatal "условие пункта: файл не применён: $(km_text "$dir/file-reload.stdout" layout.zoom)"
+  reasons="$(km_reasons "$dir/file-reload.stdout")"
+  keeps_rest "$dir/file.keymap.toml" >"$dir/rest.before"
+  if km_ok "$dir/bind" "keymap bind" bind layout.zoom "Space u"; then
+    km_is "$dir/bind.stdout" 'join(",", of("layout.zoom")) eq "navigation|Space u"' ||
+      failures+=("запись: $(km_text "$dir/bind.stdout" layout.zoom)")
+    cp "$kfile" "$dir/bind.keymap.toml"
+    keeps_rest "$kfile" >"$dir/rest.bind"
+    cmp -s "$dir/rest.before" "$dir/rest.bind" ||
+      failures+=("запись: чужие байты изменились: $(diff "$dir/rest.before" "$dir/rest.bind" | tr '\n' '|' | cut -c 1-300)")
+    grep -qxF '"Space u" = "layout.zoom"' "$kfile" && grep -qxF '"Ctrl-w z" = false' "$kfile" &&
+      ! grep -qF '<leader>y' "$kfile" ||
+      failures+=("запись: строки цели не те: $(tr '\n' '|' <"$kfile")")
+    got="$(km_reasons "$dir/bind.stdout")"
+    [[ "$got" == "$reasons" ]] || failures+=("запись: диагностика «${got}», была «${reasons}»")
+  fi
+  if km_ok "$dir/unbind" "keymap unbind" unbind layout.zoom; then
+    km_is "$dir/unbind.stdout" '!of("layout.zoom")' || failures+=("снятие: $(km_text "$dir/unbind.stdout" layout.zoom)")
+    cp "$kfile" "$dir/unbind.keymap.toml"
+    keeps_rest "$kfile" >"$dir/rest.unbind"
+    cmp -s "$dir/rest.before" "$dir/rest.unbind" ||
+      failures+=("снятие: чужие байты изменились: $(diff "$dir/rest.before" "$dir/rest.unbind" | tr '\n' '|' | cut -c 1-300)")
+    ! grep -qF '"Space u"' "$kfile" && grep -qxF '"Ctrl-w z" = false' "$kfile" ||
+      failures+=("снятие: строки цели не те: $(tr '\n' '|' <"$kfile")")
+    got="$(km_reasons "$dir/unbind.stdout")"
+    [[ "$got" == "$reasons" ]] || failures+=("снятие: диагностика «${got}», была «${reasons}»")
+  fi
+  km_clean "$dir/end"
+  conclude "$item" "файл с комментариями, чужой строкой Cmd-Alt-p, неверной Ctrl-w y и «<leader>y» = layout.zoom: keymap bind layout.zoom «Space u» и keymap unbind layout.zoom меняют только строки цели (<leader>y удалена, «\"Ctrl-w z\" = false» и «\"Space u\"» дописаны, затем Space u удалена), остальные байты файла после каждой правки прежние, диагностика неверной строки — прежние вид и причина ($reasons)"
+}
+
+# Нечитаемый keymap.toml и keymap bind: отказ keymap_unreadable, файл и таблица прежние. Часть sheet — задача 26.
+item_bind_unreadable() {
+  local item=bind-unreadable dir="$run/bind-unreadable" before
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  before="$(km_canon "$dir/start.clean.stdout")"
+  km_put "$dir/bad" $'[global\n"Cmd-Alt-y" = "layout.zoom"\n'
+  km_reload "$dir/bad-reload"
+  km_is "$dir/bad-reload.stdout" '@{$k->{diagnostics}} == 1 && $k->{diagnostics}[0]{kind} eq "unreadable"' ||
+    fatal "условие пункта: нет диагностики unreadable: $(oneline "$dir/bad-reload.stdout")"
+  [[ "$(km_canon "$dir/bad-reload.stdout")" == "$before" ]] ||
+    failures+=("нечитаемый файл изменил версию или строки таблицы")
+  km_refused "$dir/bind" "keymap bind" keymap_unreadable bind layout.zoom Cmd-Alt-z || true
+  km_cmd "$dir/after" list
+  [[ "$(km_canon "$dir/after.stdout")" == "$before" ]] || failures+=("после отказа версия или строки таблицы изменились")
+  km_clean "$dir/end"
+  conclude "$item" "часть CLI: нечитаемый keymap.toml — диагностика unreadable, версия и строки query.keymap прежние; keymap bind layout.zoom Cmd-Alt-z — код 1 и отказ keymap_unreadable, байты файла и таблица прежние; часть sheet добавляет задача 26 плана keymap-editor"
+}
+
+# Подтверждение с прежним отпечатком после правки руками: stale_case <имя> <текст файла> <записано|устарело>
+# [последовательность]. Отказ берётся заново на таблице по умолчанию перед каждой правкой.
+stale_case() {
+  local name="$1" text="$2" want="$3" seq="${4:-Cmd-k}" p="$dir/$1" fp fresh
+  km_clean "$p-start"
+  if ! km_refused "$p-refused" "$name: отказ" keymap_conflict bind layout.equal "$seq"; then
+    return 0
+  fi
+  fp="$(jv "$p-refused.stdout" error.details.effects.fingerprint 2>/dev/null || echo нет)"
+  [[ "$fp" != нет ]] || {
+    failures+=("$name: в отказе нет отпечатка")
+    return 0
+  }
+  km_put "$p-edit" "$text"
+  if [[ "$want" == записано ]]; then
+    if km_ok "$p-confirm" "$name: подтверждение" bind layout.equal "$seq" --replace --base "$fp"; then
+      [[ "$(jv "$p-confirm.stdout" ok.keymap_edit.effects.fingerprint)" == "$fp" ]] ||
+        failures+=("$name: отпечаток записанного набора не прежний")
+      km_is "$p-confirm.stdout" "(rows('global', '$seq'))[0] eq 'layout.equal'" ||
+        failures+=("$name: после подтверждения $(km_text "$p-confirm.stdout" layout.equal)")
+    fi
+  elif km_refused "$p-confirm" "$name: подтверждение" keymap_conflict bind layout.equal "$seq" --replace --base "$fp"; then
+    fresh="$(jv "$p-confirm.stdout" error.details.effects.fingerprint 2>/dev/null || echo нет)"
+    [[ "$(jv "$p-confirm.stdout" error.details.stale 2>/dev/null || echo нет)" == true ]] ||
+      failures+=("$name: отказ без stale true")
+    [[ "$fresh" != нет && "$fresh" != "$fp" ]] || failures+=("$name: новый набор без нового отпечатка ($fresh)")
+  fi
+  SEEN="${SEEN:+$SEEN, }$name — $want"
+}
+item_bind_stale() {
+  local item=bind-stale dir="$run/bind-stale"
+  failures=()
+  SEEN=""
+  log "== $item"
+  stale_case comment $'# правка руками: только комментарий\n' записано
+  stale_case other-slot $'[navigation]\n"Space y" = "layout.equal"\n' записано
+  stale_case leader-explicit $'leader = "Ctrl-a"\n' записано
+  stale_case replaced-slot $'[global]\n"Cmd-Alt-e" = "layout.equal"\n' устарело
+  stale_case foreign $'[navigation]\n"Cmd-k x" = "layout.only"\n' устарело
+  stale_case leader-sequence $'leader = "Ctrl-a"\n' устарело '<leader><leader>'
+  km_clean "$dir/end"
+  conclude "$item" "отказ keymap_conflict с отпечатком (layout.equal Cmd-k на таблице по умолчанию, у последнего — <leader><leader>), правка руками, keymap bind --replace --base <прежний отпечаток>: $SEEN; записанное подтверждение несёт прежний отпечаток, устаревшее — keymap_conflict со stale true и новым отпечатком, файл не изменён"
+}
+
+# Возврат к умолчанию: layout.zoom на Space u, затем Ctrl-w z.
+item_bind_default() {
+  local item=bind-default dir="$run/bind-default"
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  if km_ok "$dir/away" "Space u" bind layout.zoom "Space u" &&
+    km_ok "$dir/back" "Ctrl-w z" bind layout.zoom "Ctrl-w z"; then
+    km_is "$dir/back.stdout" 'join(",", of("layout.zoom")) eq "navigation|Ctrl-w z" && (grep { $_->{sequence} eq "Ctrl-w z" && $_->{source} eq "default" } @{$k->{bindings}})' ||
+      failures+=("после возврата: $(km_text "$dir/back.stdout" layout.zoom)")
+    if [[ -e "$kfile" ]] && grep -qF 'layout.zoom' "$kfile"; then
+      failures+=("в keymap.toml осталась строка цели: $(tr '\n' '|' <"$kfile")")
+    fi
+    if [[ -e "$kfile" ]] && grep -qF '"Ctrl-w z"' "$kfile"; then
+      failures+=("в keymap.toml осталась строка Ctrl-w z: $(tr '\n' '|' <"$kfile")")
+    fi
+  fi
+  km_clean "$dir/end"
+  conclude "$item" "keymap bind layout.zoom «Space u», затем «Ctrl-w z»: цель снова с одним умолчанием navigation Ctrl-w z из default, в keymap.toml нет строк layout.zoom и строки «\"Ctrl-w z\" = false»"
+}
+
+# Снятие palette.open при ручной [global] «Cmd-k» = history.forward: Cmd-k не трогается.
+item_unbind_masked() {
+  local item=unbind-masked dir="$run/unbind-masked"
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  km_focus "$dir" start
+  km_put "$dir/file" $'[global]\n"Cmd-k" = "history.forward"\n'
+  km_reload "$dir/file-reload"
+  km_is "$dir/file-reload.stdout" '(rows("global", "Cmd-k"))[0] eq "history.forward"' ||
+    fatal "условие пункта: ручная строка Cmd-k не применена: $(oneline "$dir/file-reload.stdout")"
+  if km_ok "$dir/unbind" "keymap unbind" unbind palette.open; then
+    km_is "$dir/unbind.stdout" '!of("palette.open") && (rows("global", "Cmd-k"))[0] eq "history.forward" && !rows("navigation", "Space Space")' ||
+      failures+=("после снятия: $(km_text "$dir/unbind.stdout" palette.open); Cmd-k — $(km_text "$dir/unbind.stdout" history.forward)")
+    ! grep -qxF '"Cmd-k" = false' "$kfile" || failures+=("в keymap.toml строка «\"Cmd-k\" = false»")
+    grep -qxF '"Cmd-k" = "history.forward"' "$kfile" || failures+=("ручная строка Cmd-k изменена: $(tr '\n' '|' <"$kfile")")
+    send "$dir" "$K_SPACE"
+    wk_check "$dir" space "[\"Space\"]" Space нет "Space"
+    if press "$dir" cmd-k history.forward "$K_K" command; then
+      :
+    else
+      failures+=("Cmd-k: $WHY")
+    fi
+  fi
+  km_clean "$dir/end"
+  km_focus "$dir" end
+  conclude "$item" "ручная [global] «Cmd-k» = history.forward; keymap unbind palette.open: строк palette.open нет, Cmd-k — history.forward, строки «\"Cmd-k\" = false» нет, ручная строка прежняя; подсказка [Space] без продолжения Space; Cmd-k — квитанция history.forward от key"
+}
+
+# Своя привязка-препятствие: ручная [navigation] «Cmd-g» = palette.open, запись «Cmd-g x» той же цели.
+item_bind_own_prefix() {
+  local item=bind-own-prefix dir="$run/bind-own-prefix" n
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  km_focus "$dir" start
+  km_put "$dir/file" $'[navigation]\n"Cmd-g" = "palette.open"\n'
+  km_reload "$dir/file-reload"
+  km_is "$dir/file-reload.stdout" '(rows("navigation", "Cmd-g"))[0] eq "palette.open"' ||
+    fatal "условие пункта: ручная строка Cmd-g не применена: $(oneline "$dir/file-reload.stdout")"
+  if km_refused "$dir/plain" "без --replace" keymap_conflict bind palette.open "Cmd-g x"; then
+    jv "$dir/plain.stdout" 'error.details.effects.conflicts[sequence=Cmd-g]' >"$dir/own" 2>/dev/null || true
+    [[ "$(jv "$dir/plain.stdout" 'error.details.effects.conflicts[sequence=Cmd-g].context' 2>/dev/null || echo нет)" == navigation &&
+      "$(jv "$dir/plain.stdout" 'error.details.effects.conflicts[sequence=Cmd-g].own' 2>/dev/null || echo нет)" == true ]] ||
+      failures+=("без --replace: набор не называет свою привязку navigation Cmd-g: $(jv "$dir/plain.stdout" error.details.effects.conflicts 2>/dev/null || echo нет)")
+  fi
+  if km_ok "$dir/replace" "--replace" bind palette.open "Cmd-g x" --replace; then
+    km_is "$dir/replace.stdout" '(rows("global", "Cmd-g x"))[0] eq "palette.open" && !rows("navigation", "Cmd-g")' ||
+      failures+=("--replace: $(km_text "$dir/replace.stdout" palette.open)")
+    mark_receipts "$dir/keys.before"
+    send "$dir" "$K_G" command
+    wk_wait "$dir/cmd-g.wk" '["Cmd-g"]' || failures+=("Cmd-g: $WHY")
+    n="$(action_count "$dir/cmd-g.count" palette.open)"
+    [[ "$n" == 0 ]] || failures+=("Cmd-g: квитанций palette.open — $n до x")
+    send "$dir" "$K_X"
+    if wait_read "$dir/x.overlay" "палитра открыта" "ui overlay" overlay_kind palette; then
+      n="$(action_count "$dir/x.count" palette.open)"
+      [[ "$n" == 1 ]] || failures+=("Cmd-g x: квитанций palette.open от key — $n, ожидалась одна")
+    else
+      failures+=("Cmd-g x: $WHY")
+    fi
+    send "$dir" "$K_ESC"
+    wait_read "$dir/esc.overlay" "наложения нет" "ui overlay" overlay_kind null || fatal "$item: Esc не закрыл палитру: $WHY"
+  fi
+  km_clean "$dir/end"
+  km_focus "$dir" end
+  conclude "$item" "ручная [navigation] «Cmd-g» = palette.open; keymap bind palette.open «Cmd-g x» — keymap_conflict, набор называет свою (own) привязку navigation Cmd-g; с --replace — global Cmd-g x, строки navigation Cmd-g нет; Cmd-g — подсказка [Cmd-g] без квитанции, x — палитра открыта, одна квитанция palette.open от key; Esc закрыл палитру"
+}
+# Вид наложения ui.overlay: overlay_kind <вид|null> <файл>.
+overlay_kind() {
+  [[ "$(jv "$2" ok.ui.overlay.kind 2>/dev/null || echo нет)" == "$1" ]]
+}
+
+# Поле дерева tree --all на любой глубине: active — active_workspace, first — id первого воркспейса списка workspaces.
+tree_field() {
+  /usr/bin/perl -MJSON::PP -e 'my $want = shift; local $/; my $v = JSON::PP->new->utf8->decode(<STDIN>);
+    my @q = ($v);
+    while (@q) {
+      my $n = shift @q;
+      if (ref $n eq "HASH") {
+        if ($want eq "active" && defined $n->{active_workspace} && !ref $n->{active_workspace}) { print "$n->{active_workspace}\n"; exit 0 }
+        if ($want eq "first" && ref $n->{workspaces} eq "ARRAY" && @{$n->{workspaces}}) {
+          my $w = $n->{workspaces}[0]; print((ref $w eq "HASH" ? $w->{id} : $w), "\n"); exit 0 }
+        push @q, values %$n;
+      } elsif (ref $n eq "ARRAY") { push @q, @$n }
+    }
+    print "нет\n"' "$2" <"$1" 2>/dev/null || echo нет
+}
+tree_active() {
+  [[ "$(tree_field "$2" active)" == "$1" ]]
+}
+
+# Привязка вне редактора: Cmd-1 и ручная привязка с args вне таблицы; при пустом keymap.toml — свободная Space q.
+item_bind_foreign() {
+  local item=bind-foreign dir="$run/bind-foreign" flag first start
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  km_focus "$dir" start
+  for flag in "" --replace; do
+    if km_refused "$dir/cmd1$flag" "Cmd-1 $flag" keymap_foreign_binding bind layout.equal Cmd-1 $flag; then
+      [[ "$(jv "$dir/cmd1$flag.stdout" error.details.binding.action 2>/dev/null || echo нет)|$(jv "$dir/cmd1$flag.stdout" error.details.binding.args.index 2>/dev/null || echo нет)|$(jv "$dir/cmd1$flag.stdout" error.details.binding.context 2>/dev/null || echo нет)" == "workspace.focus.index|1|global" ]] ||
+        failures+=("Cmd-1 $flag: привязка отказа — $(jv "$dir/cmd1$flag.stdout" error.details.binding 2>/dev/null || echo нет)")
+    fi
+  done
+  km_put "$dir/file" $'[navigation]\n"Space y" = { action = "workspace.focus.index", args = { index = 2 } }\n'
+  km_reload "$dir/file-reload"
+  km_is "$dir/file-reload.stdout" '(rows("navigation", "Space y"))[0] eq "workspace.focus.index"' ||
+    fatal "условие пункта: ручная строка Space y не применена: $(oneline "$dir/file-reload.stdout")"
+  for flag in "" --replace; do
+    if km_refused "$dir/args$flag" "Space y $flag" keymap_foreign_binding bind layout.equal "Space y" $flag; then
+      [[ "$(jv "$dir/args$flag.stdout" error.details.binding.action 2>/dev/null || echo нет)|$(jv "$dir/args$flag.stdout" error.details.binding.args.index 2>/dev/null || echo нет)|$(jv "$dir/args$flag.stdout" error.details.binding.context 2>/dev/null || echo нет)" == "workspace.focus.index|2|navigation" ]] ||
+        failures+=("Space y $flag: привязка отказа — $(jv "$dir/args$flag.stdout" error.details.binding 2>/dev/null || echo нет)")
+    fi
+  done
+  km_clean "$dir/mid"
+  ctl "$profile" "$dir/tree" --json tree --all || fatal "$item: tree не прочитан"
+  first="$(tree_field "$dir/tree.stdout" first)"
+  [[ -n "$first" && "$first" != нет ]] || fatal "$item: в tree нет воркспейсов: $(oneline "$dir/tree.stdout")"
+  start="$ws"
+  [[ "$first" != "$ws" ]] || start="$ws2"
+  core_cmd "$profile" "$dir/ws-start" workspace focus --target "$start" --all || fatal "$item: $WHY"
+  wait_read "$dir/ws-start-tree" "активен $start" "tree --all" tree_active "$start" || fatal "$item: $WHY"
+  if press "$dir" cmd-1 workspace.focus.index "$K_ONE" command; then
+    [[ "$OUTCOME" == ok ]] || failures+=("Cmd-1: workspace.focus.index отказало: $OUTCOME")
+    wait_read "$dir/cmd-1-tree" "активен первый воркспейс $first" "tree --all" tree_active "$first" ||
+      failures+=("Cmd-1: $WHY")
+  else
+    failures+=("Cmd-1: $WHY")
+  fi
+  core_cmd "$profile" "$dir/ws-back" workspace focus --target "$ws" --all || fatal "$item: $WHY"
+  wait_read "$dir/ws-back-tree" "активен $ws" "tree --all" tree_active "$ws" || fatal "$item: $WHY"
+  : >"$kfile"
+  if km_ok "$dir/empty" "Space q при пустом keymap.toml" bind layout.equal "Space q"; then
+    grep -qxF '"Space q" = "layout.equal"' "$kfile" || failures+=("Space q: строки нет в keymap.toml: $(tr '\n' '|' <"$kfile")")
+    km_is "$dir/empty.stdout" '(rows("navigation", "Space q"))[0] eq "layout.equal"' ||
+      failures+=("Space q: $(km_text "$dir/empty.stdout" layout.equal)")
+  fi
+  km_clean "$dir/end"
+  km_focus "$dir" end
+  conclude "$item" "keymap bind layout.equal Cmd-1 с --replace и без — keymap_foreign_binding с привязкой global Cmd-1 workspace.focus.index {index: 1}; ручная navigation «Space y» = workspace.focus.index {index: 2}: запись Space y с --replace и без — keymap_foreign_binding с этой привязкой; файл каждый раз прежний; Cmd-1 из другого воркспейса — квитанция workspace.focus.index от key без отказа, активен первый воркспейс tree; при пустом keymap.toml запись Space q прошла"
+}
+
 prepare
 preconditions
 setup_main
@@ -2841,6 +3715,20 @@ item_appearance
 item_filter
 item_restore
 item_zones
+item_bind_cli_menu
+item_bind_cli_leader
+item_bind_slot
+item_bind_conflict_cli
+item_bind_shared_exit
+item_bind_resurrect
+item_bind_own_prefix
+item_bind_foreign
+item_unbind_cli
+item_unbind_masked
+item_bind_keeps_file
+item_bind_unreadable
+item_bind_stale
+item_bind_default
 item_config_cli
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"

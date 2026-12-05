@@ -368,9 +368,22 @@
 **Files:**
 - Modify: `scripts/e2e/settings.sh`
 
-- [ ] пункты `bind-cli-menu`, `bind-cli-leader`, `bind-slot`, `bind-conflict-cli`, `bind-shared-exit`, `bind-resurrect`, `bind-own-prefix`, `bind-foreign`
-- [ ] пункты `unbind-cli`, `unbind-masked`, `bind-keeps-file`, `bind-unreadable` (часть CLI), `bind-stale`, `bind-default`
-- [ ] прогон `settings.sh`: пункты задачи `pass`
+- [x] пункты `bind-cli-menu`, `bind-cli-leader`, `bind-slot`, `bind-conflict-cli`, `bind-shared-exit`, `bind-resurrect`, `bind-own-prefix`, `bind-foreign` — функции `item_bind_*` в `scripts/e2e/settings.sh`, между `zones` и `config-cli`
+- [x] пункты `unbind-cli`, `unbind-masked`, `bind-keeps-file`, `bind-unreadable` (часть CLI), `bind-stale`, `bind-default`
+- [x] прогон `settings.sh`: 13 из 14 пунктов задачи `pass`, все 21 перенятый `pass`; `bind-shared-exit` — `fail` на переходе Навигация → Ввод, остаток — задача 7.1 ([журнал](journal/20261203-keymap-editor.md#task-7))
+- [x] рубеж `make check-fast PKGS="shellio-e2e"`
+- ⚠️ AeroSpace запущен (pid 46478), исполнитель его не выключает: прогон — копия сценария с `WINDOW_MANAGERS=(NoSuchWindowManager)` под `with-latin-input.sh`, как в плане `settings-panel` ([журнал](journal/20261203-keymap-editor.md#task-7))
+- ⚠️ Переключения зон в пунктах судятся на зоне с терминалом: у пустой зоны `layout.toggle.*` отказывает `invalid_argument`, переключения не видно ([журнал](journal/20261203-keymap-editor.md#task-7))
+
+### Task 7.1: ➕ Запись keymap (этап 2): переход `mode.toggle` пункта `bind-shared-exit`
+
+Передача: в `bind-shared-exit` запись, файл и Ctrl-\ из поля фильтра (`mode.navigation` от key) проходят; не проходит Ctrl-\ из Навигации — у панели настроек и у терминала `ui.mode` даёт `receiver: null`, без получателя `Input` маршрутизатор `mode.toggle` не исполняет и квитанции не пишет (`apps/shellio/src/key_router.rs:88`). Нужна панель с получателем `Input` в продуктовом бандле или другой свидетель перехода.
+
+**Files:**
+- Modify: `scripts/e2e/settings.sh`
+
+- [ ] переход Навигация → Ввод по Ctrl-\ (`mode.toggle`) в `bind-shared-exit` на панели с получателем `Input`
+- [ ] прогон `settings.sh`: все 14 пунктов записи `keymap.toml` `pass`
 - [ ] рубеж `make check-fast PKGS="shellio-e2e"`
 
 ### Task 8: Рубеж поверхности «Запись keymap.toml»
