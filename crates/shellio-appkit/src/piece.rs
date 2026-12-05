@@ -7,6 +7,7 @@ use objc2::rc;
 use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize};
 
+use crate::banner::Banner;
 use crate::calibration::CalibrationSheet;
 use crate::caption::Caption;
 use crate::chip::Chip;
@@ -73,6 +74,7 @@ pub enum Piece<'a> {
     Radio(&'a Radio),
     Chip(&'a Chip),
     Caption(&'a Caption),
+    Banner(&'a Banner),
 }
 
 impl Piece<'_> {
@@ -110,6 +112,7 @@ impl Piece<'_> {
             Piece::Radio(radio) => radio.ns_view(),
             Piece::Chip(chip) => chip.ns_view(),
             Piece::Caption(caption) => caption.ns_view(),
+            Piece::Banner(banner) => banner.ns_view(),
         }
     }
 }
@@ -303,6 +306,12 @@ impl<'a> From<&'a Chip> for Piece<'a> {
 impl<'a> From<&'a Caption> for Piece<'a> {
     fn from(caption: &'a Caption) -> Self {
         Piece::Caption(caption)
+    }
+}
+
+impl<'a> From<&'a Banner> for Piece<'a> {
+    fn from(banner: &'a Banner) -> Self {
+        Piece::Banner(banner)
     }
 }
 

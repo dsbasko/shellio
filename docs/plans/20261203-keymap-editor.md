@@ -414,13 +414,26 @@
 - Create: `crates/shellio-appkit/src/banner.rs`
 - Modify: `crates/shellio-appkit/src/lib.rs`, `crates/shellio-appkit/src/item_list.rs`, `crates/shellio-appkit/src/key_badge.rs`, `apps/shellio/src/gallery.rs`, `apps/shellio/src/gallery_ui.rs`, `crates/shellio-conformance/src/keys.rs`
 
-- [ ] `Banner` по `prototype/css/app.css:282`–`:290` на токенах темы: тона `info`, `ok`, `wait`, `err`, значок тона, заголовок, текст, кнопки справа; AX-роль и текст
-- [ ] правая часть строки `ItemList` по правилу «Плашки клавиш в строке»: плашки клавиш слотов или «Не назначено», обрезка по правилу «Плашки клавиш в узкой строке»; вид существующих списков не меняется
-- [ ] узлы `ui.inspect` и шаблоны ключей баннера и плашек строки; страница галереи в обеих темах
-- [ ] тесты раскладки, узлов чтения и ключей; тон строки с плашками в покое, под указателем и выбранной
-- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio-conformance shellio"` с пакетами плагинов-потребителей `ItemRow`
+- [x] `Banner` по `prototype/css/app.css:282`–`:290` на токенах темы: тона `info`, `ok`, `wait`, `err`, значок тона, заголовок, текст, кнопки справа; AX-роль и текст — `Banner`, `BannerState`, `BannerTone`, `banner_layout` в `crates/shellio-appkit/src/banner.rs`
+- [x] правая часть строки `ItemList` по правилу «Плашки клавиш в строке»: плашки клавиш слотов или «Не назначено», обрезка по правилу «Плашки клавиш в узкой строке»; вид существующих списков не меняется — поле `ItemRow::keys`, `ItemKeys::of`
+- [x] узлы `ui.inspect` и шаблоны ключей баннера и плашек строки; страница галереи в обеих темах — участок `Layout::keys` подложки с фокусом галереи построен, дымовой прогон бандла в обеих темах — задача 10.1
+- [x] тесты раскладки, узлов чтения и ключей; тон строки с плашками в покое, под указателем и выбранной
+- [x] рубеж `make check-fast PKGS="shellio-appkit shellio-conformance shellio"` с пакетами плагинов-потребителей `ItemRow` — `plugin-settings plugin-projects`, код 0, 1288 тестов
+- ⚠️ Плашки строки получают ключи `<строка>.key` или `<строка>.key.<n>` по правилу `K.kbd` подряд через все слоты; часть справа с одними плашками ключа не несёт, «Не назначено» — текст `.trail`; соседние плашки через 9 (`gap` 6 и `kbd + kbd` 3) ([журнал](journal/20261203-keymap-editor.md#task-10))
+- ⚠️ Страница галереи — участок под контролами подложки с фокусом, а не новая страница: новая страница меняла бы провод ([журнал](journal/20261203-keymap-editor.md#task-10))
+- ⚠️ Кнопки баннера фокус клавиатуры не берут (`PushButton::with_focus(…, false)`, как кнопки строки крошек), заголовок и текст — элементы доступности ([журнал](journal/20261203-keymap-editor.md#task-10))
+
+### Task 10.1: ➕ Компоненты (этап 3): дымовой прогон галереи с баннером и плашками строки
+
+Передача: вид `Banner` и плашки строки `ItemList` собраны и покрыты чистыми тестами, но на экране не запускались; участок — `gallery.banner.ok`, `gallery.banner.err`, `gallery.keys` в подложке с фокусом.
+
+- [ ] `make bundle`, галерея с временным `SHELLIO_STATE_DIR` в светлой и тёмной темах: `ui inspect` называет у баннеров значок, заголовок, текст и кнопку, заливку тона и высоты 51 и 35, у строк `gallery.keys` узлы `KeyBadge` (`⌘K`, `Space`, `Space`; `Ctrl`, `v`) и текст «Не назначено» части справа; низ списка выше y 456 подложки; перестройка галереи освобождает прежнее дерево
+- [ ] найденное расхождение устраняется в продукте этой задачей
+- [ ] рубеж `make check-fast PKGS="shellio-appkit shellio"`
 
 ### Task 11: Мера сверки (этап 3): линия и маска под тенью наложения
+
+Передача: баннер — `shellio_appkit::Banner` (`BannerState { tone, title, text, actions: Vec<BarButton> }`, `height(width)`, `inspect_keyed`), ключи `…body.banner.*` и `sheet.body.content.banner.*`; клавиши строки — `ItemRow::keys: Option<ItemKeys>` (`ItemKeys::of(последовательности)`, пусто — «Не назначено»), ключи `…body.row.<n>.key[.<n>]`.
 
 **Files:**
 - Modify: `crates/shellio-appkit/src/components/tab_strip/view.rs`, `crates/shellio-appkit/src/inspect.rs`, `apps/shellio/src/layout_ui.rs`, `crates/shellio-e2e/src/conform.rs`, `crates/shellio-e2e/src/underline.rs`, `crates/shellio-conformance/src/fields.rs`, `crates/shellio-e2e/tests/conform.rs`, `docs/adr/0037-prototype-conformance.md`
@@ -510,6 +523,8 @@
 - [ ] рубеж `make check-fast PKGS="plugin-settings shellio-appkit"`
 
 ### Task 19: Раздел «Клавиши» (этап 4): видимый срез центра
+
+Передача: `data-ck` строк раздела в прототипе — по правилу задачи 10: плашки `row.<n>.key` или `row.<n>.key.<n>` подряд через все слоты, часть справа с плашками без ключа (`trailCk: false`), «Не назначено» — текст `row.<n>.trail`; баннер — `body.banner` с `.icon`, `.title`, `.text`, `.action.<n>`.
 
 **Files:**
 - Modify: `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `prototype/js/core/kit.js`, `prototype/js/core/commands.js`, `prototype/js/conformance.js`, `conformance/registry.toml`

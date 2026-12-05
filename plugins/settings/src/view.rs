@@ -421,6 +421,7 @@ fn item_row(row: &Row) -> ItemRow {
             Control::Toggle(on) => ItemControl::Toggle(on),
             Control::Radio(on) => ItemControl::Radio(on),
         }),
+        keys: None,
     }
 }
 
@@ -506,6 +507,7 @@ impl Face {
                     actions: Vec::new(),
                     dim: false,
                     control: None,
+                    keys: None,
                 })
                 .collect(),
             selected: self
@@ -577,6 +579,7 @@ pub fn preview_state() -> ItemListState {
             actions: Vec::new(),
             dim: false,
             control: None,
+            keys: None,
         }],
         selected: Some(PREVIEW_ID.to_owned()),
         height: RowHeight {

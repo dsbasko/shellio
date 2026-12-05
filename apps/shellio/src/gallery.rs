@@ -67,6 +67,10 @@ pub mod ids {
     /// Переключатели выключенный и включённый, радио-кнопки невыбранная и выбранная.
     pub const TOGGLES: [&str; 2] = ["gallery.toggle.off", "gallery.toggle.on"];
     pub const RADIOS: [&str; 2] = ["gallery.radio.off", "gallery.radio.on"];
+    /// Баннеры «Сохранено» с текстом и кнопкой и «Сочетание не записано» одним заголовком.
+    pub const BANNERS: [&str; 2] = ["gallery.banner.ok", "gallery.banner.err"];
+    /// Список строк с плашками клавиш слотов и «Не назначено».
+    pub const KEYS: &str = "gallery.keys";
 
     /// Идентификатор полосы вкладок.
     pub const fn strip(strip: shellio_control::GalleryStrip) -> &'static str {
@@ -973,6 +977,11 @@ pub const LIST_VISIBLE: f64 = 16.0;
 pub const CONTROLS_HEIGHT: f64 = 18.0 + CONTROLS_GAP + 20.0;
 /// Зазор между контролами участка по обеим осям.
 pub const CONTROLS_GAP: f64 = 8.0;
+/// Строки списка участка клавиш.
+pub const KEY_ROWS: usize = 3;
+/// Участок клавиш под контролами: баннер с текстом и кнопкой (8 + 18 + 16 + 8 + линия 1), зазор,
+/// баннер одним заголовком (8 + 18 + 8 + 1), зазор и [`KEY_ROWS`] строк списка высотой 26.
+pub const KEYS_HEIGHT: f64 = 51.0 + CONTROLS_GAP + 35.0 + CONTROLS_GAP + KEY_ROWS as f64 * 26.0;
 
 /// Раскладка галереи в содержимом окна. Маркер, подложки и полосы `half` и `wide` — в
 /// координатах содержимого, поле, кнопка «…», полосы `side` и `center` и приёмник ввода — в
@@ -988,6 +997,8 @@ pub struct Layout {
     pub input: Rect,
     /// Переключатели, радио-кнопки и плашки под приёмником ввода.
     pub controls: Rect,
+    /// Баннеры и строки с плашками клавиш под контролами.
+    pub keys: Rect,
     /// Полосы вкладок в порядке [`GalleryStrip::ALL`].
     pub strips: [Rect; 4],
     /// Список и дерево в координатах подложки без фокуса.
@@ -1047,6 +1058,7 @@ pub fn layout(
     let center = Rect::new(PAD, side.bottom() + PAD, STRIP_NARROW, tabbar);
     let input = Rect::new(PAD, center.bottom() + PAD, FIELD_WIDTH, INPUT_HEIGHT);
     let controls = Rect::new(PAD, input.bottom() + PAD, STRIP_NARROW, CONTROLS_HEIGHT);
+    let keys = Rect::new(PAD, controls.bottom() + PAD, STRIP_NARROW, KEYS_HEIGHT);
     let wide = Rect::new(focus.x, focus.bottom() + PAD, STRIP_WIDE, tabbar);
     let half = Rect::new(focus.x, wide.bottom() + PAD, STRIP_HALF, tabbar);
     let list = Rect::new(PAD, PAD, LIST_WIDTH, LIST_VISIBLE * row);
@@ -1065,6 +1077,7 @@ pub fn layout(
         menu,
         input,
         controls,
+        keys,
         strips: [side, center, half, wide],
         list,
         tree,
@@ -1547,10 +1560,38 @@ mod tests {
         let ids: BTreeSet<&str> = ids::TOGGLES
             .iter()
             .chain(&ids::RADIOS)
+            .chain(&ids::BANNERS)
             .copied()
             .chain(CHIPS.iter().map(|(id, _)| *id))
+            .chain([ids::KEYS])
             .collect();
-        assert_eq!(ids.len(), 9, "id контролов уникальны");
+        assert_eq!(ids.len(), 12, "id контролов уникальны");
+    }
+
+    /// Участок клавиш лежит в подложке с фокусом под контролами и держится дальше 4 точек от них,
+    /// от участка фона подложки оракула (`scripts/e2e/appkit-expect`) и от края подложки.
+    #[test]
+    fn keys_stay_clear_of_the_controls_and_the_oracle_regions() {
+        let layout = layout(1180.0, 720.0, 40.0, 32.0, 34.0, 26.0);
+        let inner = Rect::new(0.0, 0.0, layout.focus.width, layout.focus.height);
+        assert!(inner.contains(&layout.keys), "участок в подложке");
+        let around = Rect::new(
+            layout.keys.x - 4.0,
+            layout.keys.y - 4.0,
+            layout.keys.width + 8.0,
+            layout.keys.height + 8.0,
+        );
+        for (name, rect) in [
+            ("контролы", layout.controls),
+            ("приёмник", layout.input),
+            ("фон подложки", Rect::new(24.0, 460.0, 120.0, 48.0)),
+        ] {
+            assert!(!around.intersects(&rect), "участок и {name}");
+        }
+        assert_eq!(
+            layout.keys.height, 180.0,
+            "баннеры 51 и 35, три строки 26, зазоры 8"
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Список строк `.row` прототипа (`K.row`, `app.css:232`) с частями: флажок слева (`lead`), знак
 //! 16 со значком 15 (`.row-g`), название и подпись под ним столбиком (`.row-m`), справа (`.row-r`)
-//! число, переключатель или радио-кнопка и кнопки-значки через 6. Строка — поле 4 по краям, отступ
+//! плашки клавиш (`kbd`) или «Не назначено», число, переключатель или радио-кнопка и кнопки-значки
+//! через 6. Строка — поле 4 по краям, отступ
 //! 8, промежуток 8, заливка курсора `sel` с радиусом 5; бледная строка (`.row.dim`) красит `text-3`
 //! только название; высокая строка (`.row.tall`) — отступ 5 сверху и снизу.
 //!
@@ -33,11 +34,13 @@ use crate::counters::{Live, counter};
 use crate::icon;
 use crate::icon_button::IconButton;
 use crate::inspect::{self, InspectNode};
+use crate::key_badge::{KEY_SIZE, KeyBadge};
 use crate::layer::{self, without_actions};
 use crate::overview::{GLYPH, OverviewLines, ROW_GAP, ROW_ICON};
 use crate::popover_rows::{ROW_MARGIN, ROW_PAD_Y};
 use crate::radio::{RADIO_SIDE, Radio};
 use crate::sheet_rows::lines;
+use crate::status_line::key_badges;
 use crate::style;
 use crate::table_model::{TABLE_ACTION, TABLE_ACTION_ICON, TableAction};
 use crate::toggle::{TOGGLE_SIZE, Toggle};
@@ -52,6 +55,11 @@ const ROW_PAD_X: f64 = 8.0;
 const TALL_PAD_Y: f64 = 5.0;
 /// Промежуток частей справа (`.row-r { gap: 6px }`).
 const TRAIL_GAP: f64 = 6.0;
+/// Промежуток соседних плашек клавиш справа: `gap` части справа и `kbd + kbd { margin-left: 3px }`.
+/// Пробел между последовательностями в части справа (`inline-flex`) места не берёт.
+const KEYS_GAP: f64 = TRAIL_GAP + 3.0;
+/// Текст части справа у цели без привязок.
+pub const UNBOUND_TEXT: &str = "Не назначено";
 /// Радиус строки и её заливки курсора (`.row { border-radius: 5px }`).
 const ROW_RADIUS: f64 = 5.0;
 /// AX-имя флажка строки.
@@ -77,6 +85,41 @@ pub struct ItemRow {
     pub dim: bool,
     /// Переключатель или радио-кнопка справа между числом и кнопками; `None` — их нет.
     pub control: Option<ItemControl>,
+    /// Плашки клавиш или «Не назначено» в начале части справа; `None` — их нет.
+    pub keys: Option<ItemKeys>,
+}
+
+/// Клавиши справа в строке: последовательности по порядку слотов плашками `kbd` или текст
+/// [`UNBOUND_TEXT`] цветом `text-3`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ItemKeys {
+    /// Последовательности, каждая — аккорды в записи keymap (`Cmd-k`, `Space`, `Ctrl-w`).
+    Bound(Vec<Vec<String>>),
+    Unbound,
+}
+
+impl ItemKeys {
+    /// Последовательности слотов; без последовательностей — [`ItemKeys::Unbound`].
+    #[must_use]
+    pub fn of(sequences: Vec<Vec<String>>) -> ItemKeys {
+        if sequences.iter().all(Vec::is_empty) {
+            ItemKeys::Unbound
+        } else {
+            ItemKeys::Bound(sequences)
+        }
+    }
+
+    /// Подписи плашек по правилу `K.kbd` подряд через все последовательности.
+    #[must_use]
+    pub fn badges(&self) -> Vec<String> {
+        match self {
+            ItemKeys::Bound(sequences) => sequences
+                .iter()
+                .flat_map(|sequence| key_badges(sequence))
+                .collect(),
+            ItemKeys::Unbound => Vec::new(),
+        }
+    }
 }
 
 /// Контрол справа в строке: переключатель (`K.toggle`) или радио-кнопка (`K.radio`) с состоянием.
@@ -99,17 +142,23 @@ impl ItemControl {
 }
 
 impl ItemRow {
-    /// Справа что-то есть: число, контрол или кнопки (`.row-r` с ключом `.trail`).
+    /// Справа что-то есть: клавиши, число, контрол или кнопки (`.row-r` с ключом `.trail`).
     #[must_use]
     pub fn has_trail(&self) -> bool {
-        self.count.is_some() || self.control.is_some() || !self.actions.is_empty()
+        self.keys.is_some()
+            || self.count.is_some()
+            || self.control.is_some()
+            || !self.actions.is_empty()
     }
 
-    /// Часть справа несёт ключ сверки `.trail`, если в ней не один контрол: `.row-r` прототипа с
-    /// одним переключателем или радио-кнопкой — контейнер без текста, ключ получает только контрол.
+    /// Часть справа несёт ключ сверки `.trail`, если в ней не один контрол и не одни плашки
+    /// клавиш: `.row-r` прототипа с одним переключателем, радио-кнопкой или плашками — контейнер без
+    /// текста, ключи получают контрол и плашки. «Не назначено» — текст самой части справа.
     #[must_use]
     pub fn trail_keyed(&self) -> bool {
-        self.count.is_some() || !self.actions.is_empty()
+        self.count.is_some()
+            || !self.actions.is_empty()
+            || matches!(self.keys, Some(ItemKeys::Unbound))
     }
 
     fn has_sub(&self) -> bool {
@@ -183,6 +232,19 @@ fn control_node(id: &str, ck: Option<&str>, control: ItemControl) -> (String, Op
     (format!("{id}.{part}"), ck.map(|ck| format!("{ck}.{part}")))
 }
 
+/// Ключи сверки плашек клавиш строки с ключом `ck` по правилу `K.kbd`: одна плашка — `<ck>.key`,
+/// несколько — `<ck>.key.<n>` по порядку через все последовательности.
+fn badge_keys(ck: Option<&str>, count: usize) -> Vec<Option<String>> {
+    (1..=count)
+        .map(|n| {
+            ck.map(|ck| match count {
+                1 => format!("{ck}.key"),
+                _ => format!("{ck}.key.{n}"),
+            })
+        })
+        .collect()
+}
+
 /// Высота строки при межстрочных интервалах `lines`: не меньше `--row`, строка с подписью выше на
 /// строку подписи (`.row { min-height: var(--row); padding: 2px 8px }`).
 #[must_use]
@@ -214,17 +276,33 @@ pub struct ItemSlots {
     /// Переключатель или радио-кнопка.
     pub control: Option<Frame>,
     pub actions: Vec<Frame>,
+    /// Плашки клавиш по порядку или место текста «Не назначено».
+    pub keys: Vec<Frame>,
+}
+
+/// Часть в части справа строки.
+#[derive(Clone, Copy, PartialEq)]
+enum TrailPart {
+    Badge,
+    Unbound,
+    Count,
+    Control,
+    Action,
 }
 
 /// Части строки `row` в виде шириной `width` и высотой `height`: флажок, знак, столбик названия и
-/// подписи по середине высоты, справа число шириной `count`, контрол и кнопки через 6 у правого
-/// поля; всё по середине высоты (`align-items: center`).
+/// подписи по середине высоты, справа клавиши шириной `keys` (плашки по порядку или текст «Не
+/// назначено»), число шириной `count`, контрол и кнопки через 6 у правого поля; соседние плашки —
+/// через 9; всё по середине высоты (`align-items: center`). Часть справа не сжимается
+/// (`.row-r { flex: none }`): узкой строке столбик текста уступает место до нуля, а часть справа
+/// уходит за правый край и обрезается списком.
 #[must_use]
 pub fn item_row_slots(
     (width, height): (f64, f64),
     lines: OverviewLines,
     row: &ItemRow,
     count: f64,
+    keys: &[f64],
 ) -> ItemSlots {
     let middle = |size: f64| (height - size) / 2.0;
     let row_frame = Frame::new(ROW_MARGIN, 0.0, (width - 2.0 * ROW_MARGIN).max(0.0), height);
@@ -240,60 +318,91 @@ pub fn item_row_slots(
         frame
     });
     let end = width - ROW_MARGIN - ROW_PAD_X;
-    let control = row.control.map(ItemControl::size);
-    // Ширина и высота частей справа по порядку: число, контрол, кнопки.
-    let mut parts: Vec<(f64, f64)> = Vec::new();
-    if row.count.is_some() {
-        parts.push((count, lines.body));
+    // Части справа по порядку: клавиши, число, контрол, кнопки.
+    let mut parts: Vec<(TrailPart, f64, f64)> = Vec::new();
+    match row.keys {
+        Some(ItemKeys::Bound(_)) => {
+            parts.extend(
+                keys.iter()
+                    .map(|width| (TrailPart::Badge, *width, KEY_SIZE)),
+            );
+        }
+        Some(ItemKeys::Unbound) => parts.push((
+            TrailPart::Unbound,
+            keys.first().copied().unwrap_or_default(),
+            lines.body,
+        )),
+        None => {}
     }
-    parts.extend(control);
-    parts.extend(row.actions.iter().map(|_| (TABLE_ACTION, TABLE_ACTION)));
-    let (trail, count_frame, control_frame, actions) = if parts.is_empty() {
-        (None, None, None, Vec::new())
-    } else {
-        let gaps = TRAIL_GAP * (parts.len() - 1) as f64;
-        let trail_width = parts.iter().map(|(width, _)| width).sum::<f64>() + gaps;
-        let trail_height = parts.iter().map(|(_, height)| *height).fold(0.0, f64::max);
-        let start = (end - trail_width).max(x);
-        let trail = Frame::new(start, middle(trail_height), trail_width, trail_height);
-        let mut at = start;
-        let count_frame = row.count.as_ref().map(|_| {
-            let frame = Frame::new(at, middle(lines.body), count, lines.body);
-            at += count + TRAIL_GAP;
-            frame
-        });
-        let control_frame = control.map(|(width, height)| {
-            let frame = Frame::new(at, middle(height), width, height);
-            at += width + TRAIL_GAP;
-            frame
-        });
-        let actions = row
-            .actions
+    if row.count.is_some() {
+        parts.push((TrailPart::Count, count, lines.body));
+    }
+    if let Some(control) = row.control {
+        let (width, height) = control.size();
+        parts.push((TrailPart::Control, width, height));
+    }
+    parts.extend(
+        row.actions
             .iter()
-            .map(|_| {
-                let frame = Frame::new(at, middle(TABLE_ACTION), TABLE_ACTION, TABLE_ACTION);
-                at += TABLE_ACTION + TRAIL_GAP;
-                frame
-            })
-            .collect();
-        (Some(trail), count_frame, control_frame, actions)
+            .map(|_| (TrailPart::Action, TABLE_ACTION, TABLE_ACTION)),
+    );
+    let gap = |before: TrailPart, after: TrailPart| {
+        if before == TrailPart::Badge && after == TrailPart::Badge {
+            KEYS_GAP
+        } else {
+            TRAIL_GAP
+        }
     };
-    let main_end = trail.map_or(end, |trail| trail.x - ROW_GAP);
+    let mut slots = ItemSlots {
+        row: row_frame,
+        check,
+        glyph,
+        title: Frame::new(x, 0.0, 0.0, 0.0),
+        sub: None,
+        trail: None,
+        count: None,
+        control: None,
+        actions: Vec::new(),
+        keys: Vec::new(),
+    };
+    if let Some(first) = parts.first() {
+        let mut trail_width = first.1;
+        for pair in parts.windows(2) {
+            trail_width += gap(pair[0].0, pair[1].0) + pair[1].1;
+        }
+        let trail_height = parts.iter().map(|part| part.2).fold(0.0, f64::max);
+        let start = (end - trail_width).max(x);
+        slots.trail = Some(Frame::new(
+            start,
+            middle(trail_height),
+            trail_width,
+            trail_height,
+        ));
+        let mut at = start;
+        let mut before = None;
+        for (part, width, part_height) in parts {
+            if let Some(before) = before {
+                at += gap(before, part);
+            }
+            let frame = Frame::new(at, middle(part_height), width, part_height);
+            match part {
+                TrailPart::Badge | TrailPart::Unbound => slots.keys.push(frame),
+                TrailPart::Count => slots.count = Some(frame),
+                TrailPart::Control => slots.control = Some(frame),
+                TrailPart::Action => slots.actions.push(frame),
+            }
+            at += width;
+            before = Some(part);
+        }
+    }
+    let main_end = slots.trail.map_or(end, |trail| trail.x - ROW_GAP);
     let main = (main_end - x).max(0.0);
     let sub = row.has_sub();
     let text = lines.body + if sub { lines.caption } else { 0.0 };
     let top = middle(text);
-    ItemSlots {
-        row: row_frame,
-        check,
-        glyph,
-        title: Frame::new(x, top, main, lines.body),
-        sub: sub.then(|| Frame::new(x, top + lines.body, main, lines.caption)),
-        trail,
-        count: count_frame,
-        control: control_frame,
-        actions,
-    }
+    slots.title = Frame::new(x, top, main, lines.body);
+    slots.sub = sub.then(|| Frame::new(x, top + lines.body, main, lines.caption));
+    slots
 }
 
 /// Ревизия содержимого строки для списка: её смена перезагружает вид строки.
@@ -408,6 +517,10 @@ struct RowIvars {
     sub: Retained<NSTextField>,
     count: Retained<NSTextField>,
     buttons: RefCell<Vec<Retained<IconButton>>>,
+    /// Плашки клавиш показанной строки по порядку.
+    badges: RefCell<Vec<KeyBadge>>,
+    /// Текст «Не назначено»: не обрезается, узкая строка уступает место названием.
+    unbound: Retained<NSTextField>,
 }
 
 define_class!(
@@ -509,6 +622,12 @@ impl ItemRowView {
             sub: label(mtm),
             count: label(mtm),
             buttons: RefCell::new(Vec::new()),
+            badges: RefCell::new(Vec::new()),
+            unbound: {
+                let field = label(mtm);
+                field.setLineBreakMode(NSLineBreakMode::ByClipping);
+                field
+            },
         });
         // SAFETY: назначенный инициализатор NSView, ivars уже заданы.
         let view: Retained<ItemRowView> =
@@ -518,10 +637,30 @@ impl ItemRowView {
         view.addSubview(ivars.toggle.ns_view());
         view.addSubview(ivars.radio.ns_view());
         view.addSubview(&ivars.icon);
-        for field in [&ivars.title, &ivars.sub, &ivars.count] {
+        for field in [&ivars.title, &ivars.sub, &ivars.count, &ivars.unbound] {
             view.addSubview(field);
         }
         view
+    }
+
+    /// Плашки с подписями `texts`: лишние снимаются, недостающие заводятся, подписи и цвета —
+    /// по строке и теме.
+    fn fit_badges(&self, texts: &[String], colors: &shellio_theme::Colors) {
+        let mut badges = self.ivars().badges.borrow_mut();
+        while badges.len() > texts.len() {
+            if let Some(badge) = badges.pop() {
+                badge.view().removeFromSuperview();
+            }
+        }
+        while badges.len() < texts.len() {
+            let badge = KeyBadge::new(self.mtm(), "");
+            self.addSubview(badge.view());
+            badges.push(badge);
+        }
+        for (badge, text) in badges.iter().zip(texts) {
+            badge.set_text(text);
+            badge.apply_theme(colors);
+        }
     }
 
     /// Кнопок столько, сколько у строки: лишние снимаются, недостающие заводятся.
@@ -592,6 +731,17 @@ impl ItemRowView {
             colors.text_3,
         );
         ivars.count.setHidden(row.count.is_none());
+        let badges = row.keys.as_ref().map(ItemKeys::badges).unwrap_or_default();
+        self.fit_badges(&badges, colors);
+        set_text(
+            &ivars.unbound,
+            UNBOUND_TEXT,
+            &regular(sizes.small),
+            colors.text_3,
+        );
+        ivars
+            .unbound
+            .setHidden(!matches!(row.keys, Some(ItemKeys::Unbound)));
         // Значок любой кнопки строки — `text-2` (`.row svg.i`), а не `text-3` кнопки-значка.
         let tint = layer::ns_color(colors.text_2);
         for (button, action) in ivars.buttons.borrow().iter().zip(&row.actions) {
@@ -651,11 +801,17 @@ impl ItemRowView {
         let (_, row) = shown.as_ref()?;
         let shared = ivars.shared.upgrade()?;
         let size = self.bounds().size;
+        let keys: Vec<f64> = match row.keys {
+            Some(ItemKeys::Bound(_)) => ivars.badges.borrow().iter().map(KeyBadge::width).collect(),
+            Some(ItemKeys::Unbound) => vec![typeset(&ivars.unbound)],
+            None => Vec::new(),
+        };
         Some(item_row_slots(
             (size.width, size.height),
             lines(&shared.theme.get()),
             row,
             typeset(&ivars.count),
+            &keys,
         ))
     }
 
@@ -689,6 +845,24 @@ impl ItemRowView {
             for (button, frame) in ivars.buttons.borrow().iter().zip(&slots.actions) {
                 button.setFrame(frame.rect());
             }
+            let shown_keys = ivars
+                .shown
+                .borrow()
+                .as_ref()
+                .and_then(|(_, row)| row.keys.clone());
+            match shown_keys {
+                Some(ItemKeys::Bound(_)) => {
+                    for (badge, frame) in ivars.badges.borrow().iter().zip(&slots.keys) {
+                        badge.place(frame.x, frame.y);
+                    }
+                }
+                Some(ItemKeys::Unbound) => {
+                    if let Some(frame) = slots.keys.first() {
+                        place_text(self, &ivars.unbound, *frame);
+                    }
+                }
+                None => {}
+            }
         });
     }
 
@@ -698,8 +872,8 @@ impl ItemRowView {
     }
 
     /// Узлы строки под списком `parent`: строка `<id>` — прямоугольник `.row`, флажок `.check`,
-    /// значок `.icon`, название `.label`, подпись `.sub`, часть справа `.trail` с числом
-    /// `.sessions`, переключателем `.toggle` и его ручкой `.toggle.knob` или радио-кнопкой
+    /// значок `.icon`, название `.label`, подпись `.sub`, часть справа `.trail` с плашками клавиш
+    /// `.key.<n>` (у «Не назначено» текст несёт сама часть справа), числом `.sessions`, переключателем `.toggle` и его ручкой `.toggle.knob` или радио-кнопкой
     /// `.radio` и кнопками `.action.<id кнопки>`. С ключом `ck` части получают ключи сверки
     /// `K.row`: кнопки нумеруются по порядку, ключи контрола — от ключа строки, не части справа.
     fn nodes(
@@ -778,16 +952,30 @@ impl ItemRowView {
             return nodes;
         };
         let trail_id = format!("{id}.trail");
-        nodes.push(with(
+        let trail_node = if matches!(row.keys, Some(ItemKeys::Unbound)) {
+            inspect::typeset_node(&trail_id, "RowTrail", id, &ivars.unbound)
+        } else {
             inspect::rect_node(
                 &trail_id,
                 "RowTrail",
                 id,
                 inspect::object_id(self),
                 self.window_frame(trail),
-            ),
+            )
+        };
+        nodes.push(with(
+            trail_node,
             row.trail_keyed().then(|| key("trail")).flatten(),
         ));
+        if matches!(row.keys, Some(ItemKeys::Bound(_))) {
+            let badges = ivars.badges.borrow();
+            for (n, badge_key) in badge_keys(ck, badges.len()).into_iter().enumerate() {
+                nodes.push(with(
+                    badges[n].node(&format!("{id}.key.{}", n + 1), &trail_id),
+                    badge_key,
+                ));
+            }
+        }
         if row.count.is_some() {
             nodes.push(with(
                 inspect::typeset_node(&format!("{id}.sessions"), "Label", &trail_id, &ivars.count),
@@ -1067,6 +1255,7 @@ mod tests {
             actions: actions.iter().map(|id| action(id)).collect(),
             dim: false,
             control: None,
+            keys: None,
         }
     }
 
@@ -1082,6 +1271,7 @@ mod tests {
             actions: Vec::new(),
             dim: false,
             control: Some(control),
+            keys: None,
         }
     }
 
@@ -1096,7 +1286,7 @@ mod tests {
     /// через 6 у правого отступа; всё по середине высоты 36.
     #[test]
     fn parts_follow_the_row_of_the_prototype() {
-        let slots = item_row_slots((300.0, 36.0), LINES, &row(&["minus", "more"]), 0.0);
+        let slots = item_row_slots((300.0, 36.0), LINES, &row(&["minus", "more"]), 0.0, &[]);
         assert_eq!(slots.row, Frame::new(4.0, 0.0, 292.0, 36.0));
         assert_eq!(slots.check, Some(Frame::new(12.0, 11.0, 14.0, 14.0)));
         assert_eq!(slots.glyph, Some(Frame::new(34.0, 10.0, 16.0, 16.0)));
@@ -1126,7 +1316,7 @@ mod tests {
             count: Some("3".to_owned()),
             ..row(&["more"])
         };
-        let slots = item_row_slots((200.0, 26.0), LINES, &bare, 7.0);
+        let slots = item_row_slots((200.0, 26.0), LINES, &bare, 7.0, &[]);
         assert_eq!(slots.check, None);
         assert_eq!(slots.glyph, None);
         assert_eq!(slots.sub, None);
@@ -1141,7 +1331,7 @@ mod tests {
             ..bare
         };
         assert!(!none.has_trail());
-        let slots = item_row_slots((200.0, 26.0), LINES, &none, 0.0);
+        let slots = item_row_slots((200.0, 26.0), LINES, &none, 0.0, &[]);
         assert_eq!(slots.trail, None);
         assert_eq!(slots.title.width, 176.0);
     }
@@ -1197,7 +1387,7 @@ mod tests {
     fn toggle_sits_at_the_right_padding_in_a_tall_row() {
         let row = control_row(ItemControl::Toggle(true), true);
         assert!(row.has_trail());
-        let slots = item_row_slots((300.0, 42.0), LINES, &row, 0.0);
+        let slots = item_row_slots((300.0, 42.0), LINES, &row, 0.0, &[]);
         assert_eq!(slots.check, None);
         assert_eq!(slots.glyph, Some(Frame::new(12.0, 13.0, 16.0, 16.0)));
         assert_eq!(slots.trail, Some(Frame::new(258.0, 12.0, 30.0, 18.0)));
@@ -1212,7 +1402,7 @@ mod tests {
     #[test]
     fn radio_sits_at_the_right_padding_in_a_tall_row() {
         let row = control_row(ItemControl::Radio(false), false);
-        let slots = item_row_slots((300.0, 28.0), LINES, &row, 0.0);
+        let slots = item_row_slots((300.0, 28.0), LINES, &row, 0.0, &[]);
         assert_eq!(slots.trail, Some(Frame::new(274.0, 7.0, 14.0, 14.0)));
         assert_eq!(slots.control, Some(Frame::new(274.0, 7.0, 14.0, 14.0)));
         assert_eq!(slots.title, Frame::new(36.0, 5.0, 230.0, 18.0));
@@ -1227,7 +1417,7 @@ mod tests {
             actions: vec![action("more")],
             ..control_row(ItemControl::Toggle(false), true)
         };
-        let slots = item_row_slots((300.0, 36.0), LINES, &row, 7.0);
+        let slots = item_row_slots((300.0, 36.0), LINES, &row, 7.0, &[]);
         // 7 + 6 + 30 + 6 + 22 = 71 до 288.
         assert_eq!(slots.trail, Some(Frame::new(217.0, 7.0, 71.0, 22.0)));
         assert_eq!(slots.count, Some(Frame::new(217.0, 9.0, 7.0, 18.0)));
@@ -1238,7 +1428,7 @@ mod tests {
     /// Строки без контрола места под него не берут: кадры прежних списков не меняются.
     #[test]
     fn rows_without_a_control_keep_their_frames() {
-        let slots = item_row_slots((300.0, 36.0), LINES, &row(&["more"]), 0.0);
+        let slots = item_row_slots((300.0, 36.0), LINES, &row(&["more"]), 0.0, &[]);
         assert_eq!(slots.control, None);
         assert_eq!(slots.trail, Some(Frame::new(266.0, 7.0, 22.0, 22.0)));
         assert_eq!(slots.title, Frame::new(58.0, 2.0, 200.0, 18.0));
@@ -1362,6 +1552,7 @@ mod tests {
             actions: Vec::new(),
             dim: false,
             control: Some(ItemControl::Toggle(true)),
+            keys: None,
         };
         assert!(row.has_trail());
         assert!(!row.trail_keyed());
@@ -1371,5 +1562,142 @@ mod tests {
         assert!(row.trail_keyed());
         row.control = None;
         assert!(row.trail_keyed());
+    }
+
+    /// Строка раздела «Клавиши»: значок, название, подпись — группа, справа клавиши.
+    fn key_row(keys: ItemKeys) -> ItemRow {
+        ItemRow {
+            id: "palette.open".to_owned(),
+            check: None,
+            icon: Some("keys".to_owned()),
+            title: "Палитра команд".to_owned(),
+            sub: Some("Команды".to_owned()),
+            count: None,
+            actions: Vec::new(),
+            dim: false,
+            control: None,
+            keys: Some(keys),
+        }
+    }
+
+    fn chords(sequences: &[&[&str]]) -> Vec<Vec<String>> {
+        sequences
+            .iter()
+            .map(|sequence| sequence.iter().map(|chord| (*chord).to_owned()).collect())
+            .collect()
+    }
+
+    /// Подписи плашек — по правилу `K.kbd` подряд через все слоты; без последовательностей —
+    /// «Не назначено».
+    #[test]
+    fn keys_turn_into_badges_of_every_slot() {
+        let keys = ItemKeys::of(chords(&[&["Cmd-k"], &["Space", "Space"], &["Ctrl-w", "h"]]));
+        assert_eq!(
+            keys.badges(),
+            ["⌘K", "Space", "Space", "Ctrl", "w", "h"].map(str::to_owned)
+        );
+        assert_eq!(ItemKeys::of(Vec::new()), ItemKeys::Unbound);
+        assert_eq!(ItemKeys::of(vec![Vec::new()]), ItemKeys::Unbound);
+        assert!(ItemKeys::Unbound.badges().is_empty());
+    }
+
+    /// Плашки 17 у правого отступа по середине строки 36: соседние — через 6 + 3 = 9; столбик
+    /// текста кончается за 8 до первой.
+    #[test]
+    fn badges_stand_nine_apart_at_the_right_padding() {
+        let row = key_row(ItemKeys::of(chords(&[&["Cmd-k"], &["Space", "Space"]])));
+        assert!(row.has_trail());
+        assert!(!row.trail_keyed());
+        let slots = item_row_slots((300.0, 36.0), LINES, &row, 0.0, &[24.0, 41.5, 41.5]);
+        // 24 + 9 + 41,5 + 9 + 41,5 = 125 до 288.
+        assert_eq!(slots.trail, Some(Frame::new(163.0, 9.5, 125.0, 17.0)));
+        assert_eq!(
+            slots.keys,
+            [
+                Frame::new(163.0, 9.5, 24.0, 17.0),
+                Frame::new(196.0, 9.5, 41.5, 17.0),
+                Frame::new(246.5, 9.5, 41.5, 17.0),
+            ]
+        );
+        assert_eq!(slots.title, Frame::new(36.0, 2.0, 119.0, 18.0));
+        assert_eq!(slots.count, None);
+        assert_eq!(slots.control, None);
+    }
+
+    /// «Не назначено» — текст части справа высотой строки текста; часть справа несёт ключ.
+    #[test]
+    fn unbound_text_is_the_trail_itself() {
+        let row = key_row(ItemKeys::Unbound);
+        assert!(row.trail_keyed());
+        let slots = item_row_slots((300.0, 36.0), LINES, &row, 0.0, &[70.0]);
+        assert_eq!(slots.trail, Some(Frame::new(218.0, 9.0, 70.0, 18.0)));
+        assert_eq!(slots.keys, [Frame::new(218.0, 9.0, 70.0, 18.0)]);
+        assert_eq!(slots.title, Frame::new(36.0, 2.0, 174.0, 18.0));
+    }
+
+    /// Узкая строка: часть справа не сжимается, название уступает место до нуля, плашки и «Не
+    /// назначено» уходят за правый край целиком и обрезаются списком.
+    #[test]
+    fn narrow_row_gives_the_title_away_before_the_keys() {
+        let row = key_row(ItemKeys::of(chords(&[&["Space", "Space", "Space"]])));
+        let slots = item_row_slots((120.0, 36.0), LINES, &row, 0.0, &[41.5, 41.5, 41.5]);
+        assert_eq!(slots.title.width, 0.0);
+        assert_eq!(slots.trail, Some(Frame::new(36.0, 9.5, 142.5, 17.0)));
+        assert_eq!(slots.keys[2], Frame::new(137.0, 9.5, 41.5, 17.0));
+        let unbound = key_row(ItemKeys::Unbound);
+        let slots = item_row_slots((100.0, 36.0), LINES, &unbound, 0.0, &[70.0]);
+        assert_eq!(slots.title.width, 0.0);
+        assert_eq!(slots.keys, [Frame::new(36.0, 9.0, 70.0, 18.0)]);
+    }
+
+    /// Ключи плашек по правилу `K.kbd`: одна — `<ck>.key`, несколько — `<ck>.key.<n>`.
+    #[test]
+    fn badge_keys_follow_the_kbd_rule() {
+        let ck = "zone.center.part.1.body.row.3";
+        assert_eq!(
+            badge_keys(Some(ck), 1),
+            [Some("zone.center.part.1.body.row.3.key".to_owned())]
+        );
+        assert_eq!(
+            badge_keys(Some(ck), 3),
+            (1..=3)
+                .map(|n| Some(format!("zone.center.part.1.body.row.3.key.{n}")))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(badge_keys(None, 2), [None, None]);
+    }
+
+    /// Смена клавиш меняет ревизию строки, и вид строки перезагружается.
+    #[test]
+    fn rows_reload_when_the_keys_change() {
+        let bound = key_row(ItemKeys::of(chords(&[&["Cmd-k"]])));
+        let other = key_row(ItemKeys::of(chords(&[&["Cmd-j"]])));
+        let unbound = key_row(ItemKeys::Unbound);
+        assert_ne!(item_row_revision(&bound), item_row_revision(&other));
+        assert_ne!(item_row_revision(&bound), item_row_revision(&unbound));
+        let none = ItemRow {
+            keys: None,
+            ..unbound.clone()
+        };
+        assert_ne!(item_row_revision(&none), item_row_revision(&unbound));
+    }
+
+    /// Строка с плашками в покое не залита, под указателем — `hover`, выбранная — `sel` и под
+    /// указателем тоже: тон строки от плашек справа не зависит, плашка остаётся `kbd`.
+    #[test]
+    fn row_with_badges_keeps_the_row_tones() {
+        use crate::components::virtual_list::{RowTone, row_tone};
+        use shellio_theme::{Appearance, Cell as ThemeCell, Contrast};
+
+        let row = key_row(ItemKeys::of(chords(&[&["Cmd-k"]])));
+        assert!(row.keys.is_some());
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let colors = AppTheme::for_cell(ThemeCell::new(appearance, Contrast::Normal)).colors;
+            assert_eq!(row_tone(false, false).fill(&colors), None);
+            assert_eq!(row_tone(true, false).fill(&colors), Some(colors.hover));
+            assert_eq!(row_tone(false, true).fill(&colors), Some(colors.selection));
+            assert_eq!(row_tone(true, true), RowTone::Selected);
+            assert_ne!(colors.kbd, colors.selection);
+        }
     }
 }

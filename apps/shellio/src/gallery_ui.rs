@@ -13,14 +13,15 @@ use shellio::gallery::{
     StripZone, TabAction, TreeAction, TreeFixture, ids,
 };
 use shellio_appkit::{
-    App, ButtonKind, CHIP_HEIGHT, CalibrationSheet, Chip, ChipTone, FocusLayer, Frame,
-    GenerationMarker, InspectNode, KeySink, KeySinkEvent, ListIntent, ListKey, ListState,
-    LoopMonitor, MainWindow, MenuButton, MenuEntry, MenuIntent, MenuItem, MenuKey, Piece,
-    PopoverAnchor, PopoverContent, PopoverRow, Presentation, RADIO_SIDE, Radio, Row,
-    SheetBodyContent, SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec,
-    TOGGLE_SIZE, Tab, TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent,
-    TextFieldState, Toggle, Transition, TreeList, TreeListIntent, TreeListState, TreeNode,
-    ViewWatch, VirtualList, ZoneSide, text_field_height,
+    App, Banner, BannerState, BannerTone, BarButton, ButtonKind, CHIP_HEIGHT, CalibrationSheet,
+    Chip, ChipTone, FocusLayer, Frame, GenerationMarker, InspectNode, ItemKeys, ItemList,
+    ItemListState, ItemRow, KeySink, KeySinkEvent, ListIntent, ListKey, ListState, LoopMonitor,
+    MainWindow, MenuButton, MenuEntry, MenuIntent, MenuItem, MenuKey, Piece, PopoverAnchor,
+    PopoverContent, PopoverRow, Presentation, RADIO_SIDE, Radio, Row, RowHeight, SheetBodyContent,
+    SheetButton, SheetContent, Surface, SurfaceFill, SurfaceRadius, SurfaceSpec, TOGGLE_SIZE, Tab,
+    TabIntent, TabStatus, TabStrip, TabStripState, TextField, TextFieldIntent, TextFieldState,
+    Toggle, Transition, TreeList, TreeListIntent, TreeListState, TreeNode, ViewWatch, VirtualList,
+    ZoneSide, text_field_height,
 };
 use shellio_control::{
     ClassAliveView, GalleryFocus, GalleryStrip, GalleryTreeView, KeyLatencyView, KeyPressView,
@@ -55,11 +56,88 @@ struct Tree {
 }
 
 /// Переключатели, радио-кнопки и плашки галереи по фикстурам [`ids::TOGGLES`], [`ids::RADIOS`] и
-/// [`gallery::CHIPS`]: выключенный и включённый, невыбранная и выбранная, плашки всех тонов.
+/// [`gallery::CHIPS`]: выключенный и включённый, невыбранная и выбранная, плашки всех тонов; под
+/// ними баннеры [`ids::BANNERS`] и строки с плашками клавиш [`ids::KEYS`].
 struct Controls {
     toggles: [Toggle; 2],
     radios: [Radio; 2],
     chips: Vec<Chip>,
+    banners: [Banner; 2],
+    keys: ItemList,
+}
+
+/// Баннеры галереи в порядке [`ids::BANNERS`]: «Сохранено» с текстом и кнопкой «Закрыть» и
+/// «Сочетание не записано» одним заголовком.
+fn banner_fixtures() -> [BannerState; 2] {
+    [
+        BannerState {
+            tone: BannerTone::Ok,
+            title: "Сохранено".to_owned(),
+            text: Some("Привязка уже действует.".to_owned()),
+            actions: vec![BarButton {
+                id: "dismiss".to_owned(),
+                title: "Закрыть".to_owned(),
+                icon: None,
+                kind: ButtonKind::Plain,
+                keys: Vec::new(),
+                tip: "Закрыть".to_owned(),
+            }],
+        },
+        BannerState {
+            tone: BannerTone::Err,
+            title: "Сочетание не записано".to_owned(),
+            text: None,
+            actions: Vec::new(),
+        },
+    ]
+}
+
+/// Строки клавиш галереи: две привязки в разных слотах, одна последовательность под курсором и
+/// «Не назначено».
+fn key_rows() -> ItemListState {
+    let row = |id: &str, title: &str, keys: ItemKeys| ItemRow {
+        id: id.to_owned(),
+        check: None,
+        icon: Some("keys".to_owned()),
+        title: title.to_owned(),
+        sub: None,
+        count: None,
+        actions: Vec::new(),
+        dim: false,
+        control: None,
+        keys: Some(keys),
+    };
+    let chords = |sequences: &[&[&str]]| {
+        ItemKeys::of(
+            sequences
+                .iter()
+                .map(|sequence| sequence.iter().map(|chord| (*chord).to_owned()).collect())
+                .collect(),
+        )
+    };
+    let rows = vec![
+        row(
+            "palette.open",
+            "Палитра команд",
+            chords(&[&["Cmd-k"], &["Space", "Space"]]),
+        ),
+        row(
+            "layout.split",
+            "Разделить по вертикали",
+            chords(&[&["Ctrl-w", "v"]]),
+        ),
+        row("zoom", "Развернуть часть", ItemKeys::Unbound),
+    ];
+    debug_assert_eq!(rows.len(), gallery::KEY_ROWS);
+    ItemListState {
+        label: "Клавиши".to_owned(),
+        rows,
+        selected: Some("layout.split".to_owned()),
+        height: RowHeight {
+            tall: false,
+            sub: false,
+        },
+    }
 }
 
 /// Тоны плашек в порядке [`gallery::CHIPS`].
@@ -82,7 +160,25 @@ impl Controls {
                 .zip(CHIP_TONES)
                 .map(|((_, text), tone)| Chip::new(app, theme, text, tone))
                 .collect(),
+            banners: banner_fixtures().map(|state| Banner::new(app, theme, state, |_| {})),
+            keys: {
+                let list = ItemList::new(app, theme, |_| {});
+                list.set_state(&key_rows());
+                list
+            },
         }
+    }
+
+    /// Ставит баннеры по их высоте и под ними список строк клавиш в участок `area`.
+    fn place_keys(&self, surface: &Surface, area: gallery::Rect) {
+        let mut y = area.y;
+        for banner in &self.banners {
+            let height = banner.height(area.width);
+            surface.place(banner, Frame::new(area.x, y, area.width, height));
+            y += height + gallery::CONTROLS_GAP;
+        }
+        let rows = gallery::KEY_ROWS as f64 * self.keys.row_height();
+        surface.place(&self.keys, Frame::new(area.x, y, area.width, rows));
     }
 
     /// Ставит контролы в подложку `surface` в участок `area` её точек: переключатели и
@@ -118,6 +214,10 @@ impl Controls {
         for chip in &self.chips {
             watch.watch(Piece::from(chip));
         }
+        for banner in &self.banners {
+            watch.watch(Piece::from(banner));
+        }
+        watch.watch(Piece::from(&self.keys));
     }
 
     fn set_theme(&self, theme: &AppTheme, motion: Motion) {
@@ -131,6 +231,10 @@ impl Controls {
         for chip in &self.chips {
             chip.set_theme(theme);
         }
+        for banner in &self.banners {
+            banner.set_theme(theme);
+        }
+        self.keys.set_theme(theme);
     }
 
     fn inspect(&self, parent: &str) -> Vec<InspectNode> {
@@ -144,6 +248,10 @@ impl Controls {
         for (chip, (id, _)) in self.chips.iter().zip(gallery::CHIPS) {
             nodes.extend(chip.inspect_keyed(id, Some(parent), None));
         }
+        for (banner, id) in self.banners.iter().zip(ids::BANNERS) {
+            nodes.extend(banner.inspect_keyed(id, Some(parent), None));
+        }
+        nodes.extend(self.keys.inspect_keyed(ids::KEYS, Some(parent), None));
         nodes
     }
 }
@@ -437,6 +545,7 @@ impl GalleryUi {
         plain.place(&tree_list, frame(layout.tree));
         let controls = Controls::new(app, &theme, selection.motion);
         controls.place(&focus, layout.controls);
+        controls.place_keys(&focus, layout.keys);
         let mut watch = ViewWatch::new();
         controls.watch(&mut watch);
         for piece in [

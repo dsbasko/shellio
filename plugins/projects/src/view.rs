@@ -430,6 +430,7 @@ pub fn list_item(line: &Line) -> ItemRow {
         actions: row_actions(line),
         dim: line.dim,
         control: None,
+        keys: None,
     }
 }
 

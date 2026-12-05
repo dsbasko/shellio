@@ -236,6 +236,18 @@ pub const TEMPLATES: &[&str] = &[
     "zone.{zone}.part.{n}.body.row.{n}.toggle",
     "zone.{zone}.part.{n}.body.row.{n}.toggle.knob",
     "zone.{zone}.part.{n}.body.row.{n}.radio",
+    // Плашки клавиш строки (`kbd`) по правилу `K.kbd` подряд через все слоты: одна — `.key`,
+    // несколько — `.key.{n}`; часть справа с одними плашками ключа не несёт, «Не назначено» —
+    // текст части справа `.trail`.
+    "zone.{zone}.part.{n}.body.row.{n}.key",
+    "zone.{zone}.part.{n}.body.row.{n}.key.{n}",
+    // Баннер тела (`K.banner`): значок тона, заголовок, текст и малые кнопки по порядку.
+    "zone.{zone}.part.{n}.body.banner",
+    "zone.{zone}.part.{n}.body.banner.icon",
+    "zone.{zone}.part.{n}.body.banner.title",
+    "zone.{zone}.part.{n}.body.banner.text",
+    "zone.{zone}.part.{n}.body.banner.action.{n}",
+    "zone.{zone}.part.{n}.body.banner.action.{n}.label",
     // Обзор проекта в центре: название с плашкой и кнопкой, поле имени, строка под названием,
     // линии колонок, заметки и части строк; заголовки и строки — счёт списка выше, сквозной через
     // колонки.
@@ -311,6 +323,13 @@ pub const TEMPLATES: &[&str] = &[
     "sheet.body.content.opt.{n}.toggle.knob",
     "sheet.body.content.opt.{n}.label",
     "sheet.body.content.opt.{n}.sub",
+    // Баннер тела sheet (`K.banner`) — те же части, что у баннера тела панели.
+    "sheet.body.content.banner",
+    "sheet.body.content.banner.icon",
+    "sheet.body.content.banner.title",
+    "sheet.body.content.banner.text",
+    "sheet.body.content.banner.action.{n}",
+    "sheet.body.content.banner.action.{n}.label",
     // Форма папок каталога: вкладки, подпись и поле с кнопкой, выбор папок, примечание, строки путей
     // с названием, подписью, кнопками по порядку и галочкой «Показать слева».
     "sheet.body.content.folders.tabs",
@@ -1203,5 +1222,79 @@ mod tests {
             kind_of("button", "palette.group.1.row.1"),
             ElementKind::Control
         );
+    }
+
+    #[test]
+    fn row_badges_and_banner_keys_take_their_element_kinds() {
+        use crate::cdp::kind_of;
+        use crate::fields::ElementKind;
+        for (tag, key, kind) in [
+            (
+                "kbd",
+                "zone.center.part.1.body.row.3.key",
+                ElementKind::Badge,
+            ),
+            (
+                "kbd",
+                "zone.left.part.1.body.row.12.key.4",
+                ElementKind::Badge,
+            ),
+            (
+                "span",
+                "zone.center.part.1.body.row.5.trail",
+                ElementKind::Text,
+            ),
+            (
+                "div",
+                "zone.center.part.1.body.banner",
+                ElementKind::Container,
+            ),
+            (
+                "svg",
+                "zone.center.part.1.body.banner.icon",
+                ElementKind::Icon,
+            ),
+            (
+                "b",
+                "zone.bottom.part.2.body.banner.title",
+                ElementKind::Text,
+            ),
+            (
+                "span",
+                "zone.center.part.1.body.banner.text",
+                ElementKind::Text,
+            ),
+            (
+                "button",
+                "zone.center.part.1.body.banner.action.1",
+                ElementKind::Control,
+            ),
+            (
+                "span",
+                "zone.center.part.1.body.banner.action.1.label",
+                ElementKind::Text,
+            ),
+            ("div", "sheet.body.content.banner", ElementKind::Container),
+            ("svg", "sheet.body.content.banner.icon", ElementKind::Icon),
+            ("b", "sheet.body.content.banner.title", ElementKind::Text),
+            ("span", "sheet.body.content.banner.text", ElementKind::Text),
+            (
+                "button",
+                "sheet.body.content.banner.action.2",
+                ElementKind::Control,
+            ),
+        ] {
+            assert_eq!(check_key(key), Ok(()), "{key}");
+            assert_eq!(kind_of(tag, key), kind, "{key}");
+        }
+        for key in [
+            "zone.center.part.1.body.row.3.key.0",
+            "zone.center.part.1.body.row.3.key.1.2",
+            "zone.center.part.1.body.banner.action",
+            "zone.center.part.1.body.banner.sub",
+            "sheet.body.banner",
+        ] {
+            assert!(check_key(key).is_err(), "{key}");
+        }
     }
 }
