@@ -1,7 +1,8 @@
 //! Чистая модель клавиатуры (ADR-0010, «Уточнено в P1.6 (планирование)»): аккорды по физической
 //! клавише, последовательности, контексты и их порядок, привязки по умолчанию, разбор
 //! `keymap.toml`, автомат аккорда выхода, история переходов и чистые модели наложений: выдача
-//! палитры, продолжения which-key, метки `f` и командная строка `:`.
+//! палитры, продолжения which-key, метки `f` и командная строка `:`, а также чистая часть
+//! редактора клавиш: слоты цели, проверки записи и конфликты.
 //!
 //! Имена действий здесь строки: их проверяет приложение по реестру плагинов и командам хоста.
 
@@ -10,6 +11,7 @@
 mod chord;
 mod cmdline;
 mod defaults;
+mod editor;
 mod exit_chord;
 mod fuzzy;
 mod hints;
@@ -27,6 +29,10 @@ pub use cmdline::{
     unknown_message,
 };
 pub use defaults::{DefaultsError, KeyDefault, LIST_KEYS, PanelKeys, reserved};
+pub use editor::{
+    Conflict, EXIT_ACTION, Editable, Editor, Recording, Refusal, SLOTS, SYSTEM_CHORDS, Slot,
+    Target, context_title,
+};
 pub use exit_chord::{Cancel, ExitChord, KeyDown};
 pub use hints::{HINT_ALPHABET, HintLabels, HintStep, MAX_HINT_TARGETS, hint_labels};
 pub use jump_list::{JUMP_DEPTH, JumpList};

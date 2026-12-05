@@ -73,6 +73,16 @@ impl Sequence {
     pub fn chords(&self) -> &[Chord] {
         &self.0
     }
+
+    /// Совпадает с другой или одна из двух — начало другой: в одном контексте их не набрать обе.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        overlaps(&self.0, &other.0)
+    }
+}
+
+/// Совпадение или начало одной последовательности аккордов в другой.
+pub(crate) fn overlaps(a: &[Chord], b: &[Chord]) -> bool {
+    a.starts_with(b) || b.starts_with(a)
 }
 
 /// Нормализованная запись: аккорды через пробел, лидер раскрыт.
@@ -235,6 +245,16 @@ mod tests {
             Err(SequenceError::Chord(ChordError("hh".to_owned())))
         );
         assert!(matches!(parse("<leader>й"), Err(SequenceError::Chord(_))));
+    }
+
+    #[test]
+    fn overlap_is_equality_or_a_prefix_either_way() {
+        assert!(seq("Ctrl-w").overlaps(&seq("Ctrl-w h")));
+        assert!(seq("Ctrl-w h").overlaps(&seq("Ctrl-w")));
+        assert!(seq("Ctrl-w h").overlaps(&seq("Ctrl-w h")));
+        assert!(!seq("Ctrl-w h").overlaps(&seq("Ctrl-w l")));
+        assert!(!seq("w").overlaps(&seq("Ctrl-w")));
+        assert!(!seq("Cmd-y Ctrl-\\").overlaps(&seq("Ctrl-\\")));
     }
 
     #[test]
