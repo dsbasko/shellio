@@ -741,3 +741,38 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
   - `conformance-nowm.sh` — код 1: `conform-workbench-switcher` `fail` → `pass`, `conform-settings-keys`, `-search`, `-left`, `-bottom` — `pass` (новые), прочие не-`pass` с причинами как в базе.
   - `keyboard-nowm.sh` — код 3, `navigator-nowm.sh`, `plugins-nowm.sh`, `layout-nowm.sh` — код 0: расхождений с базой нет.
   - `appkit-nowm.sh` — код 0, как в базе: `tabstrip-regimes` `pass`.
+
+## Task 24
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-24/`: `check-fast.log`, `bundle.log`, помощники `c.sh` и `k.sh`, профили `state-dir.txt` (удалены после прохода), `smoke-1.txt`, `smoke-2.txt`, `smoke-3.txt`, `ids.txt`, `owner*.std*`.
+
+### Провод записи
+
+- Модель записи живёт в ячейке окна `RECORDER` (`Recorder` не `Copy`), владелец sheet — `SheetOwner::Keymap(Surface)`: sheet конфликта вместо sheet записи — другой владелец, sheet тела, которое запись заменила, получает закрытие без действия. Тела-получателя и `panel` в `ui.overlay` у него нет — как в эталоне провода задачи 13.
+- `on_keymap_record(app, record, origin)` — один обработчик клавиши `keymap.record`, намерения панели и `ui keymap record`. Отказ (`false`) — цели нет в `targets::find`, службы keymap нет, открыто модальное наложение, окно скрыто или показана галерея, как у формы воркспейса. Источник ввода (`KeyRouter::source_of(current_focus)`) снимается до открытия и хранится в `RECORD_SOURCE`: после sheet конфликта и «Записать другое» ввод держит sheet, и источник, снятый тогда, вернул бы ввод ему. Для этого маршрутизатор получил `open_capture_from(source)`; `open_capture(focus)` зовёт его.
+- Клавиша с путём `KeyAction::Record` пишет квитанцию `done`, отказ — `not_applicable`.
+- `apply_record` исполняет эффекты модели по порядку вне заимствования окна: `Show` — `open_sheet` и у записи захват с сохранённым источником; `Redraw` — `SheetUi::update` и действия слоя; `Close` — снятие захвата, закрытие sheet, `return_input(источник)`; `Submit` — `submit_record`; `Saved` — `keymap_saved`.
+- `submit_record` — свой путь вместо `edit_keymap`: тот отдаёт только `Result<(), _>` (модели нужен `Written`) и пишет каждый отказ в строку статуса, в том числе `Conflict` и `Stale`, которые показывает sheet. Порядок в очереди главного потока: `set_keymap(port.current())`, затем `Recorder::resolve`, затем эффекты: сообщение «Сохранено» приходит после снимка, иначе следующий снимок снял бы его. `live(origin)` — тело того же поколения не `Holder::Gone`.
+- Нажатие захвата (`Capture::Key`) идёт `Recorder::press` с `Editor` по действующей таблице (`with_record_editor`: `Editor::new(&snapshot.keymap, targets::find)`), кнопки подвала — `RecordAction::at` / `ConflictAction::at` в `run_record_action`, малые кнопки тела — `SheetFormIntent::RowButton { row: RECORD_ROW }` в `run_record_button`.
+- `sync_keymap_record` в `bump` и в `sync_sheet_owner`: `Esc` захвата и sheet конфликта снимает слой маршрутизатором и зовёт только `bump`, поэтому без вызова в `bump` сеанс жил бы за закрытым sheet до следующей отрисовки раскладки, и ждущая запись вернулась бы в него (живой проход этого не видел: каждое следующее открытие заменяло сеанс; найдено при сверке перед коммитом). Sheet записи закрыт любым путём (`Esc` захвата или sheet конфликта, замена другим sheet) — сеанс закрывается `dismiss` без изменения; панель-источник не `Holder::Shown` (ушла из вида или закрыта) — `panel_gone` и закрытие sheet; sheet без сеанса не остаётся. Начатая запись живёт: её исход приходит поздним.
+- `SheetUi::view_state(keymap)` отдаёт запись сеанса только владельцу `Keymap`. Атрибуты `expect(dead_code)` сняты с `record_content`, `keymap_content`, `conflict_content` и `keymap_saved`.
+- `docs/ux.md`, раздел «Клавиши»: оговорка «появятся следующим шагом» заменена поведением записи и конфликта. Поток 13 и пограничные пути — задача 33.
+
+### Тесты
+
+- `key_router.rs`: `capture_reopened_after_the_conflict_sheet_keeps_the_first_source` — источник первого открытия переживает замену sheet, `Esc` возвращает его режим, открытый захват не меняется, без sheet захват не открывается.
+- `sheet_ui.rs`: `keymap_sheets_are_window_sheets_named_by_their_surface` — владельцы `keymap-record` и `keymap-conflict`, без панели и тела-получателя, замена sheet тела.
+- Рубеж `make check-fast PKGS="shellio shellio-conformance plugin-settings"` — первый прогон упал на `cargo fmt` (две строки `window_ui.rs`), после форматирования — код 0, 810 тестов (`check-fast.log`). `Cargo.lock` не менялся.
+
+### Живой проход на бандле
+
+`make bundle` и `shellioctl` (`--release`) — код 0. Владелец через `open -n` на временном `SHELLIO_STATE_DIR`, клавиши — `key code` System Events владельцу на переднем плане.
+
+- Профиль без рабочей области (`smoke-1.txt`, `smoke-2.txt`): `ui keymap record layout.zoom` — `accepted`, `ui.overlay` — владелец `keymap-record`, название «Развернуть панель», запись пуста; `Cmd-y` — запись `["Cmd-y"]`; `Enter` — sheet закрыт, `query.keymap` — `Cmd-y` → `layout.zoom` из `file`, в `keymap.toml` строка `[global] "Cmd-y" = "layout.zoom"`. Запись `Cmd-y` для `layout.equal` — владелец `keymap-conflict` с привязкой `layout.zoom` `Cmd-y` в `global`; `Esc` — sheet нет; повтор и `r` — пустая запись `keymap-record`; `Esc` — sheet нет; повтор и `Enter` на конфликте — sheet нет, `Cmd-y` → `layout.equal`, в файле одна строка `"Cmd-y" = "layout.equal"`.
+- Профиль с рабочей областью и панелью «Настройки» (`smoke-3.txt`): курсор раздела «Клавиши» на `layout.zoom` (`settings.cursor`), фокус на панели; `r` — `keymap-record`; пять аккордов `Ctrl-Alt-z…b` и `Enter` — sheet открыт, ошибка «Последовательность длиннее четырёх клавиш. Сократите её.», запись пяти аккордов; `Esc` — sheet нет; `j`, `k`, `r`, `Cmd-u`, `Enter` — sheet нет, в `ui.inspect` текст баннера «Команда «Развернуть панель»: Cmd-u. Привязка уже действует.», `Cmd-u` → `layout.zoom` из `file`. Клавиши после `Esc` дошли до списка панели: `r` снова открыл запись строки `layout.zoom`. Чтение курсора после `j` не снято: вызов `query panel` в помощнике неверный.
+- Не наблюдалось: аккорд после «Записать другое» (захват с сохранённым источником), малые кнопки «Добавить Enter» и «Очистить запись», `panel command … settings.record` из CLI, поздний исход после закрытия панели, отказ службы в sheet (`keymap_unreadable`) — пункты `record-late` и `bind-unreadable` задачи 26.
+
+### Перенос
+
+- Полный `make passports` в задаче 19 шёл около 19 минут (`task-19/passports.log`, 18:59–19:18); вместе с правками прототипа, рецептами и дымовым прогоном блок в остаток итерации не помещался. Правило «Пересъём» не даёт оставить прототип впереди продукта или наполовину: правки прототипа, состояния, паспорта и дымовой прогон перенесены одним блоком задачей 24.1 ➕.
+- Свидетель успешного `Enter` в `conformance.sh` (передача задач 12 и 13) отдан задаче 25: состояния `key-record` и `key-record-error` запись не сохраняют, первое сохраняющее — `settings-keys-saved`.

@@ -41,6 +41,9 @@ pub enum SheetOwner {
     Restore(RestorePrompt),
     /// Форма новой рабочей области окна в этом проекте: что делает действие, решает окно.
     Workbench(ProjectId),
+    /// Sheet записи сочетания или конфликта клавиш окна: сеанс держит оконная модель записи
+    /// ([`key_record::Recorder`]), что делает действие, решает она.
+    Keymap(Surface),
 }
 
 /// Тело-владелец sheet, которому уходит исход: тело панели или тело Home.
@@ -61,6 +64,7 @@ impl SheetOwner {
             Self::Move(_) => SheetOwnerView::Move,
             Self::Restore(_) => SheetOwnerView::Restore,
             Self::Workbench(_) => SheetOwnerView::Workbench,
+            Self::Keymap(surface) => surface.owner(),
         }
     }
 
@@ -72,7 +76,8 @@ impl SheetOwner {
             | Self::Catalog(_)
             | Self::Move(_)
             | Self::Restore(_)
-            | Self::Workbench(_) => None,
+            | Self::Workbench(_)
+            | Self::Keymap(_) => None,
             Self::Panel(body) => Some(body),
         }
     }
@@ -85,7 +90,8 @@ impl SheetOwner {
             | Self::Catalog(_)
             | Self::Move(_)
             | Self::Restore(_)
-            | Self::Workbench(_) => None,
+            | Self::Workbench(_)
+            | Self::Keymap(_) => None,
             Self::Panel(body) => Some(Teller::Panel(body)),
             Self::Home(body) => Some(Teller::Home(body)),
         }
@@ -269,8 +275,8 @@ impl SheetUi {
         self.view.inspect()
     }
 
-    /// Состав для `ui.overlay`.
-    pub fn view_state(&self) -> Option<SheetStateView> {
+    /// Состав для `ui.overlay`; запись сеанса sheet записи и конфликта — `keymap`.
+    pub fn view_state(&self, keymap: Option<KeymapSheetView>) -> Option<SheetStateView> {
         let owner = self.owners.owner()?;
         let content = self.content.as_ref()?;
         Some(SheetStateView {
@@ -290,8 +296,7 @@ impl SheetUi {
                 .collect(),
             focus_action: self.view.focused_action(),
             focused: self.view.holds_focus(),
-            // Запись сеанса отдают владельцы sheet записи, которых окно пока не открывает.
-            keymap: None,
+            keymap: keymap.filter(|_| matches!(owner, SheetOwner::Keymap(_))),
         })
     }
 }
@@ -300,13 +305,6 @@ impl SheetUi {
 /// ([`key_record::Recorder::view`]): название цели под заголовком, место записи с аккордами или
 /// подсказкой, пояснение, баннер ошибки сеанса, малые кнопки «Добавить Enter» и «Очистить запись»,
 /// подвал «Отменить» и «Сохранить».
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "окно открывает sheet записи с задачи 24 плана keymap-editor"
-    )
-)]
 pub fn record_content(view: &KeymapSheetView) -> SheetContent {
     SheetContent {
         ck: key_record::CK.to_owned(),
@@ -355,13 +353,6 @@ pub fn record_content(view: &KeymapSheetView) -> SheetContent {
 
 /// Состав открытого sheet записи `surface` по записи сеанса `view`: одна дорога для показа и
 /// перерисовки. `title_of` — название цели в общей таблице.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "окно открывает sheet записи с задачи 24 плана keymap-editor"
-    )
-)]
 pub fn keymap_content(
     surface: Surface,
     view: &KeymapSheetView,
@@ -379,13 +370,6 @@ pub fn keymap_content(
 /// контексте, её клавиши через запятую в порядке набора; без снимаемых привязок раздела нет.
 /// Отказ службы после «Заменить» — примечание подвала. Подвал «Отменить», «Записать другое» и
 /// главная «Заменить». `title_of` — название цели в общей таблице, без него — имя действия.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "окно открывает sheet конфликта с задачи 24 плана keymap-editor"
-    )
-)]
 pub fn conflict_content(
     view: &KeymapSheetView,
     title_of: impl Fn(&str, Option<&serde_json::Value>) -> Option<String>,
@@ -1074,6 +1058,29 @@ mod tests {
         assert_eq!(owners.open(SheetOwner::Catalog(5)), None);
         assert_eq!(owners.owner(), Some(SheetOwner::Catalog(5)));
         assert_eq!(owners.close(Closing::Action(1)), None);
+    }
+
+    /// Sheet записи и конфликта — sheet окна: владелец в `ui.overlay` по открытому sheet модели
+    /// записи, тела-получателя и панели нет. Sheet конфликта вместо sheet записи — другой
+    /// владелец, sheet тела, которое он заменил, получает закрытие без действия.
+    #[test]
+    fn keymap_sheets_are_window_sheets_named_by_their_surface() {
+        let record = SheetOwner::Keymap(Surface::Record);
+        let conflict = SheetOwner::Keymap(Surface::Conflict);
+        assert_eq!(record.view(), SheetOwnerView::KeymapRecord);
+        assert_eq!(conflict.view(), SheetOwnerView::KeymapConflict);
+        for owner in [record, conflict] {
+            assert_eq!(owner.panel(), None);
+            assert_eq!(owner.teller(), None);
+        }
+        let mut owners = Owners::default();
+        assert_eq!(owners.open(SheetOwner::Panel(body(1, 7))), None);
+        assert_eq!(
+            owners.open(record),
+            notice(body(1, 7), SheetEvent::Dismissed)
+        );
+        assert_eq!(owners.open(conflict), None);
+        assert_eq!(owners.close(Closing::Dismiss), None);
     }
 
     /// Sheet тела Home: исход получает тело того же вида и части; sheet нового вида Home — другой

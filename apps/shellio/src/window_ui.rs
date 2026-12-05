@@ -38,6 +38,7 @@ use shellio::home::{self, HomeRequest, HomeSheet, HomeTicket, KeyTarget, Manage}
 use shellio::input_sink::{self, InputSink, KeyKind, KeyRecord};
 use shellio::intents::{self, HostIntent, Routed};
 use shellio::key_actions::{self, KeyAction, SettingsAction};
+use shellio::key_record::{self, ConflictAction, RecordAction, RecordButton, Recorder, Surface};
 use shellio::key_router::{
     Action, Capture, Decision, Focus, KeyRouter, Modal, OverlaySource, PanelFocus, Responder,
 };
@@ -115,7 +116,7 @@ use crate::catalog_ui;
 use crate::gallery_ui::{self, GalleryUi, InputHooks};
 use crate::layout_ui::{BodyLinks, LayoutUi, PanelAction, StripKeys};
 use crate::popover_ui::{PickerOpen, PopoverOpen, PopoverOwner, PopoverUi, SwitcherOpen};
-use crate::sheet_ui::{Closing, Notice, SheetOpen, SheetOwner, SheetUi, Teller};
+use crate::sheet_ui::{Closing, Notice, SheetOpen, SheetOwner, SheetUi, Teller, keymap_content};
 
 thread_local! {
     /// Окно владельца; создаётся один раз после выбора роли и живёт до выхода процесса.
@@ -201,6 +202,12 @@ thread_local! {
     static FOLDER_PANEL: Cell<bool> = const { Cell::new(false) };
     /// Модель открытого переключателя «Проект и рабочая область» (`PopoverOwner::Switcher`).
     static SWITCHER: RefCell<Option<Switcher>> = const { RefCell::new(None) };
+    /// Оконная модель записи сочетания (`SheetOwner::Keymap`): сеанс не `Copy`, поэтому живёт
+    /// здесь, а владелец sheet несёт только открытый sheet.
+    static RECORDER: RefCell<Recorder> = RefCell::new(Recorder::new());
+    /// Кому вернуть фокус и режим после записи: снят при открытии записи и переживает sheet
+    /// конфликта и «Записать другое», когда ввод держит уже sheet.
+    static RECORD_SOURCE: RefCell<Option<OverlaySource<ModeReceiver>>> = const { RefCell::new(None) };
 }
 
 /// Открытая форма каталога: этап не `Copy`, поэтому живёт здесь, а владелец sheet несёт только
@@ -711,7 +718,7 @@ fn run_host_then(
                 Ok(record) => record,
                 Err(message) => return finish(Err(invalid(message))),
             };
-            return finish(if on_keymap_record(&record, origin) {
+            return finish(if on_keymap_record(app, &record, origin) {
                 Ok(())
             } else {
                 Err(intents::unavailable(intent))
@@ -1280,6 +1287,9 @@ impl OwnerWindow {
         self.sync_workbench_form();
         self.sync_catalog_form();
         self.sync_move_sheet();
+        // `Esc` захвата и sheet конфликта снимает слой сам: сеанс закрывается здесь же, иначе
+        // ждущая запись вернулась бы в закрытый sheet.
+        self.sync_keymap_record();
         self.sync_which_view();
         self.sync_hint_view();
         self.sync_cmdline_view();
@@ -1359,6 +1369,7 @@ impl OwnerWindow {
         self.sync_workspace_form();
         self.sync_catalog_form();
         self.sync_move_sheet();
+        self.sync_keymap_record();
         let layout = self.layout.as_ref();
         let holder = match self.sheet.owner() {
             Some(SheetOwner::Panel(body)) => {
@@ -1373,7 +1384,8 @@ impl OwnerWindow {
                 | SheetOwner::Catalog(_)
                 | SheetOwner::Move(_)
                 | SheetOwner::Restore(_)
-                | SheetOwner::Workbench(_),
+                | SheetOwner::Workbench(_)
+                | SheetOwner::Keymap(_),
             )
             | None => {
                 return;
@@ -1607,6 +1619,47 @@ impl OwnerWindow {
                     with_router(|router| router.set_sheet_actions(actions));
                 }
             }
+        }
+    }
+
+    /// Сеанс записи следует за sheet окна и панелью-источником. Сеанс, чей sheet уже не открыт
+    /// любым путём (`Esc`, замена другим sheet, закрытие окна), закрывается без изменения; панель,
+    /// начавшая запись, ушла из вида или закрыта — sheet закрывается без изменения. Начатая запись
+    /// живёт по своим правилам: её исход придёт поздним.
+    fn sync_keymap_record(&mut self) {
+        let open = matches!(self.sheet.owner(), Some(SheetOwner::Keymap(_)));
+        let layout = self.layout.as_ref();
+        let gone = RECORDER.with(|slot| {
+            let mut recorder = slot.try_borrow_mut().ok()?;
+            recorder.surface()?;
+            if !open {
+                recorder.dismiss();
+                return Some(false);
+            }
+            let origin = recorder.origin()?;
+            let shown = layout.is_some_and(|layout| layout.sheet_holder(origin) == Holder::Shown);
+            (!shown).then(|| !recorder.panel_gone(origin.panel).is_empty())
+        });
+        match gone {
+            Some(true) => self.finish_sheet(Closing::Dismiss),
+            Some(false) => {}
+            None => {
+                let idle = RECORDER.with(|slot| {
+                    slot.try_borrow()
+                        .is_ok_and(|recorder| recorder.surface().is_none())
+                });
+                // Sheet без сеанса не остаётся: клавиши некому было бы отдать.
+                if open && idle {
+                    self.finish_sheet(Closing::Dismiss);
+                }
+            }
+        }
+        if !matches!(self.sheet.owner(), Some(SheetOwner::Keymap(_))) {
+            RECORD_SOURCE.with(|slot| {
+                if let Ok(mut slot) = slot.try_borrow_mut() {
+                    slot.take();
+                }
+            });
         }
     }
 
@@ -3656,9 +3709,13 @@ fn on_key_down(app: &App, stroke: KeyStroke) -> Verdict {
             });
             Verdict::Swallow
         }
-        // Захват открывает оконная модель записи; без неё клавиша сеанса никуда не идёт.
-        Some(Decision::Capture(Capture::Key(_))) => {
-            defer(move |_| forget_status(seen));
+        // Клавиша сеанса записи идёт оконной модели записи, действий она не исполняет.
+        Some(Decision::Capture(Capture::Key(key))) => {
+            defer_measured(event, move |_| {
+                forget_status(seen);
+                let effects = with_record_editor(|recorder, editor| recorder.press(key, editor));
+                apply_record(effects.unwrap_or_default());
+            });
             Verdict::Swallow
         }
         // `Esc` снял захват и sheet под ним: вид sheet прячется, источник получает ввод.
@@ -4001,7 +4058,10 @@ fn run_action_with(
             }
         }
         KeyAction::Record(record) => {
-            if !on_keymap_record(&record, None) {
+            let tag = source.map(|source| Sent::action(name, source));
+            if on_keymap_record(app, &record, None) {
+                note_receipt(tag, Ending::Done);
+            } else {
                 not_applicable();
             }
         }
@@ -4030,20 +4090,172 @@ fn run_action_with(
 }
 
 /// Запись сочетания цели `record` (`keymap.record`): клавиша, CLI и панель зовут этот обработчик.
-/// `origin` — тело панели, которому вернётся исход записи ([`keymap_saved`]); у клавиши вне панели
-/// и CLI его нет. Оконная модель записи (`shellio::key_record`) подключается к окну одним
-/// включением с sheet записи; до него обработчик ничего не открывает и отвечает `false`.
-fn on_keymap_record(record: &shellio_control::KeymapRecord, origin: Option<SheetBody>) -> bool {
-    let _ = (record, origin);
-    false
+/// Открывает sheet «Записать сочетание» со слоем захвата вместо открытого sheet; прежний сеанс
+/// закрывается без изменения. `origin` — тело панели, которому вернётся сообщение «Сохранено»
+/// ([`keymap_saved`]); у клавиши вне панели и CLI его нет. `false` — цели нет в общей таблице,
+/// службы keymap нет, окно скрыто, показана галерея или открыто модальное наложение.
+fn on_keymap_record(
+    app: &App,
+    record: &shellio_control::KeymapRecord,
+    origin: Option<SheetBody>,
+) -> bool {
+    let Ok(registry) = plugins::shared_registry() else {
+        return false;
+    };
+    let Some(titled) = shellio::targets::find(&registry, &record.action, record.args.as_ref())
+    else {
+        return false;
+    };
+    let available = KEYMAP_PORT.with(|slot| slot.borrow().is_some());
+    let modal = with_router(|router| router.modal().is_some()).unwrap_or(true);
+    let shown = with_window(|owner| owner.window.is_visible() && owner.gallery.is_none());
+    if !available || modal || shown != Some(true) {
+        return false;
+    }
+    app.discard_composition();
+    // Источник берётся до открытия: sheet заберёт ввод окна.
+    let (focus, _) = current_focus(app);
+    let Some(source) = with_router(|router| router.source_of(&focus)) else {
+        return false;
+    };
+    RECORD_SOURCE.with(|slot| *slot.borrow_mut() = Some(source));
+    let target = shellio_keymap::Target::new(record.action.clone(), record.args.clone());
+    let effects = RECORDER.with(|slot| slot.borrow_mut().open(origin, target, titled.title));
+    apply_record(effects);
+    true
+}
+
+/// Переход модели записи с редактором по действующей таблице: проверки записи считаются по ней.
+/// `None` — таблицы ещё нет или модель занята.
+fn with_record_editor<R>(
+    work: impl FnOnce(&mut Recorder, &shellio_keymap::Editor<'_>) -> R,
+) -> Option<R> {
+    let snapshot = KEYMAP.with(|slot| slot.borrow().clone())?;
+    let registry = plugins::shared_registry().ok()?;
+    let editable = |action: &str, args: Option<&serde_json::Value>| {
+        shellio::targets::find(&registry, action, args).is_some()
+    };
+    let editor = shellio_keymap::Editor::new(&snapshot.keymap, &editable).ok()?;
+    RECORDER.with(|slot| {
+        let mut recorder = slot.try_borrow_mut().ok()?;
+        Some(work(&mut recorder, &editor))
+    })
+}
+
+/// Переход модели записи без проверок записи.
+fn with_recorder<R>(work: impl FnOnce(&mut Recorder) -> R) -> Option<R> {
+    RECORDER.with(|slot| Some(work(&mut *slot.try_borrow_mut().ok()?)))
+}
+
+/// Состав открытого sheet записи по модели: название цели в общей таблице.
+fn record_sheet() -> Option<(Surface, SheetContent)> {
+    let registry = plugins::shared_registry().ok()?;
+    let title_of = |action: &str, args: Option<&serde_json::Value>| {
+        shellio::targets::find(&registry, action, args).map(|titled| titled.title)
+    };
+    RECORDER.with(|slot| {
+        let recorder = slot.try_borrow().ok()?;
+        let surface = recorder.surface()?;
+        let (_, view) = recorder.view()?;
+        Some((surface, keymap_content(surface, &view, title_of)))
+    })
+}
+
+/// Эффекты перехода модели записи по порядку (`shellio::key_record::Effect`). Зовётся вне
+/// заимствования окна и модели.
+fn apply_record(effects: Vec<key_record::Effect>) {
+    for effect in effects {
+        match effect {
+            key_record::Effect::Show(surface) => {
+                let Some((shown, content)) = record_sheet() else {
+                    continue;
+                };
+                debug_assert_eq!(shown, surface);
+                let source = RECORD_SOURCE.with(|slot| slot.borrow().clone());
+                with_window(|owner| {
+                    // Sheet конфликта открывается вместо sheet записи: его захват снят открытием.
+                    owner.open_sheet(SheetOpen {
+                        owner: SheetOwner::Keymap(surface),
+                        content,
+                    });
+                    if surface == Surface::Record
+                        && let Some(source) = source
+                    {
+                        with_router(|router| router.open_capture_from(source));
+                    }
+                    owner.bump();
+                });
+            }
+            key_record::Effect::Redraw => {
+                let Some((_, content)) = record_sheet() else {
+                    continue;
+                };
+                with_window(|owner| {
+                    if let Some(actions) = owner.sheet.update(&owner.window, content) {
+                        with_router(|router| router.set_sheet_actions(actions));
+                    }
+                    owner.bump();
+                });
+            }
+            key_record::Effect::Close => {
+                let source = RECORD_SOURCE.with(|slot| slot.borrow_mut().take());
+                with_window(|owner| {
+                    with_router(|router| router.close_capture());
+                    if matches!(owner.sheet.owner(), Some(SheetOwner::Keymap(_))) {
+                        owner.finish_sheet(Closing::Dismiss);
+                    }
+                    owner.bump();
+                });
+                if let Some(source) = source {
+                    return_input(source);
+                }
+            }
+            key_record::Effect::Submit(ticket, change) => {
+                if !submit_record(ticket.clone(), change) {
+                    let effects = with_recorder(|recorder| {
+                        recorder.resolve(&ticket, Err(KeymapEditError::Unavailable), |_| false)
+                    });
+                    apply_record(effects.unwrap_or_default());
+                }
+            }
+            key_record::Effect::Saved { origin, message } => {
+                keymap_saved(origin, &message);
+            }
+        }
+    }
+}
+
+/// Отдать запись сеанса службе keymap, не дожидаясь её на главном потоке: тот же порт, что у
+/// `keymap.bind`. Исход возвращается модели в очереди главного потока после того, как действует
+/// таблица не старше записи и тела получили её строки: сообщение «Сохранено» приходит после
+/// снимка, который иначе снял бы его. Отказ показывает sheet, а не строка статуса. `false` —
+/// порта службы нет.
+fn submit_record(ticket: key_record::Ticket, change: KeymapChange) -> bool {
+    let Some((port, runtime)) = KEYMAP_PORT.with(|slot| slot.borrow().clone()) else {
+        return false;
+    };
+    runtime.spawn(async move {
+        let outcome = port.edit(change).await;
+        defer(move |_| {
+            set_keymap(port.current());
+            let live = |origin: SheetBody| {
+                with_window(|owner| {
+                    owner
+                        .layout
+                        .as_ref()
+                        .is_some_and(|layout| layout.sheet_holder(origin) != Holder::Gone)
+                })
+                .unwrap_or(false)
+            };
+            let effects = with_recorder(|recorder| recorder.resolve(&ticket, outcome, live));
+            apply_record(effects.unwrap_or_default());
+        });
+    });
+    true
 }
 
 /// Сообщение «Сохранено» телу `origin`, начавшему запись: тело другого поколения его не получает.
 /// `false` — тела этого поколения нет.
-#[expect(
-    dead_code,
-    reason = "оконная модель записи подключается к окну задачей 24"
-)]
 fn keymap_saved(origin: SheetBody, message: &str) -> bool {
     with_window(|owner| {
         owner
@@ -5313,7 +5525,7 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
         UiRequest::KeymapRecord(record) => {
             let owner = with_window(|_| ());
             owner.and_then(|()| {
-                on_keymap_record(&record, None);
+                on_keymap_record(app, &record, None);
                 with_window(|owner| owner.accepted_named(shellio_control::KEYMAP_RECORD))
             })
         }
@@ -6973,6 +7185,7 @@ fn run_sheet_action(app: &App, index: usize) {
         Move(u64),
         Restore(RestorePrompt),
         Workbench(ProjectId, String),
+        Keymap(Surface),
     }
     let form = with_window(|owner| {
         let kind = owner.sheet.owner()?;
@@ -6995,6 +7208,7 @@ fn run_sheet_action(app: &App, index: usize) {
                     owner.sheet.form_name().to_owned(),
                 ));
             }
+            SheetOwner::Keymap(surface) => return Some(Window::Keymap(surface)),
         }
         owner.bump();
         None
@@ -7006,8 +7220,37 @@ fn run_sheet_action(app: &App, index: usize) {
         Some(Window::Move(generation)) => run_move_action(generation, index),
         Some(Window::Restore(prompt)) => run_restore_action(prompt, index),
         Some(Window::Workbench(project, name)) => run_workbench_action(project, &name, index),
+        Some(Window::Keymap(surface)) => run_record_action(surface, index),
         None => {}
     }
+}
+
+/// Кнопка подвала номер `index` sheet записи или конфликта: переход модели записи.
+fn run_record_action(surface: Surface, index: usize) {
+    let effects = match surface {
+        Surface::Record => match RecordAction::at(index) {
+            Some(RecordAction::Cancel) => with_recorder(Recorder::cancel),
+            Some(RecordAction::Save) => {
+                with_record_editor(|recorder, editor| recorder.save(editor))
+            }
+            None => None,
+        },
+        Surface::Conflict => ConflictAction::at(index)
+            .and_then(|action| with_recorder(|recorder| recorder.conflict_action(action))),
+    };
+    apply_record(effects.unwrap_or_default());
+}
+
+/// Малая кнопка тела sheet записи номер `button`: «Добавить Enter» или «Очистить запись».
+fn run_record_button(button: usize) {
+    let effects = match RecordButton::at(button) {
+        Some(RecordButton::AddEnter) => {
+            with_record_editor(|recorder, editor| recorder.add_enter(editor))
+        }
+        Some(RecordButton::Clear) => with_recorder(Recorder::clear),
+        None => None,
+    };
+    apply_record(effects.unwrap_or_default());
 }
 
 /// Причины окна для форм воркспейса: препятствия удаления у убранных проектов.
@@ -7124,11 +7367,20 @@ fn on_form_intent(app: &App, intent: SheetFormIntent) {
         }
         Some(SheetOwner::Catalog(generation)) => return on_catalog_intent(app, generation, intent),
         Some(SheetOwner::Move(generation)) => return on_move_intent(generation, intent),
+        Some(SheetOwner::Keymap(Surface::Record)) => {
+            if let SheetFormIntent::RowButton { row, button } = intent
+                && row == shellio_appkit::RECORD_ROW
+            {
+                run_record_button(button);
+            }
+            return;
+        }
         Some(
             SheetOwner::Gallery
             | SheetOwner::Panel(_)
             | SheetOwner::Home(_)
-            | SheetOwner::Restore(_),
+            | SheetOwner::Restore(_)
+            | SheetOwner::Keymap(Surface::Conflict),
         )
         | None => return,
     };
@@ -8543,8 +8795,13 @@ fn palette_row_spec(row: &PaletteRow) -> PaletteRowSpec {
 /// Чтение `ui.overlay`. `None` — окна нет.
 fn overlay_view() -> Option<OverlayView> {
     let cursor = with_router(|router| router.popover().and_then(|layer| layer.cursor)).flatten();
-    let (mut popover, sheet) =
-        with_window(|owner| (owner.popover.view_state(cursor), owner.sheet.view_state()))?;
+    let keymap = RECORDER.with(|slot| slot.borrow().view().map(|(_, view)| view));
+    let (mut popover, sheet) = with_window(|owner| {
+        (
+            owner.popover.view_state(cursor),
+            owner.sheet.view_state(keymap),
+        )
+    })?;
     if let Some(view) = popover
         .as_mut()
         .filter(|view| view.owner == PopoverOwnerView::Picker)

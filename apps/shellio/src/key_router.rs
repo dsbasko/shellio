@@ -584,12 +584,19 @@ impl<R: Ord + Clone, E> KeyRouter<R, E> {
     /// Открыть захват над открытым sheet записи. Открытие снимает ожидание аккорда выхода,
     /// префикс и поповер. Открытый захват не меняется. `false` — sheet нет или захват уже открыт.
     pub fn open_capture(&mut self, focus: &Focus<R>) -> bool {
+        let source = self.source_of(focus);
+        self.open_capture_from(source)
+    }
+
+    /// Открыть захват с источником `source`, снятым раньше: sheet записи, открытый заново после
+    /// sheet конфликта, возвращает ввод панели, начавшей запись, а не sheet.
+    pub fn open_capture_from(&mut self, source: OverlaySource<R>) -> bool {
         if self.sheet.is_none() || self.capture.is_some() {
             return false;
         }
         self.cancel(Cancel::Overlay);
         self.popover = None;
-        self.capture = Some(self.source_of(focus));
+        self.capture = Some(source);
         true
     }
 
@@ -2864,6 +2871,34 @@ mod tests {
         assert_eq!(down(&mut router, &composing, "Cmd-q"), Decision::Pass);
         assert_eq!(down(&mut router, &composing, "Esc"), Decision::Pass);
         assert!(router.capture().is_some());
+    }
+
+    /// Sheet записи, открытый заново после sheet конфликта, держит источник, снятый при первом
+    /// открытии: `Esc` возвращает ввод панели, начавшей запись, а не тому, кто держит его сейчас.
+    #[test]
+    fn capture_reopened_after_the_conflict_sheet_keeps_the_first_source() {
+        let mut router = Router::default();
+        router.set_mode(FIELD, Mode::Input);
+        let first = router.source_of(&focus(Responder::Field, FIELD));
+        router.open_sheet(sheet_actions());
+        assert!(router.open_capture_from(first.clone()));
+        // Sheet конфликта заменяет sheet записи: захват снят, ввод держит sheet.
+        router.open_sheet(sheet_actions());
+        assert_eq!(router.capture(), None);
+        router.open_sheet(sheet_actions());
+        assert!(router.open_capture_from(first.clone()));
+        assert!(
+            !router.open_capture_from(first.clone()),
+            "открытый захват не меняется"
+        );
+        router.set_mode(FIELD, Mode::Navigation);
+        assert_eq!(
+            down(&mut router, &focus(Responder::Button, LIST), "Esc"),
+            Decision::Capture(Capture::Close(first))
+        );
+        assert_eq!(router.mode(&FIELD), Mode::Input);
+        router.close_sheet();
+        assert!(!router.open_capture_from(router.source_of(&body(LIST))));
     }
 
     /// `Esc` снимает захват вместе с sheet: источник получает прежние режим и поле, его автоповтор

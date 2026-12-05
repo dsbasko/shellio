@@ -691,13 +691,28 @@
 - Modify: `apps/shellio/src/` (подключение записи), `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `conformance/registry.toml`
 - Create: `conformance/recipes/key-record.json`, `conformance/recipes/key-record-error.json`
 
-- [ ] `r` раздела и UI-команда `keymap.record` подключают оконную модель записи целиком, одним включением: sheet «Записать сочетание», сохранение свободной последовательности с баннером «Сохранено», sheet «Конфликт клавиш» и замена
+- [x] `r` раздела и UI-команда `keymap.record` подключают оконную модель записи целиком, одним включением: sheet «Записать сочетание», сохранение свободной последовательности с баннером «Сохранено», sheet «Конфликт клавиш» и замена — `on_keymap_record` открывает `Recorder` (`RECORDER`), владелец sheet `SheetOwner::Keymap(Surface)`, эффекты — `apply_record`, запись — `submit_record` (снимок до исхода, затем `resolve` и `keymap_saved`), слой захвата — `KeyRouter::open_capture_from` с источником `RECORD_SOURCE`, сеанс следует за sheet и панелью — `sync_keymap_record`, запись сеанса в `ui.overlay` — `SheetUi::view_state(keymap)`; живьём на бандле: запись `Cmd-y` из CLI, конфликт, `Esc`, «Записать другое», «Заменить», пятый аккорд, запись из раздела с баннером «Сохранено»
+- [x] рубеж `make check-fast PKGS="shellio shellio-conformance plugin-settings"` — код 0, 810 тестов
+- ⚠️ Правки прототипа, состояния `key-record` и `key-record-error`, полный `make passports` и дымовой прогон в итерацию не уложились (полный `make passports` — около 19 минут по задаче 19): одним блоком перенесены задачей 24.1 ➕, прототип не правился ([журнал](journal/20261203-keymap-editor.md#task-24))
+- ⚠️ Свидетель успешного `Enter` (баннер «Сохранено» и новая привязка) в `conformance.sh` не построен: ни одно состояние задачи 24 не сохраняет запись, первое — `settings-keys-saved` задачи 25, передача ей ([журнал](journal/20261203-keymap-editor.md#task-24))
+- ⚠️ Вне списка файлов: `apps/shellio/src/key_router.rs` (`open_capture_from`), `apps/shellio/src/sheet_ui.rs` (владелец `Keymap`, `view_state(keymap)`), `docs/ux.md` (запись и конфликт раздела «Клавиши»); `plugins/settings/src/` правок не потребовал ([журнал](journal/20261203-keymap-editor.md#task-24))
+
+### Task 24.1: ➕ Запись и конфликт (этап 5): прототип и состояния записи
+
+Передача: провод записи включён (задача 24) и проверен живьём; ключи тела sheet записи продукта — `sheet.body.content.record`, `.record.hint`, `.record.key[.<n>]`, `.record.note`, `.record.action.<n>` с `.label` и `.key[.<n>]`, баннер — `sheet.body.content.banner.*` (журнал задачи 14). Рецепт: `HideZone` правой зоны, `r`, открывающий sheet, — сам шаг `surface_key`; аккорды записи безвредны при сбое захвата (без `Cmd-q`, `Cmd-w`, `Cmd-Space`, `Cmd-Tab`); `key-record-error` — пять аккордов и `Enter`.
+
+**Files:**
+- Modify: `prototype/js/plugins/settings.js`, `conformance/registry.toml`
+- Create: `conformance/recipes/key-record.json`, `conformance/recipes/key-record-error.json`
+
 - [ ] правки таблицы «Правки прототипа этого плана» с задачей 24; состояния `key-record` и `key-record-error` с рецептами
 - [ ] полный `make passports`: у перенятых паспортов меняются только штампы
-- [ ] дымовой прогон: рецепты исполняются на бандле до снимка
+- [ ] дымовой прогон: рецепты исполняются на бандле до снимка; после каждой ячейки `ui.overlay` пуст, следующая ячейка открывает пустую запись; аккорд после «Записать другое» попадает в запись
 - [ ] рубеж `make check-fast PKGS="shellio shellio-conformance plugin-settings"`
 
 ### Task 25: Запись и конфликт (этап 5): состояния конфликта и сообщения
+
+Передача задачи 24: свидетель успешного `Enter` в `scripts/e2e/conformance.sh` (уход владельца наложения, баннер «Сохранено» раздела и новая действующая привязка в `query.keymap`) не построен — строится здесь вместе с `settings-keys-saved`.
 
 **Files:**
 - Modify: `prototype/js/plugins/settings.js`, `prototype/js/core/kit.js`, `conformance/registry.toml`, `scripts/e2e/conformance.sh`
