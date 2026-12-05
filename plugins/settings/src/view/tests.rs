@@ -433,15 +433,12 @@ fn empty_results_show_their_card_with_the_plain_clear_button() {
     }
     filtered.clear_filter();
     assert_eq!(filtered.filter, "");
-    assert_eq!(
-        face_at(&filtered, &at).sections,
-        [SectionId::General, SectionId::Appearance]
-    );
+    assert_eq!(face_at(&filtered, &at).sections, SectionId::ALL);
 }
 
 #[test]
 fn list_moves_write_the_cursor_and_open_and_back_name_their_actions() {
-    let mut s = screen(Model::SHIPPED, State::list(SectionId::General));
+    let mut s = screen(KEYS_HIDDEN, State::list(SectionId::General));
     assert_eq!(
         s.intent(&list(ListMove::Down), 4),
         [cursor(
@@ -504,6 +501,7 @@ fn enter_on_a_row_sends_its_intent_through_the_host() {
         [intent(Intent::WorkbenchSwitcher, json!({}))]
     );
     s.intent(&list(ListMove::Bottom), 4);
+    s.intent(&list(ListMove::Up), 4);
     assert_eq!(
         s.intent(&list(ListMove::Activate), 4),
         [intent(
@@ -522,7 +520,12 @@ fn enter_on_a_row_sends_its_intent_through_the_host() {
     // Значение строки меняет снимок, а не вид: переключатель прежний до новой проекции.
     let face = face_at(&s, &geometry(Zone::Center, 900.0, 600.0));
     assert_eq!(
-        face.content_state().rows.last().and_then(|row| row.control),
+        face.content_state()
+            .rows
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|row| row.control),
         Some(ItemControl::Toggle(false))
     );
 }
@@ -742,7 +745,11 @@ fn rows_carry_the_icon_title_sub_and_control_of_the_model() {
             .iter()
             .map(|row| (row.id.as_str(), row.icon.as_deref()))
             .collect::<Vec<_>>(),
-        [("general", Some("sliders")), ("appearance", Some("sun"))]
+        [
+            ("general", Some("sliders")),
+            ("appearance", Some("sun")),
+            ("keys", Some("keys"))
+        ]
     );
     // Поставка показывает оба раздела, модель со скрытым «Оформлением» — только «Общие».
     let at = geometry(Zone::Left, 300.0, 600.0);
@@ -750,10 +757,7 @@ fn rows_carry_the_icon_title_sub_and_control_of_the_model() {
         &screen(Model::SHIPPED, State::list(SectionId::General)),
         &at,
     );
-    assert_eq!(
-        shipped.sections,
-        [SectionId::General, SectionId::Appearance]
-    );
+    assert_eq!(shipped.sections, SectionId::ALL);
     let hidden = face_at(
         &screen(
             Model {
@@ -808,6 +812,12 @@ fn factory_names_the_plugin() {
 }
 
 /// Модель с открытым разделом «Клавиши».
+/// Модель со скрытым разделом «Клавиши».
+const KEYS_HIDDEN: Model = Model {
+    appearance: true,
+    keys: false,
+};
+
 const KEYS: Model = Model {
     appearance: true,
     keys: true,

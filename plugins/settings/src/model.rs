@@ -994,10 +994,10 @@ pub struct Model {
 }
 
 impl Model {
-    /// Модель поставки. Раздел «Клавиши» скрыт, пока его не откроет видимая задача плана.
+    /// Модель поставки: все разделы показаны.
     pub const SHIPPED: Self = Self {
         appearance: true,
-        keys: false,
+        keys: true,
     };
 
     /// Раздел показан в списке.

@@ -589,13 +589,20 @@
 - Modify: `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `prototype/js/core/kit.js`, `prototype/js/core/commands.js`, `prototype/js/conformance.js`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-keys.json`
 
-- [ ] раздел и строка «Клавиши навигации» открыты; снятие привязки `x` подключено, запись `r` — задачей 24
-- [ ] правки таблицы «Правки прототипа этого плана» с задачей 19; состояние `settings-keys` с рецептом, назначение `settings` × центр дополнено
-- [ ] полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 19
-- [ ] дымовой прогон: рецепт `settings-keys` исполняется на бандле до снимка
-- [ ] рубеж `make check-fast PKGS="shellio shellio-conformance plugin-settings"`
+- [x] раздел и строка «Клавиши навигации» открыты; снятие привязки `x` подключено, запись `r` — задачей 24 — `Model::SHIPPED.keys = true`, тесты скрытого раздела на `KEYS_HIDDEN`; `docs/ux.md` — раздел «Клавиши»
+- [x] правки таблицы «Правки прототипа этого плана» с задачей 19; состояние `settings-keys` с рецептом, назначение `settings` × центр дополнено — таблица `EDITOR_P19` в порядке `targets::TABLE`, недостающие команды в `commands.js` (`hidden`, `pal: false`), `S.liveKeysOf` в `keyboard.js`, ключи `form.label|field`, `row.<n>.key[.<n>]`, `.trail`; состояние добавлено и в пять списков исключений
+- [x] полный `make passports`: изменения перенятых паспортов — только названные разделом «Сверка с прототипом» для задачи 19 — код 0; изменились `settings-center`, `settings-appearance`, `settings-filter-empty`, `settings-left`, `settings-left-content`, `settings-bottom`, у остальных только штамп
+- [x] дымовой прогон: рецепт `settings-keys` исполняется на бандле до снимка — постусловия выполнены, снимки четырёх ячеек сняты; судья — 4 расхождения в ячейке, передача задаче 23
+- [x] рубеж `make check-fast PKGS="shellio shellio-conformance plugin-settings"` — код 0, 807 тестов
+- ⚠️ Подпись поля в прототипе — блочный `span` с ключом `form.label` внутри `<label class="form-l">`: ключ на `label` дал бы рамку подписи вместе с полем; рамка — строка во всю ширину, как у остальных подписей `.form-l` ([журнал](journal/20261203-keymap-editor.md#task-19))
+- ⚠️ Клавиши умолчаний продукта у команд прототипа: `mode.toggle` — `Ctrl-\`, `mode.input` — `i` и `Enter`, `app.quit` — `Cmd-q`; строка `mode.navigation` показывает `St.keymap.escape` ([журнал](journal/20261203-keymap-editor.md#task-19))
+- ⚠️ «Клавиши навигации» в `settings-bottom` за краем списка и в паспорт не вошла — по правилу о строках за границей видимой области ([журнал](journal/20261203-keymap-editor.md#task-19))
+- ⚠️ `x` на бандле в задаче не нажимался: подключение проверено тестами вида задач 18 и 18.1, первый живой прогон — пункты `unbind` и `keys-zones` задачи 22 ([журнал](journal/20261203-keymap-editor.md#task-19))
+- ⚠️ Вне списка файлов: `prototype/js/core/keyboard.js` (`S.liveKeysOf`), `scripts/e2e/settings.sh` (`GENERAL_ROWS` с `keys`, три раздела после `Esc`; не прогонялся), `docs/ux.md`, тесты `plugins/settings` ([журнал](journal/20261203-keymap-editor.md#task-19))
 
 ### Task 20: Раздел «Клавиши» (этап 4): поиск
+
+Передача: судья `settings-keys` (дымовой прогон задачи 19) — `body.form.label` 92,5×15 у y 138,5 против 731×18 паспорта; `body.form.field` — вес 400 против 500, цвет `text` против `text-2`, заливка против `--surface` (поле прототипа наследует `.form-l`); устраняется в продукте задачей 23. Текст отбора мира сцены берёт действие продукта (`EDITOR_P19`); строки после шестой сверены с продуктом только чтением: расхождение строки в выдаче поиска — дефект таблицы задачи 19, его исправляет задача ➕ с правкой прототипа и полным `make passports`, а не продукт.
 
 **Files:**
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`, `scripts/e2e/conformance.sh`
@@ -630,6 +637,7 @@
 ### Task 23: Рубеж поверхности «Раздел «Клавиши»»
 
 Передача: перенятый `fail` `conform-workbench-switcher` снят задачей 11 — пункт должен быть `pass`, его отказ — новое расхождение, а не перенятое.
+Передача задачи 19: `conform-settings-keys` на дымовом прогоне — 4 расхождения в ячейке по подписи и полю «Найти команду» (передача задачи 20, [журнал](journal/20261203-keymap-editor.md#task-19)).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-keys`, `settings-keys-search`, `settings-keys-left`, `settings-keys-bottom` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче

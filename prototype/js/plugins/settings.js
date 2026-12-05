@@ -6,8 +6,32 @@
   ];
   // Мир сцены сверки показывает только построенные продуктом разделы и строки: остальные приходят
   // со своими шагами. Демо-мир показывает все.
-  const SECTIONS_P18 = ['general', 'appearance'];
-  const ROWS_ABSENT_P18 = ['quit', 'keys'];
+  const SECTIONS_P18 = ['general', 'appearance', 'keys'];
+  const ROWS_ABSENT_P18 = ['quit'];
+  // Строки раздела «Клавиши» мира сцены — цели редактора продукта в порядке его таблицы целей:
+  // команда прототипа, действие продукта, название продукта, если оно другое. Подпись строки без
+  // группы и отбор берут действие продукта.
+  const EDITOR_P19 = [
+    ['palette', 'palette.open'], ['hints', 'hints.open'], ['cmdline', 'cmdline.open'], ['filter', 'panel.filter'],
+    ['back', 'history.back'], ['history.forward', 'history.forward'], ['mode.toggle', 'mode.toggle'], ['mode.input', 'mode.input'],
+    ['mode.navigation', 'mode.navigation'], ['terminal.new', 'panel.open.terminal', 'Открыть: Терминал'],
+    ['panel.open.navigator', 'panel.open.navigator'], ['panel.open.projects', 'panel.open.projects'],
+    ['panel.open.demo-list', 'panel.open.demo-list'], ['panel.open.demo-native', 'panel.open.demo-native'],
+    ['settings', 'panel.open.settings', 'Открыть: Настройки'], ['wb.new', 'workbench.new'], ['wb.switch', 'workbench.switcher'],
+    ['focus.h', 'panel.focus.left'], ['move.h', 'panel.move.left'], ['focus.j', 'panel.focus.down'], ['move.j', 'panel.move.down'],
+    ['focus.k', 'panel.focus.up'], ['move.k', 'panel.move.up'], ['focus.l', 'panel.focus.right'], ['move.l', 'panel.move.right'],
+    ['split.v', 'layout.split'], ['split.s', 'layout.split'], ['part.next', 'panel.move_part.next'], ['part.prev', 'panel.move_part.prev'],
+    ['panel.close', 'panel.close'], ['panel.only', 'layout.only'], ['layout.equal', 'layout.equal'],
+    ['size.w+', 'layout.wider'], ['size.w-', 'layout.narrower'], ['size.h+', 'layout.grow'], ['size.h-', 'layout.shrink'],
+    ['zoom', 'layout.zoom'], ['tab.prev', 'tab.prev'], ['tab.next', 'tab.next'],
+    ...['down', 'up', 'top', 'bottom', 'page_down', 'page_up', 'collapse', 'expand', 'activate'].map((id) => [`list.${id}`, `list.${id}`]),
+    ['zone.left', 'layout.toggle.navigator'], ['zone.bottom', 'layout.toggle.bottom'], ['zone.right', 'layout.toggle.side'],
+    ['zone.plate', 'layout.toggle.plate'], ['zone.rightOnly', 'layout.toggle.right'],
+    ['theme.toggle', 'ui.appearance.cycle'], ['theme.system', 'ui.appearance.system'], ['theme.light', 'ui.appearance.light'], ['theme.dark', 'ui.appearance.dark'],
+    ['app.quit', 'app.quit'], ['window.close', 'window.close'],
+    ['ws.switch', 'workspace.popover'], ['projects', 'projects.manage'], ['project.add', 'project.add_form'], ['project.pick', 'project.picker'],
+    ['notifications.open', 'notifications.open'],
+  ];
   const shown = () => S.st.scene ? sections.filter((s) => SECTIONS_P18.includes(s[0])) : sections;
   W.settings = W.settings || {};
   W.settings.promptDraft = W.settings.promptDraft == null ? W.commitPrompt : W.settings.promptDraft;
@@ -26,7 +50,8 @@
   // Пустые флаги проекта тоже переопределяют глобальный профиль при запуске.
   const launchAgent = S.launchAgent;
   if (launchAgent) S.launchAgent = (profile, ...args) => launchAgent({ ...profile, flags: effective(profile, S.project().id), override: profile.override || {} }, ...args);
-  const field = (label, options, autofocus = false) => `<label class="form-l">${esc(label)}${K.field(options).replace(autofocus ? '<input' : '<unused', '<input data-autofocus')}</label>`;
+  // ck — ключ сверки формы: подпись — `<ck>.label` (только строка текста над полем), поле — `<ck>.field`.
+  const field = (label, options, autofocus = false, ck) => `<label class="form-l">${ck ? `<span data-ck="${ck}.label" style="display:block">${esc(label)}</span>` : esc(label)}${K.field(ck ? { ...options, ck: `${ck}.field` } : options).replace(autofocus ? '<input' : '<unused', '<input data-autofocus')}</label>`;
   const note = (text) => `<p class="row-s">${esc(text)}</p>`;
   const APPEARANCE_NOTE = 'Контраст и движение берутся из настроек системы.';
   // Ключ сверки тела `p.geo.ck`: строки обоих списков — `row.<n>` одним счётом сверху вниз через
@@ -41,7 +66,20 @@
     if (el) { el.focus(); if (el.select) el.select(); }
   });
   const promptError = (text) => !text.trim() ? 'Шаблон пуст. Опишите, какое сообщение коммита нужно получить.' : text.length > 16000 ? 'Шаблон длиннее 16 000 символов. Сократите его.' : /\{\{|\}\}/.test(text) ? 'Переменные в двойных скобках не поддерживаются. Замените их обычным текстом.' : '';
-  const commandList = (p) => S.commands.filter((c) => c.title && match(p, `${c.title} ${c.id} ${c.grp || ''} ${S.keysOf(c).join(' ')}`) && S.match(`${c.title} ${c.id} ${c.grp || ''} ${S.keysOf(c).join(' ')}`, p.state.keyFilter || '') > 0);
+  // Контекст клавиши (решение «Контекст в прототипе»): аккорд выхода — «Ввод», клавиша с Cmd в первом
+  // аккорде — «Везде», остальные — «Навигация». Клавиши строки идут по слотам «Везде», «Навигация», «Ввод».
+  const SLOTS = ['global', 'navigation', 'input'];
+  S.keyContext = (key) => key === S.modeKey() ? 'input' : key.split(' ')[0].split('-').slice(0, -1).includes('Cmd') ? 'global' : 'navigation';
+  const bySlot = (keys) => SLOTS.flatMap((slot) => keys.filter((k) => S.keyContext(k) === slot));
+  // Клавиши строки: действующие в мире, у строки аккорда выхода — сам аккорд.
+  const editorKeys = (c) => bySlot(c.id === 'mode.navigation' ? [S.modeKey()] : S.liveKeysOf(c));
+  const editorRows = () => S.st.scene
+    ? EDITOR_P19.map(([id, action, title]) => { const c = S.command(id); return { c, action, title: title || c.title }; })
+    : S.commands.filter((c) => c.title).map((c) => ({ c, action: c.id, title: c.title }));
+  const commandList = (p) => editorRows().map((r) => ({ ...r, keys: editorKeys(r.c) })).filter((r) => {
+    const text = `${r.title} ${r.action} ${r.c.grp || ''} ${r.keys.join(' ')}`;
+    return match(p, text) && S.match(text, p.state.keyFilter || '') > 0;
+  });
 
   function navigate(p, id) {
     if (!shown().some((s) => s[0] === id)) return;
@@ -76,7 +114,9 @@
           { id: 'revert', title: 'Вернуть сохранённый текст', icon: 'undo', do: 'revertPrompt' },
         ]; break;
       case 'keys':
-        out = commandList(p).map((c) => ({ id: c.id, title: c.title, sub: c.grp || c.id, icon: c.icon || 'keys', trail: S.keysOf(c).length ? S.keysOf(c).map((key) => K.kbd(key)).join(' ') : 'Не назначено', do: 'recordKey', arg: c.id })); break;
+        // Плашки — `<строка>.key` или `<строка>.key.<n>` подряд через все слоты, часть справа с плашками без
+        // ключа; «Не назначено» — текст `<строка>.trail`.
+        out = commandList(p).map(({ c, action, title, keys }) => ({ id: c.id, title, sub: c.grp || action, icon: c.icon || 'keys', trail: keys.length ? (ck) => K.kbd(keys.join(' '), ck && `${ck}.key`) : 'Не назначено', do: 'recordKey', arg: c.id })); break;
       case 'accounts':
         out = W.accounts.filter((a) => a.ws === S.st.route.ws).map((a) => ({ id: a.id, title: a.host, sub: `${a.user || 'Не подключён'}, ${a.note || ''}`, icon: a.provider, trail: K.status(a.state === 'ok' ? 'ok' : 'err', a.state === 'ok' ? 'Подключён' : 'Токен истёк'), do: 'editAccount', arg: a.id })); break;
       case 'terminal':
@@ -245,7 +285,7 @@
       before = K.pad(`${field('Шаблон сообщения коммита', { bind: 'prompt', value: W.settings.promptDraft, rows: geo.size === 'ShortBar' ? 4 : 10 })}${note('Diff из index передаётся вместе с шаблоном. После проверки сохраните изменения.')}`);
       if (W.settings.promptResult) after = K.banner(W.settings.promptResult.error ? 'err' : 'ok', W.settings.promptResult.error ? 'Проверьте шаблон' : 'Шаблон проверен', esc(W.settings.promptResult.text));
     }
-    if (id === 'keys') before = K.pad(field('Найти команду', { bind: 'keyFilter', value: p.state.keyFilter || '', placeholder: 'Название, команда или клавиши' }));
+    if (id === 'keys') before = K.pad(field('Найти команду', { bind: 'keyFilter', value: p.state.keyFilter || '', placeholder: 'Название, команда или клавиши' }, false, at(p, 'form')));
     if (id === 'accounts') before = W.accounts.filter((a) => a.ws === S.st.route.ws && a.state !== 'ok').map((a) => K.banner('err', `Токен ${esc(a.host)} истёк`, 'Обновите токен, чтобы восстановить доступ.', K.btn('Обновить', { do: 'editAccount', arg: a.id, small: true }))).join('');
     if (id === 'terminal') {
       const t = W.settings.terminal;

@@ -31,6 +31,11 @@ const OPEN: Model = Model {
     appearance: true,
     keys: true,
 };
+/// Модель со скрытым разделом «Клавиши».
+const KEYS_HIDDEN: Model = Model {
+    appearance: true,
+    keys: false,
+};
 
 fn shipped() -> DynModel {
     DynModel::new(Model::SHIPPED)
@@ -162,10 +167,10 @@ fn new_panel_starts_in_the_section_list_on_general() {
 fn appearance_is_hidden_until_the_model_shows_it() {
     assert_eq!(HIDDEN.all_sections(), [SectionId::General]);
     assert_eq!(
-        Model::SHIPPED.all_sections(),
+        KEYS_HIDDEN.all_sections(),
         [SectionId::General, SectionId::Appearance]
     );
-    assert_eq!(OPEN.all_sections(), SectionId::ALL);
+    assert_eq!(Model::SHIPPED.all_sections(), SectionId::ALL);
     let refusal = hidden()
         .init(Some(json!({"section": "appearance"})))
         .unwrap_err();
@@ -604,7 +609,7 @@ fn filter_narrows_sections_only_in_the_list_and_rows_always() {
     let model = Model::SHIPPED;
     let facts = facts();
     let list = State::list(SectionId::General);
-    let all = [SectionId::General, SectionId::Appearance];
+    let all = SectionId::ALL;
     assert_eq!(model.sections(&list, "оф"), [SectionId::Appearance]);
     assert_eq!(model.sections(&list, ""), all);
     let content = State::content(SectionId::General);
@@ -655,7 +660,7 @@ fn empty_result_names_its_area() {
 
 #[test]
 fn list_moves_walk_the_sections_and_reset_the_row() {
-    let model = Model::SHIPPED;
+    let model = KEYS_HIDDEN;
     let facts = facts();
     let at_general = State::list(SectionId::General).with_row(RowId::Cross);
     let down = model.step(&at_general, &facts, "", Move::Down);
@@ -711,8 +716,8 @@ fn content_moves_walk_the_visible_rows() {
             RowId::ZoneRight,
             RowId::ZoneBottom,
             RowId::Cross,
-            RowId::Cross,
-            RowId::Cross,
+            RowId::Keys,
+            RowId::Keys,
         ]
     );
     assert_eq!(
@@ -721,11 +726,11 @@ fn content_moves_walk_the_visible_rows() {
     );
     assert_eq!(
         at(&model.step(&start, &facts, "", Move::Bottom)),
-        RowId::Cross
+        RowId::Keys
     );
     assert_eq!(
         at(&model.step(&state, &facts, "", Move::PageUp(2))),
-        RowId::ZoneRight
+        RowId::ZoneBottom
     );
     // С фильтром курсор ходит только по выдаче.
     let left = start.with_row(RowId::ZoneLeft);
@@ -1168,8 +1173,8 @@ const ZOOM: &str = "layout.zoom";
 fn keys_section_and_its_general_row_are_hidden_until_the_model_shows_them() {
     let facts = keyed();
     let general = State::content(SectionId::General);
-    assert!(!Model::SHIPPED.shows(SectionId::Keys));
-    assert!(!ids(&Model::SHIPPED.rows(&general, &facts, "")).contains(&RowId::Keys));
+    assert!(!KEYS_HIDDEN.shows(SectionId::Keys));
+    assert!(!ids(&KEYS_HIDDEN.rows(&general, &facts, "")).contains(&RowId::Keys));
     assert_eq!(
         ids(&OPEN.rows(&general, &facts, "")).last(),
         Some(&RowId::Keys)
@@ -1177,14 +1182,14 @@ fn keys_section_and_its_general_row_are_hidden_until_the_model_shows_them() {
     assert_eq!(OPEN.all_sections().last(), Some(&SectionId::Keys));
 
     let current = text(&State::list(SectionId::General));
-    let refusal = shipped()
+    let refusal = DynModel::new(KEYS_HIDDEN)
         .init(Some(json!({"section": "keys"})))
         .unwrap_err();
     assert_eq!(
         (refusal.field.as_str(), refusal.reason.as_str()),
         ("section", SECTION_UNKNOWN)
     );
-    let refusal = shipped()
+    let refusal = DynModel::new(KEYS_HIDDEN)
         .reopen(&current, Some(json!({"section": "keys"})))
         .unwrap_err();
     assert_eq!(refusal.reason, SECTION_UNKNOWN);
@@ -1192,7 +1197,9 @@ fn keys_section_and_its_general_row_are_hidden_until_the_model_shows_them() {
         (SECTION, json!({"id": "keys"})),
         (CURSOR, json!({"section": "keys", "area": "content"})),
     ] {
-        let refusal = shipped().command(&current, name, Some(args)).unwrap_err();
+        let refusal = DynModel::new(KEYS_HIDDEN)
+            .command(&current, name, Some(args))
+            .unwrap_err();
         assert_eq!(refusal.reason, SECTION_UNKNOWN, "{name}");
     }
     let keys = State::content(SectionId::Keys);
@@ -1201,7 +1208,7 @@ fn keys_section_and_its_general_row_are_hidden_until_the_model_shows_them() {
         tall: true,
     };
     assert_eq!(
-        Model::SHIPPED.key_ask(&keys, &facts, "", &open, KeyCommand::Unbind),
+        KEYS_HIDDEN.key_ask(&keys, &facts, "", &open, KeyCommand::Unbind),
         None
     );
 

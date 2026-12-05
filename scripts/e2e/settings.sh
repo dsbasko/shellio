@@ -127,7 +127,7 @@ NAV_BUTTON="Навигация"
 NOTHING_FOUND="Ничего не найдено"
 RESET_FILTER="Сбросить фильтр"
 APPEARANCE_TITLE="Оформление"
-GENERAL_ROWS="workbench zone-left zone-right zone-bottom cross"
+GENERAL_ROWS="workbench zone-left zone-right zone-bottom cross keys"
 # Заглушка «Развернуть» места панели ниже min_size манифеста settings.
 SETTINGS_TIGHT="$SETTINGS_TITLE: здесь тесно"
 SETTINGS_MIN_W=300
@@ -2522,7 +2522,7 @@ item_filter() {
       failures+=("/ в списке: $WHY ($(list_ids sections "$dir/list-found.stdout"))")
     to_front "$dir" || fatal "$item: $WHY"
     key "$dir/keys.log" "$K_ESC" || fatal "$item: Esc не отправлен"
-    wait_ui "$dir/list-cleared" "оба раздела после Esc" ids_are sections "general appearance" ||
+    wait_ui "$dir/list-cleared" "все разделы после Esc" ids_are sections "general appearance keys" ||
       failures+=("Esc в списке: $WHY ($(list_ids sections "$dir/list-cleared.stdout"))")
     wait_read "$dir/list-mode" "режим navigation" "ui mode get" mode_is navigation || fatal "$item: $WHY"
   else

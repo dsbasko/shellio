@@ -47,17 +47,26 @@
   C('cmdline', 'Командная строка', [':'], () => S.cmdline(), { grp: 'Общие', hidden: true });
   C('filter', 'Фильтр в панели', ['/'], () => { const p = S.focused(); if (p) { p.filtering = true; S.render(); } }, { grp: 'Общие', hidden: true });
   C('back', 'Назад к предыдущему месту', ['Ctrl-o'], () => S.back(), { grp: 'Общие', hidden: true });
+  // Команды без строки палитры и which-key ниже — цели редактора клавиш продукта, у которых нет своей
+  // команды прототипа (таблица строк редактора, `settings.js`).
+  const EDITOR = { hidden: true, pal: false };
+  C('history.forward', 'Вперёд к следующему месту', ['Ctrl-i'], () => S.notify({ title: 'Следующего места нет', text: 'Прототип хранит только путь назад.' }), { grp: 'Общие', ...EDITOR });
 
   const canType = (p) => { const def = p && S.plugins[p.plugin]; return !!def && !!def.inputDefault && !(def.surfaceless && def.surfaceless(p)); };
-  C('mode.toggle', 'Переключить режим', [], () => {
+  C('mode.toggle', 'Переключить режим', ['Ctrl-\\'], () => {
     const p = S.focused();
     if (!canType(p)) { S.notify({ title: 'В этой панели нет режима ввода', text: 'Он есть у терминала, агентов и nvim.' }); return; }
     S.setMode(S.mode() === 'input' ? 'nav' : 'input');
   }, { grp: 'Общие' });
-  C('mode.input', 'Режим ввода', ['i'], () => S.run('mode.toggle'), { hidden: true, pal: false, when: () => canType(S.focused()) && S.mode() === 'nav' });
+  C('mode.input', 'Режим ввода', ['i', 'Enter'], () => S.run('mode.toggle'), { hidden: true, pal: false, when: () => canType(S.focused()) && S.mode() === 'nav' });
+  // Клавиша строки — аккорд выхода `St.keymap.escape`: его ведёт маршрутизатор, а не привязка команды.
+  C('mode.navigation', 'Режим «Навигация»', [], () => S.setMode('nav'), { grp: 'Общие', ...EDITOR });
   C('demo.welcome', 'Как пользоваться прототипом', [], () => S.welcome(), {});
 
   C('terminal.new', 'Новый терминал', ['Space t'], need('terminal', () => S.open('terminal', { zone: 'center' })), { grp: 'Запуск', icon: 'term', when: inWb });
+  // Открытие плагинов реестра продукта без своей команды прототипа, в порядке регистрации продукта.
+  [['navigator', 'Навигатор', 'grid'], ['projects', 'Все проекты', 'folder'], ['demo-list', 'Демо: список', 'list'], ['demo-native', 'Демо: поле', 'field']]
+    .forEach(([id, title, ic]) => C(`panel.open.${id}`, `Открыть: ${title}`, [], need(id, () => S.open(id, {})), { grp: 'Запуск', icon: ic, ...EDITOR }));
   C('agent.new', 'Новый агент', ['Space a'], capable('plugin.agent', need('agent', () => S.newAgent())), { grp: 'Запуск', icon: 'agent', when: inWb });
   C('agents.find', 'Найти агента', [], () => S.palette('sess'), { grp: 'Агенты', icon: 'agent', when: inWb });
   C('editor.open', 'nvim', ['Space e'], capable('plugin.nvim', need('editor', () => S.open('editor', { zone: 'center' }))), { grp: 'Запуск', icon: 'file', when: inWb, sub: 'один на рабочую область' });
@@ -123,6 +132,7 @@
   C('split.v', 'Разделить зону: части рядом', ['Ctrl-w v'], () => S.split('row'), { grp: 'Панели', icon: 'splitCols', when: inWb, palWhen: () => S.splitAxis() === 'row' });
   C('split.s', 'Разделить зону: части одна над другой', ['Ctrl-w s'], () => S.split('stack'), { grp: 'Панели', icon: 'splitRows', when: inWb, palWhen: () => S.splitAxis() === 'stack' });
   C('part.next', 'В соседнюю часть', [], () => { const p = S.focused(); const n = p && S.neighborPart(p); if (n) S.moveTo(p.id, { group: n.id }); }, { grp: 'Панели', when: () => { const p = S.focused(); return !!p && !!S.neighborPart(p); } });
+  C('part.prev', 'В предыдущую часть', [], () => S.run('part.next'), { grp: 'Панели', ...EDITOR });
   C('panel.close', 'Закрыть панель', ['Ctrl-w q'], () => { const p = S.focused(); if (p) S.close(p.id); }, { grp: 'Панели', icon: 'close' });
   C('panel.tocenter', '', [], () => { const p = S.focused(); if (p) S.move(p.id, 'center'); }, { pal: false, hidden: true });
   C('panel.only', 'Только эта панель', ['Ctrl-w o'], () => S.only(), { grp: 'Панели' });
@@ -134,17 +144,26 @@
   C('zoom', 'Развернуть панель', ['Ctrl-w z'], () => S.zoom(), { grp: 'Панели', icon: 'expand' });
   C('tab.prev', 'Предыдущая вкладка', ['H'], () => S.tabStep(-1), { grp: 'Панели', hidden: true, pal: false });
   C('tab.next', 'Следующая вкладка', ['L'], () => S.tabStep(1), { grp: 'Панели', hidden: true, pal: false });
+  // Движения списка продукта: клавиши у них в контексте панели, строка редактора — «Не назначено».
+  [['down', 'Вниз по списку'], ['up', 'Вверх по списку'], ['top', 'В начало списка'], ['bottom', 'В конец списка'], ['page_down', 'Страница вниз'], ['page_up', 'Страница вверх'], ['collapse', 'Свернуть строку'], ['expand', 'Раскрыть строку'], ['activate', 'Открыть строку']]
+    .forEach(([id, title]) => C(`list.${id}`, title, [], () => {}, { grp: 'Панели', ...EDITOR }));
   for (let i = 1; i <= 9; i++) C(`tab.${i}`, `Вкладка ${i}`, [String(i)], () => S.tabAt(i - 1), { hidden: true, pal: false });
 
   C('zone.left', 'Показать или скрыть навигацию', ['Space z h', 'Cmd-0'], () => S.toggleZone('left'), { grp: 'Зоны', icon: 'sideL' });
   C('zone.bottom', 'Показать или скрыть нижнюю зону', ['Space z j', 'Cmd-j'], () => S.toggleZone('bottom'), { grp: 'Зоны', icon: 'sideB' });
   C('zone.right', 'Показать или скрыть правую зону', ['Space z l', 'Cmd-Alt-0'], () => S.toggleZone(S.sideZone()), { grp: 'Зоны', icon: 'sideR' });
+  C('zone.plate', 'Показать или скрыть левую зону', [], () => S.toggleZone('plate'), { grp: 'Зоны', icon: 'sideL', ...EDITOR });
+  C('zone.rightOnly', 'Показать или скрыть только правую зону', [], () => S.toggleZone('right'), { grp: 'Зоны', icon: 'sideR', ...EDITOR });
   C('zone.toggle', '', [], (z) => S.toggleZone(z), { pal: false, hidden: true });
 
   // Кнопка оформления идёт по кругу «системное → светлое → тёмное» (docs/ux.md, поток 16).
   C('theme.toggle', 'Сменить тему', ['Cmd-Alt-t'], () => S.setAppearance({ system: 'light', light: 'dark', dark: 'system' }[S.appearance()]), { icon: 'sun' });
+  [['system', 'Системная тема', 'appearanceSystem'], ['light', 'Светлая тема', 'sun'], ['dark', 'Тёмная тема', 'moon']]
+    .forEach(([id, title, ic]) => C(`theme.${id}`, title, [], () => S.setAppearance(id), { grp: 'Оформление', icon: ic, ...EDITOR }));
   C('demo.drawer', 'Сценарии прототипа', [], () => S.palette('demo'), { icon: 'scenes', sub: 'потеря хоста, отказ хука, обновление и другие состояния' });
-  C('app.quit', 'Выйти из shellio', [], () => S.quitFlow(), { icon: 'close' });
+  C('app.quit', 'Выйти из shellio', ['Cmd-q'], () => S.quitFlow(), { icon: 'close' });
+  C('window.close', 'Закрыть окно', ['Cmd-w'], () => S.quitFlow(), { grp: 'Общие', icon: 'close', ...EDITOR });
+  C('notifications.open', 'Уведомления', [], () => S.run('toast.list'), { grp: 'Общие', ...EDITOR });
   S.native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.native ? (a) => window.webkit.messageHandlers.native.postMessage(a) : null;
   C('win.close', '', [], () => S.quitFlow(), { pal: false, hidden: true });
   C('win.min', '', [], () => { if (S.native) S.native('min'); else S.notify({ title: 'Сворачивает браузер', text: 'На странице прототипа окном управляет браузер.' }); }, { pal: false, hidden: true });

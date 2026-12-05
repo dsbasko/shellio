@@ -2221,6 +2221,73 @@
       "visible": true
     },
     {
+      "ck": "zone.left.part.2.body.row.3",
+      "frame": {
+        "h": 26.000000,
+        "w": 362.000000,
+        "x": 241.000000,
+        "y": 167.000000
+      },
+      "kind": "container",
+      "parent": "zone.left.part.2.body",
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.2.body.row.3.icon",
+      "color": {
+        "a": 1.000000,
+        "b": 47,
+        "g": 53,
+        "r": 56
+      },
+      "frame": {
+        "h": 15.000000,
+        "w": 15.000000,
+        "x": 249.500000,
+        "y": 172.500000
+      },
+      "icon": {
+        "name": "keys",
+        "size": 15.000000
+      },
+      "kind": "icon",
+      "parent": "zone.left.part.2.body.row.3",
+      "visible": true
+    },
+    {
+      "ck": "zone.left.part.2.body.row.3.label",
+      "color": {
+        "a": 1.000000,
+        "b": 37,
+        "g": 41,
+        "r": 43
+      },
+      "font": {
+        "faces": [
+          {
+            "custom": false,
+            "family": ".SFNS-Regular_wdth_opsz110000_GRAD_wght",
+            "glyphs": 7
+          }
+        ],
+        "family": "-apple-system",
+        "size": 13.000000,
+        "weight": 400.000000
+      },
+      "frame": {
+        "h": 18.000000,
+        "w": 322.000000,
+        "x": 273.000000,
+        "y": 171.000000
+      },
+      "kind": "text",
+      "line_height": 18.000000,
+      "parent": "zone.left.part.2.body.row.3",
+      "text": "Клавиши",
+      "truncated": false,
+      "visible": true
+    },
+    {
       "ck": "zone.center",
       "fill": {
         "a": 1.000000,
@@ -3206,7 +3273,7 @@
   "validity": {
     "cell": "light-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "a84a209f01a400e888f7c150f4c6cacf28266cc8320513682cecd212181ec648",
+    "prototype": "166b71f832b2e64be1dfce7ed03cf2a4e5ab102746fea53ae6139a8adadb7bc9",
     "recipe": "5ec0ffb4e2e8322070882896fdd8c2ee00984c4b796f826a4846c3d07c9a0484",
     "scene": "0680ee8e0ee2d268a0f3f72d659f34911898dc14942da00758d7ce38c7c48ea5",
     "schema": 9

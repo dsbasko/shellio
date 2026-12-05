@@ -42,6 +42,8 @@
   // открытие терминала и настроек, рабочая область, зоны и поповер воркспейса. Открытие панели
   // называется как строка палитры того же действия.
   const LEADER_P16 = { palette: null, 'terminal.new': 'Открыть: Терминал', settings: 'Открыть: Настройки', 'wb.new': null, 'wb.switch': null, 'zone.left': null, 'zone.bottom': null, 'zone.right': null, 'ws.switch': null };
+  // Клавиши команды, которые действуют в мире: в мире сцены продолжения лидера есть только у LEADER_P16.
+  S.liveKeysOf = (c) => S.keysOf(c).filter((k) => !St.scene || !k.startsWith('Space ') || c.id in LEADER_P16);
 
   S.bindings = () => {
     const out = [];
@@ -56,10 +58,10 @@
     const taken = new Set(out.map((b) => b.seq.join(' ')));
     S.commands.forEach((c) => {
       if (c.when && !c.when()) return;
-      S.keysOf(c).forEach((k) => {
+      S.liveKeysOf(c).forEach((k) => {
         if (taken.has(k)) return;
         let title = c.title;
-        if (St.scene && k.startsWith('Space ')) { if (!(c.id in LEADER_P16)) return; title = LEADER_P16[c.id] || title; }
+        if (St.scene && k.startsWith('Space ')) title = LEADER_P16[c.id] || title;
         out.push({ seq: parse(k), title, run: () => c.run(), id: c.id, hidden: c.hidden });
       });
     });
