@@ -520,12 +520,17 @@
 **Files:**
 - Modify: `crates/shellio-plugin-api/src/projection.rs`, `crates/shellio-plugin-api/src/intent.rs`, `crates/shellio-plugin-view/src/lib.rs`, `apps/shellio/src/projections.rs`, `apps/shellio/src/intents.rs`, `apps/shellio/tests/plugin_contract.rs`
 
-- [ ] проекция строк редактора из каталога строк; обновление по снимку службы keymap
-- [ ] намерения закрытого списка: записать сочетание цели, снять привязку цели; исход записи возвращается виду
-- [ ] тесты: проекция следует снимку, намерение снятия проходит один обработчик с CLI, закрытый список
-- [ ] рубеж `make check-fast PKGS="shellio-plugin-api shellio-plugin-view shellio"`
+- [x] проекция строк редактора из каталога строк; обновление по снимку службы keymap — `KeymapProjection`, `EditorRowView` в `shellio-plugin-api`, `ViewCtx::keymap` и `PluginView::keymap`, хост — `projections::keymap` по `targets::catalog`, доставка из `window_ui::set_keymap` через `Bodies::set_keymap` и `HomeHost::set_keymap`
+- [x] намерения закрытого списка: записать сочетание цели, снять привязку цели; исход записи возвращается виду — `Intent::KeymapRecord`, `Intent::KeymapUnbind` на `Lane::Action`, снятие через `edit_keymap`, исход записи — `PluginView::keymap_saved` через `Bodies::keymap_saved` с поколением тела
+- [x] тесты: проекция следует снимку, намерение снятия проходит один обработчик с CLI, закрытый список
+- [x] рубеж `make check-fast PKGS="shellio-plugin-api shellio-plugin-view shellio"` — код 0, 700 тестов
+- ⚠️ `HostIntent::KeymapRecord|KeymapUnbind` без полей: `HostIntent` — `Copy`, окно разбирает `args` тем же `keymap_record`/`keymap_edit`, что `action_intent` до окна ([журнал](journal/20261203-keymap-editor.md#task-16))
+- ⚠️ До задачи 24 намерение записи получает отказ `unavailable`: `on_keymap_record(record, origin)` — заглушка; источник `origin` уже доходит из номера запроса и пути клавиши ([журнал](journal/20261203-keymap-editor.md#task-16))
+- ⚠️ Вне списка файлов: `crates/shellio-plugin-api/src/lib.rs`, `crates/shellio-plugin-view/src/body.rs` (`Seed::keymap`), `apps/shellio/src/{bodies,layout_ui,home_ui,window_ui}.rs` — доставка строк, источник записи и исход ([журнал](journal/20261203-keymap-editor.md#task-16))
 
 ### Task 17: Раздел «Клавиши» (этап 4): модель
+
+Передача: строки — `ViewCtx::keymap` и `PluginView::keymap(&KeymapProjection)`, плашки строки — `ItemKeys::of(row.sequences())`, тело намерений — `EditorRowView::target_args()` с `Intent::KeymapRecord` или `Intent::KeymapUnbind`. Исход записи — `PluginView::keymap_saved(message)`; снятие отвечает `Answer::Done` после применения снимка, текст «Привязка команды «<название>» снята.» строит вид. Повторная доставка того же снимка тело не будит. Цель строки — `action` вместе с `args` (две строки `layout.split`): id строки списка и курсор в данных панели строятся из обоих.
 
 **Files:**
 - Modify: `plugins/settings/src/model.rs`, `plugins/settings/src/lib.rs`

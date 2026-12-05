@@ -34,7 +34,8 @@ use shellio_appkit::{
 use shellio_core::WorkspaceId;
 use shellio_layout::{Geometry, Rect, Zone};
 use shellio_plugin_api::{
-    PageRequest, PluginId, Presentation, Projections, Registry, SettingsProjection, ZonesProjection,
+    KeymapProjection, PageRequest, PluginId, Presentation, Projections, Registry,
+    SettingsProjection, ZonesProjection,
 };
 use shellio_plugin_view::{
     Body, Done, Handled, PageDone, PanelRequest, PluginView, Seed, SheetEvent, ViewIntent,
@@ -186,6 +187,9 @@ pub struct HomeHost {
     input: BTreeSet<HomePart>,
     /// Значения настроек последнего снимка службы: новое тело получает их при построении.
     settings: SettingsProjection,
+    /// Строки редактора клавиш последнего снимка службы keymap: новое тело получает их при
+    /// построении.
+    keymap: Rc<KeymapProjection>,
 }
 
 /// Что нужно, чтобы построить тела Home.
@@ -443,6 +447,7 @@ impl HomeHost {
                     projections: &projections,
                     settings: &self.settings,
                     zones: &ZonesProjection::default(),
+                    keymap: &self.keymap,
                 },
                 &Value::Null,
             );
@@ -1125,6 +1130,21 @@ impl HomeHost {
         for part in self.view.iter_mut().flat_map(|view| &mut view.parts) {
             part.body.view_mut().settings(&settings);
         }
+    }
+
+    /// Новые строки редактора клавиш: тела Home получают другие строки или версию снимка один раз.
+    /// `true` — тела Home получили новые строки.
+    pub fn set_keymap(&mut self, keymap: &Rc<KeymapProjection>) -> bool {
+        if self.keymap == *keymap {
+            return false;
+        }
+        self.keymap = Rc::clone(keymap);
+        let mut woken = false;
+        for part in self.view.iter_mut().flat_map(|view| &mut view.parts) {
+            part.body.view_mut().keymap(keymap);
+            woken = true;
+        }
+        woken
     }
 
     /// Новая ячейка темы и движение телам и плитке Home.

@@ -16,17 +16,21 @@ use shellio_core::{
     ReplyValue, Revision, Route, SetMember, State, TreeProject, TreeScope, TreeView, TreeWorkbench,
     WorkspaceId,
 };
+use shellio_keymap::{Context, Source};
 use shellio_layout::Hideable;
 use shellio_plugin_api::{
-    Blocked, CatalogLine, CatalogPage, CauseKindView, CauseView, Composition, MemberState,
-    PageMatch, PageOrder, PageRequest, PageSection, PageTotals, ProjectNode, Projections, Refused,
-    RouteView, SettingsProjection, ThemeView, WORKSPACE_NUMBERS, WorkbenchNode, WorkspaceBrief,
-    ZonesProjection,
+    Blocked, CatalogLine, CatalogPage, CauseKindView, CauseView, Composition, EditorRowView,
+    KeySourceView, KeymapProjection, MemberState, PageMatch, PageOrder, PageRequest, PageSection,
+    PageTotals, ProjectNode, Projections, Refused, Registry, RouteView, SettingsProjection,
+    SlotKeyView, SlotKeysView, SlotView, ThemeView, WORKSPACE_NUMBERS, WorkbenchNode,
+    WorkspaceBrief, ZonesProjection,
 };
 use shellio_plugin_view::Answer;
 use shellio_settings::{Settings, Theme};
 
+use crate::keymap_service::KeymapSnapshot;
 use crate::scene;
+use crate::targets::{self, EditorRow};
 
 /// Данные, от которых зависит `query.catalog` воркспейса: записи его проектов вместе с убранными,
 /// пути их корней и число рабочих областей каждого. Ключ шире ответа ядра: лишнее перечитывание
@@ -239,6 +243,57 @@ pub fn settings(settings: &Settings) -> SettingsProjection {
             Theme::Dark => ThemeView::Dark,
         },
         cross_attention: settings.cross_attention(),
+    }
+}
+
+/// Проекция строк редактора клавиш по снимку службы keymap: каталог общей таблицы целей и реестра
+/// плагинов ([`targets::catalog`]) в типах контракта.
+pub fn keymap(registry: &Registry, snapshot: &KeymapSnapshot) -> KeymapProjection {
+    KeymapProjection {
+        version: snapshot.view.version,
+        rows: targets::catalog(registry, &snapshot.keymap)
+            .into_iter()
+            .map(editor_row)
+            .collect(),
+    }
+}
+
+/// Строка каталога в типах контракта. Слоты — только `global`, `navigation`, `input`: контекст
+/// панели каталог в слоты не берёт.
+fn editor_row(row: EditorRow) -> EditorRowView {
+    let slots = row
+        .slots
+        .into_iter()
+        .filter_map(|slot| {
+            let view = match slot.context {
+                Context::Global => SlotView::Global,
+                Context::Navigation => SlotView::Navigation,
+                Context::Input => SlotView::Input,
+                Context::Panel(_) => return None,
+            };
+            Some(SlotKeysView {
+                slot: view,
+                keys: slot
+                    .keys
+                    .into_iter()
+                    .map(|key| SlotKeyView {
+                        sequence: key.sequence,
+                        source: match key.source {
+                            Source::Default => KeySourceView::Default,
+                            Source::File => KeySourceView::File,
+                        },
+                    })
+                    .collect(),
+            })
+        })
+        .collect();
+    EditorRowView {
+        action: row.target.action,
+        args: row.target.args,
+        title: row.title,
+        group: row.group.map(str::to_owned),
+        icon: row.icon,
+        slots,
     }
 }
 
@@ -491,6 +546,75 @@ mod tests {
                 obstacles: vec![cause(&core_cause(a))],
                 conflicts: vec![b.to_string()],
             })
+        );
+    }
+
+    /// Строки редактора следуют снимку службы keymap: правка файла меняет клавиши и источник
+    /// строки и версию проекции, порядок и состав строк — те же, что у каталога.
+    #[test]
+    fn keymap_rows_follow_the_snapshot() {
+        use shellio_keymap::{ActionError, Keymap};
+
+        let registry = crate::plugins::registry().unwrap();
+        let any = |_: &Context,
+                   _: &str,
+                   _: Option<&serde_json::Value>|
+         -> Result<(), ActionError> { Ok(()) };
+        let defaults = Keymap::defaults(&[]).unwrap();
+        let edited = defaults
+            .apply(
+                Some("[navigation]\n\"Ctrl-w z\" = false\n[input]\n\"Cmd-y\" = \"layout.zoom\"\n"),
+                &[],
+                &any,
+            )
+            .unwrap();
+        let before = keymap(&registry, &KeymapSnapshot::of(defaults.clone()));
+        let after = keymap(&registry, &KeymapSnapshot::of(edited.clone()));
+
+        let catalog = targets::catalog(&registry, &defaults);
+        assert_eq!(before.rows.len(), catalog.len());
+        for (view, row) in before.rows.iter().zip(&catalog) {
+            assert_eq!(view.action, row.target.action);
+            assert_eq!(view.args, row.target.args);
+            assert_eq!(view.title, row.title);
+            assert_eq!(view.group.as_deref(), row.group);
+            assert_eq!(view.unbound(), row.unbound());
+            let slots: Vec<&str> = view.slots.iter().map(|slot| slot.slot.as_str()).collect();
+            assert_eq!(slots, ["global", "navigation", "input"]);
+        }
+        assert_eq!(before.version, defaults.version());
+        assert_eq!(after.version, edited.version());
+
+        let zoom = |projection: &KeymapProjection| {
+            projection
+                .row("layout.zoom", None)
+                .unwrap()
+                .slots
+                .iter()
+                .flat_map(|slot| {
+                    slot.keys
+                        .iter()
+                        .map(move |key| (slot.slot, key.sequence.clone(), key.source))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            zoom(&before),
+            [(
+                SlotView::Navigation,
+                "Ctrl-w z".to_owned(),
+                KeySourceView::Default
+            )]
+        );
+        assert_eq!(
+            zoom(&after),
+            [(SlotView::Input, "Cmd-y".to_owned(), KeySourceView::File)]
+        );
+        assert_ne!(before, after);
+        // Остальные строки снимок не тронул.
+        assert_eq!(
+            before.row("palette.open", None),
+            after.row("palette.open", None)
         );
     }
 

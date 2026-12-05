@@ -1,7 +1,7 @@
 //! Контракт вида плагина на главном потоке (ADR-0008, «Уточнено в P1.5 (планирование)»): фабрика
 //! [`ViewFactory`] строит тело [`PluginView`] из безопасных компонентов `shellio-appkit`. Тело
-//! получает неизменяемую проекцию данных панели, проекции её воркспейса, значения настроек и
-//! видимость зон своей рабочей области, шлёт запросы хосту через [`PanelSink`] и привязывает свою
+//! получает неизменяемую проекцию данных панели, проекции её воркспейса, значения настроек,
+//! видимость зон своей рабочей области и строки редактора клавиш, шлёт запросы хосту через [`PanelSink`] и привязывает свою
 //! работу к токенам [`ViewWork`]. Хост держит тело в [`Body`]: закрытие отменяет работу вида и
 //! зовёт `close_view` ровно один раз. От ядра и от `shellio-control` crate не зависит.
 
@@ -17,7 +17,9 @@ mod work;
 use serde_json::Value;
 use shellio_appkit::{App, InspectNode, Piece};
 use shellio_layout::Geometry;
-use shellio_plugin_api::{Presentation, Projections, SettingsProjection, ZonesProjection};
+use shellio_plugin_api::{
+    KeymapProjection, Presentation, Projections, SettingsProjection, ZonesProjection,
+};
 use shellio_theme::{AppTheme, Motion};
 
 pub use body::{Body, Seed};
@@ -52,6 +54,13 @@ pub trait PluginView {
     /// Новая видимость зон рабочей области панели: по событию раскладки и после переноса панели в
     /// другую область. Вид без строк зон метод не определяет.
     fn zones(&mut self, _zones: &ZonesProjection) {}
+    /// Новые строки редактора клавиш: хост зовёт метод по снимку службы keymap, когда строки или
+    /// версия снимка изменились. Вид без строк редактора метод не определяет.
+    fn keymap(&mut self, _keymap: &KeymapProjection) {}
+    /// Исход записи сочетания, начатой намерением `keymap.record` этого тела: сообщение «Сохранено»
+    /// раздела. Хост отдаёт его только телу того поколения, которое начало запись, отдельно от
+    /// исхода запроса: следующий запрос тела его не вытесняет. Вид без записи метод не определяет.
+    fn keymap_saved(&mut self, _message: &str) {}
     fn set_theme(&mut self, theme: &AppTheme);
     /// Новое движение интерфейса (Reduce Motion): переходы компонентов тела идут по нему. Вид без
     /// переходов метод не определяет.
@@ -135,4 +144,7 @@ pub struct ViewCtx<'a> {
     /// Видимость зон рабочей области панели на момент построения; следующая приходит в
     /// [`PluginView::zones`].
     pub zones: &'a ZonesProjection,
+    /// Строки редактора клавиш на момент построения; следующие приходят в
+    /// [`PluginView::keymap`].
+    pub keymap: &'a KeymapProjection,
 }

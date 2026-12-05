@@ -46,7 +46,9 @@ use shellio_core::{
     CausesView, Command, PanelId, PluginId, Revision, State, WorkspaceId, layout_metrics,
 };
 use shellio_layout::{Point, Rect, Viewport, Zone, ZoneMap};
-use shellio_plugin_api::{PageRequest, Projections, Registry, SettingsProjection};
+use shellio_plugin_api::{
+    KeymapProjection, PageRequest, Projections, Registry, SettingsProjection,
+};
 use shellio_plugin_view::{
     Body, Done, Handled, PageDone, PanelRequest, PluginView, Seed, SheetEvent, ViewIntent,
 };
@@ -1318,6 +1320,24 @@ impl LayoutUi {
         self.home.set_settings(settings);
     }
 
+    /// Новый снимок службы keymap: тела панелей и Home получают строки редактора клавиш до ответа
+    /// действия, которое его вызвало. `true` — хотя бы одно тело получило новые строки.
+    pub fn set_keymap_rows(&mut self, keymap: &Rc<KeymapProjection>) -> bool {
+        let bodies = self.bodies.set_keymap(keymap);
+        let home = self.home.set_keymap(keymap);
+        bodies || home
+    }
+
+    /// Тело панели `panel` как источник записи сочетания. `None` — тела нет.
+    pub fn body_origin(&self, panel: PanelId) -> Option<SheetBody> {
+        self.bodies.origin(panel)
+    }
+
+    /// Исход записи сочетания телу `body`, если оно живо.
+    pub fn keymap_saved(&mut self, body: SheetBody, message: &str) -> bool {
+        self.bodies.keymap_saved(body, message)
+    }
+
     /// Новая ячейка темы и движение.
     pub fn set_theme(&mut self, theme: &AppTheme, motion: Motion) {
         self.theme = *theme;
@@ -2401,6 +2421,7 @@ impl Shell for Hosts<'_> {
                 projections: order.projections,
                 settings: order.settings,
                 zones: order.zones,
+                keymap: order.keymap,
             },
             order.data,
         );

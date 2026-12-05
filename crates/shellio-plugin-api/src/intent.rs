@@ -2,7 +2,9 @@
 //! вид или строка поиска просит у хоста. Хост переводит намерение в команду ядра и сам выбирает
 //! её область. Изменение параметра, переключение зоны и переключатель «Проект и рабочая область»
 //! (ADR-0008, «Уточнено в P1.8 (планирование): настройки») хост исполняет тем же обработчиком, что
-//! клавиша и CLI.
+//! клавиша и CLI. Запись сочетания и снятие привязки цели редактора клавиш (ADR-0008, «Уточнено в
+//! P1.8 (планирование): редактор клавиш») — тем же обработчиком, что `keymap.record` и
+//! `keymap.unbind`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -51,11 +53,16 @@ pub enum Intent {
     LayoutToggleBottom,
     /// Оконное действие хоста: переключатель «Проект и рабочая область».
     WorkbenchSwitcher,
+    /// Запись сочетания цели: sheet «Записать сочетание» окна. `args` — `{action, args?}`
+    /// ([`crate::EditorRowView::target_args`]).
+    KeymapRecord,
+    /// Снятие привязки цели во всех контекстах редактора: `args` — `{action, args?}`.
+    KeymapUnbind,
 }
 
 impl Intent {
     /// Все намерения списка.
-    pub const ALL: [Intent; 29] = [
+    pub const ALL: [Intent; 31] = [
         Intent::FolderOpen,
         Intent::ProjectAdd,
         Intent::ProjectForget,
@@ -85,6 +92,8 @@ impl Intent {
         Intent::LayoutToggleRight,
         Intent::LayoutToggleBottom,
         Intent::WorkbenchSwitcher,
+        Intent::KeymapRecord,
+        Intent::KeymapUnbind,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -118,6 +127,8 @@ impl Intent {
             Intent::LayoutToggleRight => "layout.toggle.right",
             Intent::LayoutToggleBottom => "layout.toggle.bottom",
             Intent::WorkbenchSwitcher => "workbench.switcher",
+            Intent::KeymapRecord => "keymap.record",
+            Intent::KeymapUnbind => "keymap.unbind",
         }
     }
 
@@ -194,6 +205,8 @@ mod tests {
             "settings.reload",
             "layout.toggle.side",
             "layout.toggle.plate",
+            "keymap.bind",
+            "keymap.reload",
             "",
         ] {
             assert_eq!(Intent::from_name(outside), None, "{outside}");

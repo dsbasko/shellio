@@ -376,3 +376,33 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - `sheet_rows.rs`: раскладка тела конфликта (заголовок 30, `Pad` 42 при строке 18, поле 4 над вторым заголовком, строки с подписью 37), высота `SheetBodyContent::Parts`, ряд ключей `pad`, отсутствие намерений у текста, `sheet_rows_keys`.
 - `sheet_ui.rs`: состав со всеми привязками и контекстами, группировка двух клавиш одной цели, своя привязка-препятствие, действие без названия, контекст «Ввод»; отказ в примечании и набор без снимаемых; переходы по `Recorder` — запись → конфликт → «Записать другое» → пустая запись → конфликт → «Заменить» с отпечатком → `Stale` с новыми строками и отпечатком в том же sheet (`Redraw`, чтение `ui.overlay` несёт новый `fingerprint`) → «Заменить» с новым отпечатком → «Отменить»; ключи тела — шаблоны таблицы сверки без повторов.
 - Вид на экране не запускался: окно не открывает sheet конфликта до задачи 24.
+
+## Task 16
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-16/check-fast.log`.
+
+### Проекция строк редактора
+
+- Типы контракта в `crates/shellio-plugin-api/src/projection.rs`: `KeymapProjection { version, rows }`, `EditorRowView { action, args, title, group, icon, slots }`, `SlotKeysView { slot, keys }`, `SlotKeyView { sequence, source }`, `SlotView` (`global`, `navigation`, `input`), `KeySourceView` (`Default`, `File`). Плагин от `shellio-keymap` не зависит: типы собственные, как у проекций настроек.
+- `SlotKeyView::chords()` делит нормализованную запись по пробелу: `Sequence` пишет аккорды через один пробел, в записи аккорда пробела нет (`Space` — имя клавиши). Результат — то, что берёт `ItemKeys::of` задачи 10 (`Vec<Vec<String>>`): `EditorRowView::sequences()` отдаёт его по порядку слотов.
+- `EditorRowView::target_args()` — `{action, args?}`, тело запросов `keymap.record` и `keymap.unbind`; тест `keymap_intents_take_the_handler_of_the_key_and_the_cli` проверяет, что оба разбора с `deny_unknown_fields` его принимают.
+- Хост: `projections::keymap(registry, snapshot)` переводит `targets::catalog` в типы контракта, версия — `KeymapView::version` снимка. Контекст панели в слоты не попадает (каталог его не даёт, перевод его отбрасывает).
+- Доставка: `window_ui::set_keymap` считает строки один раз на снимок (`KEYMAP_ROWS`, `Rc`) и отдаёт их раскладке до исхода действия, вызвавшего снимок; `render_layout` отдаёт их тоже — первый снимок приходит до окна, тела, построенные позже, получают строки при построении (`Build::keymap`, `Seed::keymap`, `ViewCtx::keymap`). `Bodies::set_keymap` и `HomeHost::set_keymap` будят тело, только если строки или версия другие: снимок приходит дважды (доставка службы и `edit_keymap`/`reload_keymap`), второй раз тело не трогается, баннер «Сохранено» задачи 17 повторная доставка не снимет. Новые строки хотя бы у одного тела двигают поколение окна (`set_keymap_rows` → `bump`): снятие привязки у действия без кнопки меняет только тело.
+
+### Намерения
+
+- Закрытый список получил `Intent::KeymapRecord` (`keymap.record`) и `Intent::KeymapUnbind` (`keymap.unbind`), `Intent::ALL` — 31. `keymap.bind` и `keymap.reload` в список не входят (тест `list_is_closed_and_names_are_unique`).
+- Путь — `Lane::Action`: `action_intent` разбирает `args` тем же `key_actions::keymap_record` и `keymap_edit(KEYMAP_UNBIND, …)`, что привязка клавиши и тело провода, неверное тело — `invalid_args` до окна.
+- `HostIntent::KeymapRecord` и `HostIntent::KeymapUnbind` без полей: `HostIntent` и `Lane` — `Copy`, а `KeymapRecord` и `KeymapEdit` — нет. Окно разбирает `Routed::Host.args` тем же разбором ещё раз, как `ProjectAddForm`. Снятие `Copy` отвергнуто: `dispatch`, `run_host_then` и `unavailable` берут намерение по значению после переноса, правка шире задачи.
+- Снятие: `run_host_then` → `edit_keymap(KeymapChange::of(edit), …)` — тот же порт и та же функция, что у клавиши `keymap.unbind` (`KeyAction::Keymap`). `edit_keymap` отдаёт теперь `Result<(), KeymapEditError>`, клавиша переводит его в квитанцию, намерение — в `Refusal` с кодом службы. Проверки воркспейса `stale` нет: привязки одни на приложение, как настройки.
+- Запись: `Asker::origin` даёт телу панели `SheetBody { panel, generation }` из номера запроса, Home — `None`; путь клавиши, на которую вид ответил запросом, берёт `LayoutUi::body_origin(panel)`. `on_keymap_record(record, origin)` до задачи 24 ничего не открывает и отвечает `false`: намерение получает отказ `unavailable` («Действие «keymap.record» пока недоступно»), как клавиша получает `not_applicable` (журнал задачи 13). Включение — тело `on_keymap_record` в задаче 24.
+- Исход записи виду: `PluginView::keymap_saved(message)` отдельным методом, а не исходом запроса — следующий запрос тела его не вытеснит, как `SheetEvent`. `Bodies::keymap_saved(origin, message)` отдаёт его только телу того же поколения, поздний исход считается `late_callback(LATE_DONE)`. Окно зовёт его из `window_ui::keymap_saved` по `Effect::Saved` — до задачи 24 под `expect(dead_code)`.
+
+### Тесты
+
+- `shellio-plugin-api`: строки дают последовательности по слотам и тело цели, поиск строки по действию и `args`, закрытый список с 31 именем.
+- `shellio-plugin-view`: вид без строк редактора принимает проекцию и исход записи без действия.
+- `projections::tests::keymap_rows_follow_the_snapshot`: состав и порядок — как у каталога, правка файла меняет клавиши, слот и источник строки `layout.zoom`, остальные строки прежние.
+- `bodies::tests::keymap_rows_reach_bodies_with_the_snapshot_once`: строки при построении, один вызов на новый снимок, повтор того же снимка отдельным `Rc` тело не будит, пересобранное тело получает последний снимок. `keymap_outcome_reaches_only_the_body_of_its_generation`: исход доходит до тела своего поколения, пересобранное и закрытое — нет.
+- `intents::tests::keymap_intents_take_the_handler_of_the_key_and_the_cli`: тело строки проекции трёх целей (с `args`, без них, открытие панели) — намерение `Routed::Host`, тот же `KeymapEdit`, что у `recognize("keymap.unbind")` и кадра провода `Request::parse`, то же `KeymapChange`; запись — тот же `KeymapRecord`, что у клавиши. Неверные тела — `invalid_args`. `apps/shellio/tests/plugin_contract.rs`: семь намерений `Lane::Action`, каждое знает разбор клавиши.
+- Вид на экране не запускался: строк редактора вид получает с задачи 17, sheet записи окно открывает с задачи 24.

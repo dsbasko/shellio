@@ -41,7 +41,7 @@ use shellio::key_actions::{self, KeyAction, SettingsAction};
 use shellio::key_router::{
     Action, Capture, Decision, Focus, KeyRouter, Modal, OverlaySource, PanelFocus, Responder,
 };
-use shellio::keymap_service::{KeymapChange, KeymapPort, KeymapSnapshot};
+use shellio::keymap_service::{KeymapChange, KeymapEditError, KeymapPort, KeymapSnapshot};
 use shellio::launch::{self, WindowMode};
 use shellio::move_sheet::{self, MoveLock, MoveSheet};
 use shellio::notifications::{self, NotificationId, Notifications, Tone};
@@ -103,7 +103,9 @@ use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintStep, KeyCode, Keymap, Mode,
     Mods, Palette, PaletteRow, WhichKey, which_key, which_key_delay,
 };
-use shellio_plugin_api::{AddTab, CatalogContext, CatalogPage, PageRequest, Refusal};
+use shellio_plugin_api::{
+    AddTab, CatalogContext, CatalogPage, KeymapProjection, PageRequest, Refusal,
+};
 use shellio_plugin_view::{Answer, Handled, PanelRequest, SheetEvent, ViewIntent};
 use shellio_settings::{Key as SettingKey, Settings, Theme as SettingTheme, Value as SettingValue};
 use shellio_theme::AppearanceChoice as ThemeChoice;
@@ -142,6 +144,9 @@ thread_local! {
     /// Порт службы keymap и runtime его задач: действие `keymap.reload` с клавиши.
     static KEYMAP_PORT: RefCell<Option<(KeymapPort, tokio::runtime::Handle)>> =
         const { RefCell::new(None) };
+    /// Строки редактора клавиш по действующей таблице: тела получают их при построении и с каждым
+    /// новым снимком службы.
+    static KEYMAP_ROWS: RefCell<Rc<KeymapProjection>> = RefCell::new(Rc::default());
     /// Действующие настройки: целый снимок службы настроек, заменяется одной доставкой.
     static SETTINGS: RefCell<Option<Arc<Settings>>> = const { RefCell::new(None) };
     /// Сообщение ошибки `settings.toml`, показанное последним снимком: исправный снимок убирает его.
@@ -451,17 +456,32 @@ trait Asker: Copy + Send + 'static {
     /// Исход запроса `name` с готовым отказом: его получает тело, если оно живо и запрос у него
     /// последний.
     fn deliver(self, name: &'static str, outcome: Result<Answer, Refusal>);
+    /// Тело как источник записи сочетания: исход записи получает тело этого поколения. `None` —
+    /// исход записи телу не возвращается.
+    fn origin(self) -> Option<SheetBody>;
 }
 
 impl Asker for Ticket {
     fn deliver(self, name: &'static str, outcome: Result<Answer, Refusal>) {
         deliver_request(self, name, outcome);
     }
+
+    fn origin(self) -> Option<SheetBody> {
+        Some(SheetBody {
+            panel: self.owner,
+            generation: self.generation,
+        })
+    }
 }
 
 impl Asker for HomeRequest {
     fn deliver(self, name: &'static str, outcome: Result<Answer, Refusal>) {
         deliver_home_request(self, name, outcome);
+    }
+
+    // Вид Home строк редактора клавиш не показывает.
+    fn origin(self) -> Option<SheetBody> {
+        None
     }
 }
 
@@ -515,8 +535,9 @@ fn dispatch<T: Asker>(
             source,
             args,
         }) => {
+            let origin = ticket.origin();
             return defer(move |app| {
-                run_host_then(app, intent, source, &args, move |outcome| {
+                run_host_then(app, intent, source, &args, origin, move |outcome| {
                     note_keyed(keyed, outcome.as_ref().err());
                     ticket.deliver(intent.name(), outcome.map(|()| Answer::Done));
                 });
@@ -590,16 +611,47 @@ fn note_keyed(keyed: Option<Option<Sent>>, refusal: Option<&Refusal>) {
 }
 
 /// Оконное намерение панели воркспейса `source` с полями `args`: исход получает `finish` в очереди
-/// главного потока. Изменение настроек отвечает после того, как главный поток применил снимок
-/// службы (правило «Ответ после применения»), отказ записи показывает строка статуса. Квитанцию
-/// пишет вызывающий.
+/// главного потока. Изменение настроек и снятие привязки отвечают после того, как главный поток
+/// применил снимок службы (правило «Ответ после применения»), отказ записи показывает строка
+/// статуса. `origin` — тело, которому запись сочетания вернёт исход. Квитанцию пишет вызывающий.
 fn run_host_then(
     app: &App,
     intent: HostIntent,
     source: WorkspaceId,
     args: &serde_json::Value,
+    origin: Option<SheetBody>,
     finish: impl FnOnce(Result<(), Refusal>) + Send + 'static,
 ) {
+    let invalid = |message: String| Refusal::new("args", "invalid_args", message);
+    match intent {
+        // Привязки одни на приложение: воркспейс-источник их не ограничивает.
+        HostIntent::KeymapUnbind => {
+            let edit = match key_actions::keymap_edit(key_actions::KEYMAP_UNBIND, Some(args)) {
+                Ok(edit) => edit,
+                Err(message) => return finish(Err(invalid(message))),
+            };
+            let available = KEYMAP_PORT.with(|slot| slot.borrow().is_some());
+            if !available {
+                return finish(Err(keymap_unavailable()));
+            }
+            edit_keymap(KeymapChange::of(edit), move |outcome| {
+                finish(outcome.map_err(|error| Refusal::new("", error.code(), error.message())));
+            });
+            return;
+        }
+        HostIntent::KeymapRecord => {
+            let record = match key_actions::keymap_record(Some(args)) {
+                Ok(record) => record,
+                Err(message) => return finish(Err(invalid(message))),
+            };
+            return finish(if on_keymap_record(&record, origin) {
+                Ok(())
+            } else {
+                Err(intents::unavailable(intent))
+            });
+        }
+        _ => {}
+    }
     let HostIntent::Settings(action) = intent else {
         return finish(run_host(app, intent, source, args));
     };
@@ -772,8 +824,11 @@ fn run_host(
             handle(app, command, None);
             Ok(())
         }
-        // Изменение настроек отвечает после применения снимка: его исполняет `run_host_then`.
-        HostIntent::Settings(_) => Err(intents::unavailable(intent)),
+        // Изменение настроек и привязок отвечает после применения снимка, запись сочетания знает
+        // тело-источник: их исполняет `run_host_then`.
+        HostIntent::Settings(_) | HostIntent::KeymapRecord | HostIntent::KeymapUnbind => {
+            Err(intents::unavailable(intent))
+        }
         HostIntent::ProjectsManage => {
             let context = CatalogContext::from_args(args)
                 .map_err(|error| Refusal::new("args", "invalid_args", error.to_string()))?;
@@ -1860,6 +1915,8 @@ impl OwnerWindow {
         let Some(layout) = self.layout.as_mut() else {
             return;
         };
+        // Строки редактора догоняют доставку, которую окно пропустило, как снимок настроек выше.
+        let _ = layout.set_keymap_rows(&KEYMAP_ROWS.with(|slot| Rc::clone(&slot.borrow())));
         layout.set_button_keys(strip_keys());
         layout.set_empty_card(empty_card());
         // Доставка признака клавиатуры могла пропустить занятое окно.
@@ -3800,6 +3857,16 @@ fn run_action_with(
                     }
                 }
                 Some(Ok((target, KeyOutcome::Request(request)))) => {
+                    let origin = match target {
+                        KeyTarget::Panel(panel) => with_window(|owner| {
+                            owner
+                                .layout
+                                .as_ref()
+                                .and_then(|layout| layout.body_origin(panel))
+                        })
+                        .flatten(),
+                        KeyTarget::Home(_) => None,
+                    };
                     let routed = MIRROR.with(|mirror| {
                         let mirror = mirror.borrow();
                         let state = mirror.as_ref().map(Mirror::state);
@@ -3818,7 +3885,7 @@ fn run_action_with(
                             args,
                         }) => {
                             let tag = source.map(|source| Sent::action(name, source));
-                            run_host_then(app, intent, workspace, &args, move |outcome| {
+                            run_host_then(app, intent, workspace, &args, origin, move |outcome| {
                                 let ending = match outcome {
                                     Ok(()) => Ending::Done,
                                     Err(refusal) => {
@@ -3855,14 +3922,18 @@ fn run_action_with(
         }
         KeyAction::Keymap(edit) => {
             let tag = source.map(|source| Sent::action(name, source));
-            if !edit_keymap(KeymapChange::of(edit), move |ending| {
-                note_receipt(tag, ending)
+            if !edit_keymap(KeymapChange::of(edit), move |outcome| {
+                let ending = match outcome {
+                    Ok(()) => Ending::Done,
+                    Err(_) => Ending::NotApplicable,
+                };
+                note_receipt(tag, ending);
             }) {
                 not_applicable();
             }
         }
         KeyAction::Record(record) => {
-            if !on_keymap_record(&record) {
+            if !on_keymap_record(&record, None) {
                 not_applicable();
             }
         }
@@ -3891,11 +3962,33 @@ fn run_action_with(
 }
 
 /// Запись сочетания цели `record` (`keymap.record`): клавиша, CLI и панель зовут этот обработчик.
-/// Оконная модель записи (`shellio::key_record`) подключается к окну одним включением с sheet
-/// записи; до него обработчик ничего не открывает и отвечает `false`.
-fn on_keymap_record(record: &shellio_control::KeymapRecord) -> bool {
-    let _ = record;
+/// `origin` — тело панели, которому вернётся исход записи ([`keymap_saved`]); у клавиши вне панели
+/// и CLI его нет. Оконная модель записи (`shellio::key_record`) подключается к окну одним
+/// включением с sheet записи; до него обработчик ничего не открывает и отвечает `false`.
+fn on_keymap_record(record: &shellio_control::KeymapRecord, origin: Option<SheetBody>) -> bool {
+    let _ = (record, origin);
     false
+}
+
+/// Сообщение «Сохранено» телу `origin`, начавшему запись: тело другого поколения его не получает.
+/// `false` — тела этого поколения нет.
+#[expect(
+    dead_code,
+    reason = "оконная модель записи подключается к окну задачей 24"
+)]
+fn keymap_saved(origin: SheetBody, message: &str) -> bool {
+    with_window(|owner| {
+        owner
+            .layout
+            .as_mut()
+            .is_some_and(|layout| layout.keymap_saved(origin, message))
+    })
+    .unwrap_or(false)
+}
+
+/// Отказ действия keymap без порта службы.
+fn keymap_unavailable() -> Refusal {
+    Refusal::new("", "unavailable", "Служба keymap недоступна")
 }
 
 /// Имя действия перечитывания `keymap.toml` в keymap и в кольце квитанций.
@@ -3921,9 +4014,12 @@ fn reload_keymap(done: impl FnOnce() + Send + 'static) -> bool {
 
 /// Записать изменение привязок через службу keymap, не дожидаясь её на главном потоке: тот же порт,
 /// что у запросов `keymap.bind` и `keymap.unbind`. `done` вызывается в очереди главного потока
-/// после того, как действует таблица не старше записи; отказ показывает строка статуса. `false` —
-/// порта службы нет, запись не отдана.
-fn edit_keymap(change: KeymapChange, done: impl FnOnce(Ending<'static>) + Send + 'static) -> bool {
+/// после того, как действует таблица не старше записи и тела получили её строки редактора; отказ
+/// показывает строка статуса. `false` — порта службы нет, запись не отдана.
+fn edit_keymap(
+    change: KeymapChange,
+    done: impl FnOnce(Result<(), KeymapEditError>) + Send + 'static,
+) -> bool {
     let Some((port, runtime)) = KEYMAP_PORT.with(|slot| slot.borrow().clone()) else {
         return false;
     };
@@ -3931,14 +4027,11 @@ fn edit_keymap(change: KeymapChange, done: impl FnOnce(Ending<'static>) + Send +
         let outcome = port.edit(change).await;
         defer(move |_| {
             set_keymap(port.current());
-            match outcome {
-                Ok(_) => done(Ending::Done),
-                Err(error) => {
-                    let message = error.message();
-                    with_window(|owner| owner.show_status(Some(&message)));
-                    done(Ending::NotApplicable);
-                }
+            if let Err(error) = &outcome {
+                let message = error.message();
+                with_window(|owner| owner.show_status(Some(&message)));
             }
+            done(outcome.map(drop));
         });
     });
     true
@@ -4272,9 +4365,21 @@ pub fn attach_keymap(port: KeymapPort, runtime: tokio::runtime::Handle) {
 
 /// Новая таблица keymap от службы: первый снимок приходит до публикации сокета.
 pub fn set_keymap(snapshot: Arc<KeymapSnapshot>) {
+    let rows = plugins::shared_registry()
+        .ok()
+        .map(|registry| Rc::new(projections::keymap(&registry, &snapshot)));
     KEYMAP.with(|slot| *slot.borrow_mut() = Some(snapshot));
+    if let Some(rows) = rows {
+        KEYMAP_ROWS.with(|slot| *slot.borrow_mut() = rows);
+    }
     show_modes();
     with_window(|owner| {
+        // Строки редактора тела получают до ответа действия, которое вызвало снимок.
+        let rows = KEYMAP_ROWS.with(|slot| Rc::clone(&slot.borrow()));
+        let woken = owner
+            .layout
+            .as_mut()
+            .is_some_and(|layout| layout.set_keymap_rows(&rows));
         // Меню окну не принадлежит: его клавиши поколения окна не меняют.
         owner.menu.set_keys(menu_keys(&owner.open_rows));
         let keys = strip_keys();
@@ -4283,7 +4388,7 @@ pub fn set_keymap(snapshot: Arc<KeymapSnapshot>) {
             let keys = layout.set_button_keys(keys);
             layout.set_empty_card(card) || keys
         });
-        if owner.show_keymap_note(true) || buttons {
+        if owner.show_keymap_note(true) || buttons || woken {
             owner.bump();
         }
     });
@@ -5048,7 +5153,7 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
         UiRequest::KeymapRecord(record) => {
             let owner = with_window(|_| ());
             owner.and_then(|()| {
-                on_keymap_record(&record);
+                on_keymap_record(&record, None);
                 with_window(|owner| owner.accepted_named(shellio_control::KEYMAP_RECORD))
             })
         }

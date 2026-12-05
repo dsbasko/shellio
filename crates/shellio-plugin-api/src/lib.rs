@@ -30,9 +30,10 @@ pub use model::{
 };
 pub use preview::{Blocked, Composition, MemberState, Refused};
 pub use projection::{
-    CauseKindView, CauseView, ProjectNode, Projections, RouteView, SETTING_CROSS_ATTENTION,
-    SETTING_THEME, SettingsProjection, ThemeView, WORKSPACE_NUMBERS, WorkbenchNode, WorkspaceBrief,
-    ZonesProjection,
+    CauseKindView, CauseView, EditorRowView, KeySourceView, KeymapProjection, ProjectNode,
+    Projections, RouteView, SETTING_CROSS_ATTENTION, SETTING_THEME, SettingsProjection,
+    SlotKeyView, SlotKeysView, SlotView, ThemeView, WORKSPACE_NUMBERS, WorkbenchNode,
+    WorkspaceBrief, ZonesProjection,
 };
 pub use registry::{
     Entry, HOST_NAMES_IN_PLUGIN_NAMESPACES, HOST_NAMESPACES, Plugin, Registry, RegistryError,

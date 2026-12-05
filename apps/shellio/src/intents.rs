@@ -7,13 +7,16 @@
 //!
 //! Изменение параметра, переключение зоны и переключатель «Проект и рабочая область» — действия
 //! keymap: намерение разбирается тем же разбором имени и `args`, что привязка клавиши, и уходит
-//! тому же обработчику окна.
+//! тому же обработчику окна. Так же идут запись сочетания и снятие привязки цели редактора клавиш:
+//! `args` разбирает тело одноимённого запроса `keymap.record` или `keymap.unbind`.
 
 use serde_json::Value;
 use shellio_core::{Command, PanelId, State, TreeScope, UiCommand, WorkbenchId, WorkspaceId};
 use shellio_plugin_api::{Intent, Refusal};
 
-use crate::key_actions::{SettingsAction, catalog_command, settings_set};
+use crate::key_actions::{
+    KEYMAP_UNBIND, SettingsAction, catalog_command, keymap_edit, keymap_record, settings_set,
+};
 use crate::restore_sheet::{RestorePrompt, Then};
 
 /// Область команды намерения.
@@ -49,6 +52,12 @@ pub enum HostIntent {
         command: UiCommand,
         workbench: Option<WorkbenchId>,
     },
+    /// `keymap.record`: sheet «Записать сочетание» окна. Цель — тело запроса в `args`, разбор
+    /// [`keymap_record`] прошёл до окна.
+    KeymapRecord,
+    /// `keymap.unbind`: тот же обработчик службы keymap, что у запроса и клавиши. Цель — тело
+    /// запроса в `args`, разбор [`keymap_edit`] прошёл до окна.
+    KeymapUnbind,
 }
 
 impl HostIntent {
@@ -66,6 +75,8 @@ impl HostIntent {
             },
             HostIntent::Settings(_) => Intent::SettingsSet.name(),
             HostIntent::Ui { command, .. } => command.keymap_name(),
+            HostIntent::KeymapRecord => Intent::KeymapRecord.name(),
+            HostIntent::KeymapUnbind => Intent::KeymapUnbind.name(),
         }
     }
 }
@@ -119,24 +130,39 @@ pub const fn lane(intent: Intent) -> Lane {
         | Intent::LayoutToggleNavigator
         | Intent::LayoutToggleRight
         | Intent::LayoutToggleBottom
-        | Intent::WorkbenchSwitcher => Lane::Action,
+        | Intent::WorkbenchSwitcher
+        | Intent::KeymapRecord
+        | Intent::KeymapUnbind => Lane::Action,
     }
 }
 
 /// Оконное намерение действия keymap `intent` с `args` — тот же разбор, что у привязки клавиши:
-/// `settings.set` — [`settings_set`], `layout.toggle.*` и `workbench.switcher` — действие
-/// интерфейса без аргументов (`args` — `null` или пустая таблица). `bench` — рабочая область
-/// панели.
+/// `settings.set` — [`settings_set`], `keymap.record` — [`keymap_record`], `keymap.unbind` —
+/// [`keymap_edit`], `layout.toggle.*` и `workbench.switcher` — действие интерфейса без аргументов
+/// (`args` — `null` или пустая таблица). `bench` — рабочая область панели.
 pub fn action_intent(
     intent: Intent,
     args: &Value,
     bench: Option<WorkbenchId>,
 ) -> Result<HostIntent, Refusal> {
     let invalid = |message: String| Refusal::new("args", "invalid_args", message);
-    if intent == Intent::SettingsSet {
-        return settings_set(Some(args))
-            .map(HostIntent::Settings)
-            .map_err(invalid);
+    match intent {
+        Intent::SettingsSet => {
+            return settings_set(Some(args))
+                .map(HostIntent::Settings)
+                .map_err(invalid);
+        }
+        Intent::KeymapRecord => {
+            return keymap_record(Some(args))
+                .map(|_| HostIntent::KeymapRecord)
+                .map_err(invalid);
+        }
+        Intent::KeymapUnbind => {
+            return keymap_edit(KEYMAP_UNBIND, Some(args))
+                .map(|_| HostIntent::KeymapUnbind)
+                .map_err(invalid);
+        }
+        _ => {}
     }
     let empty = args.is_null() || args.as_object().is_some_and(serde_json::Map::is_empty);
     if !empty {
@@ -383,6 +409,9 @@ mod tests {
             | Intent::LayoutToggleRight
             | Intent::LayoutToggleBottom
             | Intent::WorkbenchSwitcher => json!({}),
+            Intent::KeymapRecord | Intent::KeymapUnbind => {
+                json!({"action": "layout.split", "args": {"axis": "row"}})
+            }
         }
     }
 
@@ -447,6 +476,8 @@ mod tests {
                 Intent::LayoutToggleRight,
                 Intent::LayoutToggleBottom,
                 Intent::WorkbenchSwitcher,
+                Intent::KeymapRecord,
+                Intent::KeymapUnbind,
             ]
         );
         for intent in actions {
@@ -544,6 +575,99 @@ mod tests {
         }
     }
 
+    /// Намерения строк редактора клавиш: `args` — тело строки проекции, разбор — тот же, что у
+    /// привязки клавиши и у запроса провода. Снятие уходит тому же обработчику службы keymap, что
+    /// клавиша `keymap.unbind` и CLI `shellioctl keymap unbind`.
+    #[test]
+    fn keymap_intents_take_the_handler_of_the_key_and_the_cli() {
+        use shellio_control::{KeymapEdit, KeymapRecord, KeymapRequest, KeymapUnbind};
+
+        use crate::key_actions::{KeyAction, keymap_edit, keymap_record, recognize};
+        use crate::keymap_service::KeymapChange;
+
+        let world = world();
+        let registry = crate::plugins::registry().unwrap();
+        let snapshot = crate::keymap_service::KeymapSnapshot::of(
+            shellio_keymap::Keymap::defaults(&[]).unwrap(),
+        );
+        let rows = crate::projections::keymap(&registry, &snapshot);
+        let routed =
+            |intent: Intent, args: Value| route(Some(&world.state), world.terminal, intent, args);
+        for (action, args) in [
+            ("layout.split", Some(json!({"axis": "stack"}))),
+            ("layout.zoom", None),
+            ("panel.open.settings", None),
+        ] {
+            let row = rows.row(action, args.as_ref()).unwrap();
+            let body = row.target_args();
+
+            assert_eq!(
+                routed(Intent::KeymapUnbind, body.clone()),
+                Ok(Routed::Host {
+                    intent: HostIntent::KeymapUnbind,
+                    source: id(SOURCE),
+                    args: body.clone(),
+                })
+            );
+            // Окно разбирает `args` тем же разбором: клавиша, провод и намерение дают одно
+            // изменение службе.
+            let edit = keymap_edit(KEYMAP_UNBIND, Some(&body)).unwrap();
+            let unbind = KeymapUnbind {
+                action: action.to_owned(),
+                args: args.clone(),
+            };
+            assert_eq!(edit, KeymapEdit::Unbind(unbind.clone()));
+            assert_eq!(
+                recognize(&registry, "keymap.unbind", Some(&body)),
+                Some(Ok(KeyAction::Keymap(edit.clone())))
+            );
+            let frame = json!({"id": 1, "keymap": {"keymap.unbind": body}});
+            let request = shellio_control::Request::parse(frame.to_string().as_bytes()).unwrap();
+            assert_eq!(
+                request.body,
+                shellio_control::RequestBody::Keymap(KeymapRequest::Edit(edit.clone()))
+            );
+            assert_eq!(
+                KeymapChange::of(edit),
+                KeymapChange::of(KeymapEdit::Unbind(unbind))
+            );
+
+            assert_eq!(
+                routed(Intent::KeymapRecord, body.clone()),
+                Ok(Routed::Host {
+                    intent: HostIntent::KeymapRecord,
+                    source: id(SOURCE),
+                    args: body.clone(),
+                })
+            );
+            let record = KeymapRecord {
+                action: action.to_owned(),
+                args,
+            };
+            assert_eq!(keymap_record(Some(&body)), Ok(record.clone()));
+            assert_eq!(
+                recognize(&registry, "keymap.record", Some(&body)),
+                Some(Ok(KeyAction::Record(record)))
+            );
+        }
+        assert_eq!(HostIntent::KeymapUnbind.name(), Intent::KeymapUnbind.name());
+        assert_eq!(HostIntent::KeymapRecord.name(), Intent::KeymapRecord.name());
+        // У Home тоже нет рабочей области: снятие от неё не зависит.
+        assert!(matches!(
+            route_in(
+                &world.state,
+                id(SOURCE),
+                None,
+                Intent::KeymapUnbind,
+                json!({"action": "layout.zoom"})
+            ),
+            Ok(Routed::Host {
+                intent: HostIntent::KeymapUnbind,
+                ..
+            })
+        ));
+    }
+
     #[test]
     fn settings_intents_refuse_wrong_fields_before_the_window() {
         let world = world();
@@ -565,6 +689,18 @@ mod tests {
         for intent in [Intent::LayoutToggleRight, Intent::WorkbenchSwitcher] {
             assert_eq!(reason(intent, json!({"zone": "right"})), invalid);
             assert_eq!(reason(intent, json!(1)), invalid);
+        }
+        for intent in [Intent::KeymapRecord, Intent::KeymapUnbind] {
+            for args in [
+                json!({}),
+                json!({"args": {"axis": "row"}}),
+                json!({"action": "layout.zoom", "sequence": "Cmd-y"}),
+                json!({"action": 1}),
+                json!("layout.zoom"),
+                Value::Null,
+            ] {
+                assert_eq!(reason(intent, args.clone()), invalid, "{intent:?} {args}");
+            }
         }
     }
 

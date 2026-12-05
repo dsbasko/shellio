@@ -218,9 +218,199 @@ pub struct ZonesProjection {
     pub bottom: bool,
 }
 
+/// Слот редактора клавиш: контекст keymap, привязки которого показывает и меняет редактор.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SlotView {
+    Global,
+    Navigation,
+    Input,
+}
+
+impl SlotView {
+    /// Имя контекста в `keymap.toml` и в `query.keymap`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Navigation => "navigation",
+            Self::Input => "input",
+        }
+    }
+}
+
+/// Источник привязки: умолчание приложения или строка `keymap.toml`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeySourceView {
+    Default,
+    File,
+}
+
+/// Действующая привязка слота.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotKeyView {
+    /// Нормализованная запись, как в `query.keymap`: аккорды через пробел, лидер раскрыт.
+    pub sequence: String,
+    pub source: KeySourceView,
+}
+
+impl SlotKeyView {
+    /// Аккорды последовательности по порядку.
+    #[must_use]
+    pub fn chords(&self) -> Vec<String> {
+        self.sequence.split(' ').map(str::to_owned).collect()
+    }
+}
+
+/// Привязки цели в одном слоте.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotKeysView {
+    pub slot: SlotView,
+    pub keys: Vec<SlotKeyView>,
+}
+
+/// Строка редактора клавиш: цель с `args`, название, группа и значок из общей таблицы хоста и
+/// привязки слотов `global`, `navigation`, `input` по порядку.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorRowView {
+    pub action: String,
+    pub args: Option<Value>,
+    pub title: String,
+    /// Группа прототипа. Без группы подпись строки — имя действия.
+    pub group: Option<String>,
+    pub icon: String,
+    pub slots: Vec<SlotKeysView>,
+}
+
+impl EditorRowView {
+    /// Привязок нет ни в одном слоте: строка показывает «Не назначено».
+    #[must_use]
+    pub fn unbound(&self) -> bool {
+        self.slots.iter().all(|slot| slot.keys.is_empty())
+    }
+
+    /// Аккорды всех привязок по порядку слотов: каждая последовательность — отдельный список.
+    #[must_use]
+    pub fn sequences(&self) -> Vec<Vec<String>> {
+        self.slots
+            .iter()
+            .flat_map(|slot| slot.keys.iter().map(SlotKeyView::chords))
+            .collect()
+    }
+
+    /// `args` намерений `keymap.record` и `keymap.unbind` для цели строки: `{action, args?}`, то же
+    /// тело, что у одноимённых запросов.
+    #[must_use]
+    pub fn target_args(&self) -> Value {
+        match &self.args {
+            Some(args) => json!({ "action": self.action, "args": args }),
+            None => json!({ "action": self.action }),
+        }
+    }
+}
+
+/// Проекция строк редактора клавиш (ADR-0008, «Уточнено в P1.8 (планирование): редактор клавиш»):
+/// каталог хоста из общей таблицы названий, групп и целей, реестра плагинов и снимка службы keymap.
+/// Одна на приложение, обновляется по снимку службы; без снимка — пустая.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeymapProjection {
+    /// Версия снимка службы keymap в пределах процесса владельца.
+    pub version: u64,
+    /// Строки в порядке общей таблицы.
+    pub rows: Vec<EditorRowView>,
+}
+
+impl KeymapProjection {
+    /// Строка цели: действие с теми же `args`.
+    #[must_use]
+    pub fn row(&self, action: &str, args: Option<&Value>) -> Option<&EditorRowView> {
+        self.rows
+            .iter()
+            .find(|row| row.action == action && row.args.as_ref() == args)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn editor_row(args: Option<Value>, slots: Vec<SlotKeysView>) -> EditorRowView {
+        EditorRowView {
+            action: "layout.split".to_owned(),
+            args,
+            title: "Разделить зону: части рядом".to_owned(),
+            group: Some("Панели".to_owned()),
+            icon: "splitCols".to_owned(),
+            slots,
+        }
+    }
+
+    fn slot(slot: SlotView, keys: &[(&str, KeySourceView)]) -> SlotKeysView {
+        SlotKeysView {
+            slot,
+            keys: keys
+                .iter()
+                .map(|(sequence, source)| SlotKeyView {
+                    sequence: (*sequence).to_owned(),
+                    source: *source,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn editor_rows_give_sequences_by_slot_and_the_target_body() {
+        let split = editor_row(
+            Some(json!({"axis": "row"})),
+            vec![
+                slot(SlotView::Global, &[]),
+                slot(
+                    SlotView::Navigation,
+                    &[
+                        ("Ctrl-w v", KeySourceView::Default),
+                        ("Space x", KeySourceView::File),
+                    ],
+                ),
+                slot(SlotView::Input, &[("Cmd-y", KeySourceView::File)]),
+            ],
+        );
+        assert!(!split.unbound());
+        assert_eq!(
+            split.sequences(),
+            [
+                vec!["Ctrl-w".to_owned(), "v".to_owned()],
+                vec!["Space".to_owned(), "x".to_owned()],
+                vec!["Cmd-y".to_owned()],
+            ]
+        );
+        assert_eq!(
+            split.target_args(),
+            json!({"action": "layout.split", "args": {"axis": "row"}})
+        );
+        let plain = EditorRowView {
+            action: "layout.zoom".to_owned(),
+            ..editor_row(None, vec![slot(SlotView::Global, &[])])
+        };
+        assert!(plain.unbound());
+        assert!(plain.sequences().is_empty());
+        assert_eq!(plain.target_args(), json!({"action": "layout.zoom"}));
+
+        let projection = KeymapProjection {
+            version: 3,
+            rows: vec![split.clone(), plain.clone()],
+        };
+        assert_eq!(
+            projection.row("layout.split", Some(&json!({"axis": "row"}))),
+            Some(&split)
+        );
+        assert_eq!(projection.row("layout.split", None), None);
+        assert_eq!(projection.row("layout.zoom", None), Some(&plain));
+        let names: Vec<&str> = [SlotView::Global, SlotView::Navigation, SlotView::Input]
+            .into_iter()
+            .map(SlotView::as_str)
+            .collect();
+        assert_eq!(names, ["global", "navigation", "input"]);
+        assert_eq!(KeymapProjection::default().rows, []);
+    }
 
     #[test]
     fn settings_set_args_carry_the_key_and_the_toml_value() {

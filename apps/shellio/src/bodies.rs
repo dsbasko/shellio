@@ -26,8 +26,8 @@ use shellio_core::{
 };
 use shellio_layout::{Geometry, Layout};
 use shellio_plugin_api::{
-    PAGE_LIMIT, PageRequest, Presentation, Projections, Refusal, Registry, SettingsProjection,
-    ZonesProjection,
+    KeymapProjection, PAGE_LIMIT, PageRequest, Presentation, Projections, Refusal, Registry,
+    SettingsProjection, ZonesProjection,
 };
 use shellio_plugin_view::{
     Body, Done, Handled, KeyAnswer, ListMove, PageDone, PageReader, PanelRequest, PanelSink,
@@ -484,6 +484,8 @@ pub struct Build<'a> {
     pub settings: &'a SettingsProjection,
     /// Видимость зон рабочей области панели.
     pub zones: &'a ZonesProjection,
+    /// Строки редактора клавиш последнего снимка службы keymap.
+    pub keymap: &'a KeymapProjection,
 }
 
 /// Сторона AppKit: контейнеры панелей и фабрики тел.
@@ -528,6 +530,8 @@ struct Live {
     /// Значения настроек и видимость зон, которые тело уже получило.
     settings: SettingsProjection,
     zones: ZonesProjection,
+    /// Строки редактора клавиш, которые тело уже получило.
+    keymap: Rc<KeymapProjection>,
     geometry: Option<Geometry>,
     presentation: Option<Presentation>,
     /// Данные изменились после последнего расчёта представления.
@@ -641,6 +645,8 @@ pub struct Bodies {
     keyboard: bool,
     /// Значения настроек последнего снимка службы ([`PluginView::settings`]).
     settings: SettingsProjection,
+    /// Строки редактора клавиш последнего снимка службы keymap ([`PluginView::keymap`]).
+    keymap: Rc<KeymapProjection>,
 }
 
 fn raw(state: &State, panel: PanelId) -> &str {
@@ -746,6 +752,7 @@ impl Bodies {
                     projections: &projections,
                     settings: &self.settings,
                     zones: &zones,
+                    keymap: &self.keymap,
                 });
                 match built {
                     Some(body) => {
@@ -757,6 +764,7 @@ impl Bodies {
                             projections,
                             settings: self.settings,
                             zones,
+                            keymap: Rc::clone(&self.keymap),
                             geometry: None,
                             presentation: None,
                             stale: true,
@@ -893,6 +901,52 @@ impl Bodies {
                 live.body.view_mut().settings(&settings);
             }
         }
+    }
+
+    /// Новые строки редактора клавиш: тело, получившее другие строки или версию снимка, получает их
+    /// один раз, новое тело — при построении. Повторная доставка того же снимка тел не трогает.
+    /// `true` — хотя бы одно тело получило новые строки.
+    pub fn set_keymap(&mut self, keymap: &Rc<KeymapProjection>) -> bool {
+        self.keymap = Rc::clone(keymap);
+        let mut woken = false;
+        for live in self
+            .panels
+            .values_mut()
+            .filter_map(|hosted| hosted.live.as_mut())
+        {
+            if live.keymap != *keymap {
+                live.keymap = Rc::clone(keymap);
+                live.body.view_mut().keymap(keymap);
+                woken = true;
+            }
+        }
+        woken
+    }
+
+    /// Тело панели `panel` как источник записи сочетания: панель и поколение построенного тела.
+    /// `None` — тела нет.
+    pub fn origin(&self, panel: PanelId) -> Option<SheetBody> {
+        self.live(panel).map(|live| SheetBody {
+            panel,
+            generation: live.generation,
+        })
+    }
+
+    /// Исход записи сочетания телу `body`, начавшему её ([`PluginView::keymap_saved`]). `false` —
+    /// тела этого поколения нет: панель закрыта или тело построено заново, поздний исход посчитан
+    /// и отброшен.
+    pub fn keymap_saved(&mut self, body: SheetBody, message: &str) -> bool {
+        let live = self
+            .panels
+            .get_mut(&body.panel)
+            .and_then(|hosted| hosted.live.as_mut())
+            .filter(|live| live.generation == body.generation);
+        let Some(live) = live else {
+            shellio_appkit::late_callback(LATE_DONE);
+            return false;
+        };
+        live.body.view_mut().keymap_saved(message);
+        true
     }
 
     /// Вид тела панели, если оно построено.
@@ -1097,6 +1151,14 @@ mod tests {
                 self.say(format!("zones {zones:?}"));
             }
         }
+        fn keymap(&mut self, keymap: &KeymapProjection) {
+            if self.projecting {
+                self.say(keymapped(keymap));
+            }
+        }
+        fn keymap_saved(&mut self, message: &str) {
+            self.say(format!("saved {message}"));
+        }
         fn set_theme(&mut self, _theme: &AppTheme) {
             self.say("theme".to_owned());
         }
@@ -1165,6 +1227,12 @@ mod tests {
         )
     }
 
+    /// Запись журнала о строках редактора: версия снимка и число строк с привязками.
+    fn keymapped(keymap: &KeymapProjection) -> String {
+        let bound = keymap.rows.iter().filter(|row| !row.unbound()).count();
+        format!("keymap v{} bound {bound}", keymap.version)
+    }
+
     /// Последний байт идентификатора панели: записи журнала читаемы.
     fn tag(panel: PanelId) -> String {
         let text = panel.to_string();
@@ -1204,6 +1272,7 @@ mod tests {
                 view.say(format!("built with {}", projected(order.projections)));
                 view.say(format!("built with {:?}", order.settings));
                 view.say(format!("built with {:?}", order.zones));
+                view.say(format!("built with {}", keymapped(order.keymap)));
             }
             Some(Body::new(Box::new(view), ViewWork::new()))
         }
@@ -2829,6 +2898,116 @@ mod tests {
         // Событие, которое зон не коснулось, вид не будит.
         host.revision = Revision(2);
         assert!(host.of(list).is_empty());
+    }
+
+    /// Строки редактора клавиш приходят телу при построении и с каждым снимком службы keymap, который
+    /// их изменил; повторная доставка того же снимка (служба и действие окна) тела не будит.
+    #[test]
+    fn keymap_rows_reach_bodies_with_the_snapshot_once() {
+        use shellio_plugin_api::{
+            EditorRowView, KeySourceView, SlotKeyView, SlotKeysView, SlotView,
+        };
+
+        let row = |keys: Vec<SlotKeyView>| EditorRowView {
+            action: "layout.zoom".to_owned(),
+            args: None,
+            title: "Развернуть панель".to_owned(),
+            group: Some("Панели".to_owned()),
+            icon: "expand".to_owned(),
+            slots: vec![SlotKeysView {
+                slot: SlotView::Navigation,
+                keys,
+            }],
+        };
+        let mut host = Host::new();
+        host.shell.projecting = true;
+        let first = Rc::new(KeymapProjection {
+            version: 1,
+            rows: vec![row(vec![SlotKeyView {
+                sequence: "Ctrl-w z".to_owned(),
+                source: KeySourceView::Default,
+            }])],
+        });
+        host.bodies.set_keymap(&first);
+        let list = host.open_list(json!({}));
+        let built = host.of(list);
+        assert_eq!(built[4], "built with keymap v1 bound 1");
+
+        // Снятие привязки: новая версия без клавиш — один вызов у каждого тела.
+        let second = Rc::new(KeymapProjection {
+            version: 2,
+            rows: vec![row(Vec::new())],
+        });
+        assert!(host.bodies.set_keymap(&second));
+        // Тот же снимок ещё раз, отдельным `Rc`: доставка службы после ответа действия окна.
+        assert!(
+            !host
+                .bodies
+                .set_keymap(&Rc::new(KeymapProjection::clone(&second)))
+        );
+        let panels = [host.fixture.navigator, host.fixture.terminal, list];
+        assert_eq!(
+            std::mem::take(&mut *host.shell.log.borrow_mut()),
+            panels.map(|panel| format!("{} keymap v2 bound 0", tag(panel)))
+        );
+        assert!(host.of(list).is_empty());
+
+        // Тело, построенное заново, получает последний снимок при построении.
+        host.fixture
+            .state
+            .panel_status
+            .insert(list, PanelStatus::StateNewer);
+        host.sync();
+        host.fixture
+            .state
+            .panel_status
+            .insert(list, PanelStatus::Ready);
+        let reborn = host.of(list);
+        assert!(
+            reborn
+                .iter()
+                .any(|line| line == "built with keymap v2 bound 0"),
+            "{reborn:?}"
+        );
+    }
+
+    /// Исход записи сочетания доходит только до тела того поколения, которое начало запись.
+    #[test]
+    fn keymap_outcome_reaches_only_the_body_of_its_generation() {
+        let mut host = Host::new();
+        let panel = host.open_list(list("a", false));
+        host.sync();
+        let (_, generation) = *host.shell.generations.last().unwrap();
+        let origin = host.bodies.origin(panel).unwrap();
+        assert_eq!(origin, SheetBody { panel, generation });
+        assert_eq!(host.bodies.origin(id(0x7e)), None);
+        let heard = |host: &Host| std::mem::take(&mut *host.shell.log.borrow_mut());
+        heard(&host);
+        let message = "Команда «Развернуть панель»: Cmd-y. Привязка уже действует.";
+        assert!(host.bodies.keymap_saved(origin, message));
+        assert_eq!(heard(&host), [format!("{} saved {message}", tag(panel))]);
+
+        // Тело построено заново: исход прежнего поколения отброшен, новое тело его не слышит.
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::StateNewer);
+        host.sync();
+        host.fixture
+            .state
+            .panel_status
+            .insert(panel, PanelStatus::Ready);
+        host.sync();
+        heard(&host);
+        assert_ne!(host.bodies.origin(panel), Some(origin));
+        assert!(!host.bodies.keymap_saved(origin, message));
+        assert!(heard(&host).is_empty());
+
+        // Панель закрыта: исхода некому отдать.
+        let reborn = host.bodies.origin(panel).unwrap();
+        host.layout(|layout| layout.close(panel).unwrap());
+        host.sync();
+        assert!(!host.bodies.keymap_saved(reborn, message));
     }
 
     /// Home без панели получает проекции своего воркспейса из того же кэша, что тела: с ревизией

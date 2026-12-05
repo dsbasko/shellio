@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use shellio_appkit::App;
-use shellio_plugin_api::{Projections, SettingsProjection, ZonesProjection};
+use shellio_plugin_api::{KeymapProjection, Projections, SettingsProjection, ZonesProjection};
 use shellio_theme::{AppTheme, Motion};
 
 use crate::work::ViewWork;
@@ -18,6 +18,7 @@ pub struct Seed<'a> {
     pub projections: &'a Projections,
     pub settings: &'a SettingsProjection,
     pub zones: &'a ZonesProjection,
+    pub keymap: &'a KeymapProjection,
 }
 
 /// Построенное тело панели. Закрытие — [`Body::close`] или освобождение — отменяет работу вида,
@@ -40,6 +41,7 @@ impl Body {
             projections,
             settings,
             zones,
+            keymap,
         } = seed;
         let ctx = ViewCtx {
             app,
@@ -51,6 +53,7 @@ impl Body {
             projections,
             settings,
             zones,
+            keymap,
         };
         Self::new(factory.build(ctx, state), work)
     }
@@ -236,6 +239,11 @@ mod tests {
         };
         assert_eq!(body.view_mut().intent(&filter), Handled::No);
         assert_eq!(body.view().resolve_args("fake.fill"), None);
+        // Вид без строк редактора клавиш их не ждёт: проекция и исход записи ему безвредны.
+        body.view_mut()
+            .keymap(&shellio_plugin_api::KeymapProjection::default());
+        body.view_mut()
+            .keymap_saved("Команда «Шире»: Cmd-y. Привязка уже действует.");
     }
 
     #[test]
