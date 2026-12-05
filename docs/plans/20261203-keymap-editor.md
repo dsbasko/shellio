@@ -748,9 +748,11 @@
 **Files:**
 - Modify: `scripts/e2e/settings.sh`, `crates/shellio-e2e/tests/codes.rs`
 
-- [ ] пункты `conflict`, `exit-chord`, `flow-13`, вторая часть `bind-unreadable`
-- [ ] прогон `settings.sh`: пункты задачи `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+- [x] пункты `conflict`, `exit-chord`, `flow-13`, вторая часть `bind-unreadable` — этап 5 в `STAGE` после `record-late`; клавиши sheet конфликта квитанций не пишут, свидетель — `ui.overlay` (`rec_conflict`) и строки `sheet.body.content.row.<n>` в `ui.inspect`; «прежний аккорд уходит в поле» — буква `a` после него дописана в поле «Демо: поле», затем новый аккорд даёт одну квитанцию `mode.navigation`
+- [x] прогон `settings.sh`: пункты задачи `pass` — копия без проверки оконных менеджеров, код 0, 48 `pass`
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` — код 0, 194 теста
+- ⚠️ Отказ аккорда выхода в sheet судит `Alt-x`, а `Alt-j` — CLI `keymap bind mode.navigation Alt-j` (`keymap_exit_chord`, тот же текст): `alt-j` владельца забирает AeroSpace до приложения ([журнал](journal/20261203-keymap-editor.md#task-261))
+- ⚠️ Вне списка файлов: `.backlog/settings-sheet-text-double-encodes-cyrillic.md` — `sheet_text` дважды кодирует кириллицу в причинах ([журнал](journal/20261203-keymap-editor.md#task-261))
 
 ### Task 27: Рубеж поверхности «Запись и конфликт»
 

@@ -875,3 +875,29 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — каркас `settings.sh` 45 пунктов, все обязательны, пять новых названы.
 
 Рубеж: `make check-fast PKGS="shellio-e2e"` — код 0, 194 теста (`check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 26.1
+
+Итерация 2026-12-06. Сырые данные — `target/runs/20261203-keymap-editor/task-26.1/`: `settings-nowm.sh` (копия сценария с абсолютным `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)`, AeroSpace запущен), `settings-dev.sh` (четыре пункта задачи), `settings-dev2.sh` (только `exit-chord`), `settings-dbg.sh` (проба захвата Alt-аккордов), логи `dev-run1.log`, `dev-run2.log`, `dbg-run2.log`, `settings-run1.log`, `check-fast.log`. Бандл — сборки задачи 24 (`target/bundle/shellio.app`, 22:56): после неё в `apps`, `crates`, `plugins` менялся только `crates/shellio-e2e/tests/codes.rs`.
+
+### Пункты
+
+- `conflict`, `exit-chord`, `flow-13` — этап 5 в `STAGE`, обязательны, после `record-late` и до `config-cli`. Каждый начинает и кончает `km_clean` и `keys_reset`.
+- Новые помощники: `rec_conflict` (sheet `keymap-conflict` без ожидания с набором `effects.conflicts` по порядку сортировки), `conflict_rows` и `rows_are` (строки `sheet.body.content.row.<n>` с `.label`, `.sub`, `.trail` в `ui.inspect`), `conflict_open` (r, аккорды, Enter, название цели в `TITLE`), `exit_is` (`ui.mode.mode` и `ui.mode.exit`), `demo_field`, `exit_field`, `exit_record`. Клавиши sheet конфликта (`Esc`, `r`, `Enter`) квитанций не пишут: свидетель — `ui.overlay`.
+- `conflict`: обстановка `bind-conflict-cli` — ручная `[navigation] "Cmd-k x" = "layout.only"`, строка `layout.equal`, запись `Cmd-k`. Набор — `global Cmd-k palette.open` (точное совпадение) и `navigation Cmd-k x layout.only` (пересечение по префиксу); в `ui.inspect` две строки с клавишами `Cmd-k`, `Cmd-k x` и разными контекстами. Три ветки, каждая заново через r, Cmd-k, Enter: `Esc` — файл и `km_lines` прежние; `r` — sheet записи с пустой записью, `Ctrl-Alt-z` попадает в неё; `Enter` — sheet закрыт, баннер «Команда «Выровнять размеры»: Cmd-k. Привязка уже действует.», таблица как после `--replace`, `Cmd-k` — квитанция `layout.equal` от key.
+- `exit-chord`: в sheet записи `mode.navigation` — `Alt-x` и Enter, текст «Аккорд выхода — одно сочетание с Cmd или Ctrl.»; CLI `keymap bind mode.navigation` — `Alt-j` → `keymap_exit_chord` с тем же текстом, `Cmd-Tab` и `Cmd-y Cmd-Space` → `keymap_reserved` с текстом «зарезервировано» (сочетание системы проверяется раньше правила аккорда выхода). Затем «Демо: поле» правой зоны (у панели настроек получателя Input нет): `i`, `Ctrl-\` — квитанция `mode.navigation`, `exit` armed, второй `Ctrl-\` — `input`, idle, квитанций `mode.navigation` одна и `mode.toggle` ни одной. Запись `Ctrl-y` из раздела — без конфликта, баннер, `of(mode.navigation)` — `input|Ctrl-y`, строка `"Ctrl-y" = "mode.navigation"` в `[input]`, `Ctrl-\` у `mode.toggle` в `navigation`. В поле прежний `Ctrl-\` и затем `a`: буква дописана в поле (ввод в поле, текст `…a`), режим input, idle, квитанций нет — положительный барьер вместо отсутствия; затем `Ctrl-y` выводит, второй `Ctrl-y` возвращает Ввод. С ручной `[navigation] "Ctrl-y" = "mode.navigation"` запись `Ctrl-y` тоже уходит в `[input]` без конфликта (`input|Ctrl-y,navigation|Ctrl-y`), ручная строка на месте; второй `Ctrl-y` возвращает Ввод: ожидание аккорда выхода разбирается в `KeyRouter::decide` раньше поиска привязки.
+- `flow-13`: панель настроек закрывается CLI, фокус — навигатор (подготовка); дальше только клавиши: `Space ,` — `panel.open settings created`, панель в центре с фокусом; `j`/`k` и `l` — раздел «Клавиши»; `i`, набор `hints.open`, `Esc`, курсор на `hints.open`; r, Space, Space, Enter — sheet конфликта с `navigation Space Space palette.open`; Enter («Заменить») — баннер «Команда «Метки перехода»: Space Space. …», у `hints.open` только `Space Space`, у `palette.open` — `Cmd-k`; `Space Space` — одна квитанция `hints.open` от key, `palette.open` ни одной, метки открыты.
+- `bind-unreadable`, вторая часть: на том же нечитаемом файле в разделе r, `Cmd-Alt-z`, Enter у `layout.zoom` — sheet записи без ожидания с ошибкой, равной `error.message` отказа CLI («keymap.toml не записан: файл не прочитан: keymap.toml, строка 1: unclosed table, expected `]`»), байты файла и `km_canon` прежние.
+
+### Alt-j
+
+- Первый дев-прогон: `exit-chord` — `fail`, запись после Alt-j пуста, Enter дал «Нажмите сочетание…». Проба `settings-dbg.sh` (`dbg-run2.log`): в открытом sheet записи `Alt-x`, `Ctrl-Alt-j`, `Ctrl-y`, `Cmd-Alt-j`, `Alt-a` попадают в запись, `Alt-j` — нет. Причина в окружении: `~/.config/aerospace/aerospace.toml` владельца, `[mode.main.binding] alt-j = 'focus down …'`, AeroSpace запущен, событие до приложения не доходит. Штатный `make e2e` с AeroSpace останавливается на предусловии (код 2), поэтому Alt-j в sheet здесь не наблюдаем.
+- Выбор: отказ правила аккорда выхода в sheet судит `Alt-x` (одно сочетание без Cmd и Ctrl, печатает текст — тот же класс, что Alt-j), Alt-j сохранён в пункте вызовом CLI с кодом `keymap_exit_chord` и тем же текстом. Отвергнуто: остановить AeroSpace владельца (чужое окружение) и оставить Alt-j в sheet (пункт не проходил бы ни в одном прогоне этой машины).
+
+### Прогоны
+
+- `dev-run1.log` (`target/e2e/settings/20261206-003857-76018/`) — `bind-unreadable`, `conflict`, `flow-13` `pass`, `exit-chord` `fail` (Alt-j); `dev-run2.log` (`20261206-004107-84572`) — `exit-chord` `pass` с Alt-x.
+- Полный прогон `settings-run1.log`, `target/e2e/settings/20261206-004123-87385/result.json`: код 0, 48 пунктов `pass`.
+- Находка вне задачи: `.backlog/settings-sheet-text-double-encodes-cyrillic.md` — `sheet_text` дважды кодирует кириллицу в причинах.
+
+Рубеж: `make check-fast PKGS="shellio-e2e"` — код 0, 194 теста (`check-fast.log`). `Cargo.lock` не менялся.

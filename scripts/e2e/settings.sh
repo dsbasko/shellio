@@ -120,6 +120,7 @@ K_F=3
 K_C=8
 K_V=9
 K_E=14
+K_A=0
 
 # Тексты интерфейса, которые судят пункты.
 NOTE_UNREADABLE="settings.toml не прочитан: "
@@ -167,6 +168,7 @@ REC_EMPTY="Нажмите сочетание или последовательн
 REC_OVERFLOW="Последовательность длиннее четырёх клавиш. Сократите её."
 REC_RESERVED="Сочетание занято системой или переключением режима. Запишите другое."
 REC_PANEL="Первую клавишу используют панели или режим ввода. Начните с сочетания с модификатором или Space."
+REC_EXIT="Аккорд выхода — одно сочетание с Cmd или Ctrl."
 SAVED_TAIL="Привязка уже действует."
 REC_CLEAR_CK="sheet.body.content.record.action.2"
 REC_CLEAR="Очистить запись"
@@ -191,8 +193,8 @@ ITEMS=(persist-appearance hot-reload symlink-file bad-file bad-value unknown-key
   appearance filter restore zones bind-cli-menu bind-cli-leader bind-slot bind-conflict-cli bind-shared-exit
   bind-resurrect bind-own-prefix bind-foreign unbind-cli unbind-masked bind-keeps-file bind-unreadable bind-stale
   bind-default keys-list keys-search keys-follows-file keys-zones unbind record record-edit record-capture
-  record-refusals record-late)
-STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 5 5 5 5 5)
+  record-refusals record-late conflict exit-chord flow-13)
+STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 5 5 5 5 5 5 5 5)
 # Этап, до которого сценарий доведён: пункты более поздних этапов не судятся.
 DONE_STAGE=5
 
@@ -3521,7 +3523,7 @@ item_bind_keeps_file() {
 
 # Нечитаемый keymap.toml и keymap bind: отказ keymap_unreadable, файл и таблица прежние. Часть sheet — задача 26.
 item_bind_unreadable() {
-  local item=bind-unreadable dir="$run/bind-unreadable" before
+  local item=bind-unreadable dir="$run/bind-unreadable" before want
   failures=()
   log "== $item"
   km_clean "$dir/start"
@@ -3535,8 +3537,27 @@ item_bind_unreadable() {
   km_refused "$dir/bind" "keymap bind" keymap_unreadable bind layout.zoom Cmd-Alt-z || true
   km_cmd "$dir/after" list
   [[ "$(km_canon "$dir/after.stdout")" == "$before" ]] || failures+=("после отказа версия или строки таблицы изменились")
+  # Часть sheet: та же запись из раздела «Клавиши» на том же файле, причина — текст отказа CLI.
+  want="$(jv "$dir/bind.stdout" error.message 2>/dev/null || echo нет)"
+  keys_panel "$dir"
+  rec_row "$dir" open layout.zoom
+  km_save "$dir/sheet"
+  if [[ "$want" == нет ]]; then
+    failures+=("запись из панели: у отказа CLI нет error.message: $(oneline "$dir/bind.stdout")")
+  elif rec_open "$dir" r && rec_key "$dir" chord "Cmd-Alt-z" "$K_Z" command option; then
+    send "$dir" "$K_ENTER"
+    rec_wait "$dir/enter" "sheet записи открыт с причиной «${want}»" rec_error "$want" || failures+=("запись из панели: $WHY")
+  else
+    failures+=("запись из панели: $WHY")
+  fi
+  rec_close "$dir" close
+  same_file "$KM_BEFORE" "запись из панели"
+  km_cmd "$dir/sheet-after" list
+  [[ "$(km_canon "$dir/sheet-after.stdout")" == "$before" ]] ||
+    failures+=("после записи из панели версия или строки таблицы изменились")
   km_clean "$dir/end"
-  conclude "$item" "часть CLI: нечитаемый keymap.toml — диагностика unreadable, версия и строки query.keymap прежние; keymap bind layout.zoom Cmd-Alt-z — код 1 и отказ keymap_unreadable, байты файла и таблица прежние; часть sheet добавляет задача 26 плана keymap-editor"
+  keys_reset "$dir" end
+  conclude "$item" "нечитаемый keymap.toml — диагностика unreadable, версия и строки query.keymap прежние; keymap bind layout.zoom Cmd-Alt-z — код 1 и отказ keymap_unreadable, байты файла и таблица прежние; в разделе «Клавиши» r, Cmd-Alt-z, Enter у layout.zoom — sheet записи открыт без ожидания с причиной «${want}» (error.message отказа CLI), байты файла и таблица прежние"
 }
 
 # Подтверждение с прежним отпечатком после правки руками: stale_case <имя> <текст файла> <записано|устарело>
@@ -4637,6 +4658,328 @@ item_record_late() {
   conclude "$item" "keymap.toml — FIFO (чтение службы ждёт писателя): r, аккорд, Enter — sheet записи ждёт службу (pending); panel close — sheet закрыт; у reopened панель открыта заново до ответа; затем FIFO освобождён: служба записала файл, query.keymap — navigation <аккорд> у hints.open ($seen); у новой панели строка hints.open с новой плашкой и без баннера в трёх чтениях"
 }
 
+# Sheet конфликта без ожидания с набором want: «контекст|последовательность|действие» по порядку сортировки через
+# запятую.
+CONFLICT_PERL='my $want = shift; local $/;
+  my $s = JSON::PP->new->utf8->decode(<STDIN>)->{ok}{ui}{overlay}{sheet} or exit 1;
+  exit 1 unless $s->{owner} eq "keymap-conflict" && $s->{keymap} && !$s->{keymap}{pending};
+  my @c = sort map { "$_->{context}|$_->{sequence}|$_->{action}" } @{ ($s->{keymap}{effects} // {})->{conflicts} // [] };
+  exit(join(",", @c) eq $want ? 0 : 1)'
+rec_conflict() {
+  /usr/bin/perl -MJSON::PP -e "$CONFLICT_PERL" "$1" <"$2" 2>/dev/null
+}
+
+# Видимые строки снимаемых привязок sheet конфликта в ui.inspect по порядку: «название|клавиши|контекст».
+CONFLICT_ROWS_PERL='binmode STDOUT, ":utf8"; local $/;
+  my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+  my %c = map { ($_->{ck} // "") => $_ } grep { $_->{visible} } @{ $v->{ok}{ui}{inspect}{components} // [] };
+  for (my $n = 1; exists $c{"sheet.body.content.row.$n"}; $n++) {
+    my $p = "sheet.body.content.row.$n";
+    print join("|", map { $c{"$p.$_"} ? $c{"$p.$_"}{label} // "-" : "-" } qw(label sub trail)), "\n";
+  }'
+conflict_rows() {
+  /usr/bin/perl -MJSON::PP -e "$CONFLICT_ROWS_PERL" <"$1" 2>/dev/null
+}
+# Строк sheet конфликта want, клавиши строк по порядку сортировки — keys через запятую, контексты строк разные и
+# непустые.
+rows_are() {
+  local want="$1" keys="$2" rows
+  rows="$(conflict_rows "$3")"
+  [[ -n "$rows" && "$(printf '%s\n' "$rows" | wc -l | tr -d ' ')" == "$want" ]] || return 1
+  [[ "$(printf '%s\n' "$rows" | cut -d'|' -f 2 | sort | paste -sd, -)" == "$keys" ]] || return 1
+  [[ "$(printf '%s\n' "$rows" | cut -d'|' -f 3 | awk '$0 != "-"' | sort -u | wc -l | tr -d ' ')" == "$want" ]]
+}
+
+# r, аккорды записи и Enter у строки под курсором: sheet конфликта с набором want. conflict_open <каталог> <имя>
+# <набор> <запись> <код[+мод…]>…; название цели — в TITLE. Иначе WHY.
+TITLE=""
+conflict_open() {
+  local dir="$1" name="$2" want="$3" chords="$4" spec code mods typed n=0
+  shift 4
+  TITLE=""
+  rec_open "$dir" "$name-r" || return 1
+  for spec in "$@"; do
+    code="${spec%%+*}"
+    mods=()
+    if [[ "$spec" == *+* ]]; then
+      IFS=+ read -r -a mods <<<"${spec#*+}"
+    fi
+    n=$((n + 1))
+    typed="$(printf '%s\n' "$chords" | cut -d' ' -f "1-$n")"
+    rec_key "$dir" "$name-chord-$n" "$typed" "$code" ${mods[@]+"${mods[@]}"} || return 1
+  done
+  TITLE="$(jv "$dir/$name-chord-$n.sheet.stdout" ok.ui.overlay.sheet.keymap.title 2>/dev/null || echo нет)"
+  send "$dir" "$K_ENTER"
+  rec_wait "$dir/$name-sheet" "sheet конфликта с набором $want" rec_conflict "$want" || {
+    WHY="$name: $WHY"
+    return 1
+  }
+}
+
+# Конфликт записи: Cmd-k у layout.equal при ручной [navigation] «Cmd-k x» — точное совпадение в global и пересечение
+# по префиксу в navigation; «Отменить» (Esc), «Записать другое» (r) и «Заменить» (Enter) sheet конфликта.
+item_conflict() {
+  local item=conflict dir="$run/conflict" want="global|Cmd-k|palette.open,navigation|Cmd-k x|layout.only"
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  km_put "$dir/file" $'[navigation]\n"Cmd-k x" = "layout.only"\n'
+  km_reload "$dir/file-reload"
+  km_is "$dir/file-reload.stdout" '(rows("navigation", "Cmd-k x"))[0] eq "layout.only"' ||
+    fatal "условие пункта: ручная строка Cmd-k x не применена: $(oneline "$dir/file-reload.stdout")"
+  km_save "$dir/kept"
+  rec_row "$dir" open layout.equal
+  km_cmd "$dir/before" list
+  if conflict_open "$dir" cancel "$want" "Cmd-k" "$K_K+command"; then
+    wait_ui "$dir/cancel-rows" "две строки снимаемых привязок: Cmd-k и Cmd-k x в разных контекстах" rows_are 2 "Cmd-k,Cmd-k x" ||
+      failures+=("sheet конфликта: $WHY ($(conflict_rows "$dir/cancel-rows.stdout" | tr '\n' ';'))")
+    send "$dir" "$K_ESC"
+    rec_wait "$dir/cancel" "sheet конфликта закрыт после Esc" rec_none || failures+=("Отменить: $WHY")
+    same_file "$KM_BEFORE" "Отменить"
+    km_cmd "$dir/cancel-keymap" list
+    [[ "$(km_lines "$dir/before.stdout")" == "$(km_lines "$dir/cancel-keymap.stdout")" ]] ||
+      failures+=("Отменить: таблица изменилась: $(km_text "$dir/cancel-keymap.stdout" layout.equal)")
+  else
+    failures+=("Отменить: $WHY")
+  fi
+  rec_close "$dir" cancel-close
+  if conflict_open "$dir" other "$want" "Cmd-k" "$K_K+command"; then
+    send "$dir" "$K_R"
+    if rec_wait "$dir/other" "sheet записи с пустой записью после r" rec_is keymap-record ""; then
+      rec_key "$dir" other-chord "Ctrl-Alt-z" "$K_Z" control option || failures+=("Записать другое: $WHY")
+    else
+      failures+=("Записать другое: $WHY")
+    fi
+  else
+    failures+=("Записать другое: $WHY")
+  fi
+  rec_close "$dir" other-close
+  same_file "$KM_BEFORE" "Записать другое"
+  if conflict_open "$dir" replace "$want" "Cmd-k" "$K_K+command"; then
+    send "$dir" "$K_ENTER"
+    if rec_wait "$dir/replace" "sheet конфликта закрыт после Enter" rec_none; then
+      wait_ui "$dir/replace-banner" "баннер «Команда «${TITLE}»: Cmd-k. ${SAVED_TAIL}»" banner_has \
+        "Команда «${TITLE}»: Cmd-k. $SAVED_TAIL" || failures+=("Заменить: $WHY")
+      km_cmd "$dir/replaced" list
+      km_is "$dir/replaced.stdout" '(rows("global", "Cmd-k"))[0] eq "layout.equal" && !rows("navigation", "Cmd-k x") && join(",", of("palette.open")) eq "navigation|Space Space"' ||
+        failures+=("Заменить: $(km_text "$dir/replaced.stdout" layout.equal); $(km_text "$dir/replaced.stdout" palette.open)")
+      ! grep -qF 'Cmd-k x' "$kfile" || failures+=("Заменить: строка Cmd-k x осталась в keymap.toml")
+      press "$dir" cmd-k layout.equal "$K_K" command || failures+=("Cmd-k после замены: $WHY")
+    else
+      failures+=("Заменить: $WHY")
+    fi
+  else
+    failures+=("Заменить: $WHY")
+  fi
+  rec_close "$dir" replace-close
+  km_clean "$dir/end"
+  keys_reset "$dir" end
+  conclude "$item" "ручная [navigation] «Cmd-k x» = layout.only, строка layout.equal: r, Cmd-k, Enter — sheet «Конфликт клавиш» с набором global Cmd-k palette.open и navigation Cmd-k x layout.only, две строки снимаемых привязок с клавишами Cmd-k и Cmd-k x и разными контекстами; Esc — sheet закрыт, файл и таблица прежние; r — sheet записи с пустой записью, Ctrl-Alt-z попадает в запись; Enter — sheet закрыт, баннер «Команда «${TITLE}»: Cmd-k. ${SAVED_TAIL}», Cmd-k у layout.equal, строки Cmd-k x нет, у palette.open осталась Space Space; Cmd-k — квитанция layout.equal от key"
+}
+
+# Режим и состояние аккорда выхода ui.mode: exit_is <режим> <idle|armed> <файл>.
+exit_is() {
+  [[ "$(jv "$3" ok.ui.mode.mode 2>/dev/null || echo нет)" == "$1" && "$(jv "$3" ok.ui.mode.exit 2>/dev/null || echo нет)" == "$2" ]]
+}
+# Поле «Демо: поле» в ui.inspect: demo_field <панель> <текст> <файл> — ввод в поле, текст равен.
+demo_field() {
+  [[ "$(comp "$3" "layout.panel.$1.field" state.text_field.editing 2>/dev/null || echo нет)" == true &&
+    "$(comp "$3" "layout.panel.$1.field" state.text_field.value 2>/dev/null || echo нет)" == "$2" ]]
+}
+
+# Аккорд выхода в «Демо: поле» правой зоны: exit_field <каталог> <имя> <код> <модификатор> [код прежнего аккорда].
+# Ввод (i); прежний Ctrl-<код> уходит в поле (буква a после него дописывается в поле, режим input, квитанций нет);
+# аккорд — квитанция mode.navigation от key, режим navigation, выход armed; второй аккорд подряд — режим input, выход
+# idle, новых квитанций нет. Расхождение — в failures.
+exit_field() {
+  local dir="$1" name="$2" code="$3" mod="$4" old="${5:-}" zp value n
+  core_cmd "$profile" "$dir/$name-field" panel open demo-native --workbench "$A1" --zone right --all ||
+    fatal "условие пункта: $WHY"
+  zp="$(jv "$dir/$name-field.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  [[ "$zp" != нет ]] || fatal "условие пункта: panel open demo-native не назвал панель"
+  core_cmd "$profile" "$dir/$name-focus" panel focus "$zp" --all || fatal "$item: panel focus: $WHY"
+  ui_cmd "$profile" "$dir/$name-nav" ui mode navigation || fatal "$item: ui mode navigation: $WHY"
+  wait_read "$dir/$name-nav-mode" "фокус у «Демо: поле» $zp в режиме navigation" "ui mode get" focus_on "$zp" ||
+    fatal "$item: $WHY"
+  if ! press "$dir" "$name-i" mode.input "$K_I" ||
+    ! wait_read "$dir/$name-i.mode" "режим input, выход idle" "ui mode get" exit_is input idle; then
+    failures+=("$name: i в «Демо: поле»: $WHY")
+  else
+    ui_read "$profile" "$dir/$name-i.field" inspect || fatal "$item: ui.inspect не прочитан"
+    value="$(comp "$dir/$name-i.field.stdout" "layout.panel.$zp.field" state.text_field.value 2>/dev/null || true)"
+    mark_receipts "$dir/$name-mark"
+    if [[ -n "$old" ]]; then
+      send "$dir" "$old" control
+      send "$dir" "$K_A"
+      wait_ui "$dir/$name-old" "прежний аккорд ушёл в поле: ввод в поле, текст «${value}a»" demo_field "$zp" "${value}a" ||
+        failures+=("$name: прежний аккорд: $WHY")
+      wait_read "$dir/$name-old.mode" "режим input, выход idle" "ui mode get" exit_is input idle ||
+        failures+=("$name: прежний аккорд: $WHY")
+      if receipts_get "$dir/$name-old.receipts" "$BEFORE"; then
+        n="$(jv "$dir/$name-old.receipts.stdout" 'ok.ui.receipts.receipts[#]' 2>/dev/null || echo ?)"
+        [[ "$n" == 0 ]] || failures+=("$name: прежний аккорд дал квитанции ($n): $(oneline "$dir/$name-old.receipts.stdout")")
+      else
+        failures+=("$name: ui.receipts не прочитан")
+      fi
+    fi
+    if press "$dir" "$name-exit" mode.navigation "$code" "$mod"; then
+      [[ "$OUTCOME" == ok ]] || failures+=("$name: аккорд выхода: mode.navigation отказало: $OUTCOME")
+      wait_read "$dir/$name-exit.mode" "режим navigation, выход armed" "ui mode get" exit_is navigation armed ||
+        failures+=("$name: аккорд выхода: $WHY")
+      send "$dir" "$code" "$mod"
+      wait_read "$dir/$name-second.mode" "режим input, выход idle" "ui mode get" exit_is input idle ||
+        failures+=("$name: второй аккорд: $WHY")
+      n="$(action_count "$dir/$name-second.count" mode.navigation) $(action_count "$dir/$name-second.toggle" mode.toggle)"
+      [[ "$n" == "1 0" ]] ||
+        failures+=("$name: квитанций mode.navigation и mode.toggle от key после двух аккордов — $n, ожидалось «1 0»")
+    else
+      failures+=("$name: аккорд выхода: $WHY")
+    fi
+  fi
+  ui_cmd "$profile" "$dir/$name-back" ui mode navigation || fatal "$item: ui mode navigation: $WHY"
+  close_panel "$dir" "$zp"
+}
+
+# Запись аккорда выхода из раздела: r, Ctrl-y, Enter у mode.navigation — sheet закрыт без конфликта, баннер, строки
+# цели — want, Ctrl-\ у mode.toggle, строка Ctrl-y в [input]. exit_record <каталог> <имя> <строки of(mode.navigation)
+# по порядку сортировки через запятую>. Иначе — в failures.
+exit_record() {
+  local dir="$1" name="$2" want="$3" title
+  rec_row "$dir" "$name-open" mode.navigation
+  if rec_open "$dir" "$name-r" && rec_key "$dir" "$name-chord" "Ctrl-y" "$K_Y" control; then
+    title="$(jv "$dir/$name-chord.sheet.stdout" ok.ui.overlay.sheet.keymap.title 2>/dev/null || echo нет)"
+    send "$dir" "$K_ENTER"
+    if rec_wait "$dir/$name-enter" "sheet записи закрыт после Enter без конфликта" rec_none; then
+      wait_ui "$dir/$name-banner" "баннер «Команда «${title}»: Ctrl-y»" banner_has "Команда «${title}»: Ctrl-y. $SAVED_TAIL" ||
+        failures+=("$name: $WHY")
+      km_cmd "$dir/$name-saved" list
+      km_is "$dir/$name-saved.stdout" "join(',', sort(of('mode.navigation'))) eq '$want' && (rows('navigation', 'Ctrl-\\\\'))[0] eq 'mode.toggle'" ||
+        failures+=("$name: $(km_text "$dir/$name-saved.stdout" mode.navigation), ожидалось $want; $(km_text "$dir/$name-saved.stdout" mode.toggle)")
+      /usr/bin/perl -e 'local $/; my $t = <STDIN>; exit($t =~ /^\[input\]\n(?:[^\[\n]*\n)*"Ctrl-y" = "mode\.navigation"$/m ? 0 : 1)' <"$kfile" 2>/dev/null ||
+        failures+=("$name: в разделе [input] keymap.toml нет строки «\"Ctrl-y\" = \"mode.navigation\"»: $(tr '\n' '|' <"$kfile" 2>/dev/null | cut -c 1-200)")
+    else
+      failures+=("$name: $WHY")
+    fi
+  else
+    failures+=("$name: запись: $WHY")
+  fi
+  rec_close "$dir" "$name-close"
+}
+
+# Аккорд выхода: Alt-x в sheet и Alt-j из CLI — отказ с текстом, keymap bind mode.navigation с Cmd-Tab и Cmd-y
+# Cmd-Space — keymap_reserved, Ctrl-\ действует; запись Ctrl-y у mode.navigation — в input, выводит из Ввода, прежний
+# Ctrl-\ уходит в поле, второй Ctrl-y возвращает Ввод; то же при ручной [navigation] «Ctrl-y» = mode.navigation.
+item_exit_chord() {
+  local item=exit-chord dir="$run/exit-chord" spec name seq code text
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  rec_row "$dir" open mode.navigation
+  km_save "$dir/file"
+  # Alt-j в sheet не нажимается: оконный менеджер владельца (AeroSpace, alt-j — focus down) забирает его до
+  # приложения. Тот же отказ в sheet судит Alt-x (одно сочетание без Cmd и Ctrl, печатает текст), Alt-j — CLI.
+  rec_refusal "$dir" alt-x "$REC_EXIT" "$K_X+option"
+  same_file "$KM_BEFORE" "Alt-x"
+  for spec in "alt-j|Alt-j|keymap_exit_chord|$REC_EXIT" "cmd-tab|Cmd-Tab|keymap_reserved|$REC_RESERVED" \
+    "cmd-space|Cmd-y Cmd-Space|keymap_reserved|$REC_RESERVED"; do
+    IFS='|' read -r name seq code text <<<"$spec"
+    if km_refused "$dir/$name" "keymap bind mode.navigation «${seq}»" "$code" bind mode.navigation "$seq"; then
+      [[ "$(jv "$dir/$name.stdout" error.message 2>/dev/null || echo нет)" == "$text" ]] ||
+        failures+=("keymap bind mode.navigation «${seq}»: текст отказа «$(jv "$dir/$name.stdout" error.message 2>/dev/null || echo нет)»")
+    fi
+  done
+  exit_field "$dir" default "$K_BACKSLASH" control
+  exit_record "$dir" record "input|Ctrl-y"
+  exit_field "$dir" record "$K_Y" control "$K_BACKSLASH"
+  km_clean "$dir/mid"
+  km_put "$dir/manual" $'[navigation]\n"Ctrl-y" = "mode.navigation"\n'
+  km_reload "$dir/manual-reload"
+  km_is "$dir/manual-reload.stdout" '(rows("navigation", "Ctrl-y"))[0] eq "mode.navigation"' ||
+    fatal "условие пункта: ручная строка Ctrl-y не применена: $(oneline "$dir/manual-reload.stdout")"
+  exit_record "$dir" manual "input|Ctrl-y,navigation|Ctrl-y"
+  /usr/bin/perl -e 'local $/; my $t = <STDIN>; exit($t =~ /^\[navigation\]\n(?:[^\[\n]*\n)*"Ctrl-y" = "mode\.navigation"$/m ? 0 : 1)' <"$kfile" 2>/dev/null ||
+    failures+=("manual: ручная строка [navigation] «Ctrl-y» пропала из keymap.toml: $(tr '\n' '|' <"$kfile" 2>/dev/null | cut -c 1-200)")
+  exit_field "$dir" manual "$K_Y" control "$K_BACKSLASH"
+  km_clean "$dir/end"
+  keys_reset "$dir" end
+  conclude "$item" "строка mode.navigation: Alt-x и Enter — sheet записи открыт с «${REC_EXIT}», файл прежний; keymap bind mode.navigation Alt-j — keymap_exit_chord с тем же текстом; Cmd-Tab и «Cmd-y Cmd-Space» — keymap_reserved с текстом «${REC_RESERVED}»; в «Демо: поле» (i) Ctrl-\\ — квитанция mode.navigation от key, выход armed, второй Ctrl-\\ — режим input, выход idle; r, Ctrl-y, Enter — без конфликта, баннер, Ctrl-y в [input], Ctrl-\\ у mode.toggle в navigation; в поле прежний Ctrl-\\ и a — a в поле, режим input, квитанций нет, Ctrl-y — mode.navigation от key, armed, второй Ctrl-y — input, idle; при ручной [navigation] «Ctrl-y» = mode.navigation запись Ctrl-y — тоже в [input] без конфликта, ручная строка на месте, в поле то же"
+}
+
+# Поток 13 с клавиатуры: Space , из навигатора, раздел «Клавиши» (h, j, k, l), i, набор hints.open, Esc, r, Space Space
+# (занято palette.open), Enter, «Заменить» (Enter), Space Space — hints.open один раз.
+item_flow_13() {
+  local item=flow-13 dir="$run/flow-13" area n
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  ui_read "$profile" "$dir/start-panel" inspect || fatal "$item: ui.inspect не прочитан"
+  ! panel_seen "$SP" "$dir/start-panel.stdout" || close_panel "$dir" "$SP"
+  nav_focus "$dir"
+  if ! chord "$dir" leader panel.open "$K_SPACE" - "$K_COMMA"; then
+    failures+=("Space ,: $WHY")
+  else
+    open_receipt "$dir" leader created "Space ,"
+    [[ "$SP_GOT" == нет ]] || SP="$SP_GOT"
+    wait_ui "$dir/leader-panel" "панель $SP в центре с фокусом" panel_at "$SP" center || failures+=("Space ,: $WHY")
+    ctl "$profile" "$dir/area" --json --timeout "$CTL_TIMEOUT_MS" panel get "$SP" --all ||
+      fatal "$item: panel get: $(oneline "$dir/area.stdout")"
+    area="$(jv "$dir/area.stdout" ok.value.data.area 2>/dev/null || echo нет)"
+    if [[ "$area" == content ]]; then
+      press "$dir" back list.collapse "$K_H" || failures+=("h к разделам: $WHY")
+    fi
+    if cursor_on "$dir" sections keys && press "$dir" open-keys list.expand "$K_L" &&
+      wait_data "$dir/open-keys.data" keys content -; then
+      if press "$dir" i settings.find "$K_I" && wait_mode "$dir/i.mode" input; then
+        type_text "$dir" hints.open || failures+=("набор hints.open: $(tail -n 1 "$dir/keys.log")")
+        wait_ui "$dir/typed" "отбор hints.open: строка hints.open есть, palette.open нет" \
+          all_of "field_is hints.open" "narrowed hints.open palette.open" ||
+          failures+=("поиск: $WHY ($(keys_text "$dir/typed.stdout"))")
+        send "$dir" "$K_ESC"
+        wait_read "$dir/esc.mode" "фокус у панели $SP в режиме navigation" "ui mode get" focus_on "$SP" ||
+          failures+=("Esc: $WHY")
+        wait_ui "$dir/row" "курсор на hints.open" row_on hints.open || failures+=("Esc: $WHY ($(keys_text "$dir/row.stdout"))")
+        if conflict_open "$dir" record "navigation|Space Space|palette.open" "Space Space" "$K_SPACE" "$K_SPACE"; then
+          send "$dir" "$K_ENTER"
+          if rec_wait "$dir/replace" "sheet конфликта закрыт после Enter" rec_none; then
+            wait_ui "$dir/banner" "баннер «Команда «${TITLE}»: Space Space. ${SAVED_TAIL}»" banner_has \
+              "Команда «${TITLE}»: Space Space. $SAVED_TAIL" || failures+=("Заменить: $WHY")
+            km_cmd "$dir/saved" list
+            km_is "$dir/saved.stdout" 'join(",", of("hints.open")) eq "navigation|Space Space" && join(",", of("palette.open")) eq "global|Cmd-k"' ||
+              failures+=("Заменить: $(km_text "$dir/saved.stdout" hints.open); $(km_text "$dir/saved.stdout" palette.open)")
+            if chord "$dir" new hints.open "$K_SPACE" - "$K_SPACE"; then
+              [[ "$OUTCOME" == ok ]] || failures+=("Space Space: hints.open отказало: $OUTCOME")
+              wait_read "$dir/new.overlay" "метки перехода открыты" "ui overlay" overlay_kind hints ||
+                failures+=("Space Space: $WHY")
+              n="$(action_count "$dir/new.count" hints.open) $(action_count "$dir/new.palette" palette.open)"
+              [[ "$n" == "1 0" ]] || failures+=("Space Space: квитанций hints.open и palette.open от key — $n, ожидалось «1 0»")
+              send "$dir" "$K_ESC"
+              wait_read "$dir/new.esc" "наложения нет" "ui overlay" overlay_kind null ||
+                fatal "$item: Esc не закрыл метки: $WHY"
+            else
+              failures+=("Space Space: $WHY")
+            fi
+          else
+            failures+=("Заменить: $WHY")
+          fi
+        else
+          failures+=("запись: $WHY")
+        fi
+        rec_close "$dir" close
+      else
+        failures+=("i: $WHY")
+      fi
+    else
+      failures+=("раздел «Клавиши»: $WHY")
+    fi
+  fi
+  km_clean "$dir/end"
+  keys_panel "$dir"
+  keys_reset "$dir" end
+  conclude "$item" "с клавиатуры: Space , в навигаторе — panel.open settings created, панель $SP в центре с фокусом; j, k, l — раздел «Клавиши»; i, набор «hints.open» — список сужен; Esc — Навигация, курсор на hints.open; r, Space, Space, Enter — sheet «Конфликт клавиш» с navigation Space Space palette.open; Enter («Заменить») — sheet закрыт, баннер «Команда «${TITLE}»: Space Space. ${SAVED_TAIL}», hints.open — только Space Space, у palette.open — Cmd-k; Space Space — одна квитанция hints.open от key, palette.open нет, метки открыты"
+}
+
 prepare
 preconditions
 setup_main
@@ -4684,6 +5027,9 @@ item_record_edit
 item_record_capture
 item_record_refusals
 item_record_late
+item_conflict
+item_exit_chord
+item_flow_13
 item_config_cli
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
