@@ -256,10 +256,14 @@
       if (o.state.error) { S.render(); return; }
       clearCapture(); S.ov.pop(o);
       if (!rec.collisions.length) { applyKey(p, row, rec, false); return; }
+      // Ключи тела: разделы `<content>.section.<n>`, текст `.pad.<n>`, строки `.row.<n>` — у каждого свой счёт.
       S.sheet({
-        title: 'Конфликт клавиш', icon: 'keys', width: 480,
+        ck: 'sheet', title: 'Конфликт клавиш', icon: 'keys', width: 480,
         sub: `Последовательность ${esc(rec.seq)} пересекается с существующими привязками.`,
-        body: () => `${K.sec('Изменяемая команда')}${K.pad(esc(row.title))}${K.sec('Будут сняты пересекающиеся привязки')}${conflictRows(rec.collisions).map((x) => K.row({ title: esc(titleOf(x.c)), sub: x.keys.map(esc).join(', '), trail: CONTEXT_TITLE[x.ctx] })).join('')}`,
+        body: (_, ck) => {
+          const at = (part, n) => ck && `${ck}.${part}.${n}`;
+          return `${K.sec('Изменяемая команда', '', at('section', 1))}${K.pad(esc(row.title), at('pad', 1))}${K.sec('Будут сняты пересекающиеся привязки', '', at('section', 2))}${conflictRows(rec.collisions).map((x, i) => K.row({ title: esc(titleOf(x.c)), sub: x.keys.map(esc).join(', '), trail: CONTEXT_TITLE[x.ctx], ck: at('row', i + 1) })).join('')}`;
+        },
         actions: [
           { label: 'Отменить', key: 'Esc' },
           { label: 'Записать другое', key: 'r', run: () => recordKey(p, row.c.id) },
@@ -335,7 +339,7 @@
       before = K.pad(`${K.kv([['Шрифт', esc(t.font)], ['Размер', `${t.size} пт`], ['История вывода', `${S.fmt.num(t.history / 1000000)} МБ`]])}${note('Параметры терминала читаются из ghostty.conf. Конфигурация в этой панели доступна только для чтения.')}`);
       after = K.pad(K.field({ bind: 'terminalConfig', value: t.config, rows: 4, mono: true, ro: true }));
     }
-    return `${K.ctx(label(title, at(p, 'detail.title')), geo.size === 'Narrow' ? K.btn('К разделам', { do: 'back', small: true, kind: 'flat', ck: at(p, 'detail.back') }) : '', at(p, 'detail.toolbar'))}${K.scroll(`${p.state.notice ? K.banner('ok', 'Сохранено', esc(p.state.notice), K.btn('Закрыть', { do: 'dismiss', small: true })) : ''}${before}${rowHtml || (keyEmpty ? noRows(p, 'Ничего не найдено') : K.empty({ title: 'Ничего не найдено', actions: K.btn('Сбросить фильтр', { do: 'clearFilter' }) }))}${after}`, 'set-list')}`;
+    return `${K.ctx(label(title, at(p, 'detail.title')), geo.size === 'Narrow' ? K.btn('К разделам', { do: 'back', small: true, kind: 'flat', ck: at(p, 'detail.back') }) : '', at(p, 'detail.toolbar'))}${K.scroll(`${p.state.notice ? K.banner('ok', 'Сохранено', esc(p.state.notice), K.btn('Закрыть', { do: 'dismiss', small: true, ck: at(p, 'banner.action.1') }), at(p, 'banner')) : ''}${before}${rowHtml || (keyEmpty ? noRows(p, 'Ничего не найдено') : K.empty({ title: 'Ничего не найдено', actions: K.btn('Сбросить фильтр', { do: 'clearFilter' }) }))}${after}`, 'set-list')}`;
   }
   function savePrompt(p, checkOnly) {
     const error = promptError(W.settings.promptDraft);

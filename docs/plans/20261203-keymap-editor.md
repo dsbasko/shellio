@@ -721,10 +721,12 @@
 - Modify: `prototype/js/plugins/settings.js`, `prototype/js/core/kit.js`, `conformance/registry.toml`, `scripts/e2e/conformance.sh`
 - Create: `conformance/recipes/key-conflict.json`, `conformance/recipes/settings-keys-saved.json`
 
-- [ ] правки таблицы «Правки прототипа этого плана» с задачей 25; состояния `key-conflict` и `settings-keys-saved` с рецептами
-- [ ] полный `make passports`: у перенятых паспортов меняются только штампы
-- [ ] дымовой прогон `settings-keys-saved` и `key-conflict` по всем четырём ячейкам: после каждой баннер закрыт, `keymap.toml` и состав окна возвращены, следующая ячейка начинает с той же таблицы
-- [ ] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- [x] правки таблицы «Правки прототипа этого плана» с задачей 25; состояния `key-conflict` и `settings-keys-saved` с рецептами — `data-ck` sheet конфликта (`ck: 'sheet'`, `section.<n>`, `pad.1` с `.label`, `row.<n>` с `.label`, `.sub`, `.trail`), `K.pad(html, ck)` без ключа побайтно прежний, баннер «Сохранено» — `banner` и `banner.action.1`; рецепты на цели `hints.open`: `key-conflict` — шаг `keymap` `[global] "Cmd-y j"` и `"Cmd-y k"`, `r Cmd-y Enter`; `settings-keys-saved` — `r Ctrl-Alt-f Enter`; свидетель успешного `Enter` в `scripts/e2e/conformance.sh` — ожидание снятия `pending`, затем баннер раздела и новая привязка в `query.keymap`; реестр — состояния, назначение × центр, пять списков исключений
+- [x] полный `make passports`: у перенятых паспортов меняются только штампы — код 0, два съёма каждой ячейки совпали; сверка с HEAD без `validity`: 296 изменённых файлов, расхождений нет
+- [x] дымовой прогон `settings-keys-saved` и `key-conflict` по всем четырём ячейкам: после каждой баннер закрыт, `keymap.toml` и состав окна возвращены, следующая ячейка начинает с той же таблицы — копия сценария, код 0: оракул совпал во всех ячейках обоих состояний; подпись `query.keymap` до шагов одна во всех ячейках и равна подписи после возврата, «Закрыть» баннера нажата, файл удалён (`saved`) или не менялся (`conflict`)
+- [x] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"` — код 0, 301 тест
+- ⚠️ Две снимаемые привязки `key-conflict` — два продолжения записанного префикса в `global`: точное совпадение и продолжение в одном контексте файла отключают друг друга; прототипу шаг `keymap` даёт полные списки клавиш команд ([журнал](journal/20261203-keymap-editor.md#task-25))
+- ⚠️ Запись `settings-keys-saved` — `Ctrl-Alt-f` в `navigation`: заменяет `f` того же слота, строка показывает одну клавишу по правилу «Цели состояний сверки» ([журнал](journal/20261203-keymap-editor.md#task-25))
 
 ### Task 26: Запись и конфликт (этап 5): пункты `settings.sh`
 
@@ -740,6 +742,7 @@
 
 Передача: перенятый `fail` `conform-workbench-switcher` снят задачей 11 — пункт должен быть `pass`, его отказ — новое расхождение, а не перенятое.
 Передача задачи 24.1: `conform-key-record` — 3 расхождения состава (родитель `.record.note`, `.record.action.1|2` у продукта — место записи `sheet.body.content.record`, у прототипа — `sheet.body.content`), `conform-key-record-error` — те же 3 и рамки плашек `.record.key.5…10` (ширины продукта 35,5 и 23 против 35,2 и 22,6, `y` 77,5 против 78) во всех ячейках ([журнал](journal/20261203-keymap-editor.md#task-241)).
+Передача задачи 25: `conform-key-conflict` и `conform-settings-keys-saved` на дымовом прогоне — оракул совпал во всех ячейках; `key-record` и `key-record-error` под новым свидетелем `surface_keys` (ожидание `pending`, сохранение после `Enter`) ещё не прогонялись ([журнал](journal/20261203-keymap-editor.md#task-25)).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2, 4 и 5 и `conform-*` состояний `key-record`, `key-record-error`, `key-conflict`, `settings-keys-saved` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче

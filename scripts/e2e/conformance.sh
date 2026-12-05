@@ -29,7 +29,8 @@
 #
 # Шаги поверхности press_control, set_field и surface_key идут в каждой ячейке после её осей по порядку рецепта.
 # surface_key — аккорды по одному через System Events тому, у кого ввод (наложению, захвату клавиш, полю), свидетель
-# каждого — изменившееся чтение ui.overlay без pid. После снимка ячейки с surface_key наложение закрывает Escape,
+# каждого — изменившееся чтение ui.overlay без pid и без ждущей записи; после Enter, который закрыл sheet записи или
+# конфликта, — ещё баннер раздела и новая привязка в query.keymap. После снимка ячейки с surface_key наложение закрывает Escape,
 # баннер раздела — его кнопка «Закрыть», keymap.toml возвращается к байтам до шагов с keymap reload, и сценарий ждёт
 # прежних query.keymap (без version) и состава видимых узлов. Поле панели (ключ zone.*), в которое писал set_field,
 # после снимка очищается, пока оно в фокусе, затем Escape возвращает Навигацию к списку; сценарий ждёт пустых полей
@@ -2435,9 +2436,61 @@ overlay_empty() {
   ' "$1"
 }
 
+# Запись sheet keymap-record или keymap-conflict в чтении ui.overlay <файл> ждёт ответа службы keymap: код 0.
+keymap_sheet_pending() {
+  /usr/bin/perl -MJSON::PP -e '
+    open my $fh, "<", $ARGV[0] or exit 2;
+    local $/;
+    my $k = (JSON::PP->new->utf8->decode(<$fh>)->{ok}{ui}{overlay}{sheet} // {})->{keymap} or exit 1;
+    exit($k->{pending} ? 0 : 1);
+  ' "$1"
+}
+
+# Sheet записи или конфликта чтения ui.overlay <до> ушёл в чтении <после>: код 0. Иначе 1.
+keymap_sheet_left() {
+  /usr/bin/perl -MJSON::PP -e '
+    my $read = sub { open my $fh, "<", $_[0] or exit 2; local $/; JSON::PP->new->utf8->decode(<$fh>)->{ok}{ui}{overlay} or exit 2 };
+    exit 1 unless (($read->($ARGV[0])->{sheet} // {})->{keymap});
+    exit(defined $read->($ARGV[1])->{sheet} ? 1 : 0);
+  ' "$1" "$2"
+}
+
+# Свидетель сохранения записи (правило плана keymap-editor «Шаг рецепта SurfaceKey»): query.keymap <keymap> несёт
+# привязку цели sheet записи или конфликта чтения ui.overlay <до> с её args и последовательностью — у конфликта
+# записью набора эффектов, у записи аккордами сеанса. Код 0 — привязка действует, иначе 1.
+keymap_sheet_saved() {
+  /usr/bin/perl -MJSON::PP -e '
+    my $json = JSON::PP->new->utf8->canonical;
+    my $read = sub { open my $fh, "<", $_[0] or exit 2; local $/; $json->decode(<$fh>)->{ok} or exit 2 };
+    my $before = ($read->($ARGV[0])->{ui}{overlay}{sheet} // {})->{keymap} or exit 1;
+    my $seq = (($before->{effects} // {})->{write} // {})->{sequence} // join(" ", @{ $before->{chords} // [] });
+    my $args = defined $before->{args} ? $json->encode($before->{args}) : "null";
+    for my $b (@{ ($read->($ARGV[1])->{keymap} // {})->{bindings} // [] }) {
+      next unless $b->{action} eq $before->{action} && $b->{sequence} eq $seq;
+      exit 0 if (defined $b->{args} ? $json->encode($b->{args}) : "null") eq $args;
+    }
+    exit 1;
+  ' "$1" "$2"
+}
+
+# Баннер тела панели (ключ zone.<зона>.part.<n>.body.banner) виден в чтении ui.inspect <файл>: код 0.
+section_banner_shown() {
+  /usr/bin/perl -MJSON::PP -e '
+    open my $fh, "<", $ARGV[0] or exit 2;
+    local $/;
+    for my $c (@{ JSON::PP->new->utf8->decode(<$fh>)->{ok}{ui}{inspect}{components} // [] }) {
+      exit 0 if $c->{visible} && ($c->{ck} // "") =~ /^zone\.[a-z]+\.part\.\d+\.body\.banner$/;
+    }
+    exit 1;
+  ' "$1"
+}
+
 # Шаг surface_key N рецепта: аккорды по одному через System Events тому, у кого ввод окна владельца, — наложению,
 # захвату клавиш или полю. Свидетель каждого аккорда — подпись ui.overlay, отличная от подписи перед ним, не дольше
-# MIRROR_MS; квитанция не нужна. Отказ — причина в WHY и род в STEP_KIND, как у surface_step.
+# MIRROR_MS; квитанция не нужна. Запись, которая ждёт ответа службы keymap (pending), исходом не считается: свидетель
+# ждёт, пока ожидание не снимется. Enter, после которого sheet записи или конфликта ушёл, — сохранение: свидетель ещё
+# ждёт баннер раздела и новую действующую привязку в query.keymap. Отказ — причина в WHY и род в STEP_KIND, как у
+# surface_step.
 surface_keys() {
   local recipe="$1" n="$2" prefix="$3" code mods name at=0 before after="" deadline
   STEP_KIND=broken
@@ -2468,6 +2521,28 @@ surface_keys() {
       if (($(now_ms) >= deadline)); then
         STEP_KIND=fail
         WHY="после аккорда $name ($at-го шага) чтение ui.overlay не изменилось за $MIRROR_MS мс"
+        return 1
+      fi
+      sleep "$POLL"
+    done
+    while keymap_sheet_pending "$prefix.$at.after.stdout"; do
+      if (($(now_ms) >= deadline)); then
+        STEP_KIND=fail
+        WHY="после аккорда $name ($at-го шага) запись ждёт ответа службы keymap дольше $MIRROR_MS мс"
+        return 1
+      fi
+      sleep "$POLL"
+      ui_read "$profile" "$prefix.$at.after" overlay || true
+    done
+    if [[ "$name" != Enter ]] || ! keymap_sheet_left "$prefix.$at.before.stdout" "$prefix.$at.after.stdout"; then
+      continue
+    fi
+    until ui_read "$profile" "$prefix.$at.saved" inspect && section_banner_shown "$prefix.$at.saved.stdout" &&
+      ctl "$profile" "$prefix.$at.keymap" --json --timeout "$CTL_TIMEOUT_MS" keymap list &&
+      keymap_sheet_saved "$prefix.$at.before.stdout" "$prefix.$at.keymap.stdout"; do
+      if (($(now_ms) >= deadline)); then
+        STEP_KIND=fail
+        WHY="после $name ($at-го шага) sheet записи ушёл, а баннер раздела и новая привязка в query.keymap не появились за $MIRROR_MS мс"
         return 1
       fi
       sleep "$POLL"

@@ -131,7 +131,8 @@ window.K = {};
   K.stack = (items, cls = '') => `<div class="stack ${cls}">${items.filter(Boolean).join('')}</div>`;
   K.scroll = (html, cls = '') => `<div class="scroll ${cls}">${html}</div>`;
   K.foot = (left, right = '') => `<div class="foot"><div class="foot-l">${left}</div><div class="foot-r">${right}</div></div>`;
-  K.pad = (html) => `<div class="pad">${html}</div>`;
+  // ck — ключ сверки текста в поле: блок `<ck>`, набор `<ck>.label`.
+  K.pad = (html, ck) => (ck ? `<div class="pad" data-ck="${ck}"><span data-ck="${ck}.label">${html}</span></div>` : `<div class="pad">${html}</div>`);
 
   const kw = {
     rust: /\b(pub|fn|let|mut|use|struct|impl|async|await|return|match|if|else|for|in|mod|enum|const|self|crate)\b/g,

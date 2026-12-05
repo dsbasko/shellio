@@ -812,3 +812,39 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Живой проход «Записать другое» (`smoke-other-raw.txt`, профиль без рабочей области): `ui keymap record layout.equal`, `Cmd-k`, `Enter` — владелец `keymap-conflict` с `palette.open` `Cmd-k` в `global`; `r` — `keymap-record` с пустой записью; `Cmd-y`, `Ctrl-Alt-z` — запись `["Cmd-y", "Ctrl-Alt-z"]`: захват с сохранённым источником держит ввод; `Esc` — наложения нет, `keymap.toml` не создан.
 
 Рубеж: `make check-fast PKGS="shellio shellio-conformance plugin-settings"` — код 0, 810 тестов (`check-fast.log`). Кода Rust задача не меняла, `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 25
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-25/`: `passports-scoped.log`, `passports.log`, `passport-diff.txt`, копия сценария `smoke-conformance.sh`, `smoke.log`, `smoke-result.json`, `check-fast.log`; каталог дымового прогона — `target/e2e/conformance/20261205-232912-19184/`.
+
+### Прототип
+
+- Sheet конфликта получил `ck: 'sheet'`; тело — ключи по образцу `bodyKeys` и `part_keys` продукта, у каждого ряда свой счёт: `<content>.section.<n>` (`K.sec` даёт `.title`), `<content>.pad.1` с `.label`, `<content>.row.<n>` (`K.row` даёт `.label`, `.sub`, `.trail`).
+- `K.pad(html, ck)`: с ключом — `div.pad` с ключом и строчный `span` набора `<ck>.label` (ширина набора — ширина текста, как `typeset(...).min(room)` продукта); без ключа вывод побайтно прежний (`settings-appearance` и прочие вызовы).
+- Баннер «Сохранено» раздела — `K.banner(..., at(p, 'banner'))`, кнопка «Закрыть» — `banner.action.1` с `.label`: ключи `BANNER_KEY` вида настроек.
+
+### Состояния и рецепты
+
+- Цель обоих рецептов — `hints.open`, подготовка как у `key-record` (курсор на второй строке «Клавиш»).
+- `key-conflict`: шаг `keymap` первым — `[global] "Cmd-y j" = "layout.zoom"`, `"Cmd-y k" = "layout.equal"`; прототипу — полные списки клавиш команд (`zoom`: `Ctrl-w z`, `Cmd-y j`; `layout.equal`: `Ctrl-w =`, `Cmd-y k`), потому что его `keymap` заменяет весь список команды, а продукт добавляет строки файла к умолчаниям. Точное совпадение и продолжение в одном контексте файла отключили бы друг друга, поэтому две снимаемые привязки — два продолжения записанного префикса. `surface_key` — `r Cmd-y Enter`: запись в `global`, набор продукта — `layout.zoom` `Cmd-y j` и `layout.equal` `Cmd-y k` в `global` в этом порядке, как сортировка прототипа.
+- `settings-keys-saved`: `surface_key` — `r Ctrl-Alt-f Enter`. Последовательность без `Cmd` пишется в `navigation` и заменяет `f` того же слота: строка показывает одну клавишу (правило «Цели состояний сверки»); `Cmd`-сочетание ушло бы в `global` и оставило бы `f`. В продукте после записи у `hints.open` одна строка `navigation` `Ctrl-Alt-f` из `file`.
+- Реестр: две записи состояний, назначение `settings` × центр, пять списков исключений — как у `key-record`.
+
+### Свидетель успешного `Enter`
+
+- `surface_keys` в `scripts/e2e/conformance.sh`: подпись `ui.overlay` со `sheet.keymap.pending` — ещё не исход: свидетель опрашивает дальше, пока ожидание не снимется (иначе снимок мог бы застать sheet записи, ждущий ответа службы, — `key-record-error` этого не видел: отказ длины синхронный).
+- После аккорда `Enter`, если sheet записи или конфликта ушёл (`keymap_sheet_left`), свидетель ждёт в пределах `MIRROR_MS` видимый узел `zone.<зона>.part.<n>.body.banner` в `ui.inspect` (`section_banner_shown`) и в `query.keymap` привязку цели sheet с её `args` и последовательностью — записью набора эффектов у конфликта, аккордами сеанса у записи (`keymap_sheet_saved`). Отказ — `fail` с причиной.
+
+### Паспорта
+
+- `make passports STATES="key-conflict settings-keys-saved key-record settings-keys settings-appearance"` до полного прогона — съёмы совпали, у перенятых только `validity` (`passdiff.py` задачи 24.1: 12 файлов, 0 расхождений); код 2 — итоговая проверка нашла устаревшими непереснятые паспорта, как ожидалось.
+- `key-conflict`: sheet 480×306, разделы, «Метки перехода» в `pad.1` (442×42), строки «Развернуть панель» `Cmd-y j` и «Выровнять размеры» `Cmd-y k` с «Везде», кнопки «Отменить», «Записать другое», «Заменить». `settings-keys-saved`: баннер 755×51 «Сохранено» с текстом «Команда «Метки перехода»: Ctrl-Alt-f. Привязка уже действует.» и кнопкой «Закрыть»; строка «Метки перехода» — плашки `Ctrl`, `⌥F`.
+
+### Дымовой прогон
+
+- Бандл задачи 24 (22:56) — текущий: задачи 24.1 и 25 кода Rust не меняли. `smoke-conformance.sh` — копия сценария с абсолютным `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`, `STATES=(key-conflict settings-keys-saved)`; запуск через `with-latin-input.sh` на частичных паспортах, до полного пересъёма. Итог — код 0.
+- Оба рецепта: «окно 1180×720, постусловия выполнены»; оракул — код 0 во всех четырёх ячейках обоих состояний («паспорт и продукт совпали»), `conform-key-conflict` и `conform-settings-keys-saved` — `pass`.
+- Конец ячейки, каждая из четырёх: подпись `query.keymap` до шагов (`keymap-before`) одна во всех ячейках состояния (`settings-keys-saved` — без файла, `key-conflict` — с файлом шага `keymap`) и равна подписи после возврата (`keys-after`). `settings-keys-saved`: свидетель сохранения прочитан (`surface-7.3.saved`, `surface-7.3.keymap`), кнопка «Закрыть» баннера нажата AXPress (`keys-banner-close.press`), `keymap.toml` удалён и применён `keymap reload`, проверка отсутствия файла прошла. `key-conflict`: после третьего аккорда владелец `keymap-conflict` без `pending` с двумя привязками набора, `Esc` закрыл sheet, файл не менялся, байты сверены сценарием.
+- Полный `make passports` первым запуском остановлен внешним сроком фонового запуска на `projects-bulk` (`passports-killed.log`, код 143 без публикации набора); повторный запуск 23:41–00:02 — код 0, два съёма каждой ячейки совпали, набор и инвентарь опубликованы (`passports.log`). Сверка с HEAD без `validity` (`passport-diff.txt`): 296 изменённых файлов перенятых паспортов, расхождений нет; новые — `key-conflict`, `settings-keys-saved`; `conformance/inventory.json` — новый отпечаток прототипа.
+
+Рубеж: первый `make check-fast PKGS="shellio-conformance shellio-e2e"` шёл во время пересъёма и упал на `repo.rs` (паспорта устарели, инвентарь прежний) — ожидаемо; после публикации — код 0, 301 тест (`check-fast.log`). Кода Rust задача не меняла, `Cargo.lock` не менялся: `make check-spikes` не нужен.
