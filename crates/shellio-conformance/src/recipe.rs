@@ -42,6 +42,48 @@ pub enum Motion {
 /// Алфавит меток `f` (прототип `overlays.js`, `S.hintsOpen`).
 const HINT_ALPHABET: &str = "asdfjklgh";
 
+/// Модификаторы аккорда записи keymap.
+pub const CHORD_MODIFIERS: [&str; 4] = ["Cmd", "Ctrl", "Alt", "Shift"];
+/// Именованные клавиши аккорда: оба интерпретатора рецепта знают ровно их (`NAMED` прототипа,
+/// `%CODE` сценария сверки).
+pub const CHORD_NAMED: [&str; 10] = [
+    "Space",
+    "Enter",
+    "Esc",
+    "Tab",
+    "Backspace",
+    "Delete",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+];
+/// Знаки аккорда по физической клавише раскладки US (`SIGNS` прототипа, `%CODE` и `%SHIFTED`
+/// сценария сверки).
+pub const CHORD_SIGNS: &str = ";:/?,<.>[{]}\\|-_=+'\"`~";
+
+/// Аккорд записи keymap разобран так же, как его разбирают интерпретаторы рецепта: модификаторы
+/// через дефис, затем именованная клавиша, латинская буква, цифра или знак.
+pub fn chord_ok(name: &str) -> bool {
+    let mut rest = name;
+    while let Some((head, tail)) = rest.split_once('-')
+        && CHORD_MODIFIERS.contains(&head)
+        && !tail.is_empty()
+    {
+        rest = tail;
+    }
+    let mut chars = rest.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => c.is_ascii_alphanumeric() || CHORD_SIGNS.contains(c),
+        _ => CHORD_NAMED.contains(&rest),
+    }
+}
+
+/// Последовательность аккордов через один пробел, каждый разобран.
+pub fn chords_ok(keys: &str) -> bool {
+    !keys.is_empty() && keys.split(' ').all(chord_ok)
+}
+
 /// Шаг над сценой.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -102,6 +144,13 @@ pub enum Step {
     /// Клавиши в записи keymap: аккорды последовательности через пробел («Ctrl-w v»). Нажатие
     /// идёт в окно с фокусом на панели сцены.
     Key {
+        keys: String,
+    },
+    /// Клавиши открытой поверхности: аккорды через пробел, как у `Key`. В отличие от `Key` шаг
+    /// исполняется в каждой ячейке после её осей, по порядку с `PressControl` и `SetField`, и
+    /// нажатия идут тому, у кого ввод, в том числе открытому наложению и захвату клавиш.
+    /// Свидетель нажатия в продукте — изменение `ui.overlay`, а не квитанция.
+    SurfaceKey {
         keys: String,
     },
     /// Правка `keymap.toml` профиля: продукт получает текст файла, прототип — те же привязки под
@@ -188,6 +237,7 @@ impl Step {
             Step::Move { .. } => "move",
             Step::CloseTab { .. } => "close_tab",
             Step::Key { .. } => "key",
+            Step::SurfaceKey { .. } => "surface_key",
             Step::Keymap { .. } => "keymap",
             Step::FocusField { .. } => "focus_field",
             Step::Filter { .. } => "filter",
@@ -260,10 +310,9 @@ impl Step {
         }
     }
 
-    /// Внутренние правила шага: клавиши и клавиши команд прототипа названы, сообщение шага keymap
+    /// Внутренние правила шага: клавиши и клавиши команд прототипа разобраны, сообщение шага keymap
     /// не пусто, ключ контрола есть в таблице шаблонов, имена записей сцены и фикстуры названы.
     fn check(&self) -> Result<(), String> {
-        let chords = |keys: &str| !keys.is_empty() && keys.split(' ').all(|c| !c.is_empty());
         let named = |name: &str| !name.is_empty() && name.trim() == name;
         let op = self.op();
         match self {
@@ -286,8 +335,8 @@ impl Step {
             Step::SetCause { cause, .. } if !named(cause) => {
                 Err(format!("шаг {op}: причина «{cause}» не названа"))
             }
-            Step::Key { keys } if !chords(keys) => {
-                Err(format!("шаг key: клавиши «{keys}» не разобраны"))
+            Step::Key { keys } | Step::SurfaceKey { keys } if !chords_ok(keys) => {
+                Err(format!("шаг {op}: клавиши «{keys}» не разобраны"))
             }
             Step::Hints { typed } if !typed.chars().all(|c| HINT_ALPHABET.contains(c)) => Err(
                 format!("шаг hints: «{typed}» вне алфавита меток {HINT_ALPHABET}"),
@@ -299,7 +348,7 @@ impl Step {
             Step::Keymap { commands, .. } => commands
                 .iter()
                 .flat_map(|(id, keys)| keys.iter().map(move |k| (id, k)))
-                .find(|(id, k)| id.is_empty() || !chords(k))
+                .find(|(id, k)| id.is_empty() || !chords_ok(k))
                 .map_or(Ok(()), |(id, k)| {
                     Err(format!(
                         "шаг keymap: команда «{id}», клавиши «{k}» не разобраны"

@@ -8,7 +8,7 @@ use shellio_conformance::keys::{check_glob, check_key, check_unique, glob_matche
 use shellio_conformance::passport::{
     Cell, Contrast, Element, Passport, Rect, Theme, Window, canonical_json,
 };
-use shellio_conformance::recipe::{Recipe, Step};
+use shellio_conformance::recipe::{Recipe, Step, chord_ok, chords_ok};
 use shellio_conformance::registry::{
     Inventory, InventoryPlugin, Registry, completeness, done_steps,
 };
@@ -1010,10 +1010,95 @@ fn recipe_rejects_malformed_keyboard_steps() {
         (r#"{"op": "type", "text": "x"}"#, "type"),
         (r#"{"op": "hints", "typed": "aq"}"#, "алфавит"),
         (r#"{"op": "hints", "typed": "A"}"#, "алфавит"),
+        (r#"{"op": "key", "keys": "F1"}"#, "key"),
+        (r#"{"op": "key", "keys": "Hyper-x"}"#, "key"),
+        (r#"{"op": "key", "keys": "Cmd-"}"#, "key"),
+        (r#"{"op": "key", "keys": "Ctrl-ж"}"#, "key"),
+        (
+            r#"{"op": "keymap", "text": "", "commands": {"zoom": ["Ctrl-w F2"]}}"#,
+            "zoom",
+        ),
     ] {
         let reason = parse(step).unwrap_err().reason;
         assert!(reason.contains(word), "{step}: {reason}");
     }
+}
+
+#[test]
+fn recipe_surface_key_step_parses_and_repeats_in_each_cell() {
+    let recipe = Recipe::parse(
+        "r.json",
+        r#"{"scene": "p17", "steps": [
+            {"op": "press_control", "ck": "chrome.workspace"},
+            {"op": "surface_key", "keys": "Ctrl-w Shift-Tab ? Enter"},
+            {"op": "set_field", "ck": "palette.query", "text": "x"},
+            {"op": "surface_key", "keys": "Ctrl-Enter Backspace"}],
+           "post": {"parts": {"center": 1}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        recipe.steps[1],
+        Step::SurfaceKey {
+            keys: "Ctrl-w Shift-Tab ? Enter".to_owned(),
+        }
+    );
+    let ops: Vec<_> = recipe.steps.iter().map(Step::op).collect();
+    assert_eq!(
+        ops,
+        ["press_control", "surface_key", "set_field", "surface_key"]
+    );
+    // Клавиши поверхности, как нажатие и ввод, повторяются в каждой ячейке, а не меняют мир.
+    assert!(recipe.steps.iter().all(|s| !s.changes_world()));
+    for step in &recipe.steps {
+        let wire = serde_json::to_value(step).unwrap();
+        assert_eq!(wire["op"], step.op());
+        assert_eq!(&serde_json::from_value::<Step>(wire).unwrap(), step);
+    }
+}
+
+#[test]
+fn recipe_rejects_malformed_surface_key_steps() {
+    let parse = |step: &str| {
+        Recipe::parse(
+            "r.json",
+            &format!(r#"{{"scene": "p17", "steps": [{step}], "post": {{"parts": {{}}}}}}"#),
+        )
+    };
+    for (step, word) in [
+        (r#"{"op": "surface_key"}"#, "keys"),
+        (r#"{"op": "surface_key", "keys": ""}"#, "surface_key"),
+        (r#"{"op": "surface_key", "keys": "a  b"}"#, "surface_key"),
+        (r#"{"op": "surface_key", "keys": " a"}"#, "surface_key"),
+        (
+            r#"{"op": "surface_key", "keys": "Enter F5"}"#,
+            "surface_key",
+        ),
+        (r#"{"op": "surface_key", "keys": "Meta-a"}"#, "surface_key"),
+        (r#"{"op": "surface_key", "keys": "ab"}"#, "surface_key"),
+        (
+            r#"{"op": "surface_key", "keys": "a", "ck": "chrome.workspace"}"#,
+            "ck",
+        ),
+    ] {
+        let reason = parse(step).unwrap_err().reason;
+        assert!(reason.contains(word), "{step}: {reason}");
+    }
+}
+
+#[test]
+fn chord_grammar_matches_the_interpreters() {
+    let good = r#"a Z 0 9 ; ? \ " ' ` ~ - Space Enter Esc Tab Backspace Delete Up Down Left Right
+        Ctrl-Enter Cmd-k Ctrl-\ Ctrl-- Shift-Tab Cmd-Ctrl-Alt-Shift-x Alt-j"#;
+    for name in good.split_whitespace() {
+        assert!(chord_ok(name), "{name}");
+    }
+    let bad = "F1 Cmd- Cmd Hyper-x ж ab space Return Escape Meta-a Ctrl-F1";
+    for name in bad.split_whitespace().chain(["", " "]) {
+        assert!(!chord_ok(name), "{name:?}");
+    }
+    assert!(chords_ok("Ctrl-w v"));
+    assert!(!chords_ok("Ctrl-w  v"));
+    assert!(!chords_ok(""));
 }
 
 #[test]

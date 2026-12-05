@@ -206,3 +206,66 @@ fn pinned_font_table_is_read_by_columns() {
     );
     assert_eq!(pinned["A-Regular.ttf"], (12, sum));
 }
+
+/// Строки текста `text` от строки с `start` до первой строки с `end` включительно.
+fn block(text: &str, start: &str, end: &str) -> String {
+    let mut lines = text.lines().skip_while(|l| !l.contains(start));
+    let mut out = String::new();
+    for line in lines.by_ref() {
+        out.push_str(line);
+        out.push('\n');
+        if line.contains(end) {
+            break;
+        }
+    }
+    out
+}
+
+#[test]
+fn chord_grammar_is_shared_with_both_interpreters() {
+    use shellio_conformance::recipe::{CHORD_MODIFIERS, CHORD_NAMED, CHORD_SIGNS};
+    let root = root();
+    let js = std::fs::read_to_string(root.join("prototype/js/conformance.js")).unwrap();
+    let sh = std::fs::read_to_string(root.join("scripts/e2e/conformance.sh")).unwrap();
+    let js_named = block(&js, "const NAMED = {", "};");
+    let js_signs = block(&js, "const SIGNS = {", "};");
+    let js_mods = block(&js, "const MODS = {", "};");
+    let perl = block(&sh, "my %CODE = (", ");") + &block(&sh, "my %SHIFTED = (", ");");
+    let perl_mods = block(&sh, "my %MOD = (", ");");
+    assert_eq!(js_named.matches(": [").count(), CHORD_NAMED.len());
+    for name in CHORD_NAMED {
+        assert!(
+            js_named.contains(&format!("{name}: [")),
+            "NAMED прототипа: {name}"
+        );
+        assert!(
+            perl.contains(&format!(" {name} =>")),
+            "%CODE сценария: {name}"
+        );
+    }
+    assert_eq!(
+        js_signs.matches(": ['").count(),
+        CHORD_SIGNS.chars().count()
+    );
+    assert_eq!(perl.matches("\" =>").count(), CHORD_SIGNS.chars().count());
+    for sign in CHORD_SIGNS.chars() {
+        let (js_key, perl_key) = match sign {
+            '\'' => ("\"'\":".to_owned(), "\"\\x27\" =>".to_owned()),
+            '"' => ("'\"':".to_owned(), "\"\\x22\" =>".to_owned()),
+            '\\' => ("'\\\\':".to_owned(), "\"\\\\\" =>".to_owned()),
+            c => (format!("'{c}':"), format!("\"{c}\" =>")),
+        };
+        assert!(js_signs.contains(&js_key), "SIGNS прототипа: {sign}");
+        assert!(
+            perl.contains(&perl_key),
+            "%CODE или %SHIFTED сценария: {sign}"
+        );
+    }
+    for m in CHORD_MODIFIERS {
+        assert!(js_mods.contains(&format!("{m}: ")), "MODS прототипа: {m}");
+        assert!(
+            perl_mods.contains(&format!("{m} => ")),
+            "%MOD сценария: {m}"
+        );
+    }
+}

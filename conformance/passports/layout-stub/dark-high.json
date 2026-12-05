@@ -3616,7 +3616,7 @@
   "validity": {
     "cell": "dark-high",
     "pin": "5a240132ddabc3d527d11926e985aa32a5122b9de9bbd31d81ccaa3eb25a6080",
-    "prototype": "cdf1a020a3bed6234d6f0366496a91512aea230cdaa04025680d17820eb48bce",
+    "prototype": "a84a209f01a400e888f7c150f4c6cacf28266cc8320513682cecd212181ec648",
     "recipe": "6fa02a982fef31985adb358553b2439c78f4ac40bb9067cda4aa6d0c1aa88281",
     "scene": "b99dd8247f4d7806222402172b192213e0bbb3f90cc0455de10a7533c6a7e489",
     "schema": 9

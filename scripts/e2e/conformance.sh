@@ -27,6 +27,12 @@
 # first_responder поля этой панели в ui.inspect, клавиша Tab — только если панель сама фокус полю не отдала; filter — ui filter с текстом шага; query — ui palette open --query с текстом шага у открытой палитры. Шаг, который
 # продукт не исполнил (отказ команды, поле без фокуса), — fail пункта, а не пропуск.
 #
+# Шаги поверхности press_control, set_field и surface_key идут в каждой ячейке после её осей по порядку рецепта.
+# surface_key — аккорды по одному через System Events тому, у кого ввод (наложению, захвату клавиш, полю), свидетель
+# каждого — изменившееся чтение ui.overlay без pid. После снимка ячейки с surface_key наложение закрывает Escape,
+# баннер раздела — его кнопка «Закрыть», keymap.toml возвращается к байтам до шагов с keymap reload, и сценарий ждёт
+# прежних query.keymap (без version) и состава видимых узлов.
+#
 # Шаги split_refused, open_menu и open_picker — нажатия в окне, а не команды: штатным CLI шаг только переводит
 # фокус в свою часть, а само нажатие идёт через AX в каждой ячейке после её осей и до снимка. split_refused —
 # AXPress «Разделить» строки вкладок части и сообщение строки статуса; open_menu — фоновый AXPress «Действия
@@ -278,7 +284,7 @@ PRESS_MENU_CK=""
 # Поверхность состояния по реестру и отложенные шаги открытия палитры (номер шага и строка плана по одной на строку).
 STATE_SURFACE=""
 PALETTE_STEPS=""
-# Шаги press_control и set_field состояния: «номер шага<TAB>press|field».
+# Шаги press_control, set_field и surface_key состояния: «номер шага<TAB>press|field|key».
 SURFACE_STEPS=""
 # Шаги set_cause сцены владельца по порядку: «имя=0|1».
 CAUSE_SET=()
@@ -1626,6 +1632,30 @@ recipe_plan() {
       "+" => 24, "_" => 27, "}" => 30, "{" => 33, "\x22" => 39, ":" => 41, "|" => 42, "<" => 43, "?" => 44,
       ">" => 47, "~" => 50,
     );
+    # Аккорд записи keymap → «код модификаторы» (модификаторы через запятую, «-» — без них); общий разбор шагов key
+    # и surface_key. Неразобранный — undef.
+    sub chord_code {
+      my ($name) = @_;
+      my ($rest, @mods) = ($name);
+      while ($rest =~ /^(Cmd|Ctrl|Alt|Shift)-(.+)$/) { push @mods, $MOD{$1}; $rest = $2 }
+      my $code = $CODE{$rest};
+      if (!defined $code && defined $SHIFTED{$rest}) { $code = $SHIFTED{$rest}; push @mods, "shift" }
+      if (!defined $code && $rest =~ /^[A-Z]$/) { $code = $CODE{ lc $rest }; push @mods, "shift" }
+      return undef unless defined $code;
+      my %seen;
+      @mods = grep { !$seen{$_}++ } @mods;
+      return "$code " . (@mods ? join(",", @mods) : "-");
+    }
+    # Аккорды шага surface_key N по одному на строку: «код модификаторы аккорд»; неразобранный — строка error.
+    if ($mode eq "chords") {
+      my $s = $steps[ $rest[0] - 1 ] or die "в рецепте нет шага $rest[0]\n";
+      $s->{op} eq "surface_key" or die "шаг $rest[0] — не surface_key\n";
+      for my $name (split / /, $s->{keys} // "") {
+        my $c = chord_code($name);
+        print defined $c ? "$c $name\n" : "error: аккорд $name не разобран\n";
+      }
+      exit 0;
+    }
     # Набор шага hints рецепта: знаки после клавиши входа f, пустая строка — ничего не набрано.
     if ($mode eq "typed") {
       my ($s) = grep { $_->{op} eq "hints" } @steps;
@@ -1730,16 +1760,10 @@ recipe_plan() {
         my @names = split / /, $s->{keys} // "";
         for my $at (0 .. $#names) {
           my $name = $names[$at];
-          my ($rest, @mods) = ($name);
-          while ($rest =~ /^(Cmd|Ctrl|Alt|Shift)-(.+)$/) { push @mods, $MOD{$1}; $rest = $2 }
-          my $code = $CODE{$rest};
-          if (!defined $code && defined $SHIFTED{$rest}) { $code = $SHIFTED{$rest}; push @mods, "shift" }
-          if (!defined $code && $rest =~ /^[A-Z]$/) { $code = $CODE{ lc $rest }; push @mods, "shift" }
+          my $code = chord_code($name);
           fail("аккорд $name не разобран") unless defined $code;
-          my %seen;
-          @mods = grep { !$seen{$_}++ } @mods;
           # Действие исполняет только последний аккорд шага: прежние — набранный префикс.
-          print "!key $code " . (@mods ? join(",", @mods) : "-") . " $name " . ($at == $#names ? "last" : "prefix") . "\n";
+          print "!key $code $name " . ($at == $#names ? "last" : "prefix") . "\n";
         }
         exit 0;
       }
@@ -1773,6 +1797,11 @@ recipe_plan() {
       # Нажатие контрола и ввод в поле повторяются в каждой ячейке после её осей.
       if ($op eq "press_control") { print "!surface press\n"; exit 0 }
       if ($op eq "set_field") { print "!surface field\n"; exit 0 }
+      if ($op eq "surface_key") {
+        defined chord_code($_) or fail("аккорд $_ не разобран") for split / /, $s->{keys} // "";
+        print "!surface key\n";
+        exit 0;
+      }
       my @parts = parts($zone, 0);
       my $part = $parts[ $s->{part} - 1 ] or fail("в зоне $zone нет части $s->{part}");
       my $active = $part->{tabs}[ $part->{active} ];
@@ -2374,6 +2403,101 @@ surface_step() {
   STEP_KIND=""
 }
 
+# Подпись всего чтения ui.overlay в <файл> без pid владельца: вид, источник и состав каждого слоя.
+overlay_full_sig() {
+  /usr/bin/perl -MJSON::PP -MDigest::MD5=md5_hex -e '
+    open my $fh, "<", $ARGV[0] or exit 2;
+    local $/;
+    my $o = JSON::PP->new->utf8->decode(<$fh>)->{ok}{ui}{overlay} or exit 2;
+    delete $o->{pid};
+    print md5_hex(JSON::PP->new->utf8->canonical->encode($o)), "\n";
+  ' "$1"
+}
+
+# В чтении ui.overlay <файл> нет ни наложения, ни поповера, ни sheet: код 0 — пусто.
+overlay_empty() {
+  /usr/bin/perl -MJSON::PP -e '
+    open my $fh, "<", $ARGV[0] or exit 2;
+    local $/;
+    my $o = JSON::PP->new->utf8->decode(<$fh>)->{ok}{ui}{overlay} or exit 2;
+    exit((!defined $o->{kind} && !grep { defined $o->{$_} } qw(palette hints cmdline which_key popover sheet)) ? 0 : 1);
+  ' "$1"
+}
+
+# Шаг surface_key N рецепта: аккорды по одному через System Events тому, у кого ввод окна владельца, — наложению,
+# захвату клавиш или полю. Свидетель каждого аккорда — подпись ui.overlay, отличная от подписи перед ним, не дольше
+# MIRROR_MS; квитанция не нужна. Отказ — причина в WHY и род в STEP_KIND, как у surface_step.
+surface_keys() {
+  local recipe="$1" n="$2" prefix="$3" code mods name at=0 before after="" deadline
+  STEP_KIND=broken
+  WHY=""
+  recipe_plan chords "$recipe" "$n" >"$prefix.chords" 2>"$prefix.stderr" || {
+    WHY="аккорды шага $n не прочитаны: $(oneline "$prefix.stderr")"
+    return 1
+  }
+  if grep -q '^error: ' "$prefix.chords"; then
+    WHY="$(grep -m 1 '^error: ' "$prefix.chords" | cut -c8-)"
+    return 1
+  fi
+  while read -r code mods name <&5; do
+    at=$((at + 1))
+    front_ok "$owner_pid" "${prefix%/*}" || return 1
+    if ! ui_read "$profile" "$prefix.$at.before" overlay ||
+      ! before="$(overlay_full_sig "$prefix.$at.before.stdout")"; then
+      WHY="ui.overlay перед аккордом $name не прочитан: $(oneline "$prefix.$at.before.stdout")"
+      return 1
+    fi
+    se_chord "$code" "$mods" "$prefix.keys.log" || {
+      WHY="аккорд $name не отправлен: $(oneline "$prefix.keys.log")"
+      return 1
+    }
+    deadline=$(($(now_ms) + MIRROR_MS))
+    until ui_read "$profile" "$prefix.$at.after" overlay &&
+      after="$(overlay_full_sig "$prefix.$at.after.stdout")" && [[ "$after" != "$before" ]]; do
+      if (($(now_ms) >= deadline)); then
+        STEP_KIND=fail
+        WHY="после аккорда $name ($at-го шага) чтение ui.overlay не изменилось за $MIRROR_MS мс"
+        return 1
+      fi
+      sleep "$POLL"
+    done
+  done 5<"$prefix.chords"
+  STEP_KIND=""
+}
+
+# Подпись query.keymap в <файл>: лидер, строки (контекст, последовательность, действие, args, источник) и
+# диагностика каноническим JSON; монотонная version в подпись не входит.
+keymap_sig() {
+  /usr/bin/perl -MJSON::PP -MDigest::MD5=md5_hex -e '
+    open my $fh, "<", $ARGV[0] or exit 2;
+    local $/;
+    my $k = JSON::PP->new->utf8->decode(<$fh>)->{ok}{keymap} or exit 2;
+    delete $k->{version};
+    print md5_hex(JSON::PP->new->utf8->canonical->encode($k)), "\n";
+  ' "$1"
+}
+
+# Ячейка с шагом surface_key может записать keymap.toml и показать баннер раздела: до шагов запоминаются подпись
+# query.keymap (SURFACE_KEYMAP) и байты keymap.toml профиля (<dir>/keymap-before.toml, SURFACE_KEYMAP_FILE 0 —
+# файла нет). Иначе WHY.
+SURFACE_KEYS=0
+SURFACE_KEYMAP=""
+SURFACE_KEYMAP_FILE=0
+surface_keys_mark() {
+  local dir="$1"
+  WHY=""
+  SURFACE_KEYMAP_FILE=0
+  if [[ -f "$profile/config/keymap.toml" ]]; then
+    cp "$profile/config/keymap.toml" "$dir/keymap-before.toml"
+    SURFACE_KEYMAP_FILE=1
+  fi
+  if ! ctl "$profile" "$dir/keymap-before" --json --timeout "$CTL_TIMEOUT_MS" keymap list ||
+    ! SURFACE_KEYMAP="$(keymap_sig "$dir/keymap-before.stdout")"; then
+    WHY="query.keymap до шагов поверхности не прочитан: $(oneline "$dir/keymap-before.stdout")"
+    return 1
+  fi
+}
+
 # Шаги поверхности состояния в ячейке после её осей, по порядку рецепта. Состав видимых узлов до шагов — в
 # SURFACE_BASE: по нему surface_close судит, что поверхность снята.
 SURFACE_BASE=""
@@ -2382,19 +2506,130 @@ surface_open() {
   STEP_KIND=broken
   WHY=""
   SURFACE_BASE=""
+  SURFACE_KEYS=0
   front_ok "$owner_pid" "$dir" || return 1
   if ! ui_read "$profile" "$dir/surface-base" inspect ||
     ! SURFACE_BASE="$(inspect_sig "$dir/surface-base.stdout" ids)"; then
     WHY="ui.inspect до шагов поверхности не прочитан"
     return 1
   fi
+  if grep -q $'\tkey$' "$steps"; then
+    surface_keys_mark "$dir" || return 1
+    SURFACE_KEYS=1
+  fi
   while IFS=$'\t' read -r n kind <&4; do
+    if [[ "$kind" == key ]]; then
+      surface_keys "$recipe" "$n" "$dir/surface-$n" || {
+        WHY="шаг $n рецепта: $WHY"
+        return 1
+      }
+      continue
+    fi
     if ! surface_step "$kind" "$recipe" "$n" "$dir/surface-$n"; then
       WHY="шаг $n рецепта: $WHY"
       return 1
     fi
   done 4<"$steps"
   STEP_KIND=""
+}
+
+# Конец ячейки с шагом surface_key (правило плана keymap-editor «Конец ячейки»): открытое наложение закрывает Escape,
+# баннер раздела — его кнопка «Закрыть», keymap.toml возвращается к байтам до шагов (или к отсутствию файла) и
+# применяется keymap reload; затем ожидание, пока подпись query.keymap и состав видимых узлов не вернутся к значениям
+# до шагов. Если файл не менялся и подпись уже прежняя, ожидание кончается сразу. Байты файла сверяются отдельно.
+# Ячейка без такого шага сюда не заходит. Иначе WHY.
+surface_keys_reset() {
+  local dir="$1" try deadline before ck="" sig="" ids=""
+  STEP_KIND=broken
+  WHY=""
+  ((SURFACE_KEYS)) || return 0
+  for try in 1 2 3; do
+    ui_read "$profile" "$dir/keys-overlay-$try" overlay || {
+      WHY="ui.overlay после снимка не прочитан"
+      return 1
+    }
+    ! overlay_empty "$dir/keys-overlay-$try.stdout" || break
+    before="$(overlay_full_sig "$dir/keys-overlay-$try.stdout" || true)"
+    front_ok "$owner_pid" "$dir" || return 1
+    se_key "$KEY_ESC" "$dir/keys.log" || {
+      WHY="Escape не отправлен: $(oneline "$dir/keys.log")"
+      return 1
+    }
+    deadline=$(($(now_ms) + MIRROR_MS))
+    until ui_read "$profile" "$dir/keys-esc-$try" overlay &&
+      [[ "$(overlay_full_sig "$dir/keys-esc-$try.stdout" || true)" != "$before" ]]; do
+      (($(now_ms) < deadline)) || break
+      sleep "$POLL"
+    done
+  done
+  if ! ui_read "$profile" "$dir/keys-overlay-closed" overlay || ! overlay_empty "$dir/keys-overlay-closed.stdout"; then
+    WHY="после Escape ui.overlay ещё показывает наложение или не прочитан"
+    return 1
+  fi
+  ui_read "$profile" "$dir/keys-banner" inspect || {
+    WHY="ui.inspect после снятия наложения не прочитан"
+    return 1
+  }
+  ck="$(/usr/bin/perl -Mutf8 -MJSON::PP -e '
+    open my $fh, "<", $ARGV[0] or exit 2;
+    local $/;
+    binmode STDOUT, ":utf8";
+    for my $c (@{ JSON::PP->new->utf8->decode(<$fh>)->{ok}{ui}{inspect}{components} // [] }) {
+      next unless $c->{visible} && ($c->{ck} // "") =~ /^zone\.[a-z]+\.part\.\d+\.body\.banner\.action\.\d+$/;
+      if (($c->{label} // "") eq "Закрыть") { print $c->{ck}, "\n"; exit 0 }
+    }
+  ' "$dir/keys-banner.stdout")" || {
+    WHY="кнопки баннера раздела в ui.inspect не разобраны"
+    return 1
+  }
+  if [[ -n "$ck" ]]; then
+    STEP_KIND=broken
+    ck_frame "$dir/keys-banner-close" "$ck" || return 1
+    # shellcheck disable=SC2086
+    osascript -l JavaScript -e "$AX_CK_JS" "$owner_pid" $CK_FRAME press >"$dir/keys-banner-close.press.stdout" \
+      2>"$dir/keys-banner-close.press.stderr" || {
+      WHY="AXPress кнопки «Закрыть» баннера $ck не выполнен: $(oneline "$dir/keys-banner-close.press.stderr")"
+      return 1
+    }
+  fi
+  if ((SURFACE_KEYMAP_FILE)); then
+    if ! cmp -s "$dir/keymap-before.toml" "$profile/config/keymap.toml"; then
+      cp "$dir/keymap-before.toml" "$profile/config/keymap.toml"
+      ctl "$profile" "$dir/keys-reload" --json --timeout "$CTL_TIMEOUT_MS" keymap reload || {
+        WHY="keymap reload после возврата файла: $(oneline "$dir/keys-reload.stdout") $(oneline "$dir/keys-reload.stderr")"
+        return 1
+      }
+    fi
+  elif [[ -e "$profile/config/keymap.toml" ]]; then
+    rm -f "$profile/config/keymap.toml"
+    ctl "$profile" "$dir/keys-reload" --json --timeout "$CTL_TIMEOUT_MS" keymap reload || {
+      WHY="keymap reload после удаления файла: $(oneline "$dir/keys-reload.stdout") $(oneline "$dir/keys-reload.stderr")"
+      return 1
+    }
+  fi
+  deadline=$(($(now_ms) + MIRROR_MS))
+  until ctl "$profile" "$dir/keys-after" --json --timeout "$CTL_TIMEOUT_MS" keymap list &&
+    sig="$(keymap_sig "$dir/keys-after.stdout")" && [[ "$sig" == "$SURFACE_KEYMAP" ]] &&
+    ui_read "$profile" "$dir/keys-left" inspect &&
+    ids="$(inspect_sig "$dir/keys-left.stdout" ids)" && [[ "$ids" == "$SURFACE_BASE" ]]; do
+    if (($(now_ms) >= deadline)); then
+      if [[ "$sig" != "$SURFACE_KEYMAP" ]]; then
+        WHY="за $MIRROR_MS мс query.keymap не вернулся к таблице до шагов поверхности"
+      else
+        WHY="за $MIRROR_MS мс состав окна не вернулся к составу до шагов поверхности после снятия наложения и баннера"
+      fi
+      return 1
+    fi
+    sleep "$POLL"
+  done
+  if ((SURFACE_KEYMAP_FILE)) && ! cmp -s "$dir/keymap-before.toml" "$profile/config/keymap.toml"; then
+    WHY="байты keymap.toml после возврата не равны байтам до шагов поверхности"
+    return 1
+  fi
+  if ((!SURFACE_KEYMAP_FILE)) && [[ -e "$profile/config/keymap.toml" ]]; then
+    WHY="после возврата keymap.toml есть, а до шагов поверхности его не было"
+    return 1
+  fi
 }
 
 # Поверхность, открытую шагами ячейки, закрывает Escape: состав видимых узлов возвращается к составу до шагов.
@@ -3518,7 +3753,7 @@ item_conform() {
         broken="${broken:+$broken; }$cell: $snap_reason"
         ;;
     esac
-    if [[ -s "$SURFACE_STEPS" ]] && ! { surface_close "$dir" && surface_world_reset "$dir"; }; then
+    if [[ -s "$SURFACE_STEPS" ]] && ! { surface_keys_reset "$dir" && surface_close "$dir" && surface_world_reset "$dir"; }; then
       broken="${broken:+$broken; }$cell: $WHY"
       break
     fi

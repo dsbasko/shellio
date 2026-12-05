@@ -458,13 +458,17 @@
 **Files:**
 - Modify: `crates/shellio-conformance/src/recipe.rs`, `crates/shellio-conformance/tests/library.rs`, `scripts/e2e/conformance.sh`, `prototype/js/conformance.js`, `docs/build.md`
 
-- [ ] шаг `SurfaceKey` в типе рецепта и в обоих интерпретаторах по правилу плана: исполнение в каждой ячейке по порядку с `PressControl` и `SetField`, общий разбор аккордов
-- [ ] в продукте: свидетель нажатия по `ui.overlay`, конец ячейки по правилу «Конец ячейки»
-- [ ] тесты библиотеки рецептов и разбора шага; проверка на существующем sheet: клавиши шага доходят до открытого наложения в каждой ячейке
-- [ ] полный `make passports`: меняются только штампы
-- [ ] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"`
+- [x] шаг `SurfaceKey` в типе рецепта и в обоих интерпретаторах по правилу плана: исполнение в каждой ячейке по порядку с `PressControl` и `SetField`, общий разбор аккордов — `Step::SurfaceKey`, `recipe::chord_ok`; таблицы аккордов прототипа и сценария сверяет `chord_grammar_is_shared_with_both_interpreters`
+- [x] в продукте: свидетель нажатия по `ui.overlay`, конец ячейки по правилу «Конец ячейки» — `surface_keys`, `surface_keys_mark`, `surface_keys_reset` в `scripts/e2e/conformance.sh`
+- [x] тесты библиотеки рецептов и разбора шага; проверка на существующем sheet: клавиши шага доходят до открытого наложения в каждой ячейке — копия сценария на бандле: `Esc` закрыл sheet `workspace-edit`, `Down Down` сдвигали курсор поповера `workspace-popover` во всех четырёх ячейках ([журнал](journal/20261203-keymap-editor.md#task-12))
+- [x] полный `make passports`: меняются только штампы — код 0, 272 паспорта и инвентарь, только штамп `prototype`
+- [x] рубеж `make check-fast PKGS="shellio-conformance shellio-e2e"` — код 0, 300 тестов
+- ⚠️ Свидетель успешного `Enter` (баннер «Сохранено» и новая привязка) не построен: владельцев `keymap-record` и `keymap-conflict` на проводе нет до задачи 13, sheet записи — задача 24; общий свидетель видит уход владельца, ожидание баннера и привязки достраивает задача 24 ([журнал](journal/20261203-keymap-editor.md#task-12))
+- ⚠️ Общий разбор аккордов действует и на шаги `key` и клавиши команд шага `keymap`: раньше проверялась только непустота; все клавиши существующих рецептов его проходят ([журнал](journal/20261203-keymap-editor.md#task-12))
 
 ### Task 13: Запись (этап 3): оконная модель и провод
+
+Передача: шаг `surface_key` (`Step::SurfaceKey { keys }`) исполняется в каждой ячейке со свидетелем — изменением всего `ui.overlay` без `pid`; конец ячейки с ним закрывает наложение, баннер раздела кнопкой «Закрыть» и возвращает `keymap.toml`. Ожидание баннера и привязки после успешного `Enter` — задача 24.
 
 **Files:**
 - Modify: `crates/shellio-control/src/ui.rs`, `crates/shellio-control/tests/wire.rs`, `apps/shellioctl/src/args.rs`, `apps/shellioctl/src/output.rs`, `apps/shellio/src/keymap_service.rs` (имя действия хоста), новый модуль записи в `apps/shellio/src/`

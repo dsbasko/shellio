@@ -254,3 +254,35 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Живой владелец на свежем бандле (`make bundle`, код 0) с временным `SHELLIO_STATE_DIR`: каталог Home, узел `zone.center.part.1.tabs.tab.1::after` — 249, 78,5 (координаты паспорта), 120,667×2, тёмная заливка (127, 155, 192), светлая (72, 103, 140); паспорта `ws-empty`, `ws-cli-move`, `navigator-list-empty` — 249, 78,5, 120,672×2 и те же цвета: кадр в 0,005, заливка точно. Оракул `conform` живого окна против `ws-empty/light-normal`: четыре расхождения имени воркспейса сцены («Основной» без сцены), ни одного по `::after`.
 - Полный `make e2e` состояния `workbench-switcher` со свежим продуктом не гонялся: `conformance.sh` не выбирает состояние, пункт `conform-workbench-switcher` идёт в `make e2e` задачи 23.
 - Рубеж: `make check-fast PKGS="shellio-appkit shellio-e2e shellio-conformance shellio"` — код 0, 1353 теста (`check-fast.log`).
+
+## Task 12
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-12/`: `passports.log`, `bundle.log`, рецепты проверки `recipes/`, копия сценария `smoke-conformance.sh`, `smoke.log`, каталог прогона `smoke.dir`, `check-fast.log`.
+
+### Шаг и разбор аккордов
+
+- `Step::SurfaceKey { keys }`, op `surface_key`, `changes_world` — нет: шаг повторяется в каждой ячейке, как `PressControl` и `SetField`.
+- Общий разбор аккордов: `recipe::chord_ok` и `chords_ok` — модификаторы `Cmd`, `Ctrl`, `Alt`, `Shift` через дефис, затем именованная клавиша (`CHORD_NAMED`), латинская буква, цифра или знак (`CHORD_SIGNS`). Тот же разбор теперь у шагов `key` и у клавиш команд шага `keymap`: раньше проверялась только непустота аккорда. Все клавиши существующих рецептов разбор проходят (`scenes_and_recipes_parse`).
+- `tests/repo.rs::chord_grammar_is_shared_with_both_interpreters` сверяет таблицы с `NAMED`, `SIGNS`, `MODS` прототипа и `%CODE`, `%SHIFTED`, `%MOD` сценария: новая клавиша в одном интерпретаторе без другого роняет тест.
+- Прототип: `surface_key` разбирает все аккорды до первого нажатия и шлёт их функцией `press` шага `key` — тому, у кого фокус.
+- Сценарий: разбор аккорда вынесен в `chord_code` внутри `recipe_plan`, его используют `key` и новый режим `chords`; строка плана шага — `!surface key`.
+
+### Свидетель и конец ячейки в продукте
+
+- `surface_keys`: перед каждым аккордом подпись всего `ui.overlay` без `pid` (`overlay_full_sig`), после — опрос до другой подписи не дольше `MIRROR_MS`; иначе `fail` «чтение ui.overlay не изменилось». Владелец на переднем плане проверяется перед каждым аккордом.
+- `surface_keys_mark` перед шагами ячейки: подпись `query.keymap` без `version` (`keymap_sig`) и байты `keymap.toml` профиля. Байты до шагов равны тексту последнего шага `Keymap` рецепта или отсутствию файла: шаг `Keymap` идёт при подготовке.
+- `surface_keys_reset` после снимка, только у ячеек с `surface_key`: до трёх `Escape`, пока `ui.overlay` не пуст; кнопка баннера раздела с подписью «Закрыть» (`zone.*.part.*.body.banner.action.N`) — `AXPress`; возврат файла и `keymap reload`, если байты разошлись; ожидание прежних подписи `query.keymap` и состава видимых узлов; отдельная сверка байтов. Путь ячеек без `surface_key` не изменился: `surface_keys_reset` возвращается сразу.
+- Свидетель успешного `Enter` (баннер «Сохранено» и новая действующая привязка) не построен: владельцы `keymap-record` и `keymap-conflict` появляются на проводе в задаче 13, sheet записи — в задаче 24. Общий свидетель уже видит уход владельца наложения; ожидание баннера и привязки после `Enter` достраивает задача 24 вместе с рецептами `key-record` и `key-record-error`. Восстановление после настоящей записи файла и закрытие баннера на окне не наблюдались: записывать нечем до задачи 24.
+
+### Проверка на существующих наложениях
+
+`make bundle` — код 0. `smoke-conformance.sh` — копия текущего `scripts/e2e/conformance.sh` с отличиями: абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)` (AeroSpace запущен, исполнитель его не выключает), `STATES=(workspace-edit workspace-popover)`, `state_recipe` читает рецепты из `task-12/recipes/` — копии рецептов состояний с добавленным последним шагом `surface_key`. Паспорта — репозитория. Запуск через `with-latin-input.sh`.
+
+- `workspace-edit` + `surface_key "Esc"`: во всех четырёх ячейках перед аккордом `ui.overlay` — sheet `workspace`, после — sheet нет; ячейки судились (расхождения закрытого sheet против паспорта открытого ожидаемы), конец ячейки отработал, следующая ячейка снова открыла sheet нажатием.
+- `workspace-popover` + `surface_key "Down Down"`: во всех четырёх ячейках курсор поповера — нет, затем строка первого воркспейса, затем строка второго: свидетель на каждом аккорде; после снимка `Escape` конца ячейки закрыл поповер, `query.keymap` и состав вернулись, `conform-workspace-popover` — `pass` в четырёх ячейках.
+- Код копии 1 — `ck-coverage`: «нет рецепта состояния layout-all-zones», следствие подмены каталога рецептов в копии, а не продукта.
+
+### Паспорта и рубеж
+
+- Полный `make passports` — код 0 (`passports.log`), два съёма каждой ячейки совпали: в 272 паспортах и `inventory.json` изменилась только строка штампа `prototype`, других изменений нет (сверка `git diff` с заменой хешей).
+- Рубеж: `make check-fast PKGS="shellio-conformance shellio-e2e"` — код 0, 300 тестов (`check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.
