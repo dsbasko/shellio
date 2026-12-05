@@ -216,3 +216,16 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 
 Рубеж: `make check-fast PKGS="shellio-appkit shellio-conformance shellio plugin-settings plugin-projects"` — код 0, 1288 тестов (`check-fast.log`).
 
+
+## Task 10.1
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-10.1/`: `bundle.log`, `inspect-light.json`, `inspect-dark.json`, сводки `brief-light.txt` и `brief-dark.txt`, `stats-1.txt` перестройки, снимки `light-keys.png` и `dark-keys.png`, `check-fast.log`.
+
+- Бандл `make bundle` (код 0), `shellioctl` — `cargo build --release --locked`. Владелец `--gallery` на временном `SHELLIO_STATE_DIR` (`/tmp/shellio-smoke.*`), темы — `shellioctl gallery cell light|dark normal`, узлы — `shellioctl ui inspect`.
+- Баннеры: `gallery.banner.ok` — `Banner` `AXGroup` высоты 51, значок `check` 15, заголовок «Сохранено» (600, 13), текст «Привязка уже действует.» (12), кнопка `BannerButton` «Закрыть» высоты 22; `gallery.banner.err` высоты 35, значок `warn` 15, заголовок «Сочетание не записано». Заливки, цвета значков и линия снизу совпали с токенами `tokens.css` в обеих темах: светлая `--ok-tint` `#E6EEE2`, `--err-tint` `#F4E5E0`, `--ok` `#4D7553`, `--err` `#A1493A`, `--line` `#DDD9D1`; тёмная `#1F261E`, `#2C201D`, `#93B88E`, `#D7826F`, `#302E2B`.
+- Строки `gallery.keys`: `palette.open` — `KeyBadge` `⌘K`, `Space`, `Space`; `layout.split` (выбрана, тон `sel`) — `Ctrl`, `w`, `v`: привязка `Ctrl-w v` по правилу `K.kbd` даёт три плашки, в пункте плана перечень сокращён до `Ctrl`, `v`; `zoom` — `RowTrail` «Не назначено» цветом `text-3`. Заливка плашек — `--kbd` темы. Обрезки нет (`truncated: false`).
+- Низ списка: подложка `gallery.surface.focus` — кадр 48,104 554×564 в точках окна снизу вверх, низ списка — y 222 окна, то есть y 446 подложки сверху: выше 456 на 10.
+- Геометрия всех узлов участка в светлой и тёмной темах одинакова.
+- Перестройка `shellioctl gallery rebuild`: номер дерева 1 → 2, первое чтение `ui.stats` — у дерева 1 живых 0, поздних вызовов 0; узлы участка после перестройки совпали с прежними.
+- Расхождений нет, продукт не менялся.
+- Рубеж: `make check-fast PKGS="shellio-appkit shellio"` — код 0, 1057 тестов (`check-fast.log`).
