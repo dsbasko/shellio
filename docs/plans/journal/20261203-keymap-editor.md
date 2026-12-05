@@ -136,3 +136,23 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Итог прогона (`settings-run1.log`, `target/e2e/settings/20261205-140007-77019/result.json`): код 0, 35 пунктов `pass` — 14 пунктов записи `keymap.toml` и 21 перенятый.
 
 Рубеж: `make check-fast PKGS="shellio-e2e"` — код 0 (`target/runs/20261203-keymap-editor/task-7.1/check-fast.log`).
+
+## Task 8
+
+Итерация 2026-12-05, 14:04–15:00. Сырые данные — `target/runs/20261203-keymap-editor/task-8/`: `check.log`, `check.code`, `e2e-1.log`, `e2e-1.code`, `e2e-1.start`, `make-copies.py` и копии `*-nowm.sh`, `copies.sh`, `copies.times`, журналы копий `*-1.log`, `keyboard-run1.log` (первый прогон `keyboard`), `cmp.py`, `dirs.txt`, `failed-start/` (первый запуск копий без бита исполнения — `Permission denied`, сценарии не шли). Среда та же, что в задачах 21.1–27 плана `settings-panel`: встроенный экран Liquid Retina XDR, AeroSpace (pid 46478), `dndmode --watch`. Продукт задачей не менялся, коммит `36a9c953`.
+
+### Прогоны
+
+- `check.log` — `make check`, код 0, 2745 тестов, ни одного `failed`.
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`, код 2): `single-instance.sh` — код 0 (`target/e2e/single-instance/20261205-140543-99119/`), `appkit.sh` — код 1 на предусловии «запущен оконный менеджер AeroSpace (pid 46478)», остальные не запускались — как в задачах 10, 21.1, 25 и 27 плана `settings-panel`.
+- Копии `*-nowm.sh` сделаны `make-copies.py` задачи 27 плана `settings-panel` (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`) и шли по одной под `with-latin-input.sh` одним фоновым запуском `copies.sh` в порядке задачи 27. С базы предусловий в `scripts/e2e/` менялся только `settings.sh` (пункты задач 7 и 7.1).
+- База — копии задачи 27 плана `settings-panel` (`target/runs/20261203-settings-panel/task-27/dirs.txt`), по ней снят `make check` задачи 1 этого плана. Сравнение — `cmp.py` (статус и причина не-`pass` пунктов с нормализацией чисел).
+  - `settings-nowm.sh` (`target/e2e/settings/20261205-140801-4440/`) — код 0, 35 обязательных пунктов `pass`: 14 пунктов этапа 2 записи `keymap.toml` (новые против базы) и 21 перенятый без изменений.
+  - `conformance-nowm.sh` (`target/e2e/conformance/20261205-140948-17419/`) — код 1, 72 пункта: `pass` 64, `fail` 7, `not_run` 1; статусы и причины всех не-`pass` пунктов побайтно равны базе: `conform-settings-appearance` и `conform-settings-right` — радиус `chip.1`…`chip.3` 999 против 10 (`.backlog/settings-chip-radius-999-fails-conformance.md`), `conform-workbench-switcher` — перенятый `fail` ADR-0037 (линия `::after` под тенью, задача 11), четыре `conform-palette-*` — ошибка исполнения окном 20 процесса Dock (PID 88702), `voiceover-speech` — `not_run`.
+  - `keyboard-nowm.sh`, первый прогон (`target/e2e/keyboard/20261205-142120-80103/`, `keyboard-run1.log`) — код 3, как в базе: перенятый `fail` ADR-0037 `palette-latency`, необязательные `not_run` `exit-chord-hid` и `folder-drop-hid`; против базы `hot-reload` `pass` → `fail`: в шагах `after-l` и `after-h` клавиши не дали квитанций, окно `visible true, key false`, передний план — pid 81779, это Telegram (`/Applications/Telegram.app`, запущен в 12:01), а не владелец прогона 80318. Клавиши ушли чужому приложению, захватившему передний план; это среда, а не продукт. Повторный прогон — ниже.
+  - `navigator-nowm.sh`, `appkit-nowm.sh`, `plugins-nowm.sh`, `layout-nowm.sh` — код 0, как в базе, расхождений статуса и причины нет; каталоги — `dirs.txt`.
+- Повторный прогон `keyboard-nowm.sh` (`target/e2e/keyboard/20261205-144420-57438/`, `keyboard-1.log`, 14:44–14:56) — код 3, против базы ни одного расхождения статуса и причины: `hot-reload` — `pass`, не-`pass` только перенятый `palette-latency` и необязательные `not_run` `exit-chord-hid`, `folder-drop-hid`.
+
+### Вывод
+
+Пункты этапа 2 — 14 пунктов записи `keymap.toml` — `pass`, перенятые пункты всех сценариев — как в базе предусловий. Формальный рубеж не выполнен по известной причине: `make e2e` не доходит до сценариев при запущенном AeroSpace. Расхождений, которые устраняются в продукте, нет.
