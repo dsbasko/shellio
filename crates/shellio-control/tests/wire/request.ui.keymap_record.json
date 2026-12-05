@@ -1,0 +1,11 @@
+{
+  "id": 78,
+  "ui": {
+    "keymap.record": {
+      "action": "layout.split",
+      "args": {
+        "axis": "row"
+      }
+    }
+  }
+}

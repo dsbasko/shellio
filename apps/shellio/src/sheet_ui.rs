@@ -286,6 +286,8 @@ impl SheetUi {
                 .collect(),
             focus_action: self.view.focused_action(),
             focused: self.view.holds_focus(),
+            // Запись сеанса отдают владельцы sheet записи, которых окно пока не открывает.
+            keymap: None,
         })
     }
 }

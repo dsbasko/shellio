@@ -3,6 +3,7 @@
 //! `shellio-appkit`, `shellio-owner-fixture` — без UI. Список регистраций плагинов — [`plugins`], чистая часть адаптера
 //! окна — [`scene`], [`bodies`] и [`receipts`], служба таблицы клавиш — [`keymap_service`], общее наблюдение файла конфигурации — [`config_watch`], служба настроек — [`settings_service`], чистая часть
 //! маршрутизатора клавиш — [`key_router`], перевод действий таблицы в исполнение — [`key_actions`],
+//! оконная модель записи сочетания — [`key_record`],
 //! правило точек истории переходов — [`history`], поставщик причин из фикстуры профиля —
 //! [`causes_fixture`], причины окна — [`causes_cache`], проекции воркспейса для видов и провайдеров
 //! поиска — [`projections`], карточка и обработчики действий пустой рабочей области —
@@ -26,6 +27,7 @@ pub mod home;
 pub mod input_sink;
 pub mod intents;
 pub mod key_actions;
+pub mod key_record;
 pub mod key_router;
 pub mod keymap_service;
 pub mod launch;

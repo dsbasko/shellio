@@ -14,8 +14,8 @@ use shellio_control::{
     Response, SettingsView, StatsView, TabRegime, UiReply, WindowView, encode_line,
 };
 use shellio_control::{
-    CmdlineRunView, HistoryView, HomeReceiver, InputJournalView, ModeReceiver, ModeView,
-    OverlayView, OverlayViewKind,
+    CmdlineRunView, HistoryView, HomeReceiver, InputJournalView, KeymapSheetView, ModeReceiver,
+    ModeView, OverlayView, OverlayViewKind,
 };
 use shellio_core::{
     CatalogView, CausesView, Change, CommandValue, Event, EventsSince, FolderAdded, FolderRefusal,
@@ -229,6 +229,39 @@ fn effects_lines(effects: &KeymapEffects) -> Vec<String> {
     }
     lines.push(format!("  отпечаток {}", effects.fingerprint));
     lines
+}
+
+/// Запись сеанса sheet `keymap-record` или `keymap-conflict`: цель, аккорды, ошибка, набор эффектов.
+fn keymap_sheet_text(record: &KeymapSheetView) -> String {
+    let args = record
+        .args
+        .as_ref()
+        .map(|args| format!(" {args}"))
+        .unwrap_or_default();
+    let pending = if record.pending {
+        ", запись ждёт ответа"
+    } else {
+        ""
+    };
+    let chords = if record.chords.is_empty() {
+        "пусто".to_owned()
+    } else {
+        record.chords.join(" ")
+    };
+    let mut out = format!(
+        "запись {}{args} «{}»: {chords}{pending}\n",
+        record.action, record.title
+    );
+    if let Some(error) = &record.error {
+        out.push_str(&format!("ошибка: {error}\n"));
+    }
+    if let Some(effects) = &record.effects {
+        for line in effects_lines(effects) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Ответ записи `keymap.toml`: применённый набор эффектов и версия таблицы после применения.
@@ -1099,6 +1132,9 @@ fn overlay_text(view: &OverlayView) -> String {
                 action.title, action.kind
             ));
         }
+        if let Some(record) = &sheet.keymap {
+            out.push_str(&keymap_sheet_text(record));
+        }
     }
     if let Some(which) = &view.which_key {
         let title = which.title.as_deref().unwrap_or("");
@@ -1782,6 +1818,7 @@ mod tests {
                 ],
                 focus_action: Some(1),
                 focused: true,
+                keymap: None,
             }),
             ..popover
         };
@@ -1834,6 +1871,46 @@ mod tests {
             overlay_text(&owned).contains("sheet gallery.sheet (catalog) Перенести проект\n"),
             "{}",
             overlay_text(&owned)
+        );
+        // Sheet записи называет цель, аккорды, ошибку и ожидание ответа службы.
+        if let Some(open) = owned.sheet.as_mut() {
+            open.owner = shellio_control::SheetOwnerView::KeymapRecord;
+            open.keymap = Some(KeymapSheetView {
+                action: "layout.split".to_owned(),
+                args: Some(serde_json::json!({ "axis": "row" })),
+                title: "Разделить по горизонтали".to_owned(),
+                chords: vec!["Space".to_owned(), "z".to_owned()],
+                error: Some("Сочетание занято системой.".to_owned()),
+                effects: None,
+                pending: true,
+            });
+        }
+        let text = overlay_text(&owned);
+        assert!(
+            text.contains("(keymap-record) Перенести проект\n")
+                && text.contains(
+                    "запись layout.split {\"axis\":\"row\"} «Разделить по горизонтали»: Space z, \
+                 запись ждёт ответа\nошибка: Сочетание занято системой.\n"
+                ),
+            "{text}"
+        );
+        // Sheet конфликта печатает набор эффектов с отпечатком; пустая запись — «пусто».
+        if let Some(open) = owned.sheet.as_mut() {
+            open.owner = shellio_control::SheetOwnerView::KeymapConflict;
+            if let Some(record) = open.keymap.as_mut() {
+                record.chords.clear();
+                record.error = None;
+                record.pending = false;
+                record.effects = Some(keymap_effects());
+            }
+        }
+        let text = overlay_text(&owned);
+        assert!(
+            text.contains("(keymap-conflict) Перенести проект\n")
+                && text.contains("«Разделить по горизонтали»: пусто\n")
+                && text.contains("  отпечаток 5f1d0c3a9e7b2468\n")
+                && !text.contains("ошибка:"),
+            "{text}"
         );
     }
 

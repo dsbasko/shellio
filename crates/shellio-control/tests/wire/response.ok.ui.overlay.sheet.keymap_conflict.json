@@ -1,0 +1,65 @@
+{
+  "id": 57,
+  "ok": {
+    "ui": {
+      "overlay": {
+        "pid": 4242,
+        "kind": null,
+        "sheet": {
+          "owner": "keymap-conflict",
+          "ck": "sheet",
+          "title": "Конфликт клавиш",
+          "actions": [
+            {
+              "title": "Отменить",
+              "kind": "plain",
+              "enabled": true,
+              "key": "Esc"
+            },
+            {
+              "title": "Записать другое",
+              "kind": "plain",
+              "enabled": true,
+              "key": "r"
+            },
+            {
+              "title": "Заменить",
+              "kind": "primary",
+              "enabled": true,
+              "key": "Enter"
+            }
+          ],
+          "focus_action": null,
+          "focused": true,
+          "keymap": {
+            "action": "layout.equal",
+            "title": "Выровнять размеры",
+            "chords": [
+              "Cmd-k"
+            ],
+            "error": null,
+            "effects": {
+              "action": "layout.equal",
+              "write": {
+                "context": "global",
+                "sequence": "Cmd-k"
+              },
+              "replaced": [],
+              "conflicts": [
+                {
+                  "context": "global",
+                  "sequence": "Cmd-k",
+                  "action": "palette.open",
+                  "source": "default",
+                  "own": false
+                }
+              ],
+              "fingerprint": "5f3a9c0e1b2d4f67"
+            },
+            "pending": true
+          }
+        }
+      }
+    }
+  }
+}

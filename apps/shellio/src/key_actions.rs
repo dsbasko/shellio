@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use serde_json::Value;
-use shellio_control::{KeymapBind, KeymapEdit, KeymapUnbind};
+use shellio_control::{KEYMAP_RECORD, KeymapBind, KeymapEdit, KeymapRecord, KeymapUnbind};
 use shellio_core::{Command, PanelId, ResizeStep, SplitAxis, State, UiCommand, WorkspaceId};
 use shellio_keymap::{Chord, Context, Keymap, Mods, Sequence};
 use shellio_layout::Direction;
@@ -123,6 +123,15 @@ pub fn keymap_edit(name: &str, args: Option<&Value>) -> Result<KeymapEdit, Strin
     parsed.map_err(|error| error.to_string())
 }
 
+/// Цель записи сочетания по `args` действия `keymap.record`: обязательное тело одноимённой
+/// UI-команды, разбор общий с проводом.
+pub fn keymap_record(args: Option<&Value>) -> Result<KeymapRecord, String> {
+    let Some(args) = args else {
+        return Err("нужен action".to_owned());
+    };
+    serde_json::from_value::<KeymapRecord>(args.clone()).map_err(|error| error.to_string())
+}
+
 /// Привязать последовательность к цели редактора клавиш: `args` обязательны.
 pub const KEYMAP_BIND: &str = "keymap.bind";
 
@@ -156,6 +165,9 @@ pub enum KeyAction {
     /// `keymap.bind` и `keymap.unbind`: запись `keymap.toml` службой keymap, тот же порт, что у
     /// одноимённых запросов.
     Keymap(KeymapEdit),
+    /// `keymap.record`: sheet «Записать сочетание» цели, тот же обработчик окна, что у
+    /// одноимённой UI-команды.
+    Record(KeymapRecord),
     /// Действие каталога: команда ядра из `args` привязки, тот же обработчик, что у CLI. Без
     /// `args` цель даёт вид панели (план `navigator-panel`), до него действовать не на что.
     Catalog(Option<Command>),
@@ -319,6 +331,9 @@ pub fn recognize(
     }
     if name == KEYMAP_BIND || name == KEYMAP_UNBIND {
         return Some(keymap_edit(name, args).map(KeyAction::Keymap));
+    }
+    if name == KEYMAP_RECORD {
+        return Some(keymap_record(args).map(KeyAction::Record));
     }
     if let Some(plugin) = name.strip_prefix(PANEL_OPEN) {
         let known = registry
@@ -512,6 +527,7 @@ mod tests {
             SETTINGS_SET => Some(json!({ "key": "appearance.theme", "value": "dark" })),
             KEYMAP_BIND => Some(json!({ "action": "palette.open", "sequence": "Cmd-p" })),
             KEYMAP_UNBIND => Some(json!({ "action": "palette.open" })),
+            KEYMAP_RECORD => Some(json!({ "action": "palette.open" })),
             _ => None,
         }
     }
@@ -858,6 +874,52 @@ mod tests {
                 "{name} {args:?}"
             );
         }
+    }
+
+    /// `keymap.record` разбирает `args` телом UI-команды и идёт обработчиком записи окна.
+    #[test]
+    fn keymap_record_takes_the_window_record_path() {
+        let registry = registry();
+        assert_eq!(
+            known(
+                &registry,
+                KEYMAP_RECORD,
+                Some(json!({ "action": "layout.split", "args": { "axis": "stack" } }))
+            ),
+            KeyAction::Record(KeymapRecord {
+                action: "layout.split".to_owned(),
+                args: Some(json!({ "axis": "stack" })),
+            })
+        );
+        for args in [
+            None,
+            Some(json!([])),
+            Some(json!({})),
+            Some(json!({ "action": "palette.open", "sequence": "Cmd-p" })),
+        ] {
+            assert!(
+                matches!(
+                    recognize(&registry, KEYMAP_RECORD, args.as_ref()),
+                    Some(Err(_))
+                ),
+                "{args:?}"
+            );
+        }
+        let actions = Actions::of(Arc::new(registry));
+        assert!(
+            actions
+                .check(KEYMAP_RECORD, Some(&json!({ "action": "palette.open" })))
+                .is_ok()
+        );
+        assert!(actions.check(KEYMAP_RECORD, None).is_err());
+        assert!(
+            actions
+                .check(
+                    KEYMAP_RECORD,
+                    Some(&json!({ "action": "palette.open", "x": 1 }))
+                )
+                .is_err()
+        );
     }
 
     #[test]

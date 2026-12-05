@@ -34,8 +34,10 @@ use crate::ui::{UiReply, UiRequest};
 /// настройки»), версия 10 — удалён служебный `ui.prefs`: настройку внимания других воркспейсов
 /// меняет `settings.set` (там же), версия 11 — запись `keymap.toml`: `keymap.bind`, `keymap.unbind`,
 /// ответ `keymap_edit` и отказы `keymap_*` (ADR-0007, «Уточнено в P1.8 (планирование): редактор
-/// клавиш»): смешанные версии расходятся на `hello`.
-pub const PROTOCOL: u32 = 11;
+/// клавиш»), версия 12 — UI-команда `keymap.record`, владельцы sheet `keymap-record` и
+/// `keymap-conflict` и запись сеанса `keymap` sheet в `ui.overlay` (там же): смешанные версии
+/// расходятся на `hello`.
+pub const PROTOCOL: u32 = 12;
 
 /// Номер запроса. Ответ несёт номер своего запроса, кадры подписки — номер `subscribe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

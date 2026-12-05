@@ -286,3 +286,36 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 
 - Полный `make passports` — код 0 (`passports.log`), два съёма каждой ячейки совпали: в 272 паспортах и `inventory.json` изменилась только строка штампа `prototype`, других изменений нет (сверка `git diff` с заменой хешей).
 - Рубеж: `make check-fast PKGS="shellio-conformance shellio-e2e"` — код 0, 300 тестов (`check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 13
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-13/check-fast.log`.
+
+### Провод
+
+- `keymap.record {action, args?}` — `UiRequest::KeymapRecord(KeymapRecord)`, имя `KEYMAP_RECORD`, изменяющий запрос, ответ `accepted`. Вариант `UiCommand` отвергнут: `UiCommand` живёт в `shellio-core`, он `Copy`, а `ALL` и `from_keymap_name` предполагают действия без аргументов. Тело — `deny_unknown_fields`, как у `keymap.unbind`; `action` обязателен. `UiRequest` потерял `Hash` из-за `Value` в `args`, как `KeymapRequest` в задаче 5: хешей запросов нигде нет.
+- `answered_by` перечисляет варианты в `matches!` без проверки полноты: `KeymapRecord` добавлен вручную, тест `keymap_record_names_its_target_and_rejects_other_fields` это сторожит.
+- Владельцы sheet `keymap-record` и `keymap-conflict` — написание ADR-0007 («Уточнено в P1.8 (планирование): редактор клавиш») через `serde(rename)`: остальные владельцы — одно слово в `snake_case`.
+- Запись сеанса — необязательное поле `keymap` у `SheetStateView` (`KeymapSheetView`: `action`, `args?`, `title`, `chords`, `error`, `effects?` — тот же `KeymapEffects`, что в ответе `keymap.bind`, `pending`). Без записи ключ опускается: прежние эталоны sheet не менялись. `pending` — запись ушла службе и ждёт ответа: сценарии задачи 26 отличают ожидание от отказа.
+- `PROTOCOL` 12. Эталоны: `request.ui.keymap_record`, `response.ok.ui.overlay.sheet.keymap_record` (пятый аккорд и отказ, цель с `args`), `response.ok.ui.overlay.sheet.keymap_conflict` (набор с отпечатком, `pending: true`); версия — `request.hello`, `response.ok.hello`, `error.protocol_mismatch`, строки в `tests/wire.rs`, `tests/client.rs`, `tests/server.rs`, `apps/shellio/tests/owner.rs`.
+
+### Имя keymap и CLI
+
+- `HOST_ACTIONS` — 87 имён, `keymap.record` с правилом `HostArgs::KeymapRecord`: разбор `key_actions::keymap_record` телом провода, `args` обязательны. `recognize` даёт `KeyAction::Record`. В `targets::EXCLUDED` (30 имён) — с причиной «служебная запись настроек или keymap», как в решении «Что в редактор не входит».
+- Окно: `on_keymap_record(&KeymapRecord) -> bool` в `window_ui.rs` — одно место для клавиши, CLI и панели. До задачи 24 оно ничего не открывает и отвечает `false`: клавиша пишет квитанцию `not_applicable`, `ui keymap record` отвечает `accepted` (как `r` раздела до задачи 24 по решению «Раздел «Клавиши»»). `admit_ui` пускает запрос без явного каталога состояния.
+- `shellioctl ui keymap record <действие> [--args <json>]`; `ui overlay` печатает строку записи (цель, `args`, название, аккорды или «пусто», «запись ждёт ответа»), ошибку и набор эффектов тем же `effects_lines`, что ответ `keymap bind`.
+
+### Оконная модель
+
+- `apps/shellio/src/key_record.rs`, без AppKit и без вызова службы. `Recorder` держит не больше одного сеанса: панель-источник своего поколения (`bodies::SheetBody`, `None` у CLI), название цели и этап — запись (`RecordSession`, номер ждущего запроса) или конфликт (сеанс, `Effects`, ошибка, номер). Переходы возвращают эффекты по порядку: `Show(Surface)` (окно заменяет sheet; у записи — открывает слой захвата), `Redraw`, `Close`, `Submit(Ticket, KeymapChange)`, `Saved { origin, message }`.
+- Сохранение: `RecordSession::save(&Editor)`; отказ проверок — ошибка в том же sheet, службе ничего не уходит. Иначе `Bind { replace: No }` с последовательностью текстом `Sequence` (аккорды без `<leader>`, правило задачи 4). Пока запрос ждёт, `Enter`, «Сохранить», «Очистить запись» и аккорды ничего не меняют, `Esc` закрывает.
+- Исход сохранения: запись прошла — `Close` и `Saved`; `Conflict` — `Show(Conflict)`, sheet записи уходит раньше, чем открывается sheet конфликта (одна замена в окне); прочий отказ — `RecordSession::fail(message)`, запись прежняя.
+- Конфликт: «Записать другое» — новый сеанс той же цели, `Show(Record)`; «Заменить» — `Bind { replace: Base(fingerprint) }` с последовательностью из `effects.write`; `Stale` — новый набор в том же sheet (`Redraw`), следующее «Заменить» несёт новый отпечаток; прочий отказ — ошибка в sheet конфликта, набор прежний, «Заменить» снова доступно. Пока подтверждение ждёт, «Заменить» и «Записать другое» ничего не делают.
+- Поздний исход: `resolve` сверяет номер с ждущим запросом открытого сеанса. Чужой или закрытый сеанс sheet не меняет; прошедшая запись даёт `Saved` только если `live(origin)` — живо тело того же поколения, отказ показывать негде. Название цели едет в `Ticket`. `panel_gone(panel)` закрывает сеанс своей панели, `dismiss()` — закрытие окна; начатая запись не отменяется.
+
+### Тесты
+
+- `key_record.rs`: запись, `Backspace`, «Добавить Enter», «Очистить запись», автоповтор, пустая запись, чтение `view` (владелец и поля); свободная последовательность — один запрос, повторный `Enter` без запроса, `Close` и сообщение; конфликт → «Заменить» с отпечатком → `Stale` → новый отпечаток → запись; «Записать другое» и «Отменить»; отказы службы в sheet записи и в sheet конфликта; поздний исход после `Esc`, после закрытия панели, после открытия заново (живо только новое поколение) и исход прежнего сеанса при открытом новом; сеанс без панели; цель с `args`.
+- `ui.rs`: форма `keymap.record`, отказы лишних полей, имя, изменяющий запрос, `answered_by`; владельцы и форма `KeymapSheetView`. `key_actions.rs`: путь `KeyAction::Record`, отказы `args`, проверка строки файла. `args.rs` и `output.rs`: разбор и отказы `ui keymap record`, текст sheet записи и конфликта.
+
+Рубеж: `make check-fast PKGS="shellio-control shellioctl shellio"` — код 0, 905 тестов (`check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.

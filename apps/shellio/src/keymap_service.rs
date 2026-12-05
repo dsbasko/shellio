@@ -112,11 +112,13 @@ enum HostArgs {
     Settings,
     /// Обязательное изменение привязок цели: тело `keymap.bind` или `keymap.unbind`.
     KeymapEdit,
+    /// Обязательная цель записи сочетания: тело `keymap.record`.
+    KeymapRecord,
 }
 
 /// Действия хоста с именем keymap (ADR-0007 и ADR-0010, «Уточнено в P1.6 (планирование)» и
 /// «Уточнено в P1.7 (планирование)»). Имена `panel.open.<plugin>` строятся по реестру.
-const HOST_ACTIONS: [(&str, HostArgs); 86] = [
+const HOST_ACTIONS: [(&str, HostArgs); 87] = [
     ("app.quit", HostArgs::None),
     ("cmdline.open", HostArgs::None),
     ("folder.open", HostArgs::Command),
@@ -124,6 +126,7 @@ const HOST_ACTIONS: [(&str, HostArgs); 86] = [
     ("history.back", HostArgs::None),
     ("history.forward", HostArgs::None),
     ("keymap.bind", HostArgs::KeymapEdit),
+    ("keymap.record", HostArgs::KeymapRecord),
     ("keymap.reload", HostArgs::None),
     ("keymap.unbind", HostArgs::KeymapEdit),
     ("layout.equal", HostArgs::None),
@@ -261,6 +264,7 @@ fn host_args(name: &str, rule: HostArgs, args: Option<&Value>) -> Result<(), Str
         }
         (HostArgs::Settings, args) => crate::key_actions::settings_set(args).map(drop),
         (HostArgs::KeymapEdit, args) => crate::key_actions::keymap_edit(name, args).map(drop),
+        (HostArgs::KeymapRecord, args) => crate::key_actions::keymap_record(args).map(drop),
         (HostArgs::PanelTarget, args) => {
             let args = args.ok_or_else(|| "нужен panel".to_owned())?;
             only_keys(args, &["panel"])?;

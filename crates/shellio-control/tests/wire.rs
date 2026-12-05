@@ -47,6 +47,7 @@ use shellio_control::{
     KeymapRefusal, KeymapReplace, KeymapRequest, KeymapRow, KeymapSource, KeymapUnbind, KeymapView,
     KeymapWrite, ReceiptSource,
 };
+use shellio_control::{KeymapRecord, KeymapSheetView};
 use shellio_control::{
     NotificationOutcome, NotificationRunView, NotificationTone, NotificationView, NotificationsView,
 };
@@ -315,6 +316,7 @@ fn request_golden_static(request: &Request) -> &'static str {
             "request.ui.workbench_switcher"
         }
         RequestBody::Ui(UiRequest::Command(UiCommand::WorkbenchNew)) => "request.ui.workbench_new",
+        RequestBody::Ui(UiRequest::KeymapRecord(_)) => "request.ui.keymap_record",
         RequestBody::Ui(
             UiRequest::Command(UiCommand::ProjectPicker) | UiRequest::Picker { .. },
         ) => "request.ui.project_picker",
@@ -555,6 +557,14 @@ fn requests() -> Vec<Request> {
         request(
             77,
             RequestBody::Ui(UiRequest::Command(UiCommand::WorkbenchNew)),
+        ),
+        // `keymap-editor`, задача 13: запись сочетания цели с `args`.
+        request(
+            78,
+            RequestBody::Ui(UiRequest::KeymapRecord(KeymapRecord {
+                action: "layout.split".into(),
+                args: Some(json!({"axis": "row"})),
+            })),
         ),
         // `navigator-panel`, задача 17.2: часы потока на время съёмки сверки.
         request(
@@ -942,6 +952,22 @@ fn response_golden(response: &Response) -> &'static str {
                 if overlay
                     .sheet
                     .as_ref()
+                    .is_some_and(|sheet| sheet.owner == SheetOwnerView::KeymapRecord) =>
+            {
+                "response.ok.ui.overlay.sheet.keymap_record"
+            }
+            UiReply::Overlay(overlay)
+                if overlay
+                    .sheet
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.owner == SheetOwnerView::KeymapConflict) =>
+            {
+                "response.ok.ui.overlay.sheet.keymap_conflict"
+            }
+            UiReply::Overlay(overlay)
+                if overlay
+                    .sheet
+                    .as_ref()
                     .is_some_and(|sheet| sheet.panel.is_some()) =>
             {
                 "response.ok.ui.overlay.sheet.panel"
@@ -1132,6 +1158,16 @@ fn responses() -> Result<Vec<Response>, String> {
         ok(
             57,
             OkValue::Ui(UiReply::Overlay(Box::new(overlay_panel_sheet_view()))),
+        ),
+        // `keymap-editor`, задача 13: sheet записи и sheet конфликта с записью сеанса; прежние
+        // эталоны sheet без ключа `keymap` не меняются.
+        ok(
+            57,
+            OkValue::Ui(UiReply::Overlay(Box::new(overlay_keymap_record_view()))),
+        ),
+        ok(
+            57,
+            OkValue::Ui(UiReply::Overlay(Box::new(overlay_keymap_conflict_view()))),
         ),
         ok(
             64,
@@ -1801,6 +1837,7 @@ fn overlay_sheet_view() -> OverlayView {
             ],
             focus_action: Some(2),
             focused: true,
+            keymap: None,
         }),
     }
 }
@@ -1825,6 +1862,93 @@ fn overlay_panel_sheet_view() -> OverlayView {
             ],
             focus_action: None,
             focused: true,
+            keymap: None,
+        }),
+        ..overlay_sheet_view()
+    }
+}
+
+/// Sheet «Записать сочетание»: пятый аккорд в записи и отказ сохранения, запись не ушла службе.
+fn overlay_keymap_record_view() -> OverlayView {
+    let action = |title: &str, kind: &str, key: &str| SheetActionView {
+        title: title.into(),
+        kind: kind.into(),
+        enabled: true,
+        key: Some(key.into()),
+    };
+    OverlayView {
+        sheet: Some(SheetStateView {
+            owner: SheetOwnerView::KeymapRecord,
+            panel: None,
+            ck: "sheet".into(),
+            title: "Записать сочетание".into(),
+            actions: vec![
+                action("Отменить", "plain", "Esc"),
+                action("Сохранить", "primary", "Enter"),
+            ],
+            focus_action: None,
+            focused: true,
+            keymap: Some(KeymapSheetView {
+                action: "layout.split".into(),
+                args: Some(json!({"axis": "row"})),
+                title: "Разделить по горизонтали".into(),
+                chords: ["Space", "z", "x", "y", "Cmd-Enter"].map(Into::into).into(),
+                error: Some("Последовательность длиннее четырёх клавиш. Сократите её.".into()),
+                effects: None,
+                pending: false,
+            }),
+        }),
+        ..overlay_sheet_view()
+    }
+}
+
+/// Sheet «Конфликт клавиш»: набор эффектов с отпечатком, подтверждение ушло службе.
+fn overlay_keymap_conflict_view() -> OverlayView {
+    let action = |title: &str, kind: &str, key: &str| SheetActionView {
+        title: title.into(),
+        kind: kind.into(),
+        enabled: true,
+        key: Some(key.into()),
+    };
+    OverlayView {
+        sheet: Some(SheetStateView {
+            owner: SheetOwnerView::KeymapConflict,
+            panel: None,
+            ck: "sheet".into(),
+            title: "Конфликт клавиш".into(),
+            actions: vec![
+                action("Отменить", "plain", "Esc"),
+                action("Записать другое", "plain", "r"),
+                action("Заменить", "primary", "Enter"),
+            ],
+            focus_action: None,
+            focused: true,
+            keymap: Some(KeymapSheetView {
+                action: "layout.equal".into(),
+                args: None,
+                title: "Выровнять размеры".into(),
+                chords: vec!["Cmd-k".into()],
+                error: None,
+                effects: Some(KeymapEffects {
+                    action: "layout.equal".into(),
+                    args: None,
+                    write: Some(KeymapWrite {
+                        context: "global".into(),
+                        sequence: "Cmd-k".into(),
+                    }),
+                    replaced: Vec::new(),
+                    conflicts: vec![KeymapConflict {
+                        context: "global".into(),
+                        sequence: "Cmd-k".into(),
+                        action: "palette.open".into(),
+                        args: None,
+                        source: KeymapSource::Default,
+                        own: false,
+                    }],
+                    fingerprint: "5f3a9c0e1b2d4f67".into(),
+                }),
+                pending: true,
+            }),
         }),
         ..overlay_sheet_view()
     }
@@ -2858,7 +2982,7 @@ fn assert_malformed(line: &str, id: Option<u64>, reason: &str) {
     assert_rejected(line, ControlErrorCode::MalformedRequest, id, reason);
 }
 
-const HELLO: &str = r#"{"protocol":11,"client":"test"}"#;
+const HELLO: &str = r#"{"protocol":12,"client":"test"}"#;
 const ID: &str = "00000000-0000-0000-0000-000000000001";
 
 #[test]
@@ -2869,7 +2993,7 @@ fn extra_field_is_malformed_and_keeps_id() {
         "unknown field `extra`",
     );
     assert_malformed(
-        r#"{"id":1,"hello":{"protocol":11,"client":"test","extra":1}}"#,
+        r#"{"id":1,"hello":{"protocol":12,"client":"test","extra":1}}"#,
         Some(1),
         "unknown field `extra`",
     );
@@ -3077,6 +3201,13 @@ fn ui_replies_answer_only_their_request() {
         (UiRequest::Command(UiCommand::WorkspacePopover), "accepted"),
         (UiRequest::Command(UiCommand::WorkbenchSwitcher), "accepted"),
         (UiRequest::Command(UiCommand::WorkbenchNew), "accepted"),
+        (
+            UiRequest::KeymapRecord(KeymapRecord {
+                action: "palette.open".into(),
+                args: None,
+            }),
+            "accepted",
+        ),
         (UiRequest::Command(UiCommand::ProjectPicker), "accepted"),
         (UiRequest::Command(UiCommand::ProjectAddForm), "accepted"),
         (
@@ -3629,7 +3760,7 @@ fn assert_response_rejected(line: &str, reason: &str) {
     }
 }
 
-const HELLO_REPLY: &str = r#"{"protocol":11,"server":"0.1.0","pid":1,"owner":"ready"}"#;
+const HELLO_REPLY: &str = r#"{"protocol":12,"server":"0.1.0","pid":1,"owner":"ready"}"#;
 const LEAVING: &str = r#"{"code":"owner_leaving","message":"","retryable":true,"details":{}}"#;
 
 #[test]
@@ -3664,9 +3795,9 @@ fn ok_value_is_strict() {
     for ok in [
         r#"{"status":{}}"#.to_owned(),
         format!(r#"{{"hello":{HELLO_REPLY},"extra":1}}"#),
-        r#"{"hello":{"protocol":11,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#
+        r#"{"hello":{"protocol":12,"server":"0.1.0","pid":1,"owner":"ready","extra":1}}"#
             .to_owned(),
-        r#"{"hello":{"protocol":11,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
+        r#"{"hello":{"protocol":12,"server":"0.1.0","pid":1,"owner":"starting"}}"#.to_owned(),
         r#"{"launch":{"activation":"requested","refused":[{"arg":"x","reason":"busy"}]}}"#
             .to_owned(),
         r#"{"launch":{"activation":"done","refused":[]}}"#.to_owned(),

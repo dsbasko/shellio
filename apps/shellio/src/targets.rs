@@ -299,9 +299,10 @@ const BY_NUMBER: &str = "семейство по номеру";
 const SERVICE: &str = "служебная запись настроек или keymap";
 
 /// Действия хоста без строки таблицы и причина (решение планирования «Что в редактор не входит»).
-pub const EXCLUDED: [(&str, &str); 29] = [
+pub const EXCLUDED: [(&str, &str); 30] = [
     ("folder.open", BY_PANEL),
     ("keymap.bind", SERVICE),
+    ("keymap.record", SERVICE),
     ("keymap.reload", SERVICE),
     ("keymap.unbind", SERVICE),
     ("panel.select", BY_PANEL),
@@ -542,6 +543,7 @@ mod tests {
             "settings.reload",
             "keymap.bind",
             "keymap.unbind",
+            "keymap.record",
             "keymap.reload",
             "tab.select",
             "workspace.focus.index",

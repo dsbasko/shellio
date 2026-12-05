@@ -27,7 +27,7 @@ use shellio_layout::{SizeClass, Zone};
 pub const UI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Запрос `ui`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "WireUiRequest", into = "WireUiRequest")]
 pub enum UiRequest {
     /// `ui.window`: окно владельца.
@@ -115,6 +115,18 @@ pub enum UiRequest {
     /// владельца с явным `SHELLIO_STATE_DIR`. Остановленные часы держат уведомления живыми, пока
     /// сверка снимает ячейки. Поток читает `ui.notifications`.
     NotificationsHold { on: bool },
+    /// `keymap.record {action, args?}`: sheet «Записать сочетание» цели редактора клавиш (ADR-0007,
+    /// «Уточнено в P1.8 (планирование): редактор клавиш»). Цель проверяет обработчик окна.
+    KeymapRecord(KeymapRecord),
+}
+
+/// Тело `keymap.record` и `args` одноимённого действия keymap: цель редактора клавиш.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeymapRecord {
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<serde_json::Value>,
 }
 
 /// Категория выдачи палитры на проводе и в CLI: `all` или id группы выдачи. Группы открыты:
@@ -385,6 +397,9 @@ impl GalleryFocus {
     }
 }
 
+/// Имя UI-команды и действия keymap записи сочетания.
+pub const KEYMAP_RECORD: &str = "keymap.record";
+
 impl UiRequest {
     /// Имя запроса в кадре и в ADR-0007.
     pub const fn name(&self) -> &'static str {
@@ -416,6 +431,7 @@ impl UiRequest {
             Self::Notifications => "ui.notifications",
             Self::NotificationRun { .. } => "notification.run",
             Self::NotificationsHold { .. } => "ui.notifications.hold",
+            Self::KeymapRecord(_) => KEYMAP_RECORD,
         }
     }
 
@@ -446,7 +462,8 @@ impl UiRequest {
             | Self::MoveLock { .. }
             | Self::Drop { .. }
             | Self::NotificationRun { .. }
-            | Self::NotificationsHold { .. } => true,
+            | Self::NotificationsHold { .. }
+            | Self::KeymapRecord(_) => true,
         }
     }
 
@@ -478,7 +495,8 @@ impl UiRequest {
                         | Self::OverlayClose(_)
                         | Self::MoveLock { .. }
                         | Self::Drop { .. }
-                        | Self::NotificationsHold { .. },
+                        | Self::NotificationsHold { .. }
+                        | Self::KeymapRecord(_),
                     UiReply::Accepted(_)
                 )
                 | (Self::Cell { .. }, UiReply::Cell(_))
@@ -744,6 +762,8 @@ enum WireUiRequest {
     WorkbenchSwitcher(NoArgs),
     #[serde(rename = "workbench.new")]
     WorkbenchNew(NoArgs),
+    #[serde(rename = "keymap.record")]
+    KeymapRecord(KeymapRecord),
     #[serde(rename = "ui.notifications.hold")]
     NotificationsHold(NotificationsHoldArgs),
     #[serde(rename = "ui.overlay")]
@@ -908,6 +928,7 @@ impl From<WireUiRequest> for UiRequest {
                 Self::Command(UiCommand::WorkbenchSwitcher)
             }
             WireUiRequest::WorkbenchNew(NoArgs {}) => Self::Command(UiCommand::WorkbenchNew),
+            WireUiRequest::KeymapRecord(record) => Self::KeymapRecord(record),
             WireUiRequest::NotificationRun(NotificationRunArgs { id }) => {
                 Self::NotificationRun { id }
             }
@@ -1058,6 +1079,7 @@ impl From<UiRequest> for WireUiRequest {
             UiRequest::AddForm { tab } => Self::ProjectAddForm(AddFormArgs { tab: Some(tab) }),
             UiRequest::Command(UiCommand::WorkbenchSwitcher) => Self::WorkbenchSwitcher(NoArgs {}),
             UiRequest::Command(UiCommand::WorkbenchNew) => Self::WorkbenchNew(NoArgs {}),
+            UiRequest::KeymapRecord(record) => Self::KeymapRecord(record),
             UiRequest::NotificationsHold { on } => {
                 Self::NotificationsHold(NotificationsHoldArgs { on })
             }
@@ -1377,6 +1399,12 @@ pub enum SheetOwnerView {
     Restore,
     /// Форма новой рабочей области окна `workbench.new`.
     Workbench,
+    /// Sheet «Записать сочетание» окна `keymap.record`.
+    #[serde(rename = "keymap-record")]
+    KeymapRecord,
+    /// Sheet «Конфликт клавиш» окна: набор эффектов записи для подтверждения.
+    #[serde(rename = "keymap-conflict")]
+    KeymapConflict,
 }
 
 impl SheetOwnerView {
@@ -1390,6 +1418,8 @@ impl SheetOwnerView {
             Self::Move => "move",
             Self::Restore => "restore",
             Self::Workbench => "workbench",
+            Self::KeymapRecord => "keymap-record",
+            Self::KeymapConflict => "keymap-conflict",
         }
     }
 }
@@ -1421,6 +1451,30 @@ pub struct SheetStateView {
     pub focus_action: Option<usize>,
     /// Ввод окна у sheet.
     pub focused: bool,
+    /// Состояние записи у владельцев `keymap-record` и `keymap-conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keymap: Option<KeymapSheetView>,
+}
+
+/// Запись сочетания в sheet `keymap-record` или `keymap-conflict`: цель, запись сеанса, текст
+/// ошибки и набор эффектов конфликта.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeymapSheetView {
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<serde_json::Value>,
+    /// Название цели в общей таблице.
+    pub title: String,
+    /// Записанные аккорды по порядку записью keymap; их может быть больше четырёх.
+    pub chords: Vec<String>,
+    /// Текст баннера ошибки; `null` — ошибки нет.
+    pub error: Option<String>,
+    /// Набор эффектов конфликта с отпечатком; только у `keymap-conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<crate::KeymapEffects>,
+    /// Запись ушла службе keymap и ждёт ответа: нажатия `Enter` и «Заменить» её не повторяют.
+    pub pending: bool,
 }
 
 /// Ответ `ui.overlay` (ADR-0007, «Уточнено в P1.6 (планирование): наложения»). Ключ состава есть
@@ -2987,6 +3041,14 @@ mod tests {
                 true,
             ),
             (
+                UiRequest::KeymapRecord(KeymapRecord {
+                    action: "palette.open".into(),
+                    args: None,
+                }),
+                "keymap.record",
+                true,
+            ),
+            (
                 UiRequest::Gallery(GalleryCommand::InputReset),
                 "gallery.input.reset",
                 true,
@@ -3768,6 +3830,7 @@ mod tests {
                 }],
                 focus_action: None,
                 focused: true,
+                keymap: None,
             }),
             ..closed.clone()
         };
@@ -3997,6 +4060,86 @@ mod tests {
             pid: 42,
             generation: 1,
         })));
+    }
+
+    #[test]
+    fn keymap_record_names_its_target_and_rejects_other_fields() {
+        let record = UiRequest::KeymapRecord(KeymapRecord {
+            action: "layout.split".into(),
+            args: Some(json!({"axis": "stack"})),
+        });
+        let frame = json!({"keymap.record": {"action": "layout.split", "args": {"axis": "stack"}}});
+        assert_eq!(serde_json::to_value(&record).unwrap(), frame);
+        assert_eq!(serde_json::from_value::<UiRequest>(frame).unwrap(), record);
+        let bare = json!({"keymap.record": {"action": "palette.open"}});
+        assert_eq!(
+            serde_json::from_value::<UiRequest>(bare.clone()).unwrap(),
+            UiRequest::KeymapRecord(KeymapRecord {
+                action: "palette.open".into(),
+                args: None,
+            })
+        );
+        for bad in [
+            json!({"keymap.record": {}}),
+            json!({"keymap.record": {"action": "palette.open", "sequence": "Cmd-p"}}),
+            json!({"keymap.record": {"action": 1}}),
+        ] {
+            assert!(
+                serde_json::from_value::<UiRequest>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+        assert_eq!(record.name(), KEYMAP_RECORD);
+        assert!(record.is_mutation());
+        assert!(record.answered_by(&UiReply::Accepted(Accepted {
+            command: KEYMAP_RECORD.into(),
+            pid: 42,
+            generation: 1,
+        })));
+        assert!(!record.answered_by(&UiReply::Overlay(Box::new(OverlayView {
+            pid: 42,
+            kind: None,
+            source: None,
+            palette: None,
+            hints: None,
+            cmdline: None,
+            which_key: None,
+            popover: None,
+            sheet: None,
+        }))));
+    }
+
+    #[test]
+    fn keymap_sheet_owners_and_record_state_keep_their_wire_shape() {
+        assert_eq!(SheetOwnerView::KeymapRecord.as_str(), "keymap-record");
+        assert_eq!(SheetOwnerView::KeymapConflict.as_str(), "keymap-conflict");
+        for owner in [SheetOwnerView::KeymapRecord, SheetOwnerView::KeymapConflict] {
+            assert_eq!(serde_json::to_value(owner).unwrap(), json!(owner.as_str()));
+        }
+        let state = KeymapSheetView {
+            action: "palette.open".into(),
+            args: None,
+            title: "Палитра команд".into(),
+            chords: vec!["Cmd-y".into()],
+            error: None,
+            effects: None,
+            pending: false,
+        };
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            json,
+            json!({
+                "action": "palette.open",
+                "title": "Палитра команд",
+                "chords": ["Cmd-y"],
+                "error": null,
+                "pending": false,
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<KeymapSheetView>(json).unwrap(),
+            state
+        );
     }
 
     #[test]

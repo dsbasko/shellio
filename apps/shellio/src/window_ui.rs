@@ -3861,6 +3861,11 @@ fn run_action_with(
                 not_applicable();
             }
         }
+        KeyAction::Record(record) => {
+            if !on_keymap_record(&record) {
+                not_applicable();
+            }
+        }
         KeyAction::Catalog(Some(command)) => {
             let sent = source.map(|source| Sent::command(name, &command, source));
             send_ui(app, command, sent);
@@ -3883,6 +3888,14 @@ fn run_action_with(
             }
         }
     }
+}
+
+/// Запись сочетания цели `record` (`keymap.record`): клавиша, CLI и панель зовут этот обработчик.
+/// Оконная модель записи (`shellio::key_record`) подключается к окну одним включением с sheet
+/// записи; до него обработчик ничего не открывает и отвечает `false`.
+fn on_keymap_record(record: &shellio_control::KeymapRecord) -> bool {
+    let _ = record;
+    false
 }
 
 /// Имя действия перечитывания `keymap.toml` в keymap и в кольце квитанций.
@@ -5030,6 +5043,13 @@ pub fn request(app: &App, request: UiRequest) -> Result<UiReply, UiRefusal> {
             owner.and_then(|()| {
                 handle(app, command, None);
                 with_window(|owner| owner.accepted(command))
+            })
+        }
+        UiRequest::KeymapRecord(record) => {
+            let owner = with_window(|_| ());
+            owner.and_then(|()| {
+                on_keymap_record(&record);
+                with_window(|owner| owner.accepted_named(shellio_control::KEYMAP_RECORD))
             })
         }
         UiRequest::Filter { text } => {

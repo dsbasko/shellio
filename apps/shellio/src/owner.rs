@@ -638,7 +638,8 @@ pub const fn admit_ui(request: &UiRequest, explicit: bool) -> Result<(), UiRefus
         | UiRequest::OverlayClose(_)
         | UiRequest::CmdlineRun { .. }
         | UiRequest::Notifications
-        | UiRequest::NotificationRun { .. } => Ok(()),
+        | UiRequest::NotificationRun { .. }
+        | UiRequest::KeymapRecord(_) => Ok(()),
     }
 }
 
@@ -1530,6 +1531,10 @@ mod tests {
             UiRequest::Filter {
                 text: "вид".into()
             },
+            UiRequest::KeymapRecord(shellio_control::KeymapRecord {
+                action: "palette.open".into(),
+                args: None,
+            }),
             UiRequest::Gallery(GalleryCommand::Reset),
         ] {
             for explicit in [false, true] {

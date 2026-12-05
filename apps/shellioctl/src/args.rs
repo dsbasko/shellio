@@ -14,8 +14,8 @@ use std::time::Duration;
 use serde_json::Value;
 use shellio_control::{
     CLI_TIMEOUT, CellContrast, CellMotion, Contrast, GalleryCommand, GalleryFocus, GalleryStrip,
-    KeymapBind, KeymapEdit, KeymapReplace, KeymapRequest, KeymapUnbind, Lightness, Motion,
-    PaletteCategory, SettingsRequest, TreeMutation, UiRequest,
+    KeymapBind, KeymapEdit, KeymapRecord, KeymapReplace, KeymapRequest, KeymapUnbind, Lightness,
+    Motion, PaletteCategory, SettingsRequest, TreeMutation, UiRequest,
 };
 use shellio_core::{
     AddFormTab, AppearanceChoice, Command, HistoryStep, ListAction, ModeAction, OverlayKind,
@@ -118,6 +118,7 @@ pub const USAGE: &str = "\
   ui picker open [--query <текст>]
   ui switcher open
   ui workbench new
+  ui keymap record <действие> [--args <json>]
   window close
   app quit
   gallery cell <light|dark|auto> <normal|increased|auto>
@@ -1938,6 +1939,19 @@ fn action(given: &Given, absolute: &dyn Fn(&Path) -> io::Result<PathBuf>) -> Res
                 return Err(usage(format!("{call}: ожидается new, получено «{verb}»")));
             }
             Ok(Action::Ui(UiRequest::Command(UiCommand::WorkbenchNew)))
+        }
+        "ui keymap" => {
+            given.only(call, &[Flag::Args])?;
+            let [verb, action] = operands(call, rest)?;
+            if verb != "record" {
+                return Err(usage(format!(
+                    "{call}: ожидается record, получено «{verb}»"
+                )));
+            }
+            Ok(Action::Ui(UiRequest::KeymapRecord(KeymapRecord {
+                action,
+                args: given.args()?,
+            })))
         }
         "ui picker" => {
             given.only(call, &[Flag::Query])?;
@@ -4264,6 +4278,27 @@ mod tests {
             Action::Ui(UiRequest::Command(UiCommand::WorkbenchNew))
         );
         assert_eq!(
+            action_of(&["ui", "keymap", "record", "palette.open"]),
+            Action::Ui(UiRequest::KeymapRecord(KeymapRecord {
+                action: "palette.open".into(),
+                args: None,
+            }))
+        );
+        assert_eq!(
+            action_of(&[
+                "ui",
+                "keymap",
+                "record",
+                "layout.split",
+                "--args",
+                r#"{"axis":"row"}"#
+            ]),
+            Action::Ui(UiRequest::KeymapRecord(KeymapRecord {
+                action: "layout.split".into(),
+                args: Some(serde_json::json!({ "axis": "row" })),
+            }))
+        );
+        assert_eq!(
             action_of(&["ui", "projects", "add"]),
             Action::Ui(UiRequest::Command(UiCommand::ProjectAddForm))
         );
@@ -4376,6 +4411,15 @@ mod tests {
             (&["ui", "workbench"], "ui workbench"),
             (&["ui", "workbench", "open"], "ожидается new"),
             (&["ui", "workbench", "new", "x"], "ui workbench"),
+            (&["ui", "keymap"], "ui keymap"),
+            (&["ui", "keymap", "record"], "ui keymap"),
+            (
+                &["ui", "keymap", "bind", "palette.open"],
+                "ожидается record",
+            ),
+            (&["ui", "keymap", "record", "a", "b"], "ui keymap"),
+            (&["ui", "keymap", "record", "a", "--all"], "не применим"),
+            (&["ui", "keymap", "record", "a", "--args", "[1]"], "--args"),
         ] {
             let message = refused(args);
             assert!(message.contains(part), "{args:?}: {message}");

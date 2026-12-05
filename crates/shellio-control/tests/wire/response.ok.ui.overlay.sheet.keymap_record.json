@@ -1,0 +1,48 @@
+{
+  "id": 57,
+  "ok": {
+    "ui": {
+      "overlay": {
+        "pid": 4242,
+        "kind": null,
+        "sheet": {
+          "owner": "keymap-record",
+          "ck": "sheet",
+          "title": "Записать сочетание",
+          "actions": [
+            {
+              "title": "Отменить",
+              "kind": "plain",
+              "enabled": true,
+              "key": "Esc"
+            },
+            {
+              "title": "Сохранить",
+              "kind": "primary",
+              "enabled": true,
+              "key": "Enter"
+            }
+          ],
+          "focus_action": null,
+          "focused": true,
+          "keymap": {
+            "action": "layout.split",
+            "args": {
+              "axis": "row"
+            },
+            "title": "Разделить по горизонтали",
+            "chords": [
+              "Space",
+              "z",
+              "x",
+              "y",
+              "Cmd-Enter"
+            ],
+            "error": "Последовательность длиннее четырёх клавиш. Сократите её.",
+            "pending": false
+          }
+        }
+      }
+    }
+  }
+}

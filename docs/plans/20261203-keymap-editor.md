@@ -473,13 +473,19 @@
 **Files:**
 - Modify: `crates/shellio-control/src/ui.rs`, `crates/shellio-control/tests/wire.rs`, `apps/shellioctl/src/args.rs`, `apps/shellioctl/src/output.rs`, `apps/shellio/src/keymap_service.rs` (имя действия хоста), новый модуль записи в `apps/shellio/src/`
 
-- [ ] оконная модель записи: связь слоя захвата, сеанса и службы, переходы сохранение, отказ, конфликт, «Записать другое», новый набор при расхождении отпечатка; поколение панели по правилу «Поверхности записи — оконные»
-- [ ] владельцы `keymap-record` и `keymap-conflict` в чтении `ui.overlay`, UI-команда `keymap.record`, имя keymap `keymap.record` с проверкой `args` и разбор `shellioctl ui keymap record`; обработчик к окну ещё не подключён
-- [ ] версия протокола и эталоны провода
-- [ ] тесты переходов модели, позднего исхода и чтения
-- [ ] рубеж `make check-fast PKGS="shellio-control shellioctl shellio"`
+- [x] оконная модель записи: связь слоя захвата, сеанса и службы, переходы сохранение, отказ, конфликт, «Записать другое», новый набор при расхождении отпечатка; поколение панели по правилу «Поверхности записи — оконные» — `Recorder`, `Effect`, `Surface`, `Ticket` в `apps/shellio/src/key_record.rs`
+- [x] владельцы `keymap-record` и `keymap-conflict` в чтении `ui.overlay`, UI-команда `keymap.record`, имя keymap `keymap.record` с проверкой `args` и разбор `shellioctl ui keymap record`; обработчик к окну ещё не подключён — `SheetOwnerView::KeymapRecord|KeymapConflict`, поле `keymap` sheet (`KeymapSheetView`), `UiRequest::KeymapRecord(KeymapRecord)`, `HostArgs::KeymapRecord`, `KeyAction::Record`, заглушка `on_keymap_record` в `window_ui.rs`
+- [x] версия протокола и эталоны провода — `PROTOCOL` 12; новые эталоны `request.ui.keymap_record`, `response.ok.ui.overlay.sheet.keymap_record`, `response.ok.ui.overlay.sheet.keymap_conflict`, прежние эталоны sheet без ключа `keymap` не менялись
+- [x] тесты переходов модели, позднего исхода и чтения
+- [x] рубеж `make check-fast PKGS="shellio-control shellioctl shellio"` — код 0, 905 тестов
+- ⚠️ `keymap.record` — вариант `UiRequest`, а не `UiCommand`: у команды есть `args`, `UiCommand` в `shellio-core` — `Copy` без аргументов; `UiRequest` потерял `Hash` (нигде не использовался) ([журнал](journal/20261203-keymap-editor.md#task-13))
+- ⚠️ До задачи 24 `on_keymap_record` ничего не открывает: клавиша даёт квитанцию `not_applicable`, `ui keymap record` — `accepted`, как `r` раздела до задачи 24; включение — тело этой функции ([журнал](journal/20261203-keymap-editor.md#task-13))
+- ⚠️ Отказ службы после «Заменить» (`keymap_unreadable`, `keymap_write_failed`) показывается ошибкой в sheet конфликта с прежним набором, после сохранения — ошибкой сеанса в sheet записи ([журнал](journal/20261203-keymap-editor.md#task-13))
+- ⚠️ Вне списка файлов: `crates/shellio-control/src/{lib,wire}.rs`, `tests/{client,server}.rs` и эталоны `hello`, `protocol_mismatch` (версия), `apps/shellio/src/{key_actions,targets,owner,window_ui,sheet_ui,lib}.rs`, `apps/shellio/tests/owner.rs` — исчерпывающие `match`, таблица исключений и версия ([журнал](journal/20261203-keymap-editor.md#task-13))
 
 ### Task 14: Запись (этап 3): тело sheet «Записать сочетание»
+
+Передача: модель — `shellio::key_record::Recorder` (`open`, `press`, `add_enter`, `clear`, `save`, `cancel`, `record_other`, `replace`, `resolve(&Ticket, исход, live)`, `view()` → владелец и `KeymapSheetView`); эффекты `Show(Surface)`, `Redraw`, `Close`, `Submit(Ticket, KeymapChange)`, `Saved { origin, message }`. Окно её ещё не держит: `on_keymap_record` в `window_ui.rs` — заглушка до задачи 24, `SheetStateView::keymap` у окна пока `None`.
 
 **Files:**
 - Modify: `crates/shellio-appkit/src/` (тело sheet записи), `apps/shellio/src/sheet_ui.rs`
