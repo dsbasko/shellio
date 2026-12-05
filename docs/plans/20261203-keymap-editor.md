@@ -670,6 +670,15 @@
 
 Передача: `make check` задачи 23.1 — код 0 на коде её коммита (правка наведения `ListRow` в `shellio-appkit`). Дымовой прогон на этом коде: четыре состояния раздела `pass`, перенятые `settings-*` как в базе. Копии сценариев без проверки оконных менеджеров — генератор `target/runs/20261203-keymap-editor/task-23.1/make-copies.py`, порядок — `run.sh` там же ([журнал](journal/20261203-keymap-editor.md#task-231)).
 
+- [x] прогон `scripts/e2e/with-latin-input.sh make e2e` с копиями на коде задачи 23.1: цель — код 2 на предусловии AeroSpace; `settings.sh` — код 0, 40 `pass`, пять пунктов этапа 4 новые; `conformance.sh` — код 1, `conform-settings-keys`, `-search`, `-left`, `-bottom` и `conform-workbench-switcher` `pass`, прочие не-`pass` побайтно как в базе; `keyboard.sh` — код 3, `navigator.sh`, `plugins.sh`, `layout.sh`, `single-instance.sh` — код 0, как в базе; `appkit.sh` — код 3: `tabstrip-regimes` `pass` → `fail` (меню «…» полосы half не открылось после AXPress), повторный прогон — тот же `fail`, передача задаче 23.3 ([журнал](journal/20261203-keymap-editor.md#task-232))
+- ⚠️ Расхождение `tabstrip-regimes` в итерацию не устранено: причина не установлена, пункт `make e2e` перенесён задачей 23.3 ➕ ([журнал](journal/20261203-keymap-editor.md#task-232))
+
+### Task 23.3: ➕ Рубеж поверхности «Раздел «Клавиши»»: `tabstrip-regimes` и `make e2e`
+
+Передача: `make e2e` с копиями задачи 23.2 на коде задачи 23.1 — все пункты как в базе или `pass`, кроме `appkit.sh` `tabstrip-regimes`: AXPress «…» полосы `gallery.tabs.half` проходит, `state.menu.open` остаётся `false`; в задаче 8 (`36a9c953`) пункт `pass`. Начать с копии `appkit-nowm.sh` задачи 23.2 на бандле `36a9c953` и на текущем, затем делением коммитов ([журнал](journal/20261203-keymap-editor.md#task-232)).
+
+- [ ] причина `fail` `tabstrip-regimes` установлена и устранена в продукте; рубеж `make check-fast` пакетов правки
+- [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-keys`, `settings-keys-search`, `settings-keys-left`, `settings-keys-bottom` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче
 
 ### Task 24: Запись и конфликт (этап 5): видимый срез записи и замены

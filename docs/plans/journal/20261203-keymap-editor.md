@@ -689,3 +689,26 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - После правки продукта нужны `make check` и полный `make e2e` с копиями (около 40 минут по задаче 8) на коде коммита — в остаток итерации не помещается. Пункт `make e2e` перенесён задачей 23.2 ➕.
 
 Рубеж: `make check-fast PKGS="shellio-appkit"` — код 0 (`check-fast-appkit.log`). `make check` (`check.log`) — код 0, 2837 тестов, на коде коммита. `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 23.2
+
+Итерация 2026-12-05, 20:52–21:40. Сырые данные — `target/runs/20261203-keymap-editor/task-23.2/`: `make-copies.py` и копии `*-nowm.sh` (генератор задачи 23.1 с путём этой задачи, в копии `conformance` — запись положения указателя перед уводом), `run.sh`, `copies.times`, `e2e-1.log`, журналы копий `*-1.log`, `appkit-2.log` (повторный прогон), `dirs.txt`. Среда: AeroSpace (pid 46478), `dndmode --watch`. Продукт задачей не менялся, код — коммит задачи 23.1.
+
+### Прогоны
+
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`) — код 2: `single-instance.sh` — код 0, `appkit.sh` — код 1 на предусловии «запущен оконный менеджер AeroSpace (pid 46478)», остальные не запускались, как в задаче 8.
+- Копии шли по одной под `with-latin-input.sh` одним фоновым запуском `run.sh` (20:54–21:32). Сравнение — `target/runs/20261203-keymap-editor/task-8/cmp.py` против каталогов задачи 8 (`task-8/dirs.txt`).
+  - `settings-nowm.sh` (`20261205-205429-41238`) — код 0, 40 обязательных пунктов `pass`; против базы новые пункты этапа 4 `keys-list`, `keys-search`, `keys-follows-file`, `keys-zones`, `unbind` — `pass`, перенятые без изменений.
+  - `conformance-nowm.sh` (`20261205-205635-56128`) — код 1, 76 пунктов: `pass` 69, `fail` 6, `not_run` 1. Против базы: `conform-workbench-switcher` `fail` → `pass` (снят задачей 11), `conform-settings-keys`, `-search`, `-left`, `-bottom` — `pass` во всех четырёх ячейках (новые); остальные не-`pass` побайтно как в базе: четыре `conform-palette-*` — окно 20 процесса Dock (PID 88702), `conform-settings-appearance` и `-right` — радиус `chip` 999 против 10, `voiceover-speech` — `not_run`.
+  - `keyboard-nowm.sh` (`20261205-210930-25478`) — код 3, расхождений с базой нет: перенятый `fail` `palette-latency`, необязательные `not_run` `exit-chord-hid` и `folder-drop-hid`.
+  - `navigator-nowm.sh`, `plugins-nowm.sh`, `layout-nowm.sh` — код 0, расхождений с базой нет.
+  - `appkit-nowm.sh` (`20261205-212415-75999`) — код 3 против 0 базы: `tabstrip-regimes` `pass` → `fail`, «меню «…» полосы half не открылось за 3000 мс после AXPress». Повторный прогон после конца `run.sh` (`20261205-213229-97478`, `appkit-2.log`) — тот же `fail`: отказ воспроизводится, это расхождение, а не среда.
+
+### `tabstrip-regimes`
+
+- Фоновый AXPress кнопки «…» полосы «Вкладки половины центра» вышел успешно (`press.stdout` — `pressed`, `press.stderr` пуст), но в `menu-open.stdout` у `gallery.tabs.half.menu` `state.menu.open` — `false` все 3000 мс. Остальные части пункта (режимы, геометрия, выбор последней, Right/Left) прошли.
+- В задаче 8 (коммит `36a9c953`) пункт `pass`; с тех пор полосу и меню могли задеть задачи 9–23.1 (`Banner`, плашки строк `ItemList`, линия под тенью наложения задачи 11, наведение `ListRow`). Причина не установлена — в остаток итерации не помещается.
+
+### Деление задачи
+
+- Расхождение устраняется в продукте, после правки нужны `make check` и полный `make e2e` с копиями. Остаток — задача 23.3 ➕: начать с прогона одного `tabstrip-regimes` на бандле коммита `36a9c953` и на текущем, затем делением коммитов между ними.
