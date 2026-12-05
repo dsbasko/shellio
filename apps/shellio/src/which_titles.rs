@@ -1,65 +1,32 @@
-//! Названия продолжений which-key по командам прототипа (`commands.js:40`–`:141`). Привязка без
-//! названия скрыта, как `hidden` прототипа: размеры, вкладки, режим и движения списка.
+//! Названия продолжений which-key из общей таблицы названий и целей ([`crate::targets`]): строка
+//! без признака which-key скрыта, как `hidden` прототипа (размеры, вкладки, режим и движения
+//! списка), действие плагина получает название палитры.
 
 use serde_json::Value;
 use shellio_keymap::Binding;
 use shellio_plugin_api::Registry;
 
-/// Действия хоста с названием.
-const HOST: [(&str, &str); 23] = [
-    ("palette.open", "Поиск и команды"),
-    ("panel.focus.left", "Фокус влево"),
-    ("panel.focus.down", "Фокус вниз"),
-    ("panel.focus.up", "Фокус вверх"),
-    ("panel.focus.right", "Фокус вправо"),
-    // Перенос `Ctrl-w H|J|K|L` прототипа — в зону слева, снизу, центр, справа (`commands.js:115`).
-    ("panel.move.left", "В зону: слева"),
-    ("panel.move.down", "В зону: снизу"),
-    ("panel.move.up", "В зону: центр"),
-    ("panel.move.right", "В зону: справа"),
-    ("panel.move_part.next", "В соседнюю часть"),
-    ("panel.close", "Закрыть панель"),
-    ("layout.only", "Только эта панель"),
-    ("layout.equal", "Выровнять размеры"),
-    ("layout.zoom", "Развернуть панель"),
-    ("layout.toggle.navigator", "Показать или скрыть навигацию"),
-    ("layout.toggle.bottom", "Показать или скрыть нижнюю зону"),
-    ("layout.toggle.side", "Показать или скрыть правую зону"),
-    ("ui.appearance.cycle", "Сменить тему"),
-    ("app.quit", "Выйти из shellio"),
-    ("mode.toggle", "Переключить режим"),
-    ("workspace.popover", "Переключить воркспейс"),
-    ("workbench.new", "Новая рабочая область"),
-    (
-        "workbench.switcher",
-        "Переключить проект или рабочую область",
-    ),
-];
+use crate::targets;
 
 const PANEL_OPEN: &str = "panel.open.";
 
-/// Название продолжения: хост, деление по оси, «Открыть: <название>» плагина реестра (как строка
-/// палитры того же действия) и действие плагина с названием палитры.
+/// Название продолжения: строка таблицы с признаком which-key, открытие панели плагина реестра
+/// (и с `args` из файла) и действие плагина с названием палитры.
 pub fn title(binding: &Binding, registry: &Registry) -> Option<String> {
     let action = binding.action.as_str();
-    if action == "layout.split" {
-        let axis = binding.args.as_ref().and_then(|args| args.get("axis"));
-        return match axis.and_then(Value::as_str) {
-            Some("row") => Some("Разделить зону: части рядом".to_owned()),
-            Some("stack") => Some("Разделить зону: части одна над другой".to_owned()),
-            _ => None,
-        };
+    let args: Option<&Value> = binding.args.as_ref();
+    let row = targets::find(registry, action, args).or_else(|| {
+        action
+            .starts_with(PANEL_OPEN)
+            .then(|| targets::find(registry, action, None))
+            .flatten()
+    });
+    if let Some(row) = row {
+        return row.which_key.then_some(row.title);
     }
-    if let Some((_, title)) = HOST.iter().find(|(name, _)| *name == action) {
-        return Some((*title).to_owned());
-    }
-    let manifests = || registry.iter().map(|plugin| plugin.manifest());
-    if let Some(plugin) = action.strip_prefix(PANEL_OPEN) {
-        return manifests()
-            .find(|manifest| manifest.id == plugin)
-            .map(|manifest| format!("Открыть: {}", manifest.title));
-    }
-    manifests()
+    registry
+        .iter()
+        .map(|plugin| plugin.manifest())
         .flat_map(|manifest| manifest.commands.iter())
         .find(|spec| spec.name == action && !spec.title.is_empty())
         .map(|spec| spec.title.to_owned())
@@ -222,5 +189,98 @@ mod tests {
         assert_eq!(title(&set, &registry), None);
         set.action = "layout.grow".to_owned();
         assert_eq!(title(&set, &registry), None);
+    }
+
+    /// Названия продолжений до общей таблицы: which-key называет ровно эти цели.
+    #[test]
+    fn titled_targets_stay_as_before_the_shared_table() {
+        let registry = crate::plugins::registry().unwrap();
+        let keymap = Keymap::defaults(&[]).unwrap();
+        let mut binding = keymap.bindings()[0].clone();
+        let mut names: Vec<(String, Option<Value>)> = crate::keymap_service::host_action_names()
+            .map(|name| (name.to_owned(), None))
+            .collect();
+        for axis in ["row", "stack"] {
+            names.push((
+                "layout.split".to_owned(),
+                Some(serde_json::json!({ "axis": axis })),
+            ));
+        }
+        for plugin in registry.iter() {
+            names.push((format!("panel.open.{}", plugin.id().as_str()), None));
+            names.push((
+                format!("panel.open.{}", plugin.id().as_str()),
+                Some(serde_json::json!({})),
+            ));
+            for spec in plugin.manifest().commands {
+                names.push((spec.name.to_owned(), None));
+            }
+        }
+        let titled: Vec<(String, Option<Value>, String)> = names
+            .into_iter()
+            .filter_map(|(action, args)| {
+                binding.action = action.clone();
+                binding.args = args.clone();
+                title(&binding, &registry).map(|title| (action, args, title))
+            })
+            .collect();
+        let row = |action: &str, title: &str| (action.to_owned(), None, title.to_owned());
+        let split = |axis: &str, title: &str| {
+            (
+                "layout.split".to_owned(),
+                Some(serde_json::json!({ "axis": axis })),
+                title.to_owned(),
+            )
+        };
+        let open = |plugin: &str, title: &str| {
+            [
+                (format!("panel.open.{plugin}"), None, title.to_owned()),
+                (
+                    format!("panel.open.{plugin}"),
+                    Some(serde_json::json!({})),
+                    title.to_owned(),
+                ),
+            ]
+        };
+        let mut expected = vec![
+            row("app.quit", "Выйти из shellio"),
+            row("layout.equal", "Выровнять размеры"),
+            row("layout.only", "Только эта панель"),
+            row("layout.toggle.bottom", "Показать или скрыть нижнюю зону"),
+            row("layout.toggle.navigator", "Показать или скрыть навигацию"),
+            row("layout.toggle.side", "Показать или скрыть правую зону"),
+            row("layout.zoom", "Развернуть панель"),
+            row("mode.toggle", "Переключить режим"),
+            row("palette.open", "Поиск и команды"),
+            row("panel.close", "Закрыть панель"),
+            row("panel.focus.down", "Фокус вниз"),
+            row("panel.focus.left", "Фокус влево"),
+            row("panel.focus.right", "Фокус вправо"),
+            row("panel.focus.up", "Фокус вверх"),
+            row("panel.move.down", "В зону: снизу"),
+            row("panel.move.left", "В зону: слева"),
+            row("panel.move.right", "В зону: справа"),
+            row("panel.move.up", "В зону: центр"),
+            row("panel.move_part.next", "В соседнюю часть"),
+            row("ui.appearance.cycle", "Сменить тему"),
+            row("workbench.new", "Новая рабочая область"),
+            row(
+                "workbench.switcher",
+                "Переключить проект или рабочую область",
+            ),
+            row("workspace.popover", "Переключить воркспейс"),
+            split("row", "Разделить зону: части рядом"),
+            split("stack", "Разделить зону: части одна над другой"),
+        ];
+        let mut opens = Vec::new();
+        opens.extend(open("terminal", "Открыть: Терминал"));
+        opens.extend(open("navigator", "Открыть: Навигатор"));
+        opens.extend(open("projects", "Открыть: Все проекты"));
+        opens.extend(open("settings", "Открыть: Настройки"));
+        opens.extend(open("demo-list", "Открыть: Демо: список"));
+        opens.extend(open("demo-native", "Открыть: Демо: поле"));
+        expected.extend(opens);
+        expected.push(row("demo-native.set", "Применить поле"));
+        assert_eq!(titled, expected);
     }
 }

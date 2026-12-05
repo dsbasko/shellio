@@ -43,6 +43,7 @@ pub mod scene;
 pub mod search;
 pub mod settings_service;
 pub mod switcher;
+pub mod targets;
 pub mod which_titles;
 pub mod workbench_form;
 pub mod workspace_form;

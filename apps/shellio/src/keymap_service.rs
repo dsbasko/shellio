@@ -335,35 +335,12 @@ impl Actions {
         }
     }
 
-    /// Входит ли цель в таблицу целей редактора: действие хоста или открытие панели реестра без
-    /// `args`, `layout.split` по оси. Без строки остаются действия по номеру, действия с `args` от
-    /// панели-источника, действия плагинов и служебные записи настроек и keymap.
+    /// Входит ли цель в общую таблицу целей ([`crate::targets`]): строка действия хоста с теми же
+    /// `args` или открытие панели плагина реестра без `args`.
     pub fn editable(&self, action: &str, args: Option<&Value>) -> bool {
-        if let Some(plugin) = action.strip_prefix(PANEL_OPEN) {
-            return args.is_none() && self.registry.iter().any(|p| p.id().as_str() == plugin);
-        }
-        if UNTITLED.contains(&action) {
-            return false;
-        }
-        match HOST_ACTIONS.iter().find(|(name, _)| *name == action) {
-            Some((_, HostArgs::None | HostArgs::FilterText)) => args.is_none(),
-            Some((_, HostArgs::SplitAxis)) => {
-                args.and_then(|args| args.as_object()).is_some_and(|args| {
-                    args.len() == 1
-                        && matches!(
-                            args.get("axis").and_then(Value::as_str),
-                            Some("row" | "stack")
-                        )
-                })
-            }
-            Some(_) | None => false,
-        }
+        crate::targets::find(&self.registry, action, args).is_some()
     }
 }
-
-/// Действия хоста без строки редактора (решение планирования «Что в редактор не входит»).
-/// `settings.set`, `keymap.bind` и `keymap.unbind` исключает обязательность их `args`.
-const UNTITLED: [&str; 2] = ["keymap.reload", "settings.reload"];
 
 /// Содержимое `keymap.toml`: текст, отсутствие файла или причина, по которой он не прочитан.
 fn read(path: &Path) -> Result<Option<String>, String> {
@@ -1627,6 +1604,33 @@ mod tests {
             ("demo-list.back", None),
         ] {
             assert!(!editable(action, args.clone()), "{action} {args:?}");
+        }
+    }
+
+    /// Таблица целей совпадает с временным правилом задачи 4: действие хоста без `args` с правилом
+    /// `None` или `FilterText`, кроме перечитывания настроек и keymap, `layout.split` по оси,
+    /// открытие панели реестра без `args`.
+    #[test]
+    fn shared_table_keeps_the_editor_targets_of_the_interim_rule() {
+        let actions = actions();
+        for (name, rule) in HOST_ACTIONS {
+            let titled = actions.editable(name, None);
+            assert_eq!(
+                titled,
+                matches!(rule, HostArgs::None | HostArgs::FilterText)
+                    && !["keymap.reload", "settings.reload"].contains(&name),
+                "{name}"
+            );
+            for axis in ["row", "stack"] {
+                let split = actions.editable(name, Some(&json!({ "axis": axis })));
+                assert_eq!(split, rule == HostArgs::SplitAxis, "{name} {axis}");
+            }
+        }
+        let registry = crate::plugins::registry().unwrap();
+        for plugin in registry.iter() {
+            let open = format!("{PANEL_OPEN}{}", plugin.id().as_str());
+            assert!(actions.editable(&open, None), "{open}");
+            assert!(!actions.editable(&open, Some(&json!({}))), "{open}");
         }
     }
 

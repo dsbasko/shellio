@@ -27,25 +27,6 @@ pub struct Facts<'a> {
     pub resolve: &'a dyn Fn(&str) -> Option<Value>,
 }
 
-/// Действия хоста с названием палитры по командам прототипа и в их порядке (`commands.js:40`–`:143`).
-/// Фокус, перенос в зону, размеры, вкладки и `mode.input` в палитре не показываются.
-const TITLED: [(&str, Option<&str>, &str); 10] = [
-    ("layout.split", Some("row"), "Разделить зону: части рядом"),
-    (
-        "layout.split",
-        Some("stack"),
-        "Разделить зону: части одна над другой",
-    ),
-    (PART_NEXT, None, "В соседнюю часть"),
-    ("panel.close", None, "Закрыть панель"),
-    ("layout.only", None, "Только эта панель"),
-    ("layout.equal", None, "Выровнять размеры"),
-    ("layout.zoom", None, "Развернуть панель"),
-    ("ui.appearance.cycle", None, "Сменить тему"),
-    ("app.quit", None, "Выйти из shellio"),
-    ("mode.toggle", None, "Переключить режим"),
-];
-
 const PANEL_OPEN: &str = "panel.open.";
 
 const SPLIT: &str = "layout.split";
@@ -270,7 +251,9 @@ fn pinned(facts: &Facts<'_>) -> Vec<Candidate> {
     pinned
 }
 
-/// Действия хоста с названием: строка деления остаётся обеих осей, выбор оси за моделью.
+/// Действия хоста с признаком показа в палитре из общей таблицы ([`crate::targets`]) в её порядке:
+/// строка деления остаётся обеих осей, выбор оси за моделью. Фокус, перенос в зону, размеры,
+/// вкладки и `mode.input` признака не несут.
 fn titled(facts: &Facts<'_>) -> Vec<Candidate> {
     let bench = bench(facts);
     let location = location(facts);
@@ -280,18 +263,17 @@ fn titled(facts: &Facts<'_>) -> Vec<Candidate> {
             Location::Navigator => false,
             Location::Part { zone, .. } => bench.layout.zones.get(zone).parts.len() > 1,
         });
-    TITLED
-        .iter()
-        .filter(|(action, ..)| *action != PART_NEXT || neighbor)
-        .map(|(action, axis, title)| {
-            let (id, args) = match axis {
+    crate::targets::palette_rows()
+        .filter(|row| row.action != PART_NEXT || neighbor)
+        .map(|row| {
+            let (id, args) = match row.axis {
                 Some(axis) => (
-                    format!("{action}.{axis}"),
+                    format!("{}.{axis}", row.action),
                     Args::Fixed(json!({ "axis": axis })),
                 ),
-                None => ((*action).to_owned(), Args::None),
+                None => (row.action.to_owned(), Args::None),
             };
-            candidate(&id, (*title).to_owned(), String::new(), action, args)
+            candidate(&id, row.title.to_owned(), String::new(), row.action, args)
         })
         .collect()
 }
@@ -670,7 +652,13 @@ mod tests {
             .parts
             .push(Part::single(field, SHARE_TOTAL));
         let pair = source_of(&fixture, terminal);
-        let ids: Vec<_> = pair.commands.iter().map(|row| row.id.as_str()).collect();
+        // Строки закреплённых id модель отбрасывает: порядок видимых строк — без них.
+        let ids: Vec<_> = pair
+            .commands
+            .iter()
+            .map(|row| row.id.as_str())
+            .filter(|id| !pair.pinned.iter().any(|pinned| pinned.id == *id))
+            .collect();
         assert_eq!(
             ids[..4],
             [
@@ -721,5 +709,144 @@ mod tests {
         assert_eq!(split_axis(part(Zone::Bottom)), Some(Axis::Row));
         assert_eq!(split_axis(Location::Navigator), None);
         assert_eq!(zone_name(part(Zone::Bottom)), "низ");
+    }
+
+    /// Видимый состав палитры до общей таблицы: строки модели и команды провайдера не меняются.
+    #[test]
+    fn visible_rows_stay_as_before_the_shared_table() {
+        use shellio_core::{Panel, PluginId, Title, UnixMillis, layout_metrics};
+        use shellio_layout::{Part, SHARE_TOTAL};
+
+        use crate::scene::tests::{SMALL, fixture, id, layout_mut, registry};
+
+        let registry = registry();
+        let mut fixture = fixture();
+        let keymap = Keymap::defaults(&[]).unwrap();
+        let visible = |fixture: &crate::scene::tests::Fixture, panel, mode| {
+            let scene = Scene::of(&fixture.state, &registry, SMALL, layout_metrics());
+            let facts = Facts {
+                scene: Some(&scene),
+                registry: &registry,
+                panel,
+                mode,
+                dark: false,
+                resolve: &|_| None,
+            };
+            let source = lists(&facts).into_source();
+            let rows: Vec<String> =
+                shellio_keymap::Palette::new(&source, &keymap, "", shellio_keymap::Category::All)
+                    .rows()
+                    .iter()
+                    .map(|row| {
+                        format!(
+                            "{}|{}|{}|{}",
+                            row.id,
+                            row.title,
+                            row.keys.as_deref().unwrap_or("-"),
+                            row.action
+                        )
+                    })
+                    .collect();
+            let commands: Vec<String> = search_commands(&facts)
+                .into_iter()
+                .map(|command| command.id)
+                .collect();
+            (rows, commands)
+        };
+        let opens = |terminal: &str| {
+            [
+                format!("panel.open.terminal|Открыть: Терминал|{terminal}|panel.open.terminal"),
+                "panel.open.navigator|Открыть: Навигатор|-|panel.open.navigator".to_owned(),
+                "panel.open.projects|Открыть: Все проекты|-|panel.open.projects".to_owned(),
+                "panel.open.settings|Открыть: Настройки|Cmd-,|panel.open.settings".to_owned(),
+                "panel.open.demo-list|Открыть: Демо: список|-|panel.open.demo-list".to_owned(),
+                "panel.open.demo-native|Открыть: Демо: поле|-|panel.open.demo-native".to_owned(),
+            ]
+        };
+        let pinned = |mode: &str| {
+            [
+                format!("mode.toggle|{mode}|Ctrl-\\|mode.toggle"),
+                "ui.appearance.cycle|Тёмная тема|Cmd-Alt-t|ui.appearance.dark".to_owned(),
+                "layout.toggle.navigator|Скрыть навигацию|Cmd-0|layout.toggle.navigator".to_owned(),
+                "layout.toggle.bottom|Скрыть нижнюю зону|Cmd-j|layout.toggle.bottom".to_owned(),
+                "layout.toggle.side|Скрыть правую зону|Cmd-Alt-0|layout.toggle.side".to_owned(),
+            ]
+        };
+        let strings = |rows: &[&str]| rows.iter().map(|row| (*row).to_owned()).collect::<Vec<_>>();
+        let ids = |rows: &[String]| {
+            rows.iter()
+                .filter(|row| !row.starts_with("panel.open.") && !row.starts_with("panel:"))
+                .map(|row| row.split('|').next().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        let terminal = fixture.terminal;
+        let (rows, commands) = visible(&fixture, Some(terminal), Mode::Navigation);
+        let expected = [
+            pinned("Режим «Ввод»").to_vec(),
+            strings(&[
+                "layout.split.row|Разделить зону: части рядом|Ctrl-w v|layout.split",
+                "panel.close|Закрыть панель|Ctrl-w q|panel.close",
+                "layout.only|Только эта панель|Ctrl-w o|layout.only",
+                "layout.equal|Выровнять размеры|Ctrl-w =|layout.equal",
+                "layout.zoom|Развернуть панель|Ctrl-w z|layout.zoom",
+                "app.quit|Выйти из shellio|Cmd-q|app.quit",
+            ]),
+            opens("Space t").to_vec(),
+        ]
+        .concat();
+        assert_eq!(rows, expected);
+        assert_eq!(commands, ids(&expected));
+
+        let (rows, commands) = visible(&fixture, None, Mode::Input);
+        let expected = [
+            pinned("Режим «Навигация»").to_vec(),
+            strings(&[
+                "panel.close|Закрыть панель|-|panel.close",
+                "layout.only|Только эта панель|-|layout.only",
+                "layout.equal|Выровнять размеры|-|layout.equal",
+                "layout.zoom|Развернуть панель|-|layout.zoom",
+                "app.quit|Выйти из shellio|Cmd-q|app.quit",
+            ]),
+            opens("-").to_vec(),
+        ]
+        .concat();
+        assert_eq!(rows, expected);
+        assert_eq!(commands, ids(&expected));
+
+        let field: PanelId = id(20);
+        fixture.state.panels.insert(
+            field,
+            Panel {
+                id: field,
+                workbench: fixture.workbench,
+                plugin: PluginId::new("demo-native").unwrap(),
+                title: Title::new("Демо: поле").unwrap(),
+                created_at: UnixMillis(0),
+            },
+        );
+        layout_mut(&mut fixture)
+            .zones
+            .center
+            .parts
+            .push(Part::single(field, SHARE_TOTAL));
+        let (rows, commands) = visible(&fixture, Some(terminal), Mode::Navigation);
+        let expected = [
+            pinned("Режим «Ввод»").to_vec(),
+            strings(&[
+                "layout.split.row|Разделить зону: части рядом|Ctrl-w v|layout.split",
+                "panel.move_part.next|В соседнюю часть|-|panel.move_part.next",
+                "panel.close|Закрыть панель|Ctrl-w q|panel.close",
+                "layout.only|Только эта панель|Ctrl-w o|layout.only",
+                "layout.equal|Выровнять размеры|Ctrl-w =|layout.equal",
+                "layout.zoom|Развернуть панель|Ctrl-w z|layout.zoom",
+                "app.quit|Выйти из shellio|Cmd-q|app.quit",
+                "panel:00000000-0000-0000-0000-000000000014|Демо: поле|-|panel.select",
+            ]),
+            opens("Space t").to_vec(),
+        ]
+        .concat();
+        assert_eq!(rows, expected);
+        assert_eq!(commands, ids(&expected));
     }
 }
