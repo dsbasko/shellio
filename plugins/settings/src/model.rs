@@ -24,6 +24,9 @@ pub const CURSOR: &str = "settings.cursor";
 pub const RECORD: &str = "settings.record";
 /// «Убрать привязку команды» под курсором раздела «Клавиши».
 pub const UNBIND: &str = "settings.unbind";
+/// Ввод в поле «Найти команду» раздела «Клавиши»: у панели нет получателя режима `Input`, и `i`
+/// раздела ставит ввод в поле этим действием.
+pub const FIND: &str = "settings.find";
 
 pub const MANIFEST: Manifest = Manifest {
     id: "settings",
@@ -62,6 +65,11 @@ pub const MANIFEST: Manifest = Manifest {
             args: "{}",
             title: "",
         },
+        CommandSpec {
+            name: FIND,
+            args: "{}",
+            title: "",
+        },
     ],
     keymap: &[
         KeyDefault {
@@ -71,6 +79,10 @@ pub const MANIFEST: Manifest = Manifest {
         KeyDefault {
             action: UNBIND,
             key: "x",
+        },
+        KeyDefault {
+            action: FIND,
+            key: "i",
         },
     ],
     list_keys: true,
@@ -545,6 +557,8 @@ pub enum Command {
     Record {},
     #[serde(rename = "settings.unbind")]
     Unbind {},
+    #[serde(rename = "settings.find")]
+    Find {},
 }
 
 /// Причина отказа: раздела нет среди показанных.
@@ -895,6 +909,13 @@ impl Notice {
     }
 }
 
+/// Действие раздела «Клавиши», которое исполняет вид: оно действует только на видимое содержимое
+/// раздела.
+#[must_use]
+pub fn keys_action(action: &str) -> bool {
+    KeyCommand::of(action).is_some() || action == FIND
+}
+
 /// Действие раздела «Клавиши» над строкой под курсором.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyCommand {
@@ -1175,8 +1196,7 @@ impl Model {
         layout: &Layout,
         command: KeyCommand,
     ) -> Option<KeyAsk> {
-        let visible = layout.columns.is_some() || state.area == Area::Content;
-        if !self.shows(SectionId::Keys) || state.section != SectionId::Keys || !visible {
+        if !self.keys_visible(state, layout) {
             return None;
         }
         let row = self.current(state, facts, filter)?;
@@ -1194,6 +1214,14 @@ impl Model {
             },
             title: row.title,
         })
+    }
+
+    /// Содержимое раздела «Клавиши» показано: раздел есть, курсор в нём, и содержимое видно —
+    /// колонками или вглубь из содержимого (прототип: `inSection`).
+    #[must_use]
+    pub fn keys_visible(&self, state: &State, layout: &Layout) -> bool {
+        let visible = layout.columns.is_some() || state.area == Area::Content;
+        self.shows(SectionId::Keys) && state.section == SectionId::Keys && visible
     }
 
     fn shown(&self, section: SectionId) -> Result<SectionId, Refusal> {
@@ -1252,7 +1280,7 @@ impl PanelModel for Model {
                     query,
                 })
             }
-            Command::Record {} | Command::Unbind {} => Err(Refusal::new(
+            Command::Record {} | Command::Unbind {} | Command::Find {} => Err(Refusal::new(
                 "name",
                 VIEW_ACTION,
                 "действие исполняет вид панели: цель под курсором знает только он",
@@ -1301,9 +1329,10 @@ impl PanelModel for Model {
                 .iter()
                 .map(|spec| Reach {
                     action: spec.name,
-                    via: match KeyCommand::of(spec.name) {
-                        Some(_) if !content => Via::Drill,
-                        Some(_) | None => Via::Direct,
+                    via: if keys_action(spec.name) && !content {
+                        Via::Drill
+                    } else {
+                        Via::Direct
                     },
                 })
                 .collect(),

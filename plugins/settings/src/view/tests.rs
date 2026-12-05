@@ -2,15 +2,16 @@ use serde_json::json;
 use shellio_appkit::{ButtonKind, ItemControl, OverviewLines};
 use shellio_layout::Zone;
 use shellio_plugin_api::{
-    Intent, KeymapProjection, PanelModel, SETTING_CROSS_ATTENTION, SETTING_THEME,
-    SettingsProjection, ThemeView, ZonesProjection,
+    EditorRowView, Intent, KeySourceView, KeymapProjection, PanelModel, SETTING_CROSS_ATTENTION,
+    SETTING_THEME, SettingsProjection, SlotKeyView, SlotKeysView, SlotView, ThemeView,
+    ZonesProjection,
 };
 use shellio_plugin_view::check_intents;
 
 use super::*;
 use crate::model::{
-    COLUMNS_FROM, CONTENT_REGION, RowId, RowKey, SECTIONS_COLUMN, SECTIONS_COLUMN_WIDE,
-    SECTIONS_REGION,
+    COLUMNS_FROM, CONTENT_REGION, RECORD, RowId, RowKey, SECTIONS_COLUMN, SECTIONS_COLUMN_WIDE,
+    SECTIONS_REGION, Target, UNBIND,
 };
 
 const LINES: OverviewLines = OverviewLines {
@@ -804,4 +805,375 @@ fn row_intent_waits_for_the_cursor_outcome() {
 #[test]
 fn factory_names_the_plugin() {
     assert_eq!(factory().plugin(), "settings");
+}
+
+/// Модель с открытым разделом «Клавиши».
+const KEYS: Model = Model {
+    appearance: true,
+    keys: true,
+};
+
+fn editor_row(
+    action: &str,
+    title: &str,
+    group: Option<&str>,
+    navigation: &[&str],
+) -> EditorRowView {
+    EditorRowView {
+        action: action.to_owned(),
+        args: None,
+        title: title.to_owned(),
+        group: group.map(str::to_owned),
+        icon: String::new(),
+        slots: vec![SlotKeysView {
+            slot: SlotView::Navigation,
+            keys: navigation
+                .iter()
+                .map(|sequence| SlotKeyView {
+                    sequence: (*sequence).to_owned(),
+                    source: KeySourceView::Default,
+                })
+                .collect(),
+        }],
+    }
+}
+
+/// Строки редактора: цель с двумя клавишами и цель без клавиш.
+fn keymap(version: u64) -> KeymapProjection {
+    KeymapProjection {
+        version,
+        rows: vec![
+            editor_row(
+                "palette.open",
+                "Палитра команд",
+                None,
+                &["Space Space", "Ctrl-p"],
+            ),
+            editor_row("layout.zoom", "Развернуть панель", Some("Раскладка"), &[]),
+        ],
+    }
+}
+
+fn keys_screen(state: State) -> Screen {
+    Screen::new(
+        KEYS,
+        state,
+        Facts {
+            keymap: keymap(7),
+            ..facts()
+        },
+    )
+}
+
+/// Высоты с полем и баннером, которые вид меряет сам.
+fn measured(face: &Face) -> Heights {
+    Heights {
+        field: 32.0,
+        banner: 50.0,
+        ..Heights::of(LINES, face)
+    }
+}
+
+fn target(action: &str) -> Option<RowKey> {
+    Some(RowKey::Target(Target {
+        action: action.to_owned(),
+        args: None,
+    }))
+}
+
+#[test]
+fn keys_section_puts_the_query_block_over_its_rows_and_the_banner_over_the_block() {
+    let at = geometry(Zone::Center, 900.0, 600.0);
+    let mut s = keys_screen(State::content(SectionId::Keys));
+    let face = face_at(&s, &at);
+    assert!(face.query());
+    assert_eq!(face.banner_state(), None);
+    let heights = measured(&face);
+    assert_eq!(
+        heights.query_block(),
+        2.0 * QUERY_PAD + QUERY_LABEL_TOP + LINES.body + 32.0 + QUERY_LABEL_BOTTOM
+    );
+    let placed = frames(&face, heights, at.width, at.height);
+    let x = SECTIONS_COLUMN + DIVIDER;
+    let label = placed.query_label.unwrap();
+    assert_eq!(
+        label,
+        Frame::new(
+            x + QUERY_PAD,
+            CONTEXT_HEIGHT + QUERY_PAD + QUERY_LABEL_TOP,
+            at.width - x - 2.0 * QUERY_PAD,
+            LINES.body
+        )
+    );
+    let field = placed.query_field.unwrap();
+    assert_eq!((field.x, field.y), (label.x, label.y + label.height));
+    assert_eq!((field.width, field.height), (label.width, 32.0));
+    let list = placed.content.unwrap();
+    assert_eq!(list.y, CONTEXT_HEIGHT + heights.query_block());
+    assert_eq!(list.y + list.height, at.height);
+    assert_eq!(placed.banner, None);
+
+    // Сообщение раздела ставит баннер под строкой раздела, блок поля и строки — под ним.
+    s.saved("Команда «Палитра команд»: Cmd-p. Привязка уже действует.");
+    let face = face_at(&s, &at);
+    let banner = face.banner_state().unwrap();
+    assert_eq!(
+        (banner.tone, banner.title.as_str(), banner.text.as_deref()),
+        (
+            BannerTone::Ok,
+            NOTICE_TITLE,
+            Some("Команда «Палитра команд»: Cmd-p. Привязка уже действует.")
+        )
+    );
+    assert_eq!(banner.actions[0].id, DISMISS_BUTTON);
+    assert_eq!(banner.actions[0].title, NOTICE_DISMISS);
+    let placed = frames(&face, heights, at.width, at.height);
+    assert_eq!(
+        placed.banner,
+        Some(Frame::new(x, CONTEXT_HEIGHT, at.width - x, 50.0))
+    );
+    assert_eq!(
+        placed.query_label.unwrap().y,
+        CONTEXT_HEIGHT + 50.0 + QUERY_PAD + QUERY_LABEL_TOP
+    );
+    assert_eq!(
+        placed.content.unwrap().y,
+        CONTEXT_HEIGHT + 50.0 + heights.query_block()
+    );
+
+    // Пустая выдача запроса стоит под полем, а не под строкой раздела.
+    let mut s = keys_screen(State::content(SectionId::Keys));
+    s.find("zzzz");
+    let face = face_at(&s, &at);
+    assert!(face.rows.is_empty());
+    let placed = frames(&face, measured(&face), at.width, at.height);
+    assert_eq!(placed.content, None);
+    assert_eq!(
+        placed.content_empty.unwrap().y,
+        CONTEXT_HEIGHT + measured(&face).query_block()
+    );
+    assert_eq!(
+        placed.query_field.map(|field| field.width > 0.0),
+        Some(true)
+    );
+}
+
+#[test]
+fn query_block_follows_the_visible_content_of_the_keys_section_only() {
+    let side = geometry(Zone::Left, 320.0, 600.0);
+    // Вглубь из списка разделов содержимого не видно: ни поля, ни баннера.
+    let mut s = keys_screen(State::list(SectionId::Keys));
+    s.saved("Сохранено.");
+    let face = face_at(&s, &side);
+    assert!(!face.query());
+    assert_eq!(face.banner_state(), None);
+    let placed = frames(&face, measured(&face), side.width, side.height);
+    assert_eq!(
+        (placed.query_label, placed.query_field, placed.banner),
+        (None, None, None)
+    );
+    // Вглубь из содержимого — во всю ширину.
+    let s = keys_screen(State::content(SectionId::Keys));
+    let face = face_at(&s, &side);
+    let placed = frames(&face, measured(&face), side.width, side.height);
+    assert_eq!(
+        placed.query_field.map(|field| (field.x, field.width)),
+        Some((QUERY_PAD, side.width - 2.0 * QUERY_PAD))
+    );
+    // Другие разделы поля не показывают.
+    let s = keys_screen(content(SectionId::General, RowId::Cross));
+    let face = face_at(&s, &geometry(Zone::Center, 900.0, 600.0));
+    assert!(!face.query());
+    let placed = frames(&face, measured(&face), 900.0, 600.0);
+    assert_eq!(placed.content.unwrap().y, CONTEXT_HEIGHT);
+}
+
+#[test]
+fn key_rows_carry_their_badges_or_unbound_and_the_field_shows_the_query() {
+    let mut s = keys_screen(State::content(SectionId::Keys));
+    s.find("Палитра");
+    let face = face_at(&s, &geometry(Zone::Center, 900.0, 600.0));
+    assert_eq!(
+        face.field_state(),
+        TextFieldState {
+            value: "Палитра".to_owned(),
+            placeholder: QUERY_PLACEHOLDER.to_owned(),
+            editable: true,
+        }
+    );
+    let s = keys_screen(State::content(SectionId::Keys));
+    let rows = face_at(&s, &geometry(Zone::Center, 900.0, 600.0))
+        .content_state()
+        .rows;
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.id.as_str(), row.keys.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "palette.open",
+                Some(ItemKeys::Bound(vec![
+                    vec!["Space".to_owned(), "Space".to_owned()],
+                    vec!["Ctrl-p".to_owned()],
+                ]))
+            ),
+            ("layout.zoom", Some(ItemKeys::Unbound)),
+        ]
+    );
+    assert_eq!(rows[1].sub.as_deref(), Some("Раскладка"));
+    assert_eq!(rows[0].sub.as_deref(), Some("palette.open"));
+    // У строк других разделов плашек нет.
+    let general = keys_screen(content(SectionId::General, RowId::Cross));
+    let rows = face_at(&general, &geometry(Zone::Center, 900.0, 600.0))
+        .content_state()
+        .rows;
+    assert!(rows.iter().all(|row| row.keys.is_none()));
+}
+
+#[test]
+fn field_input_writes_the_query_and_only_reset_clears_it() {
+    let mut s = keys_screen(State::content(SectionId::Keys));
+    assert_eq!(
+        s.find("zoom"),
+        [cursor(
+            CURSOR,
+            json!({"section": "keys", "area": "content", "query": "zoom"})
+        )]
+    );
+    assert!(s.find("zoom").is_empty(), "тот же запрос не пишется");
+    assert_eq!(s.shown.cursor().query, "zoom");
+    // Открытие раздела и строка фильтра хоста запрос не снимают.
+    s.intent(&filter("раз"), 1);
+    s.clear_filter();
+    assert_eq!(s.shown.cursor().query, "zoom");
+    // «Сбросить фильтр» снимает и фильтр, и запрос.
+    s.intent(&filter("раз"), 1);
+    assert_eq!(
+        s.reset_filter(),
+        [cursor(
+            CURSOR,
+            json!({"section": "keys", "area": "content"})
+        )]
+    );
+    assert_eq!(
+        (s.filter.as_str(), s.shown.cursor().query.as_str()),
+        ("", "")
+    );
+    assert!(s.reset_filter().is_empty());
+    // Вне раздела «Клавиши» поля нет: ввод ничего не пишет.
+    let mut general = keys_screen(content(SectionId::General, RowId::Cross));
+    assert!(general.find("x").is_empty());
+}
+
+#[test]
+fn keys_actions_act_on_the_visible_row_of_the_keys_section() {
+    let wide = model::layout(&geometry(Zone::Center, 900.0, 600.0));
+    let side = model::layout(&geometry(Zone::Left, 320.0, 600.0));
+    let mut s = keys_screen(State::content(SectionId::Keys));
+    // Курсор без строки — первая показанная строка.
+    assert_eq!(
+        s.key(RECORD, Some(&wide)),
+        Some(Keyed::Record(PanelRequest::Intent {
+            intent: Intent::KeymapRecord,
+            args: json!({"action": "palette.open"}),
+        }))
+    );
+    s.intent(&list(ListMove::Down), 1);
+    assert_eq!(s.shown.cursor().row, target("layout.zoom"));
+    assert_eq!(
+        s.key(UNBIND, Some(&side)),
+        Some(Keyed::Unbind {
+            request: PanelRequest::Intent {
+                intent: Intent::KeymapUnbind,
+                args: json!({"action": "layout.zoom"}),
+            },
+            title: "Развернуть панель".to_owned(),
+        })
+    );
+    assert_eq!(s.key(model::FIND, Some(&side)), Some(Keyed::Find));
+    // Чужие действия — не дело вида, до показа тела раздел не видно.
+    assert_eq!(s.key(CURSOR, Some(&wide)), None);
+    assert_eq!(s.key(RECORD, None), Some(Keyed::NotApplicable));
+    // Список разделов вглубь, другой раздел и пустая выдача — не к строке.
+    let listed = keys_screen(State::list(SectionId::Keys));
+    for action in [RECORD, UNBIND, model::FIND] {
+        assert_eq!(listed.key(action, Some(&side)), Some(Keyed::NotApplicable));
+        assert_eq!(
+            keys_screen(content(SectionId::General, RowId::Cross)).key(action, Some(&wide)),
+            Some(Keyed::NotApplicable)
+        );
+    }
+    assert_eq!(
+        listed
+            .key(RECORD, Some(&wide))
+            .map(|keyed| matches!(keyed, Keyed::Record(_))),
+        Some(true)
+    );
+    s.find("zzzz");
+    assert_eq!(s.key(UNBIND, Some(&wide)), Some(Keyed::NotApplicable));
+    assert_eq!(s.key(model::FIND, Some(&wide)), Some(Keyed::Find));
+    // Скрытый раздел ничего не исполняет.
+    let hidden = Screen::new(Model::SHIPPED, State::list(SectionId::General), facts());
+    assert_eq!(
+        hidden.key(model::FIND, Some(&wide)),
+        Some(Keyed::NotApplicable)
+    );
+}
+
+#[test]
+fn notice_shows_the_outcome_and_leaves_with_the_next_table_the_section_and_close() {
+    let at = geometry(Zone::Center, 900.0, 600.0);
+    let mut s = keys_screen(State::content(SectionId::Keys));
+    s.unbound("Развернуть панель");
+    assert_eq!(
+        face_at(&s, &at).notice.as_deref(),
+        Some("Привязка команды «Развернуть панель» снята.")
+    );
+    // Повтор того же снимка тело не будит и сообщение не снимает.
+    assert!(!s.set_keymap(&keymap(7)));
+    assert!(face_at(&s, &at).notice.is_some());
+    // Другая таблица снимает.
+    assert!(s.set_keymap(&keymap(8)));
+    assert_eq!(face_at(&s, &at).notice, None);
+    // «Закрыть».
+    s.saved("Сохранено.");
+    s.dismiss();
+    assert_eq!(face_at(&s, &at).notice, None);
+    // Уход курсора тела из раздела снимает сообщение.
+    s.saved("Сохранено.");
+    s.press_section("general");
+    assert_eq!(face_at(&s, &at).notice, None, "вне раздела баннера нет");
+    s.settle_notice();
+    s.press_section("keys");
+    assert_eq!(face_at(&s, &at).notice, None, "сообщение не возвращается");
+    // Ввод в поле и движение курсора сообщение не снимают.
+    s.saved("Сохранено.");
+    s.find("p");
+    s.intent(&list(ListMove::Down), 1);
+    s.settle_notice();
+    assert!(face_at(&s, &at).notice.is_some());
+}
+
+#[test]
+fn direct_request_takes_the_place_of_the_cursor_outcome_and_holds_the_asks() {
+    let mut outbox = Outbox::default();
+    assert!(!outbox.direct(), "без записи курсора вытеснять нечего");
+    let ask = intent(Intent::KeymapRecord, json!({"action": "palette.open"}));
+    assert_eq!(
+        outbox.post(ask.clone()),
+        None,
+        "намерение ждёт исхода снятия"
+    );
+    let Out::Ask(held) = ask.clone() else {
+        unreachable!("намерение строки")
+    };
+    assert_eq!(outbox.settle(), std::slice::from_ref(&held));
+
+    // `j`, затем `x`: снятие вытесняет исход записи курсора, намерения ждут уже его исхода.
+    let write = cursor(CURSOR, json!({"section": "keys", "area": "content"}));
+    assert_eq!(outbox.post(write.clone()), Some(write));
+    assert!(outbox.direct());
+    assert_eq!(outbox.post(ask), None);
+    assert_eq!(outbox.settle(), [held]);
+    assert!(!outbox.direct());
 }

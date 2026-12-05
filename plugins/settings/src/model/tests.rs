@@ -113,16 +113,17 @@ fn manifest_is_one_per_app_in_the_center_with_host_lists_and_filter() {
     assert_eq!(MANIFEST.state_version, 1);
     const { assert!(MANIFEST.builtin) };
     let names: Vec<&str> = MANIFEST.commands.iter().map(|spec| spec.name).collect();
-    assert_eq!(names, [SECTION, BACK, CURSOR, RECORD, UNBIND]);
+    assert_eq!(names, [SECTION, BACK, CURSOR, RECORD, UNBIND, FIND]);
     // Названий нет: в палитру и which-key действия не входят. Движения — клавиши списка хоста,
-    // запись и снятие привязки — `r` и `x` прототипа (`settings.js:304`–`:305`).
+    // запись и снятие привязки — `r` и `x` прототипа (`settings.js:304`–`:305`), ввод в поле
+    // «Найти команду» — `i`: получателя режима `Input` у панели нет.
     assert!(MANIFEST.commands.iter().all(|spec| spec.title.is_empty()));
     let keys: Vec<(&str, &str)> = MANIFEST
         .keymap
         .iter()
         .map(|key| (key.action, key.key))
         .collect();
-    assert_eq!(keys, [(RECORD, "r"), (UNBIND, "x")]);
+    assert_eq!(keys, [(RECORD, "r"), (UNBIND, "x"), (FIND, "i")]);
 }
 
 #[test]
@@ -304,6 +305,7 @@ fn unknown_actions_and_loose_args_are_refused() {
         ),
         (RECORD, Some(json!({"action": "palette.open"}))),
         (UNBIND, Some(json!({"row": 1}))),
+        (FIND, Some(json!({"query": "x"}))),
     ] {
         let refusal = model.command(&current, name, args.clone()).unwrap_err();
         assert_eq!(refusal.reason, Refusal::ARGS_INVALID, "{name} {args:?}");
@@ -966,6 +968,7 @@ fn every_zone_and_size_class_gets_the_variant_of_the_table() {
                         (CURSOR, Via::Direct),
                         (RECORD, row),
                         (UNBIND, row),
+                        (FIND, row),
                     ]
                 );
             }
@@ -1537,9 +1540,12 @@ fn record_and_unbind_ask_for_the_row_under_the_cursor_only_in_the_keys_section()
     assert_eq!(KeyCommand::of(RECORD), Some(KeyCommand::Record));
     assert_eq!(KeyCommand::of(UNBIND), Some(KeyCommand::Unbind));
     assert_eq!(KeyCommand::of(CURSOR), None);
-    // Данным панели действия не адресованы: цель знает только вид.
+    assert_eq!(KeyCommand::of(FIND), None);
+    assert!([RECORD, UNBIND, FIND].into_iter().all(keys_action));
+    assert!(![SECTION, BACK, CURSOR].into_iter().any(keys_action));
+    // Данным панели действия не адресованы: цель и поле знает только вид.
     let current = text(&keys);
-    for name in [RECORD, UNBIND] {
+    for name in [RECORD, UNBIND, FIND] {
         let refusal = DynModel::new(OPEN)
             .command(&current, name, None)
             .unwrap_err();

@@ -248,6 +248,10 @@ pub const TEMPLATES: &[&str] = &[
     "zone.{zone}.part.{n}.body.banner.text",
     "zone.{zone}.part.{n}.body.banner.action.{n}",
     "zone.{zone}.part.{n}.body.banner.action.{n}.label",
+    // Поле над строками тела (`.form-l` с `.field`, «Найти команду» раздела «Клавиши»): подпись и
+    // поле.
+    "zone.{zone}.part.{n}.body.form.label",
+    "zone.{zone}.part.{n}.body.form.field",
     // Обзор проекта в центре: название с плашкой и кнопкой, поле имени, строка под названием,
     // линии колонок, заметки и части строк; заголовки и строки — счёт списка выше, сквозной через
     // колонки.
@@ -561,6 +565,22 @@ mod tests {
         ] {
             assert!(!overlay_plate(key), "{key}");
         }
+    }
+
+    #[test]
+    fn keys_section_of_the_settings_body_keys_its_field_banner_and_row_badges() {
+        for key in [
+            "zone.center.part.1.body.form.label",
+            "zone.left.part.2.body.form.field",
+            "zone.center.part.1.body.banner",
+            "zone.center.part.1.body.banner.action.1.label",
+            "zone.bottom.part.1.body.row.4.key",
+            "zone.bottom.part.1.body.row.4.key.2",
+            "zone.center.part.1.body.row.5.trail",
+        ] {
+            assert!(template_of(key).is_some(), "{key}");
+        }
+        assert_eq!(template_of("zone.center.part.1.body.form"), None);
     }
 
     #[test]

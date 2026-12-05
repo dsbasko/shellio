@@ -553,14 +553,32 @@
 **Files:**
 - Modify: `plugins/settings/src/view.rs`
 
-- [ ] вид раздела: поле «Найти команду», список строк с плашками клавиш, баннер, пустая выдача; три представления панели
-- [ ] ввод: `i` и `Esc` у поля, `Enter`, `l`, `r`, `x` на строке, намерения записи и снятия; `inspect_keyed` с ключами раздела
-- [ ] тесты раскладки, намерений и узлов чтения
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-appkit"`
+- [x] вид раздела: поле «Найти команду», список строк с плашками клавиш, баннер, пустая выдача; три представления панели — `Face::query`, `Face::banner_state`, `Face::field_state`, `frames` (баннер, блок `.pad` с `.form-l` и полем, строки или пустая выдача под ним), `item_row` с `ItemKeys::of`; подпись `.form-l` — новый вид `CaptionKind::Label` в `crates/shellio-appkit/src/caption.rs`
+- [x] ввод: `i` и `Esc` у поля, `Enter`, `l`, `r`, `x` на строке, намерения записи и снятия; `inspect_keyed` с ключами раздела — `PluginView::key` через `Screen::key` → `Keyed`, снятие — `Shared::send_direct` с сообщением по `Answer::Done`, `PluginView::keymap` и `keymap_saved`, «Сбросить фильтр» снимает и запрос (`Screen::reset_filter`); ключи `banner`, `form.label`, `form.field`, плашки строк — `row.<n>.key[.<n>]` и `.trail` из `ItemList`
+- [x] тесты раскладки, намерений и узлов чтения — семь тестов вида, ключи раздела в таблице шаблонов `shellio-conformance`, подпись `.form-l` в тестах `caption.rs`
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-appkit"` вместе с `shellio` (контракт плагинов) и `shellio-conformance` (шаблоны `body.form.*`) — код 0, 1257 тестов
+- ⚠️ `i` — новое действие манифеста `settings.find` (клавиша `i` в `panel.settings`, отказ `view_action` у данных панели), а не `MANIFEST.input`: получатель режима `Input` есть только в разделе «Клавиши», а `focus_preferred` хост зовёт при каждом получении фокуса; поле само переводит панель во Ввод ([журнал](journal/20261203-keymap-editor.md#task-18))
+- ⚠️ `Enter` в поле поле не покидает, как в прототипе; `Esc` отдаёт ввод окну, запрос остаётся; `focus_preferred` пустой ([журнал](journal/20261203-keymap-editor.md#task-18))
+- ⚠️ Маршрут CLI `panel command <panel> settings.unbind` через вид требует нового пути хоста: вынесен в задачу ➕ 18.1 ([журнал](journal/20261203-keymap-editor.md#task-18))
+- ⚠️ Вне списка файлов: `plugins/settings/src/model.rs` (`FIND`, `keys_action`, `Model::keys_visible`) и тесты модели, `crates/shellio-appkit/src/caption.rs` (`CaptionKind::Label`, `caption_height` по `OverviewLines`), `crates/shellio-conformance/src/keys.rs` (`body.form.label`, `body.form.field`) ([журнал](journal/20261203-keymap-editor.md#task-18))
+
+### Task 18.1: ➕ Раздел «Клавиши» (этап 4): CLI действий вида
+
+Передача: вид исполняет `settings.record`, `settings.unbind` и `settings.find` в `PluginView::key` (`bodies::view_key`, путь клавиши `KeyAction::Plugin` в `window_ui::run_action_with`); `panel.command` из CLI идёт ядру и получает `view_action` от `Model::apply`, как у `projects` и `navigator`.
+
+**Files:**
+- Modify: `apps/shellio/src/`, `crates/shellio-control/src/`, `apps/shellioctl/src/` по выбору пути
+
+- [ ] `shellioctl panel command <panel> settings.unbind`, `settings.record` и `settings.find` исполняются видом панели тем же обработчиком, что клавиша: цель — строка под курсором тела; ответ — после исхода, у снятия — после применения снимка (правило «Ответ после применения»); без показанного тела — прежний отказ
+- [ ] если маршрут меняет провод — в этой же задаче версия протокола, эталоны провода и `apps/shellioctl/src/output.rs`
+- [ ] тесты маршрута: действие вида из CLI, отказ без тела, действия данных панели идут ядру как прежде
+- [ ] рубеж `make check-fast PKGS="shellio shellio-control shellioctl plugin-settings"`
+- Строки `docs/ux.md` о поле «Найти команду» и `i` — задача 19, когда раздел открывается.
 
 ### Task 19: Раздел «Клавиши» (этап 4): видимый срез центра
 
 Передача: `data-ck` строк раздела в прототипе — по правилу задачи 10: плашки `row.<n>.key` или `row.<n>.key.<n>` подряд через все слоты, часть справа с плашками без ключа (`trailCk: false`), «Не назначено» — текст `row.<n>.trail`; баннер — `body.banner` с `.icon`, `.title`, `.text`, `.action.<n>`.
+Поле в продукте: подпись `.form-l` — `body.form.label`, поле — `body.form.field`; поля блока — константы `QUERY_PAD`, `QUERY_LABEL_TOP`, `QUERY_LABEL_BOTTOM` в `plugins/settings/src/view.rs`, замер против паспорта — здесь. Открытие раздела — `Model::SHIPPED.keys = true`; `i` — `settings.find`.
 
 **Files:**
 - Modify: `plugins/settings/src/`, `prototype/js/plugins/settings.js`, `prototype/js/core/kit.js`, `prototype/js/core/commands.js`, `prototype/js/conformance.js`, `conformance/registry.toml`
