@@ -499,10 +499,24 @@ surface = "layout"
 scene = "p17"
 recipe = "settings-keys-search"
 
+[[state]]
+id = "settings-keys-left"
+step = "P1.8"
+surface = "layout"
+scene = "p17"
+recipe = "settings-keys-left"
+
+[[state]]
+id = "settings-keys-bottom"
+step = "P1.8"
+surface = "layout"
+scene = "p17"
+recipe = "settings-keys-bottom"
+
 # Исключения: таблицы «Исключения этого плана» планов prototype-conformance, conformance-closure, navigation-keymap и command-overlays.
 
 [[exception]]
-states = ["chrome-titlebar", "layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search"]
+states = ["chrome-titlebar", "layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search", "settings-keys-left", "settings-keys-bottom"]
 fields = ["frame", "radius", "fill"]
 adr = "ADR-0023"
 reason = "Кнопки окна системные: кадр, диаметр и заливку задаёт macOS"
@@ -510,7 +524,7 @@ reason = "Кнопки окна системные: кадр, диаметр и 
 keys = ["chrome.window.*"]
 
 [[exception]]
-states = ["chrome-titlebar", "layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search"]
+states = ["chrome-titlebar", "layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search", "settings-keys-left", "settings-keys-bottom"]
 fields = ["frame_x"]
 adr = "ADR-0023"
 reason = "Начало кнопки воркспейса следует за системными кнопками окна: 81 против 84"
@@ -557,7 +571,7 @@ reason = "Галерея компонентов P1.3: состояний гал�
 mode = "gallery"
 
 [[exception]]
-states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search"]
+states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search", "settings-keys-left", "settings-keys-bottom"]
 fields = ["all"]
 adr = "ADR-0037"
 reason = "Тела демо-плагинов P1.5 в прототипе пустые: сверяются плитка, строка вкладок, вуаль и заглушка"
@@ -566,7 +580,7 @@ plugin = "demo-*"
 body = "ready"
 
 [[exception]]
-states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search"]
+states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search", "settings-keys-left", "settings-keys-bottom"]
 fields = ["icon_name", "icon_mask"]
 adr = "ADR-0037"
 reason = "Значки вкладок демо-плагинов: имя и силуэт не сверяются, размер и место значка сверяются; с P1.6 демо-плагины рисуют значки набора P list и field"
@@ -575,7 +589,7 @@ plugin = "demo-*"
 keys = ["*.tabs.tab.*.icon"]
 
 [[exception]]
-states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search"]
+states = ["layout-default", "layout-all-zones", "layout-left-plate", "layout-split-right", "layout-split-center", "layout-split-bottom", "layout-zoom", "tabs-side", "tabs-center", "tabs-half", "tabs-wide", "layout-stub", "layout-empty-workbench", "menu-panel", "picker-new-part", "panel-filter", "status-mode-nav", "status-input-field", "palette-groups", "palette-tab-narrowed", "palette-no-results", "whichkey-leader", "whichkey-ctrlw", "hints-full", "hints-partial", "cmdline", "navigator-left", "navigator-filter", "navigator-unlisted-current", "navigator-removed-current", "navigator-right", "navigator-center", "navigator-bottom", "notification-list", "projects-center", "projects-center-compact", "projects-bulk", "projects-left", "projects-right", "projects-bottom", "ws-empty", "navigator-list-empty", "workspace-popover", "workspace-edit", "ws-300", "project-picker", "root-taken", "add-scan-results", "ws-move-block", "ws-cli-move", "project-forget", "workbench-switcher", "workbench-new", "palette-providers", "ws-other-wait", "ws-other-wait-on", "settings-center", "settings-appearance", "settings-filter-empty", "settings-left", "settings-left-content", "settings-right", "settings-bottom", "settings-keys", "settings-keys-search", "settings-keys-left", "settings-keys-bottom"]
 fields = ["all"]
 adr = "ADR-0037"
 reason = "Нейтральная карточка терминала P1.4: тело строит P2.2"
@@ -1061,7 +1075,7 @@ step = "P2.7"
 plugin = "settings"
 zone = "left"
 step = "P1.8"
-recipes = ["settings-left", "settings-left-content"]
+recipes = ["settings-left", "settings-left-content", "settings-keys-left"]
 
 [[assignment]]
 plugin = "settings"
@@ -1079,7 +1093,7 @@ recipes = ["settings-center", "settings-appearance", "settings-filter-empty", "s
 plugin = "settings"
 zone = "bottom"
 step = "P1.8"
-recipes = ["settings-bottom"]
+recipes = ["settings-bottom", "settings-keys-bottom"]
 
 # Якоря плашек (ADR-0037, правило «Якорь плашки»): кнопка, у которой открыта плашка без родителя в паспорте; отсчёт `x` плашки и её потомков — от якоря на обеих сторонах.
 

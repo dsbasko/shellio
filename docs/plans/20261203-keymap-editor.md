@@ -622,9 +622,11 @@
 - Modify: `plugins/settings/src/`, `conformance/registry.toml`
 - Create: `conformance/recipes/settings-keys-left.json`, `conformance/recipes/settings-keys-bottom.json`
 
-- [ ] состояния `settings-keys-left` и `settings-keys-bottom` с рецептами, назначения `settings` × левая и × низ дополнены; `make passports STATES="settings-keys-left settings-keys-bottom"`
-- [ ] дымовой прогон: рецепты исполняются на бандле до снимка
-- [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
+- [x] состояния `settings-keys-left` и `settings-keys-bottom` с рецептами, назначения `settings` × левая и × низ дополнены; `make passports STATES="settings-keys-left settings-keys-bottom"` — рецепты: шаги `settings-left` и `settings-bottom` и `j j l`; код 0, перенятые паспорта не менялись
+- [x] дымовой прогон: рецепты исполняются на бандле до снимка — постусловия выполнены, снимки четырёх ячеек обоих состояний сняты, «Клавиши» в обеих зонах подтверждены чтением `ui.inspect`; судья — 4 известных расхождения поля и состав строки у края зоны, передача задаче 23
+- [x] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"` — код 0, 173 теста
+- ⚠️ Состав у края зоны: `ItemList::inspect_keyed` отдаёт части частично видимой строки (`row.12.sub` слева, `row.6.icon|sub|key` внизу) видимыми, хотя они целиком за границей списка, а прототип их в паспорт не берёт; исправление в общем `ItemList` вне файлов задачи — задаче 23 ([журнал](journal/20261203-keymap-editor.md#task-21))
+- ⚠️ `plugins/settings/src/` правок не потребовал ([журнал](journal/20261203-keymap-editor.md#task-21))
 
 ### Task 22: Раздел «Клавиши» (этап 4): пункты `settings.sh`
 
@@ -641,6 +643,7 @@
 
 Передача: перенятый `fail` `conform-workbench-switcher` снят задачей 11 — пункт должен быть `pass`, его отказ — новое расхождение, а не перенятое.
 Передача задачи 19: `conform-settings-keys` на дымовом прогоне — 4 расхождения в ячейке по подписи и полю «Найти команду» (передача задачи 20, [журнал](journal/20261203-keymap-editor.md#task-19)).
+Передача задачи 21: `conform-settings-keys-left` и `-bottom` — те же 4 расхождения поля и состав строки у края зоны (`row.12.sub` слева, `row.6.icon|sub|key` внизу): `ItemList::inspect_keyed` отдаёт части целиком за границей списка видимыми ([журнал](journal/20261203-keymap-editor.md#task-21)).
 
 - [ ] `make check`
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2 и 4 и `conform-*` состояний `settings-keys`, `settings-keys-search`, `settings-keys-left`, `settings-keys-bottom` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче
