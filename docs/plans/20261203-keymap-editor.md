@@ -382,9 +382,10 @@
 **Files:**
 - Modify: `scripts/e2e/settings.sh`
 
-- [ ] переход Навигация → Ввод по Ctrl-\ (`mode.toggle`) в `bind-shared-exit` на панели с получателем `Input`
-- [ ] прогон `settings.sh`: все 14 пунктов записи `keymap.toml` `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+- [x] переход Навигация → Ввод по Ctrl-\ (`mode.toggle`) в `bind-shared-exit` на панели с получателем `Input` — «Демо: поле» (`demo-native`) в правой зоне
+- [x] прогон `settings.sh`: все 14 пунктов записи `keymap.toml` `pass`, 21 перенятый `pass`, код 0 ([журнал](journal/20261203-keymap-editor.md#task-71))
+- [x] рубеж `make check-fast PKGS="shellio-e2e"`
+- ⚠️ Свидетель — «Демо: поле»: в продуктовом реестре `input: true` объявляет только `demo-native`, у терминала и настроек получателя `Input` нет ([журнал](journal/20261203-keymap-editor.md#task-71))
 
 ### Task 8: Рубеж поверхности «Запись keymap.toml»
 

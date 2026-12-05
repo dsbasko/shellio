@@ -3324,15 +3324,19 @@ item_bind_shared_exit() {
     else
       failures+=("/ в панели: $WHY")
     fi
-    # У панели настроек нет получателя Input, mode.toggle в ней не действует: переход Навигация → Ввод — в терминале.
-    zone_panel "$dir" term right
-    zp="$ZP"
-    core_cmd "$profile" "$dir/term-focus" panel focus "$zp" --all || fatal "$item: panel focus: $WHY"
-    ui_cmd "$profile" "$dir/term-nav" ui mode navigation || fatal "$item: ui mode navigation: $WHY"
-    wait_read "$dir/term-mode" "фокус у терминала $zp в режиме navigation" "ui mode get" focus_on "$zp" || fatal "$item: $WHY"
+    # mode.toggle действует только у панели с получателем Input: у настроек и терминала его нет, у «Демо: поле» есть.
+    core_cmd "$profile" "$dir/field" panel open demo-native --workbench "$A1" --zone right --all ||
+      fatal "условие пункта: $WHY"
+    zp="$(jv "$dir/field.stdout" ok.value.panel 2>/dev/null || echo нет)"
+    [[ "$zp" != нет ]] || fatal "условие пункта: panel open demo-native не назвал панель"
+    core_cmd "$profile" "$dir/field-focus" panel focus "$zp" --all || fatal "$item: panel focus: $WHY"
+    ui_cmd "$profile" "$dir/field-nav" ui mode navigation || fatal "$item: ui mode navigation: $WHY"
+    wait_read "$dir/field-mode" "фокус у «Демо: поле» $zp в режиме navigation" "ui mode get" focus_on "$zp" || fatal "$item: $WHY"
+    [[ "$(jv "$dir/field-mode.stdout" ok.ui.mode.receiver 2>/dev/null || echo null)" != null ]] ||
+      fatal "условие пункта: у «Демо: поле» $zp нет получателя Input: $(oneline "$dir/field-mode.stdout")"
     # Переход в Навигацию взводит аккорд выхода: следующий Ctrl-\ вернул бы пару без действия. Ожидание снимает j.
-    press "$dir" disarm panel.focus.down "$K_J" || failures+=("j в терминале: $WHY")
-    wait_read "$dir/disarm-mode" "фокус у терминала $zp в режиме navigation" "ui mode get" focus_on "$zp" ||
+    press "$dir" disarm panel.focus.down "$K_J" || failures+=("j в «Демо: поле»: $WHY")
+    wait_read "$dir/disarm-mode" "фокус у «Демо: поле» $zp в режиме navigation" "ui mode get" focus_on "$zp" ||
       fatal "$item: $WHY"
     if press "$dir" toggle mode.toggle "$K_BACKSLASH" control; then
       [[ "$OUTCOME" == ok ]] || failures+=("Ctrl-\\ из Навигации: mode.toggle отказало: $OUTCOME")
@@ -3340,12 +3344,12 @@ item_bind_shared_exit() {
     else
       failures+=("Ctrl-\\ из Навигации: $WHY")
     fi
-    ui_cmd "$profile" "$dir/term-back" ui mode navigation || fatal "$item: ui mode navigation: $WHY"
+    ui_cmd "$profile" "$dir/field-back" ui mode navigation || fatal "$item: ui mode navigation: $WHY"
     close_panel "$dir" "$zp"
   fi
   km_clean "$dir/end"
   km_focus "$dir" end
-  conclude "$item" "keymap bind mode.navigation «Ctrl-\\»: ответ без конфликтов и снятий, keymap.toml не создан, Ctrl-\\ — mode.navigation в input и mode.toggle в navigation; в поле фильтра панели (/, режим input) Ctrl-\\ — квитанция mode.navigation от key, режим navigation; в терминале правой зоны (у панели настроек нет получателя Input) Ctrl-\\ из Навигации — квитанция mode.toggle от key, режим input"
+  conclude "$item" "keymap bind mode.navigation «Ctrl-\\»: ответ без конфликтов и снятий, keymap.toml не создан, Ctrl-\\ — mode.navigation в input и mode.toggle в navigation; в поле фильтра панели (/, режим input) Ctrl-\\ — квитанция mode.navigation от key, режим navigation; в «Демо: поле» правой зоны (получатель Input есть, у настроек и терминала его нет) Ctrl-\\ из Навигации — квитанция mode.toggle от key, режим input"
 }
 
 # Ручная строка заменила умолчание Ctrl-w h; запись общего префикса Ctrl-w у layout.equal с заменой.

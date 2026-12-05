@@ -125,3 +125,14 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Тест каркаса `crates/shellio-e2e/tests/codes.rs`: 35 пунктов, все обязательны.
 
 Рубеж: `make check-fast PKGS="shellio-e2e"` — код 0 (`target/runs/20261203-keymap-editor/task-7/check-fast.log`).
+
+## Task 7.1
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-7.1/`: `settings-nowm.sh` (копия сценария с абсолютным `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)`, AeroSpace pid 46478 по-прежнему запущен), `settings-run1.log`, `check-fast.log`.
+
+- Получатель `Input` у панели — `Manifest::input` её плагина (`scene::panel_target`, `apps/shellio/src/scene.rs:161`). В продуктовом реестре (`apps/shellio/src/plugins.rs`) его объявляет только `demo-native` (`plugins/demo-native/src/model.rs:38`); у `terminal` — `input: false` (`plugins/terminal/src/model.rs:23`), у `settings` его нет. Поэтому у терминала `ui mode get` и давал `receiver: null`.
+- `bind-shared-exit` теперь открывает «Демо: поле» в правой зоне области A1 (`panel open demo-native --workbench A1 --zone right --all`, `cardinality` PerApp, в `settings.sh` других открытий нет), ставит фокус, `ui mode navigation`, проверяет, что `ui mode get` называет получателя (иначе ошибка исполнения), снимает взведённый аккорд выхода клавишей `j` и шлёт Ctrl-\. Панель закрывается в конце пункта.
+- Свидетельство (`target/e2e/settings/20261205-140007-77019/bind-shared-exit/`): `field-mode` — `navigation`, `receiver: {panel: …}`; квитанция `mode.toggle` от key с исходом ok; `toggle.mode` — `input`.
+- Итог прогона (`settings-run1.log`, `target/e2e/settings/20261205-140007-77019/result.json`): код 0, 35 пунктов `pass` — 14 пунктов записи `keymap.toml` и 21 перенятый.
+
+Рубеж: `make check-fast PKGS="shellio-e2e"` — код 0 (`target/runs/20261203-keymap-editor/task-7.1/check-fast.log`).
