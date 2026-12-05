@@ -569,10 +569,15 @@
 **Files:**
 - Modify: `apps/shellio/src/`, `crates/shellio-control/src/`, `apps/shellioctl/src/` по выбору пути
 
-- [ ] `shellioctl panel command <panel> settings.unbind`, `settings.record` и `settings.find` исполняются видом панели тем же обработчиком, что клавиша: цель — строка под курсором тела; ответ — после исхода, у снятия — после применения снимка (правило «Ответ после применения»); без показанного тела — прежний отказ
-- [ ] если маршрут меняет провод — в этой же задаче версия протокола, эталоны провода и `apps/shellioctl/src/output.rs`
-- [ ] тесты маршрута: действие вида из CLI, отказ без тела, действия данных панели идут ядру как прежде
-- [ ] рубеж `make check-fast PKGS="shellio shellio-control shellioctl plugin-settings"`
+- [x] `shellioctl panel command <panel> settings.unbind`, `settings.record` и `settings.find` исполняются видом панели тем же обработчиком, что клавиша: цель — строка под курсором тела; ответ — после исхода, у снятия — после применения снимка (правило «Ответ после применения»); без показанного тела — прежний отказ — отказ ядра `view_action` сервер отдаёт `UiHandler::view_command`, `UiPort` пропускает только его, `window_ui::request_view_command` зовёт `key_request_for(panel, name, None)`, ответ CLI несёт слот `KEY_RECEIPT` (`Keyed { receipt, reply }`)
+- [x] если маршрут меняет провод — в этой же задаче версия протокола, эталоны провода и `apps/shellioctl/src/output.rs` — провод не меняется: ответ — `Reply` с ревизией и `{panel}`, как у `panel.command` ядра, отказ — отказ модели плагина
+- [x] тесты маршрута: действие вида из CLI, отказ без тела, действия данных панели идут ядру как прежде — четыре теста сервера в `crates/shellio-control/tests/ui.rs`; в `owner.rs` настоящее ядро с реестром продукта: `settings.unbind`, `settings.record`, `settings.find` отказаны `view_action` и через `UiPort` доходят до окна, `settings.section` исполняет ядро, а отказ данных панели и `not_found` окно не видит; помощники в `bodies.rs`
+- [x] рубеж `make check-fast PKGS="shellio shellio-control shellioctl plugin-settings"` — код 0, 990 тестов
+- ⚠️ Путь общий: действия вида навигатора и «Проектов» из `panel command` тоже исполняет вид — правило «один обработчик» AGENTS.md; сценарии отказа `view_action` из сокета не ждут ([журнал](journal/20261203-keymap-editor.md#task-181))
+- ⚠️ Отказы вида из CLI: `NotApplicable` — `not_applicable`, `NoArgs` — `no_args` с текстом строки статуса. Ожидаемо, живьём не наблюдалось: до задачи 19 раздел закрыт и все три действия получают `not_applicable` (вид задачи 18 отвечает `NotApplicable` вне раздела «Клавиши»), с задачи 19 до задачи 24 `settings.record` — `unavailable` заглушки записи ([журнал](journal/20261203-keymap-editor.md#task-181))
+- ⚠️ Срок `VIEW_COMMAND_TIMEOUT` = `UI_TIMEOUT` + `KEYMAP_TIMEOUT` (5 с): не начатое — `ui_timeout`, начатое — `outcome_unknown` ([журнал](journal/20261203-keymap-editor.md#task-181))
+- ⚠️ Вне списка файлов: `crates/shellio-control/tests/ui.rs`; `shellioctl` правок не потребовал ([журнал](journal/20261203-keymap-editor.md#task-181))
+- ⚠️ Оконная половина (`request_view_command`, ответ через `Keyed`) в тестах без окна не исполнялась и живьём не прогонялась: первый живой прогон — пункты `unbind` и `keys-zones` задачи 22 ([журнал](journal/20261203-keymap-editor.md#task-181))
 - Строки `docs/ux.md` о поле «Найти команду» и `i` — задача 19, когда раздел открывается.
 
 ### Task 19: Раздел «Клавиши» (этап 4): видимый срез центра
@@ -612,6 +617,8 @@
 - [ ] рубеж `make check-fast PKGS="plugin-settings shellio-conformance"`
 
 ### Task 22: Раздел «Клавиши» (этап 4): пункты `settings.sh`
+
+Передача: `panel command <panel> settings.unbind|record|find` исполняет вид (задача 18.1); оконная половина маршрута (`window_ui::request_view_command`, ответ через `Keyed`) ещё не прогонялась живьём — пункты `unbind` и `keys-zones` первыми проверяют её через сокет, ответ несёт `ok.revision`, отказ вида — `core_error.details.reason`.
 
 **Files:**
 - Modify: `scripts/e2e/settings.sh`

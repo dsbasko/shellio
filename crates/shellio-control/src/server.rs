@@ -14,6 +14,9 @@
 //! начиналась и уже не начнётся (`ui_timeout`), от начатой (`outcome_unknown` у изменяющего
 //! запроса).
 //!
+//! Отказ ядра на `panel.command` сервер предлагает тому же порту ([`UiHandler::view_command`]):
+//! действие, которое исполняет вид панели, отвечает вид. Иначе клиент получает отказ ядра.
+//!
 //! Запрос `keymap` отвечает порт [`KeymapHandler`] службы keymap владельца: без ядра и без главного
 //! потока. Подписка keymap — свой поток полных таблиц: первая сразу, дальше последняя на каждое
 //! изменение.
@@ -29,7 +32,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shellio_core::{
-    Cancel, CauseProvider, Command, CoreError, CoreHandle, Reply, SnapshotOwner, TreeScope,
+    Cancel, CauseProvider, Command, CoreError, CoreHandle, PanelId, Reply, SnapshotOwner, TreeScope,
 };
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -59,6 +62,10 @@ use crate::wire::{
 /// Срок шагов отмены и отправки при завершении владельца.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
+/// Срок действия вида панели из `panel.command`: главный поток и, у снятия привязки, запись
+/// `keymap.toml` с применением снимка.
+pub const VIEW_COMMAND_TIMEOUT: Duration = UI_TIMEOUT.saturating_add(KEYMAP_TIMEOUT);
+
 /// Порт приёма запуска: аргументы повторного запуска передаются обработчику владельца,
 /// ответ — квитанция.
 pub trait LaunchHandler: Send + Sync + 'static {
@@ -77,6 +84,21 @@ pub trait UiHandler: Send + Sync + 'static {
         request: UiRequest,
         gate: UiGate,
     ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send;
+
+    /// Отказанная ядром команда `panel.command` действия `name` панели `panel`: действие, которое
+    /// исполняет вид панели, порт отдаёт виду тем же обработчиком, что клавиша, и отвечает после
+    /// его исхода. Отказ, который не относится к виду, и вид, которого нет, возвращают `refused`
+    /// без изменений. [`UiGate`] — как у [`Self::ui`].
+    fn view_command(
+        &self,
+        panel: PanelId,
+        name: String,
+        refused: CoreError,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<Reply, CoreError>> + Send {
+        let _ = (panel, name, gate);
+        ready(Err(refused))
+    }
 }
 
 /// Владелец без UI: каждый запрос `ui` получает `no_ui`.
@@ -564,7 +586,22 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHand
                     .await
             }
             RequestBody::Command { command, scope } => {
-                let result = self.command(scope, command).await;
+                let view = match &command {
+                    Command::PanelCommand { panel, name, .. } => Some((*panel, name.clone())),
+                    _ => None,
+                };
+                let result = match (self.command(scope, command).await, view) {
+                    (Err(refused), Some((panel, name))) => {
+                        match self.view_command(panel, name, refused).await {
+                            Ok(result) => result,
+                            Err(error) => {
+                                self.shared.hooks.before_reply().await;
+                                return self.send(&transport_error(Some(id), error)).await;
+                            }
+                        }
+                    }
+                    (result, _) => result,
+                };
                 self.reply(id, result.map(OkValue::Reply)).await
             }
             RequestBody::Query(query) => {
@@ -823,6 +860,38 @@ impl<C: Clock, L: LaunchHandler, U: UiHandler, K: KeymapHandler, S: SettingsHand
                 )))
             }
             Err(Expired) => Err(ControlError::ui_timeout(UI_TIMEOUT)),
+        }
+    }
+
+    /// Отказ ядра на `panel.command` порту UI под сроком [`VIEW_COMMAND_TIMEOUT`]: действие вида
+    /// панели исполняет вид. Работа, которая не начиналась, по сроку отменяется (`ui_timeout`),
+    /// начатая — `outcome_unknown`: снятие привязки могло записать файл.
+    async fn view_command(
+        &self,
+        panel: PanelId,
+        name: String,
+        refused: CoreError,
+    ) -> Result<Result<Reply, CoreError>, ControlError> {
+        let gate = UiGate::new();
+        let deadline = self.shared.clock.deadline(VIEW_COMMAND_TIMEOUT);
+        let label = name.clone();
+        let handled = self
+            .shared
+            .clock
+            .within(
+                deadline,
+                self.shared
+                    .ui
+                    .view_command(panel, name, refused, gate.clone()),
+            )
+            .await;
+        match handled {
+            Ok(result) => Ok(result),
+            Err(Expired) if !gate.cancel() => Err(ControlError::outcome_unknown(format_args!(
+                "действие вида «{label}» начато на главном потоке и не закончено за {} мс",
+                VIEW_COMMAND_TIMEOUT.as_millis()
+            ))),
+            Err(Expired) => Err(ControlError::ui_timeout(VIEW_COMMAND_TIMEOUT)),
         }
     }
 

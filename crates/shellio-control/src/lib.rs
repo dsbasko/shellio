@@ -31,7 +31,9 @@ pub use keymap::{
     KeymapEffects, KeymapHandler, KeymapRefusal, KeymapReplace, KeymapRequest, KeymapRow,
     KeymapSource, KeymapUnbind, KeymapView, KeymapWrite, WithoutKeymap,
 };
-pub use server::{LaunchHandler, SHUTDOWN_GRACE, Server, ServerConfig, UiHandler, WithoutUi};
+pub use server::{
+    LaunchHandler, SHUTDOWN_GRACE, Server, ServerConfig, UiHandler, VIEW_COMMAND_TIMEOUT, WithoutUi,
+};
 pub use settings::{
     SETTINGS_TIMEOUT, SettingSource, SettingView, SettingsDiagnostic, SettingsHandler,
     SettingsRefusal, SettingsRequest, SettingsView, WithoutSettings,

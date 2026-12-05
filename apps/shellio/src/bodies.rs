@@ -21,8 +21,8 @@ use std::rc::Rc;
 use serde_json::Value;
 use shellio_appkit::SheetContent;
 use shellio_core::{
-    CausesView, Command, CoreError, ListAction, PanelData, PanelId, PanelStatus, PluginId, Query,
-    Revision, State, WorkspaceId,
+    CausesView, Command, CommandValue, CoreError, ListAction, PanelData, PanelId, PanelStatus,
+    PluginId, Query, Reply, ReplyValue, Revision, State, WorkspaceId,
 };
 use shellio_layout::{Geometry, Layout};
 use shellio_plugin_api::{
@@ -418,6 +418,56 @@ pub fn view_key(
         name: name.to_owned(),
         args,
     }))
+}
+
+/// Причина отказа модели плагина на действие, которое исполняет вид панели: цель — строку под
+/// курсором — знает только он.
+pub const VIEW_ACTION: &str = "view_action";
+
+/// Отказ ядра на `panel.command` — действие вида: его исполняет вид панели тем же обработчиком,
+/// что клавишу ([`view_key`] без `args`).
+pub fn is_view_action(error: &CoreError) -> bool {
+    error.detail_str("reason") == Some(VIEW_ACTION)
+}
+
+/// Отказ действия вида, вызванного из `panel.command`. `None` — тела нет или оно не показано:
+/// клиент получает прежний отказ ядра.
+pub fn command_refusal(refusal: KeyRefusal, action: &str) -> Option<Refusal> {
+    let reason = match refusal {
+        KeyRefusal::NoBody => return None,
+        KeyRefusal::NoArgs => "no_args",
+        KeyRefusal::NotApplicable => "not_applicable",
+    };
+    Some(Refusal::new("name", reason, refusal.text(action)))
+}
+
+/// Отказ тела в форме отказа модели плагина у `panel.command`: причина, поле и детали — в
+/// `details`.
+pub fn plugin_error(refusal: &Refusal) -> CoreError {
+    CoreError::plugin_refusal(
+        None,
+        &refusal.reason,
+        &refusal.message,
+        &refusal.field,
+        &refusal.details,
+    )
+}
+
+/// Отказ ядра или его отсутствие для ответа `panel.command`.
+pub fn failure_error(failure: &Failure) -> CoreError {
+    match failure {
+        Failure::Core(error) => error.clone(),
+        Failure::NoReply | Failure::NoCore => plugin_error(&refusal(failure)),
+    }
+}
+
+/// Ответ `panel.command`, которое исполнил вид панели без команды ядра: та же форма, что у
+/// команды ядра, с ревизией, которую главный поток уже применил.
+pub fn view_reply(panel: PanelId, revision: Revision) -> Reply {
+    Reply {
+        revision,
+        value: ReplyValue::Command(CommandValue::Panel { panel }),
+    }
 }
 
 /// Отказ действия плагина, вызванного клавишей (ADR-0008, «Уточнено в P1.6 (планирование)»).
@@ -1783,6 +1833,72 @@ mod tests {
         assert_eq!(
             host.bodies.key_request(id(250), "demo-list.back", None),
             Err(KeyRefusal::NoBody)
+        );
+    }
+
+    /// Действие вида из `panel.command` идёт тем же путём, что клавиша без `args`: отказ без тела
+    /// оставляет прежний отказ ядра, остальные отказы становятся отказом модели плагина.
+    #[test]
+    fn view_command_refusals_and_replies_keep_the_panel_command_shape() {
+        let view = CoreError::plugin_refusal(
+            None,
+            VIEW_ACTION,
+            "действие исполняет вид панели",
+            "name",
+            &serde_json::Map::new(),
+        );
+        assert!(is_view_action(&view));
+        let data = CoreError::plugin_refusal(
+            None,
+            "row_foreign",
+            "строка не из раздела",
+            "row",
+            &serde_json::Map::new(),
+        );
+        assert!(!is_view_action(&data));
+        assert!(!is_view_action(&CoreError::not_found(
+            shellio_core::Entity::Panel,
+            id::<PanelId>(250)
+        )));
+
+        assert_eq!(command_refusal(KeyRefusal::NoBody, "settings.unbind"), None);
+        let refused = command_refusal(KeyRefusal::NotApplicable, "settings.unbind").unwrap();
+        assert_eq!(
+            (refused.field.as_str(), refused.reason.as_str()),
+            ("name", "not_applicable")
+        );
+        assert_eq!(
+            refused.message,
+            "«settings.unbind» не выполнено: к строке под курсором не относится"
+        );
+        let refused = command_refusal(KeyRefusal::NoArgs, "settings.record").unwrap();
+        assert_eq!(refused.reason, "no_args");
+
+        let exit = Refusal::new(
+            "",
+            "keymap_exit_chord",
+            "Аккорд выхода нельзя оставить без клавиши.",
+        );
+        let error = plugin_error(&exit);
+        assert_eq!(error.detail_str("reason"), Some("keymap_exit_chord"));
+        assert_eq!(
+            error.message(),
+            "Аккорд выхода нельзя оставить без клавиши."
+        );
+        assert_eq!(refusal(&Failure::Core(error.clone())), exit);
+        assert_eq!(failure_error(&Failure::Core(error.clone())), error);
+        assert_eq!(
+            failure_error(&Failure::NoReply).detail_str("reason"),
+            Some("no_reply")
+        );
+
+        let panel = id(7);
+        assert_eq!(
+            view_reply(panel, Revision(12)),
+            Reply {
+                revision: Revision(12),
+                value: ReplyValue::Command(CommandValue::Panel { panel }),
+            }
         );
     }
 

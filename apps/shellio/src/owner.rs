@@ -30,8 +30,8 @@ use shellio_control::{
     UiReply, UiRequest, socket_path,
 };
 use shellio_core::{
-    CauseProvider, Core, CoreHandle, Delivery, Event, FsRootResolver, MirrorStep, SystemClock,
-    SystemIds,
+    CauseProvider, Core, CoreError, CoreHandle, Delivery, Event, FsRootResolver, MirrorStep,
+    PanelId, Reply, SystemClock, SystemIds,
 };
 use shellio_settings::Settings;
 use shellio_store::{Database, Profile, ProfileError, SqlitePersist};
@@ -41,6 +41,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, spawn_blocking};
 
+use crate::bodies;
 use crate::causes_fixture;
 use crate::keymap_service::{
     self, Actions, KeymapChange, KeymapEditError, KeymapPort, KeymapService, KeymapSnapshot,
@@ -114,6 +115,21 @@ pub trait Ui: MirrorSink {
         request: UiRequest,
         gate: UiGate,
     ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send;
+
+    /// Действие `name` вида панели `panel` из `panel.command`, которое ядро отказало как действие
+    /// вида ([`UiHandler::view_command`]): исполняет вид на главном потоке, ответ — после исхода.
+    /// Работа начинается только после [`UiGate::begin`] с ответом `true`. UI без окна возвращает
+    /// `refused`.
+    fn view_command(
+        &self,
+        panel: PanelId,
+        name: String,
+        refused: CoreError,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<Reply, CoreError>> + Send {
+        let _ = (panel, name, gate);
+        std::future::ready(Err(refused))
+    }
 
     /// Второй запуск перед отправкой `launch`: передать активацию владельцу `pid`, чтобы его
     /// [`Ui::activate`] получил передний план, и вернуть факты передачи. Срок накладывает
@@ -592,6 +608,25 @@ impl<U: Ui> UiHandler for UiPort<U> {
             match work {
                 Some(work) => work.await,
                 None => Err(UiRefusal::NoUi),
+            }
+        }
+    }
+
+    /// Главный поток получает только действие вида: другой отказ ядра — данных панели, панели,
+    /// аргументов — клиент получает как есть.
+    fn view_command(
+        &self,
+        panel: PanelId,
+        name: String,
+        refused: CoreError,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<Reply, CoreError>> + Send {
+        let work = bodies::is_view_action(&refused)
+            .then(|| self.ui.view_command(panel, name, refused.clone(), gate));
+        async move {
+            match work {
+                Some(work) => work.await,
+                None => Err(refused),
             }
         }
     }
@@ -1724,11 +1759,12 @@ mod tests {
         );
     }
 
-    /// UI, который пишет порядок вызовов запуска и неразрешённые папки.
+    /// UI, который пишет порядок вызовов запуска, неразрешённые папки и действия вида.
     #[derive(Default)]
     struct LaunchUi {
         calls: Mutex<Vec<&'static str>>,
         unresolved: Mutex<Vec<launch::Unresolved>>,
+        views: Mutex<Vec<String>>,
     }
 
     impl MirrorSink for LaunchUi {
@@ -1788,6 +1824,18 @@ mod tests {
             std::future::ready(Err(UiRefusal::NoUi))
         }
 
+        fn view_command(
+            &self,
+            panel: PanelId,
+            name: String,
+            _refused: CoreError,
+            gate: UiGate,
+        ) -> impl Future<Output = Result<Reply, CoreError>> + Send {
+            assert!(gate.begin());
+            self.views.lock().unwrap().push(name);
+            std::future::ready(Ok(bodies::view_reply(panel, Revision(4))))
+        }
+
         fn hand_off_activation(&self, _pid: u32) -> impl Future<Output = Handoff> + Send {
             pending()
         }
@@ -1799,6 +1847,153 @@ mod tests {
         fn finish_terminate(&self) {}
 
         fn exit(&self, _code: u8) {}
+    }
+
+    /// Настоящее ядро с реестром продукта: действия вида панели «Настройки» модель отказывает
+    /// `view_action`, и порт отдаёт их окну; действие данных панели ядро исполняет само, окно его
+    /// не видит.
+    #[tokio::test]
+    async fn settings_view_actions_reach_the_window_and_data_actions_stay_in_the_core() {
+        let core = Core::start(
+            &Handle::current(),
+            Box::new(MemoryPersist::new()),
+            Box::new(CoreClock::new(UnixMillis(1_795_000_000_000))),
+            Box::new(SequentialIds::new()),
+            Arc::new(FakeRootResolver::new()),
+            plugins::shared_registry().unwrap(),
+        )
+        .unwrap();
+        let workspace = core
+            .subscribe()
+            .await
+            .unwrap()
+            .0
+            .state
+            .window
+            .active_workspace
+            .unwrap();
+        let reply = |command| {
+            let core = core.clone();
+            async move { core.request(command).await }
+        };
+        let ReplyValue::Command(CommandValue::Project { project, .. }) =
+            reply(Command::ProjectAdd {
+                workspace,
+                roots: vec!["/src/home".into()],
+                title: None,
+            })
+            .await
+            .unwrap()
+            .value
+        else {
+            panic!("ответ project.add");
+        };
+        let ReplyValue::Command(CommandValue::Workbench { workbench }) =
+            reply(Command::WorkbenchCreate {
+                project,
+                title: "Первая".into(),
+            })
+            .await
+            .unwrap()
+            .value
+        else {
+            panic!("ответ workbench.create");
+        };
+        let ReplyValue::Command(CommandValue::Opened { panel, .. }) = reply(Command::PanelOpen {
+            plugin: "settings".into(),
+            workbench: Some(workbench),
+            zone: None,
+            args: None,
+        })
+        .await
+        .unwrap()
+        .value
+        else {
+            panic!("ответ panel.open");
+        };
+
+        let ui = Arc::new(LaunchUi::default());
+        let port = UiPort {
+            ui: Arc::clone(&ui),
+            explicit: false,
+        };
+        let command = |name: &str, args| Command::PanelCommand {
+            panel,
+            name: name.to_owned(),
+            args: Some(args),
+        };
+        for name in ["settings.unbind", "settings.record", "settings.find"] {
+            let refused = reply(command(name, serde_json::json!({})))
+                .await
+                .unwrap_err();
+            assert!(bodies::is_view_action(&refused), "{name}: {refused}");
+            assert_eq!(
+                port.view_command(panel, name.to_owned(), refused, UiGate::new())
+                    .await,
+                Ok(bodies::view_reply(panel, Revision(4))),
+                "{name}"
+            );
+        }
+        let section = reply(command(
+            "settings.section",
+            serde_json::json!({"id": "appearance"}),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            section.value,
+            ReplyValue::Command(CommandValue::Panel { panel })
+        );
+        assert_eq!(
+            *ui.views.lock().unwrap(),
+            ["settings.unbind", "settings.record", "settings.find"]
+        );
+        core.shutdown().await;
+    }
+
+    /// Отказ ядра «действие исполняет вид» порт отдаёт окну, ответ окна — клиенту. Другой отказ
+    /// `panel.command` — данных панели, панели, аргументов — клиент получает как есть, окно его не
+    /// видит.
+    #[tokio::test]
+    async fn ui_port_hands_only_view_action_refusals_to_the_window() {
+        let ui = Arc::new(LaunchUi::default());
+        let port = UiPort {
+            ui: Arc::clone(&ui),
+            explicit: false,
+        };
+        let panel: PanelId = "00000000-0000-0000-0000-000000000005".parse().unwrap();
+        let refusal = |reason: &str, field: &str| {
+            CoreError::plugin_refusal(None, reason, "отказ", field, &serde_json::Map::new())
+        };
+        let view = refusal(bodies::VIEW_ACTION, "name");
+        assert_eq!(
+            port.view_command(panel, "settings.unbind".to_owned(), view, UiGate::new())
+                .await,
+            Ok(bodies::view_reply(panel, Revision(4)))
+        );
+        let data = refusal("row_foreign", "row");
+        assert_eq!(
+            port.view_command(
+                panel,
+                "settings.cursor".to_owned(),
+                data.clone(),
+                UiGate::new()
+            )
+            .await,
+            Err(data)
+        );
+        let missing = CoreError::not_found(shellio_core::Entity::Panel, panel);
+        assert_eq!(
+            port.view_command(
+                panel,
+                "settings.record".to_owned(),
+                missing.clone(),
+                UiGate::new()
+            )
+            .await,
+            Err(missing)
+        );
+        assert_eq!(*ui.views.lock().unwrap(), ["settings.unbind"]);
     }
 
     fn workspace_of(reply: shellio_core::Reply) -> shellio_core::WorkspaceId {

@@ -11,7 +11,7 @@ use shellio::launch::{Unresolved, WindowMode};
 use shellio::owner::{self, Handoff, MirrorSink, Reopen, SettingsControl, Ui};
 use shellio_appkit::{App, Delegate, MainThread, Reopened, Transfer};
 use shellio_control::{Activation, UiGate, UiRefusal, UiReply, UiRequest};
-use shellio_core::{CoreHandle, Delivery, MirrorStep};
+use shellio_core::{CoreError, CoreHandle, Delivery, MirrorStep, PanelId, Reply};
 use shellio_settings::Settings;
 use tokio::sync::{oneshot, watch};
 
@@ -206,6 +206,28 @@ impl Ui for AppUi {
         .await
         // Главный поток не выполнил работу: UI уже нет.
         .unwrap_or(Err(UiRefusal::NoUi))
+    }
+
+    async fn view_command(
+        &self,
+        panel: PanelId,
+        name: String,
+        refused: CoreError,
+        gate: UiGate,
+    ) -> Result<Reply, CoreError> {
+        let main = self.main;
+        let fallback = refused.clone();
+        let Some(answer) = gated(
+            move |job| main.exec(move |app| job(app)),
+            gate,
+            move |app| window_ui::request_view_command(app, panel, &name, refused),
+        )
+        .await
+        else {
+            // Главный поток не выполнил работу: UI уже нет.
+            return Err(fallback);
+        };
+        answer.await.unwrap_or(Err(fallback))
     }
 
     async fn hand_off_activation(&self, pid: u32) -> Handoff {

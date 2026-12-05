@@ -20,7 +20,10 @@ use shellio_control::{
 use shellio_core::test_support::{
     FakeRootResolver, ManualClock as CoreClock, MemoryPersist, SequentialIds, registry,
 };
-use shellio_core::{AppearanceChoice, Core, UiCommand, UnixMillis};
+use shellio_core::{
+    AppearanceChoice, Command, CommandValue, Core, CoreError, PanelId, Reply, ReplyValue, Revision,
+    TreeScope, UiCommand, UnixMillis, WorkspaceId,
+};
 use tempfile::TempDir;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
@@ -361,4 +364,181 @@ async fn answer_before_deadline_wins() -> TestResult {
         other => return Err(format!("ожидалась квитанция, получено {other:?}").into()),
     }
     fixture.stop().await
+}
+
+/// Вызов порта действием вида, переданный тесту.
+struct ViewCall {
+    panel: PanelId,
+    name: String,
+    refused: CoreError,
+    gate: UiGate,
+    answer: oneshot::Sender<Result<Reply, CoreError>>,
+}
+
+/// Порт UI, который отдаёт тесту каждое действие вида; запросы `ui` ему не нужны.
+#[derive(Clone)]
+struct ViewUi {
+    calls: mpsc::UnboundedSender<ViewCall>,
+}
+
+impl UiHandler for ViewUi {
+    fn ui(
+        &self,
+        _request: UiRequest,
+        _gate: UiGate,
+    ) -> impl Future<Output = Result<UiReply, UiRefusal>> + Send {
+        std::future::ready(Err(UiRefusal::NoUi))
+    }
+
+    fn view_command(
+        &self,
+        panel: PanelId,
+        name: String,
+        refused: CoreError,
+        gate: UiGate,
+    ) -> impl Future<Output = Result<Reply, CoreError>> + Send {
+        let (answer, reply) = oneshot::channel();
+        let fallback = refused.clone();
+        let _ = self.calls.send(ViewCall {
+            panel,
+            name,
+            refused,
+            gate,
+            answer,
+        });
+        async move { reply.await.unwrap_or(Err(fallback)) }
+    }
+}
+
+fn view_fake() -> (ViewUi, mpsc::UnboundedReceiver<ViewCall>) {
+    let (calls, receiver) = mpsc::unbounded_channel();
+    (ViewUi { calls }, receiver)
+}
+
+const PANEL: &str = "00000000-0000-0000-0000-000000000077";
+
+fn panel_command(name: &str) -> TestResult<shellio_control::RequestBody> {
+    Ok(shellio_control::RequestBody::Command {
+        command: Command::PanelCommand {
+            panel: PANEL.parse()?,
+            name: name.to_owned(),
+            args: Some(serde_json::json!({})),
+        },
+        scope: TreeScope::All,
+    })
+}
+
+/// Отказ ядра на `panel.command` получает порт вместе с панелью и именем действия, ответ порта
+/// клиент получает ответом команды с ревизией.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_panel_command_reaches_view_port() -> TestResult {
+    let (ui, mut calls) = view_fake();
+    let fixture = Fixture::start(ui).await?;
+    let mut session = fixture.session().await?;
+    let body = panel_command("settings.unbind")?;
+    let pending = tokio::spawn(async move { session.request(body).await });
+    let call = calls.recv().await.ok_or("порт не вызван")?;
+    let panel: PanelId = PANEL.parse()?;
+    assert_eq!(call.panel, panel);
+    assert_eq!(call.name, "settings.unbind");
+    assert_eq!(call.refused.code().as_str(), "not_found");
+    assert!(call.gate.begin());
+    let reply = Reply {
+        revision: Revision(9),
+        value: ReplyValue::Command(CommandValue::Panel { panel }),
+    };
+    let _ = call.answer.send(Ok(reply.clone()));
+    match pending.await?? {
+        Response::Ok {
+            value: OkValue::Reply(got),
+            ..
+        } => assert_eq!(got, reply),
+        other => return Err(format!("ожидался ответ команды, получено {other:?}").into()),
+    }
+    fixture.stop().await
+}
+
+/// Порт, который действие не исполнил, возвращает отказ ядра: клиент получает тот же отказ, что
+/// у владельца без UI.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn declined_view_command_keeps_core_refusal() -> TestResult {
+    let fixture = Fixture::start(WithoutUi).await?;
+    let mut session = fixture.session().await?;
+    let plain = session.request(panel_command("settings.unbind")?).await?;
+    fixture.stop().await?;
+    let Response::CoreError { error: plain, .. } = plain else {
+        return Err(format!("ожидался отказ ядра, получено {plain:?}").into());
+    };
+
+    let (ui, mut calls) = view_fake();
+    let fixture = Fixture::start(ui).await?;
+    let mut session = fixture.session().await?;
+    let body = panel_command("settings.unbind")?;
+    let pending = tokio::spawn(async move { session.request(body).await });
+    let call = calls.recv().await.ok_or("порт не вызван")?;
+    assert!(call.gate.begin());
+    let refused = call.refused.clone();
+    let _ = call.answer.send(Err(refused));
+    match pending.await?? {
+        Response::CoreError { error, .. } => assert_eq!(error, plain),
+        other => return Err(format!("ожидался отказ ядра, получено {other:?}").into()),
+    }
+    fixture.stop().await
+}
+
+/// Отказ команды, которая не `panel.command`, порт действий вида не получает.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn other_command_refusals_skip_view_port() -> TestResult {
+    let (ui, mut calls) = view_fake();
+    let fixture = Fixture::start(ui).await?;
+    let mut session = fixture.session().await?;
+    let workspace: WorkspaceId = PANEL.parse()?;
+    let response = session
+        .request(shellio_control::RequestBody::Command {
+            command: Command::WorkspaceRename {
+                workspace,
+                title: "Дом".into(),
+            },
+            scope: TreeScope::All,
+        })
+        .await?;
+    assert!(
+        matches!(response, Response::CoreError { .. }),
+        "{response:?}"
+    );
+    assert!(
+        calls.try_recv().is_err(),
+        "порт действий вида не вызывается"
+    );
+    fixture.stop().await
+}
+
+/// Действие вида, не начатое к сроку, отменяется (`ui_timeout`, повторяемый); начатое — исход
+/// неизвестен: снятие привязки могло записать файл.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn view_command_deadline_depends_on_start() -> TestResult {
+    for (start, code) in [
+        (false, ControlErrorCode::UiTimeout),
+        (true, ControlErrorCode::OutcomeUnknown),
+    ] {
+        let (ui, mut calls) = view_fake();
+        let fixture = Fixture::start(ui).await?;
+        let mut session = fixture.session().await?;
+        let body = panel_command("settings.unbind")?;
+        let pending = tokio::spawn(async move { session.request(body).await });
+        let call = calls.recv().await.ok_or("порт не вызван")?;
+        if start {
+            assert!(call.gate.begin());
+        }
+        fixture.clock.expire();
+        let response = pending.await??;
+        assert_eq!(control_code(&response), Some(code), "начато: {start}");
+        if start {
+            assert!(!call.gate.cancel(), "начатая работа не отменяется");
+        } else {
+            assert!(!call.gate.begin(), "отменённая работа не начинается");
+        }
+        fixture.stop().await?;
+    }
+    Ok(())
 }

@@ -96,8 +96,8 @@ use shellio_core::{
     AddFormTab, AppearanceChoice, Cancel as ScanCancel, CatalogView, Command, CommandValue,
     CoreError, CoreHandle, Delivery, HistoryStep, ListAction, Mirror, MirrorStep, ModeAction,
     OverlayKind, PanelId, PluginId, ProjectId, ProjectOpenOutcome, Query, Reply, ReplyValue,
-    SheetMarker, SnapshotId, SnapshotOwner, State, ToggleTarget, TreeScope, UiCommand, WorkbenchId,
-    WorkspaceId, open_workbench,
+    Revision, SheetMarker, SnapshotId, SnapshotOwner, State, ToggleTarget, TreeScope, UiCommand,
+    WorkbenchId, WorkspaceId, open_workbench,
 };
 use shellio_keymap::{
     Cancel, Category, Chord, Context, Diagnostic, HintLabels, HintStep, KeyCode, Keymap, Mode,
@@ -166,10 +166,10 @@ thread_local! {
     /// Панель с фокусом видимого окна для решения о клавише. Пишет её отрисовка раскладки:
     /// обработчик монитора работает внутри AppKit и окно не заимствует.
     static KEY_PANEL: RefCell<Option<PanelFocus<ModeReceiver>>> = const { RefCell::new(None) };
-    /// Квитанция клавиши действия плагина, пока вид отвечает на неё: запрос, который вид при этом
-    /// отправил сам ([`KeyOutcome::Sent`]), пишет её по своему исходу вместо квитанции нажатия.
-    /// Внутренний `None` — клавиша без квитанции.
-    static KEY_RECEIPT: RefCell<Option<Option<Sent>>> = const { RefCell::new(None) };
+    /// Квитанция клавиши действия плагина или ответ `panel.command`, пока вид отвечает на них:
+    /// запрос, который вид при этом отправил сам ([`KeyOutcome::Sent`]), пишет квитанцию и отвечает
+    /// по своему исходу.
+    static KEY_RECEIPT: RefCell<Option<Keyed>> = const { RefCell::new(None) };
     /// Активный воркспейс и открытая рабочая область последней отрисовки раскладки: по их смене
     /// сбрасываются последовательность и поповеры и возвращается режим панели с фокусом.
     static SHOWN: Cell<(Option<WorkspaceId>, Option<WorkbenchId>)> = const { Cell::new((None, None)) };
@@ -525,7 +525,7 @@ fn dispatch<T: Asker>(
     ticket: T,
     routed: Result<Routed, Refusal>,
     intent: bool,
-    keyed: Option<Option<Sent>>,
+    keyed: Option<Keyed>,
 ) {
     let (command, scope) = match routed {
         Ok(Routed::Core { command, scope }) => (command, scope),
@@ -552,10 +552,20 @@ fn dispatch<T: Asker>(
     };
     let name = command.name();
     let opened = opens(&command).then(|| command.clone());
-    let keyed_tag = keyed.is_some();
+    // Строку статуса отказ ядра получает у клавиши, а не у `panel.command`: тот получает отказ.
+    let keyed_tag = keyed.as_ref().is_some_and(|keyed| keyed.reply.is_none());
     // Запрос вида плагина — нажатие в теле панели или клавиша, на которую вид ответил запросом.
-    let sent = keyed.unwrap_or_else(|| Sent::requested(&command, intent, ReceiptSource::Button));
+    let (sent, reply) = match keyed {
+        Some(Keyed { receipt, reply }) => (receipt, reply),
+        None => (
+            Sent::requested(&command, intent, ReceiptSource::Button),
+            None,
+        ),
+    };
     let finish = move |outcome: Result<Reply, Failure>| {
+        if let Some(reply) = reply {
+            reply.core(&outcome);
+        }
         defer(move |_| {
             if let Some(sent) = sent {
                 match &outcome {
@@ -595,18 +605,75 @@ fn dispatch<T: Asker>(
     }
 }
 
-/// Квитанция клавиши, на которую вид ответил запросом, отказанным до ядра или исполненным окном.
-/// `None` — запрос пришёл не с клавиши.
-fn note_keyed(keyed: Option<Option<Sent>>, refusal: Option<&Refusal>) {
-    let Some(sent) = keyed else {
+/// Квитанция клавиши или ответ `panel.command`, на которые вид ответил запросом, отказанным до
+/// ядра или исполненным окном. `None` — запрос пришёл не с клавиши и не из `panel.command`.
+fn note_keyed(keyed: Option<Keyed>, refusal: Option<&Refusal>) {
+    let Some(Keyed { receipt, reply }) = keyed else {
         return;
     };
-    match refusal {
-        None => note_receipt(sent, Ending::Done),
-        Some(refusal) => {
+    match (refusal, reply) {
+        (None, Some(reply)) => reply.done(),
+        (None, None) => note_receipt(receipt, Ending::Done),
+        (Some(refusal), Some(reply)) => reply.refused(refusal),
+        (Some(refusal), None) => {
             with_window(|owner| owner.show_status(Some(&refusal.message)));
-            note_receipt(sent, Ending::NotApplicable);
+            note_receipt(receipt, Ending::NotApplicable);
         }
+    }
+}
+
+/// Квитанция клавиши действия плагина или ответ `panel.command`, которые ждут исхода вида.
+struct Keyed {
+    /// Квитанция клавиши; `None` — клавиша без квитанции или `panel.command`.
+    receipt: Option<Sent>,
+    /// Ответ `panel.command` управляющего API; `None` — клавиша.
+    reply: Option<ViewReply>,
+}
+
+impl Keyed {
+    const fn key(receipt: Option<Sent>) -> Self {
+        Self {
+            receipt,
+            reply: None,
+        }
+    }
+}
+
+/// Ответ `panel.command`, действие которого исполнил вид панели: сервер получает его после исхода
+/// (правило «Ответ после применения»). Брошенный ответ сервер читает как отказ ядра.
+struct ViewReply {
+    panel: PanelId,
+    answer: tokio::sync::oneshot::Sender<Result<Reply, CoreError>>,
+}
+
+impl ViewReply {
+    /// Действие исполнено без команды ядра. Зовётся на главном потоке: ревизия — зеркала.
+    fn done(self) {
+        let revision = MIRROR.with(|mirror| {
+            mirror
+                .try_borrow()
+                .ok()
+                .and_then(|mirror| mirror.as_ref().map(Mirror::revision))
+        });
+        let reply = bodies::view_reply(self.panel, revision.unwrap_or(Revision::ZERO));
+        let _ = self.answer.send(Ok(reply));
+    }
+
+    fn refused(self, refusal: &Refusal) {
+        let _ = self.answer.send(Err(bodies::plugin_error(refusal)));
+    }
+
+    /// Исход команды ядра, которой ответил вид.
+    fn core(self, outcome: &Result<Reply, Failure>) {
+        let answer = match outcome {
+            Ok(reply) => Ok(reply.clone()),
+            Err(failure) => Err(bodies::failure_error(failure)),
+        };
+        let _ = self.answer.send(answer);
+    }
+
+    fn fail(self, error: CoreError) {
+        let _ = self.answer.send(Err(error));
     }
 }
 
@@ -3828,7 +3895,7 @@ fn run_action_with(
             args,
         } => {
             let tag = source.map(|source| Sent::action(name, source));
-            KEY_RECEIPT.with(|slot| *slot.borrow_mut() = Some(tag));
+            KEY_RECEIPT.with(|slot| *slot.borrow_mut() = Some(Keyed::key(tag)));
             let request = with_window(|owner| {
                 if !owner.window.is_visible() {
                     return None;
@@ -3844,6 +3911,7 @@ fn run_action_with(
             .flatten();
             // Квитанция, которую не забрал запрос вида: её пишет исход клавиши ниже.
             let unsent = KEY_RECEIPT.with(|slot| slot.borrow_mut().take());
+            let unsent = unsent.map(|keyed| keyed.receipt);
             match request {
                 Some(Ok((_, KeyOutcome::Local))) => note_receipt(
                     source.map(|source| Sent::action(name, source)),
@@ -4137,6 +4205,98 @@ fn on_appearance(command: UiCommand, source: Option<ReceiptSource>) {
     if !submitted {
         note_receipt(tag, Ending::NotApplicable);
     }
+}
+
+/// Действие `name` вида панели `panel` из `panel.command` управляющего API, которое ядро отказало
+/// как действие вида: тот же обработчик, что у клавиши ([`bodies::view_key`] без `args`), цель —
+/// строка под курсором тела. Ответ приходит в канал после исхода, у снятия привязки — после
+/// применения снимка. Без показанного тела — `refused`: прежний отказ ядра. Квитанции нет: её
+/// пишут клавиша, меню, кнопка и перетаскивание, а не CLI.
+pub fn request_view_command(
+    app: &App,
+    panel: PanelId,
+    name: &str,
+    refused: CoreError,
+) -> tokio::sync::oneshot::Receiver<Result<Reply, CoreError>> {
+    let (answer, receiver) = tokio::sync::oneshot::channel();
+    let reply = ViewReply { panel, answer };
+    KEY_RECEIPT.with(|slot| {
+        *slot.borrow_mut() = Some(Keyed {
+            receipt: None,
+            reply: Some(reply),
+        });
+    });
+    let outcome = with_window(|owner| {
+        if !owner.window.is_visible() {
+            return None;
+        }
+        Some(owner.layout.as_ref()?.key_request_for(panel, name, None))
+    })
+    .flatten();
+    // Ответ, который не забрал запрос вида: его даёт исход ниже. Запрос, который вид отправил
+    // сам, отвечает своим исходом.
+    let unsent = KEY_RECEIPT.with(|slot| slot.borrow_mut().take());
+    let Some(reply) = unsent.and_then(|keyed| keyed.reply) else {
+        return receiver;
+    };
+    match outcome {
+        Some(Ok(KeyOutcome::Local)) => reply.done(),
+        Some(Ok(KeyOutcome::Request(request))) => {
+            let origin = with_window(|owner| {
+                owner
+                    .layout
+                    .as_ref()
+                    .and_then(|layout| layout.body_origin(panel))
+            })
+            .flatten();
+            let routed = MIRROR.with(|mirror| {
+                let mirror = mirror.borrow();
+                let state = mirror.as_ref().map(Mirror::state);
+                home::key_route(state, KeyTarget::Panel(panel), request)
+            });
+            match routed {
+                Ok(Routed::Core { command, scope }) => {
+                    let mut finish = Some(move |outcome: Result<Reply, Failure>| {
+                        reply.core(&outcome);
+                    });
+                    CORE.with(|slot| {
+                        if let Ok(link) = slot.try_borrow()
+                            && let Some(link) = link.as_ref()
+                            && let Some(finish) = finish.take()
+                        {
+                            link.request(scope, command, finish);
+                        }
+                    });
+                    if let Some(finish) = finish {
+                        finish(Err(Failure::NoCore));
+                    }
+                }
+                Ok(Routed::Host {
+                    intent,
+                    source,
+                    args,
+                }) => run_host_then(
+                    app,
+                    intent,
+                    source,
+                    &args,
+                    origin,
+                    move |outcome| match outcome {
+                        Ok(()) => reply.done(),
+                        Err(refusal) => reply.refused(&refusal),
+                    },
+                ),
+                Err(refusal) => reply.refused(&refusal),
+            }
+        }
+        Some(Err(refusal)) => match bodies::command_refusal(refusal, name) {
+            Some(refusal) => reply.refused(&refusal),
+            None => reply.fail(refused),
+        },
+        // Вид ответил, что запрос отправил сам, но тела уже нет; окно скрыто или раскладки нет.
+        Some(Ok(KeyOutcome::Sent)) | None => reply.fail(refused),
+    }
+    receiver
 }
 
 /// Ответ `ui.appearance.*` управляющего API: изменение уходит службе настроек, квитанция
