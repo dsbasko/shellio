@@ -9499,7 +9499,7 @@ mod tests {
     /// даёт службе то же изменение, что `ui.appearance.set` того же выбора (ADR-0008).
     #[test]
     fn settings_panel_appearance_rows_give_the_ui_appearance_set_change() {
-        use plugin_settings::model::{Facts, SectionId, rows};
+        use plugin_settings::model::{Act, Facts, SectionId, rows};
         let rows = rows(SectionId::Appearance, &Facts::default());
         assert_eq!(rows.len(), AppearanceChoice::ALL.len());
         for choice in AppearanceChoice::ALL {
@@ -9508,7 +9508,10 @@ mod tests {
                 .iter()
                 .find(|row| row.id.id() == theme.as_str())
                 .unwrap();
-            let intent = intents::action_intent(row.ask.intent, &row.ask.args, None).unwrap();
+            let Act::Ask(ask) = &row.act else {
+                panic!("{choice:?}: строка открывает раздел");
+            };
+            let intent = intents::action_intent(ask.intent, &ask.args, None).unwrap();
             let HostIntent::Settings(action) = intent else {
                 panic!("{choice:?}: {intent:?}");
             };

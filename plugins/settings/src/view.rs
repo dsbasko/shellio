@@ -29,9 +29,9 @@ use shellio_plugin_view::{
 use shellio_theme::{AppTheme, Motion};
 
 use crate::model::{
-    self, APPEARANCE_NOTE, Activation, Area, BACK, CLEAR_FILTER, CURSOR, Control, DIVIDER, Facts,
-    Layout, MANIFEST, Model, Move, NO_ROWS, NO_SECTION, Row, SECTION, SECTIONS_TITLE, SectionId,
-    State, TO_SECTIONS,
+    self, APPEARANCE_NOTE, Act, Activation, Area, BACK, CLEAR_FILTER, CURSOR, Control, DIVIDER,
+    Facts, Layout, MANIFEST, Model, Move, NO_ROWS, NO_SECTION, Row, SECTION, SECTIONS_TITLE,
+    SectionId, State, TO_SECTIONS,
 };
 
 /// Заголовок блока предпросмотра (`K.sec`).
@@ -104,7 +104,10 @@ impl Shown {
     /// Курсор, который показывает тело.
     #[must_use]
     pub fn cursor(&self) -> State {
-        self.sent.last().copied().unwrap_or(self.state)
+        self.sent
+            .last()
+            .cloned()
+            .unwrap_or_else(|| self.state.clone())
     }
 
     fn push(&mut self, next: State) {
@@ -251,9 +254,9 @@ impl Screen {
         Face {
             layout,
             narrow,
-            state,
             sections: self.model.sections(&state, &self.filter),
             rows: self.model.rows(&state, &self.facts, &self.filter),
+            state,
         }
     }
 
@@ -265,8 +268,9 @@ impl Screen {
         if next == self.cursor() {
             return Vec::new();
         }
+        let args = next.cursor_args();
         self.shown.push(next);
-        vec![Out::Cursor(command(CURSOR, next.cursor_args()))]
+        vec![Out::Cursor(command(CURSOR, args))]
     }
 
     /// Открыть раздел: курсор в его содержимом, фильтр снят (прототип: `navigate`).
@@ -351,18 +355,25 @@ impl Screen {
         };
         let next = State {
             area: Area::Content,
-            row: row.id,
+            row: Some(row.id),
             ..self.cursor()
         };
         let mut out = self.write(next);
-        out.push(ask(row.ask));
+        match row.act {
+            Act::Ask(row) => out.push(ask(row)),
+            Act::Open(section) => out.extend(self.open(section)),
+        }
         out
     }
 
     /// Нажатие переключателя или радио-кнопки строки `id`: строка изменена, курсор не двигается.
     pub fn toggle_row(&mut self, id: &str) -> Vec<Out> {
         match self.row(id) {
-            Some(row) if row.control.is_some() => vec![ask(row.ask)],
+            Some(Row {
+                control: Some(_),
+                act: Act::Ask(row),
+                ..
+            }) => vec![ask(row)],
             Some(_) | None => Vec::new(),
         }
     }
@@ -409,10 +420,10 @@ pub struct Face {
 
 fn item_row(row: &Row) -> ItemRow {
     ItemRow {
-        id: row.id.id().to_owned(),
+        id: row.id.id(),
         check: None,
-        icon: row.icon.map(str::to_owned),
-        title: row.title.to_owned(),
+        icon: row.icon.clone(),
+        title: row.title.clone(),
         sub: row.sub.clone(),
         count: None,
         actions: Vec::new(),
@@ -526,9 +537,9 @@ impl Face {
     #[must_use]
     pub fn content_state(&self) -> ItemListState {
         let selected = (self.state.area == Area::Content)
-            .then(|| self.rows.iter().find(|row| row.id == self.state.row))
+            .then(|| Model::row_at(&self.state, &self.rows))
             .flatten()
-            .map(|row| row.id.id().to_owned());
+            .map(|at| self.rows[at].id.id());
         ItemListState {
             label: self.state.section.title().to_owned(),
             rows: self.rows.iter().map(item_row).collect(),
@@ -974,11 +985,12 @@ struct SettingsView {
 impl SettingsView {
     fn new(ctx: &ViewCtx<'_>, model: Model, state: &Value) -> SettingsView {
         // Хост строит тело только для панели в `ready`, её данные разобраны моделью.
-        let state = parse(state).unwrap_or(State::list(SectionId::General));
+        let state = parse(state).unwrap_or_else(|| State::list(SectionId::General));
         let facts = Facts {
             settings: *ctx.settings,
             zones: *ctx.zones,
             workbench: model::workbench_label(ctx.projections),
+            keymap: ctx.keymap.clone(),
         };
         let app = *ctx.app;
         let theme = ctx.theme;

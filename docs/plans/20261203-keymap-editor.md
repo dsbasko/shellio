@@ -535,13 +535,20 @@
 **Files:**
 - Modify: `plugins/settings/src/model.rs`, `plugins/settings/src/lib.rs`
 
-- [ ] раздел «Клавиши» в закрытом списке разделов и строка «Клавиши навигации» раздела «Общие»; за признаком модели, пока вид не открыт видимой задачей
-- [ ] строки раздела из проекции, отбор поля «Найти команду» по четырём полям вместе с фильтром панели, «Не назначено», курсор, сообщение «Сохранено» и его уход
-- [ ] команды манифеста `settings.record` (`r`) и `settings.unbind` (`x`), действующие только в разделе «Клавиши»; данные панели с запросом поля
-- [ ] тесты модели
-- [ ] рубеж `make check-fast PKGS="plugin-settings"`
+- [x] раздел «Клавиши» в закрытом списке разделов и строка «Клавиши навигации» раздела «Общие»; за признаком модели, пока вид не открыт видимой задачей — `SectionId::Keys`, `RowId::Keys` с `Act::Open`, признак `Model::keys` (`SHIPPED` — `false`)
+- [x] строки раздела из проекции, отбор поля «Найти команду» по четырём полям вместе с фильтром панели, «Не назначено», курсор, сообщение «Сохранено» и его уход — `Facts::keymap`, `key_matches`, `Row::keys`, `RowKey::Target`, `Model::current`, `Notice`, `unbound_notice`
+- [x] команды манифеста `settings.record` (`r`) и `settings.unbind` (`x`), действующие только в разделе «Клавиши»; данные панели с запросом поля — `Model::key_ask(…, &Layout, KeyCommand)`, `apply` — отказ `view_action`; `State::query`, `State::find`, запись `settings.cursor` с `query`
+- [x] тесты модели
+- [x] рубеж `make check-fast PKGS="plugin-settings"` вместе с `shellio` (контракт плагинов и тест строк «Оформления») — код 0, 690 тестов
+- ⚠️ Курсор раздела — `row` данных панели: цель объектом `{action, args?}`, без строки — первая показанная; пустые `row` и `query` не пишутся, данные версии 1 читаются и пишутся без изменений, `state_version` прежний ([журнал](journal/20261203-keymap-editor.md#task-17))
+- ⚠️ Запрос пишет `settings.cursor` с полем `query`, новый запрос ставит курсор на первую строку выдачи, переход между разделами запрос сохраняет — как `keyFilter` прототипа ([журнал](journal/20261203-keymap-editor.md#task-17))
+- ⚠️ Сообщение уходит со следующим изменением таблицы клавиш, при уходе из раздела и по «Закрыть»; ввод в поле и движение курсора его не снимают ([журнал](journal/20261203-keymap-editor.md#task-17))
+- ⚠️ CLI `panel command <panel> settings.unbind` идёт в данные панели мимо `PluginView::key` и получает `view_action`: маршрут через вид — задача 18 ([журнал](journal/20261203-keymap-editor.md#task-17))
+- ⚠️ Вне списка файлов: `plugins/settings/src/view.rs` и его тесты (компиляция: `State` без `Copy`, `Row::act`, `Facts::keymap` из `ViewCtx::keymap`), тест `apps/shellio/src/window_ui.rs` ([журнал](journal/20261203-keymap-editor.md#task-17))
 
 ### Task 18: Раздел «Клавиши» (этап 4): вид за фабрикой
+
+Передача: модель — `Model::rows`, `Model::current`, `Model::key_ask(state, facts, filter, &layout, KeyCommand::of(action)?)` (`None` → `NotApplicable`), `Row::keys` → `ItemKeys::of`, `Notice` (`show`, `keymap(before, after)`, `cursor`, `dismiss`), `unbound_notice(title)` по `KeyAsk::title`; поле пишет `State::find(text)` через `settings.cursor`. `Facts::keymap` при построении уже из `ViewCtx::keymap`, `PluginView::keymap` с `refacts` и маршрут CLI `settings.unbind` через вид — здесь; `MANIFEST.input` прежний `false`.
 
 **Files:**
 - Modify: `plugins/settings/src/view.rs`

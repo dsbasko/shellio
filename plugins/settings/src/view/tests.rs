@@ -2,14 +2,15 @@ use serde_json::json;
 use shellio_appkit::{ButtonKind, ItemControl, OverviewLines};
 use shellio_layout::Zone;
 use shellio_plugin_api::{
-    Intent, PanelModel, SETTING_CROSS_ATTENTION, SETTING_THEME, SettingsProjection, ThemeView,
-    ZonesProjection,
+    Intent, KeymapProjection, PanelModel, SETTING_CROSS_ATTENTION, SETTING_THEME,
+    SettingsProjection, ThemeView, ZonesProjection,
 };
 use shellio_plugin_view::check_intents;
 
 use super::*;
 use crate::model::{
-    COLUMNS_FROM, CONTENT_REGION, RowId, SECTIONS_COLUMN, SECTIONS_COLUMN_WIDE, SECTIONS_REGION,
+    COLUMNS_FROM, CONTENT_REGION, RowId, RowKey, SECTIONS_COLUMN, SECTIONS_COLUMN_WIDE,
+    SECTIONS_REGION,
 };
 
 const LINES: OverviewLines = OverviewLines {
@@ -31,6 +32,7 @@ fn facts() -> Facts {
             bottom: true,
         },
         workbench: Some("shellio / main".to_owned()),
+        keymap: KeymapProjection::default(),
     }
 }
 
@@ -51,10 +53,13 @@ fn intent(intent: Intent, args: Value) -> Out {
 
 fn content(section: SectionId, row: RowId) -> State {
     State {
-        section,
-        area: Area::Content,
-        row,
+        row: Some(RowKey::Fixed(row)),
+        ..State::content(section)
     }
+}
+
+fn row(id: RowId) -> Option<RowKey> {
+    Some(RowKey::Fixed(id))
 }
 
 fn list(step: ListMove) -> ViewIntent {
@@ -178,7 +183,7 @@ fn back_button_follows_the_narrow_class_of_the_prototype() {
 fn center_puts_the_section_column_beside_the_content_from_620_points() {
     let state = State::list(SectionId::General);
     let regular = geometry(Zone::Center, COLUMNS_FROM, 600.0);
-    let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &regular);
+    let (face, placed) = frames_at(&screen(Model::SHIPPED, state.clone()), &regular);
     assert_eq!(face.layout.columns, Some(SECTIONS_COLUMN));
     assert!(face.layout.tall);
     assert_eq!(
@@ -208,7 +213,7 @@ fn center_puts_the_section_column_beside_the_content_from_620_points() {
     assert_eq!(face.sections_state().selected.as_deref(), Some("general"));
 
     let wide = geometry(Zone::Center, 1200.0, 700.0);
-    let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &wide);
+    let (face, placed) = frames_at(&screen(Model::SHIPPED, state.clone()), &wide);
     assert_eq!(face.layout.columns, Some(SECTIONS_COLUMN_WIDE));
     assert_eq!(
         placed.divider.map(|frame| frame.x),
@@ -221,7 +226,7 @@ fn bottom_bar_keeps_the_columns_with_plain_rows() {
     let state = content(SectionId::General, RowId::Cross);
     let at = geometry(Zone::Bottom, 900.0, 200.0);
     assert_eq!(at.size, SizeClass::ShortBar);
-    let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &at);
+    let (face, placed) = frames_at(&screen(Model::SHIPPED, state.clone()), &at);
     assert_eq!(face.layout.columns, Some(SECTIONS_COLUMN));
     assert!(!face.layout.tall);
     assert!(placed.sections.is_some() && placed.content.is_some());
@@ -231,7 +236,7 @@ fn bottom_bar_keeps_the_columns_with_plain_rows() {
     assert_eq!(rows.selected.as_deref(), Some("cross"));
     // В центре те же строки высокие.
     let center = face_at(
-        &screen(Model::SHIPPED, state),
+        &screen(Model::SHIPPED, state.clone()),
         &geometry(Zone::Center, 900.0, 600.0),
     );
     assert!(center.content_state().height.tall);
@@ -257,7 +262,7 @@ fn frames_take_the_regions_of_the_model_presentation() {
     ];
     for state in states {
         for at in geometries {
-            let (_, placed) = frames_at(&screen(Model::SHIPPED, state), &at);
+            let (_, placed) = frames_at(&screen(Model::SHIPPED, state.clone()), &at);
             let presentation = Model::SHIPPED.adapt(&at, &state);
             let region = |name| {
                 presentation
@@ -285,7 +290,7 @@ fn frames_take_the_regions_of_the_model_presentation() {
 fn appearance_puts_the_note_and_the_preview_under_its_rows() {
     let state = content(SectionId::Appearance, RowId::Light);
     let at = geometry(Zone::Center, 900.0, 600.0);
-    let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &at);
+    let (face, placed) = frames_at(&screen(Model::SHIPPED, state.clone()), &at);
     assert!(face.extras());
     let heights = Heights::of(LINES, &face);
     let list = placed.content.unwrap();
@@ -334,7 +339,7 @@ fn low_appearance_keeps_its_rows_and_hides_what_does_not_fit() {
         (geometry(Zone::Bottom, 936.0, 200.0), true),
         (geometry(Zone::Bottom, 936.0, 90.0), false),
     ] {
-        let (face, placed) = frames_at(&screen(Model::SHIPPED, state), &at);
+        let (face, placed) = frames_at(&screen(Model::SHIPPED, state.clone()), &at);
         let heights = Heights::of(LINES, &face);
         let list = placed.content.unwrap();
         assert_eq!(list.y, CONTEXT_HEIGHT, "{at:?}");
@@ -364,13 +369,13 @@ fn low_appearance_keeps_its_rows_and_hides_what_does_not_fit() {
         }
     }
     let (_, low) = frames_at(
-        &screen(Model::SHIPPED, state),
+        &screen(Model::SHIPPED, state.clone()),
         &geometry(Zone::Bottom, 936.0, 200.0),
     );
     assert!(low.note.is_some());
     assert_eq!(low.preview_row, None);
     let (_, tiny) = frames_at(
-        &screen(Model::SHIPPED, state),
+        &screen(Model::SHIPPED, state.clone()),
         &geometry(Zone::Bottom, 936.0, 90.0),
     );
     assert_eq!((tiny.note, tiny.chips), (None, None));
@@ -392,7 +397,7 @@ fn chips_stand_in_the_pad_one_after_another() {
 #[test]
 fn empty_results_show_their_card_with_the_plain_clear_button() {
     let state = State::list(SectionId::General);
-    let mut filtered = screen(Model::SHIPPED, state);
+    let mut filtered = screen(Model::SHIPPED, state.clone());
     filtered.intent(&filter("щщщ"), 4);
     let at = geometry(Zone::Center, 900.0, 600.0);
     let (face, placed) = frames_at(&filtered, &at);
@@ -524,7 +529,7 @@ fn enter_on_a_row_sends_its_intent_through_the_host() {
 #[test]
 fn control_press_changes_its_own_row_without_moving_the_cursor() {
     let state = content(SectionId::General, RowId::ZoneLeft);
-    let mut s = screen(Model::SHIPPED, state);
+    let mut s = screen(Model::SHIPPED, state.clone());
     assert_eq!(
         s.toggle_row("cross"),
         [intent(
@@ -560,7 +565,13 @@ fn row_click_moves_the_cursor_to_the_row_and_changes_it() {
         [cursor(SECTION, json!({"id": "appearance"}))]
     );
     // Скрытый признаком модели раздел не открывается.
-    let mut hidden = screen(Model { appearance: false }, State::list(SectionId::General));
+    let mut hidden = screen(
+        Model {
+            appearance: false,
+            keys: false,
+        },
+        State::list(SectionId::General),
+    );
     assert_eq!(hidden.press_section("appearance"), []);
 }
 
@@ -584,10 +595,13 @@ fn filter_narrows_the_area_and_opening_or_going_back_clears_it() {
     s.intent(&filter("тёмн"), 4);
     let face = face_at(&s, &geometry(Zone::Left, 300.0, 600.0));
     assert_eq!(
-        face.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
-        [RowId::Dark]
+        face.rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>(),
+        [RowKey::Fixed(RowId::Dark)]
     );
-    assert_eq!(s.shown.cursor().row, RowId::Dark);
+    assert_eq!(s.shown.cursor().row, row(RowId::Dark));
     s.intent(&list(ListMove::Collapse), 4);
     assert_eq!(s.filter, "");
 }
@@ -599,22 +613,19 @@ fn data_from_the_host_does_not_pull_back_a_cursor_still_on_its_way() {
     s.intent(&list(ListMove::Down), 4);
     s.intent(&list(ListMove::Down), 4);
     let shown = s.shown.cursor();
-    assert_eq!(shown.row, RowId::ZoneRight);
+    assert_eq!(shown.row, row(RowId::ZoneRight));
     // Данные первой записи пришли: показанный курсор — вторая запись.
-    let first = State {
-        row: RowId::ZoneLeft,
-        ..State::content(SectionId::General)
-    };
+    let first = content(SectionId::General, RowId::ZoneLeft);
     assert!(s.shown.update(first));
     assert_eq!(s.shown.cursor(), shown);
     // Данные второй — курсор данных.
-    assert!(s.shown.update(shown));
+    assert!(s.shown.update(shown.clone()));
     assert_eq!(s.shown.cursor(), shown);
     assert!(!s.shown.update(shown));
     // Чужие данные после принятой записи снимают свои записи.
     s.intent(&list(ListMove::Down), 4);
     s.shown.done(true);
-    assert!(s.shown.update(start));
+    assert!(s.shown.update(start.clone()));
     assert_eq!(s.shown.cursor(), start);
     // Отказ возвращает курсор данных.
     s.intent(&list(ListMove::Down), 4);
@@ -625,7 +636,7 @@ fn data_from_the_host_does_not_pull_back_a_cursor_still_on_its_way() {
 #[test]
 fn facts_that_drop_the_cursor_row_move_the_cursor() {
     let mut s = screen(Model::SHIPPED, State::content(SectionId::General));
-    assert_eq!(s.shown.cursor().row, RowId::Workbench);
+    assert_eq!(s.shown.cursor().row, row(RowId::Workbench));
     s.facts.workbench = None;
     assert_eq!(
         s.refacts(),
@@ -649,7 +660,7 @@ fn every_declared_intent_is_handled_in_every_zone_and_area() {
             area,
             ..State::list(SectionId::General)
         };
-        let mut s = screen(Model::SHIPPED, state);
+        let mut s = screen(Model::SHIPPED, state.clone());
         let at = geometry(zone, 600.0, 400.0);
         let _ = face_at(&s, &at);
         let _ = s.intent(intent, page(at.height, 26.0));
@@ -738,9 +749,18 @@ fn rows_carry_the_icon_title_sub_and_control_of_the_model() {
         &screen(Model::SHIPPED, State::list(SectionId::General)),
         &at,
     );
-    assert_eq!(shipped.sections, SectionId::ALL);
+    assert_eq!(
+        shipped.sections,
+        [SectionId::General, SectionId::Appearance]
+    );
     let hidden = face_at(
-        &screen(Model { appearance: false }, State::list(SectionId::General)),
+        &screen(
+            Model {
+                appearance: false,
+                keys: false,
+            },
+            State::list(SectionId::General),
+        ),
         &at,
     );
     assert_eq!(hidden.sections, [SectionId::General]);
