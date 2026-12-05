@@ -901,3 +901,19 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Находка вне задачи: `.backlog/settings-sheet-text-double-encodes-cyrillic.md` — `sheet_text` дважды кодирует кириллицу в причинах.
 
 Рубеж: `make check-fast PKGS="shellio-e2e"` — код 0, 194 теста (`check-fast.log`). `Cargo.lock` не менялся.
+
+## Task 27
+
+Итерация 2026-12-06, с 00:48. Сырые данные — `target/runs/20261203-keymap-editor/task-27/`: `bundle.log`, копия сценария `smoke-conformance.sh` (абсолютный `here`, `WINDOW_MANAGERS=(NoSuchWindowManager)`, `STATES` четырёх состояний поверхности), `smoke.log`, `check.log`, генератор копий `make-copies.py` и копии `*-nowm.sh`, `run.sh`, `copies.times`, журналы прогонов `e2e-1.log` и `*-1.log`.
+
+### Расхождения `key-record` и `key-record-error`
+
+- Состав: у прототипа место записи — только `div.pad` с подсказкой или плашками, `p.row-s` пояснения и кнопки `.btn.small` — дети содержимого тела. `SheetRecordView::inspect` ставил родителем пояснения и кнопок место записи `sheet.body.content.record`; теперь — содержимое тела `parent`. Ключи частей не менялись, подписи и плашки кнопок остаются детьми кнопки.
+- Рамки плашек `.record.key.5…10`: `KeyBadge::width` округляет ширину вверх до пикселя (`key_width`, `Space` — 41,5), у `kbd` прототипа ширины дробные (`Ctrl` 35,2, `⌥Z` 22,6 — моноширинный 10,5 по 6,3 на знак). Десять плашек подряд копили по 0,3–0,4 до 3,1 к концу ряда при допуске кадра 1 точка. Раскладка места записи теперь идёт точным ходом ряда (`KeyBadge::extent`, `key_extent` без округления) и ставит на сетку экрана края, а не ширины: левый край — `snap(x)`, ширина — `snap(x + w) - snap(x)`, отклонение края не больше 0,25. Остальные ряды плашек (`key_width`) не трогались: у них не больше двух-трёх плашек и паспорта проходят. `y` 77,5 против 78 — в допуске.
+- Тест `plate_edges_snap_without_drift`: десять плашек 35,2/22,6, края на сетке 0,5 и не дальше 0,25 от точного хода.
+
+### Дымовой прогон
+
+- `make bundle` и `shellioctl` (`--release --locked`) — код 0. `smoke-conformance.sh` под `with-latin-input.sh` (`target/e2e/conformance/20261206-005533-13484/`) — код 0: `conform-key-record`, `-key-record-error`, `-key-conflict`, `-settings-keys-saved` — `pass` во всех четырёх ячейках («паспорт и продукт совпали»); `key-record` и `key-record-error` прошли и под свидетелем `surface_keys` задачи 25.
+
+Рубеж: `make check` (`check.log`) — код 0, 2840 тестов, на коде правки. `Cargo.lock` не менялся.

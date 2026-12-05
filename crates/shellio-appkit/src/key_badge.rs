@@ -35,6 +35,12 @@ pub(crate) fn key_width(text_width: f64) -> f64 {
         / 2.0
 }
 
+/// Ширина плашки с набором подписи `text_width` без округления до пикселя: ряд плашек через
+/// промежуток ставит по сетке экрана края, а не ширины, иначе округление копится к концу ряда.
+pub(crate) fn key_extent(text_width: f64) -> f64 {
+    (text_width.max(0.0) + 2.0 * KEY_PAD + 2.0).max(KEY_SIZE)
+}
+
 /// Плашка с подписью внутри.
 pub(crate) struct KeyBadge {
     plate: Retained<NSView>,
@@ -70,17 +76,26 @@ impl KeyBadge {
 
     /// Ширина плашки по набору подписи: `intrinsicContentSize` округляет набор до целой точки.
     pub(crate) fn width(&self) -> f64 {
-        key_width(
-            objc2_app_kit::NSAttributedStringNSStringDrawing::size(
-                &*self.label.attributedStringValue(),
-            )
-            .width,
-        )
+        key_width(self.text_width())
+    }
+
+    /// Ширина плашки без округления до пикселя, [`key_extent`].
+    pub(crate) fn extent(&self) -> f64 {
+        key_extent(self.text_width())
+    }
+
+    fn text_width(&self) -> f64 {
+        objc2_app_kit::NSAttributedStringNSStringDrawing::size(&*self.label.attributedStringValue())
+            .width
     }
 
     /// Ставит плашку левым верхним углом в (`x`, `y`) вида-родителя, подпись — по её середине.
     pub(crate) fn place(&self, x: f64, y: f64) {
-        let box_width = self.width();
+        self.place_sized(x, y, self.width());
+    }
+
+    /// Ставит плашку шириной `box_width` левым верхним углом в (`x`, `y`) вида-родителя.
+    pub(crate) fn place_sized(&self, x: f64, y: f64, box_width: f64) {
         let natural = self.label.intrinsicContentSize();
         let width = natural.width + 2.0 * style::LABEL_INSET;
         self.plate

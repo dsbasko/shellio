@@ -62,7 +62,7 @@ pub struct SheetRecord {
 pub struct SheetRecordSpec {
     /// Высота строки места записи: строка подсказки, плашки встают по её середине.
     pub line: f64,
-    /// Ширины плашек записи; пусто — подсказка.
+    /// Ширины плашек записи без округления до пикселя; пусто — подсказка.
     pub keys: Vec<f64>,
     /// Поле пояснения сверху и снизу: `margin: 1em 0` абзаца кеглем `t-cap`.
     pub note_margin: f64,
@@ -88,8 +88,14 @@ pub struct SheetRecordLayout {
     pub height: f64,
 }
 
+/// Край на сетке экрана с масштабом 2.
+fn snap(at: f64) -> f64 {
+    (at * 2.0).round() / 2.0
+}
+
 /// Раскладка тела записи шириной `width`: место записи с полем 12, в нём подсказка или плашки
-/// через 3, которые переносятся на следующую строку у правого поля; пояснение с полем `1em`
+/// через 3, которые переносятся на следующую строку у правого поля, края плашек — на сетке экрана
+/// от точного хода ряда (ширины `kbd` прототипа дробные); пояснение с полем `1em`
 /// сверху и снизу; баннер во всю ширину; малые кнопки строкой через пробел. Верхнего поля, которое
 /// схлопывается за край содержимого, у тела нет.
 #[must_use]
@@ -107,7 +113,13 @@ pub fn sheet_record_layout(width: f64, spec: &SheetRecordSpec) -> SheetRecordLay
                 x = PAD;
                 row += line;
             }
-            let frame = Frame::new(x, row + (line - KEY_SIZE) / 2.0, key, KEY_SIZE);
+            let left = snap(x);
+            let frame = Frame::new(
+                left,
+                row + (line - KEY_SIZE) / 2.0,
+                snap(x + key) - left,
+                KEY_SIZE,
+            );
             x += key + KEYS_GAP;
             frame
         })
@@ -167,7 +179,9 @@ pub(crate) fn record_banner(parent: &str) -> String {
 /// Узлы тела записи без баннера в порядке чтения: место записи `<parent>.record` (`SheetRecord`),
 /// подсказка `.hint` или плашки `.key[.<n>]` по `K.kbd`, пояснение `.note`, кнопки
 /// `.action.<n>` с подписью `.label` и плашками `.key[.<n>]`. Ключ узла — его id. Плашки клавиш
-/// записи считаются по `badges` — подписям плашек всех аккордов, а не по аккордам.
+/// записи считаются по `badges` — подписям плашек всех аккордов, а не по аккордам. Родитель
+/// подсказки и плашек — место записи, пояснения и кнопок — содержимое тела `parent`: у прототипа
+/// место записи — только `div.pad`.
 pub(crate) fn record_keys(parent: &str, badges: usize, buttons: &[usize]) -> Vec<PartKey> {
     let base = format!("{parent}.record");
     let key = |id: String, class: &'static str| PartKey {
@@ -351,7 +365,7 @@ impl SheetRecordView {
         let error = record.as_ref().is_some_and(|record| record.error.is_some());
         SheetRecordSpec {
             line: theme.metrics.line_height.body,
-            keys: self.keys.borrow().iter().map(KeyBadge::width).collect(),
+            keys: self.keys.borrow().iter().map(KeyBadge::extent).collect(),
             note_margin: theme.metrics.font.caption,
             note: style::wrapped_height(&self.note, width + 2.0 * style::LABEL_INSET),
             banner: error.then(|| self.banner.height(width)),
@@ -381,7 +395,7 @@ impl SheetRecordView {
                 .setFrame(style::label_field_rect(&self.host, hint));
         }
         for (badge, frame) in self.keys.borrow().iter().zip(&frames.keys) {
-            badge.place(frame.x, frame.y);
+            badge.place_sized(frame.x, frame.y, frame.width);
         }
         self.note
             .setFrame(style::label_field_rect(&self.host, frames.note));
@@ -488,7 +502,7 @@ impl SheetRecordView {
         for badge in keys.iter() {
             push(&|part| badge.node(&part.id, &base));
         }
-        push(&|part| inspect::typeset_node(&part.id, part.class, &base, &self.note));
+        push(&|part| inspect::typeset_node(&part.id, part.class, parent, &self.note));
         let mut tail = Vec::new();
         for (index, (button, button_marks)) in buttons.iter().enumerate() {
             let id = format!("{base}.action.{}", index + 1);
@@ -496,7 +510,7 @@ impl SheetRecordView {
                 inspect::node(
                     &part.id,
                     part.class,
-                    Some(&base),
+                    Some(parent),
                     button,
                     Some(button.isEnabled()),
                     None,
@@ -600,6 +614,31 @@ mod tests {
             "первая плашка остаётся на строке и шире места"
         );
         assert_eq!(one.pad.height, 42.0);
+    }
+
+    /// Десять плашек `Ctrl ⌥Z…` с дробными ширинами `kbd` (35,2 и 22,6): края на сетке экрана,
+    /// каждый не дальше четверти точки от точного хода ряда прототипа — округление ширин к концу
+    /// ряда не копится.
+    #[test]
+    fn plate_edges_snap_without_drift() {
+        let widths: Vec<f64> = (0..10)
+            .map(|n| if n % 2 == 0 { 35.2 } else { 22.6 })
+            .collect();
+        let frames = sheet_record_layout(442.0, &spec(&widths, None));
+        let mut exact = PAD;
+        for (frame, width) in frames.keys.iter().zip(&widths) {
+            assert_eq!(frame.y, 12.5);
+            assert_eq!(frame.x * 2.0, (frame.x * 2.0).round(), "{frame:?}");
+            assert_eq!(frame.width * 2.0, (frame.width * 2.0).round(), "{frame:?}");
+            assert!((frame.x - exact).abs() <= 0.25, "{frame:?} от {exact}");
+            assert!(
+                (frame.x + frame.width - (exact + width)).abs() <= 0.25,
+                "{frame:?} до {}",
+                exact + width
+            );
+            exact += width + KEYS_GAP;
+        }
+        assert_eq!(frames.pad.height, 42.0, "ряд в одну строку");
     }
 
     /// В обеих темах и при повышенном контрасте строки тела берутся из метрик темы, а у баннера

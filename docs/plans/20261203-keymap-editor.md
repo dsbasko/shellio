@@ -760,7 +760,8 @@
 Передача задачи 24.1: `conform-key-record` — 3 расхождения состава (родитель `.record.note`, `.record.action.1|2` у продукта — место записи `sheet.body.content.record`, у прототипа — `sheet.body.content`), `conform-key-record-error` — те же 3 и рамки плашек `.record.key.5…10` (ширины продукта 35,5 и 23 против 35,2 и 22,6, `y` 77,5 против 78) во всех ячейках ([журнал](journal/20261203-keymap-editor.md#task-241)).
 Передача задачи 25: `conform-key-conflict` и `conform-settings-keys-saved` на дымовом прогоне — оракул совпал во всех ячейках; `key-record` и `key-record-error` под новым свидетелем `surface_keys` (ожидание `pending`, сохранение после `Enter`) ещё не прогонялись ([журнал](journal/20261203-keymap-editor.md#task-25)).
 
-- [ ] `make check`
+- [x] `make check` — код 0, 2840 тестов, на коде правки sheet записи
+- [x] расхождения `key-record` и `key-record-error` устранены в продукте: родитель пояснения и кнопок тела записи — содержимое тела `sheet.body.content`, плашки места записи — точный ход ряда с краями на сетке экрана (`KeyBadge::extent`, `snap`); тест `plate_edges_snap_without_drift`; дымовой прогон четырёх состояний поверхности на бандле правки — `pass` во всех ячейках ([журнал](journal/20261203-keymap-editor.md#task-27))
 - [ ] `scripts/e2e/with-latin-input.sh make e2e`: пункты этапов 2, 4 и 5 и `conform-*` состояний `key-record`, `key-record-error`, `key-conflict`, `settings-keys-saved` `pass`, перенятые пункты — как в базе предусловий; расхождение устраняется в продукте в этой задаче
 
 ### Task 28: Справка (этап 6): модель
