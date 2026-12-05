@@ -917,3 +917,13 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - `make bundle` и `shellioctl` (`--release --locked`) — код 0. `smoke-conformance.sh` под `with-latin-input.sh` (`target/e2e/conformance/20261206-005533-13484/`) — код 0: `conform-key-record`, `-key-record-error`, `-key-conflict`, `-settings-keys-saved` — `pass` во всех четырёх ячейках («паспорт и продукт совпали»); `key-record` и `key-record-error` прошли и под свидетелем `surface_keys` задачи 25.
 
 Рубеж: `make check` (`check.log`) — код 0, 2840 тестов, на коде правки. `Cargo.lock` не менялся.
+
+### Прогоны `make e2e`
+
+- `scripts/e2e/with-latin-input.sh make e2e` (`e2e-1.log`) — код 2: `single-instance.sh` — код 0, `appkit.sh` — код 1 на предусловии «запущен оконный менеджер AeroSpace (pid 46478)», как в задачах 8, 23.2 и 23.3.
+- Копии по одной под `with-latin-input.sh` (`run.sh`, 01:00–01:41), сравнение — `task-8/cmp.py` против каталогов задачи 23.3 (`task-23.3/dirs.txt`):
+  - `settings-nowm.sh` (`target/e2e/settings/20261206-010031-33909/`) — код 0, 48 `pass`; против базы новые пункты этапа 5 `record`, `record-edit`, `record-capture`, `record-refusals`, `record-late`, `conflict`, `exit-chord`, `flow-13` — `pass`, остальные без изменений.
+  - `conformance-nowm.sh` (`target/e2e/conformance/20261206-010320-52760/`) — код 1: `conform-key-record`, `-key-record-error`, `-key-conflict`, `-settings-keys-saved` — `pass` (новые), прочие не-`pass` как в базе: четыре `conform-palette-*` — окно 20 процесса Dock (PID 88702), `conform-settings-appearance` и `-right` — радиус `chip` 999 против 10, `voiceover-speech` — `not_run`.
+  - `keyboard-nowm.sh` (`20261206-011757-27711`) — код 3, `navigator-nowm.sh` (`20261206-012946-65439`), `plugins-nowm.sh` (`20261206-013601-90208`), `layout-nowm.sh` (`20261206-013826-95360`) — код 0, расхождений с базой нет.
+  - `appkit-nowm.sh` (`target/e2e/appkit/20261206-013249-77900/`) — код 3 против 0 базы: `idle` `pass` → `fail` — «отрисовок компонентов за 10 с — 56, ожидалось 0; пробуждений цикла 829, больше 20; CPU 3.477%». Повторный прогон — `appkit-2.log`.
+  - Повторный `appkit-nowm.sh` (`target/e2e/appkit/20261206-014109-99474/`, `appkit-2.log`) — код 0, `idle` `pass`, как в базе: отказ первого прогона не воспроизвёлся. Продукт между прогонами не менялся, правка задачи касается только тела sheet записи, которого галерея в покое не открывает; причина шума первого прогона (отрисовки и пробуждения цикла при открытой галерее) не установлена — одно наблюдение, пункт бэклога не заводится.
