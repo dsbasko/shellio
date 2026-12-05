@@ -602,3 +602,31 @@ ADR. Разделы «Уточнено в P1.8 (планирование): ре�
 - Маска `row.6.icon` в `light-normal`, замеченная задачей 20 у `settings-keys-search`, здесь не повторилась: в левой зоне маски значков проходят во всех ячейках, в нижней `row.6.icon` за краем и маской не судится.
 
 Рубеж: `make check-fast PKGS="plugin-settings shellio-conformance"` — код 0, 173 теста (`check-fast.log`). `plugins/settings/src/` правок не потребовал. `Cargo.lock` не менялся: `make check-spikes` не нужен.
+
+## Task 22
+
+Итерация 2026-12-05. Сырые данные — `target/runs/20261203-keymap-editor/task-22/`: `settings-nowm.sh` (копия сценария с абсолютным `here` и `WINDOW_MANAGERS=(NoSuchWindowManager)`, AeroSpace pid 46478 запущен), `settings-dev.sh` (та же копия с подготовкой и только пунктами задачи), `dev-run1.log`…`dev-run3.log`, `settings-run1.log`, `check-fast.log`. Бандл — сборки задачи 21 (`target/bundle/shellio.app`, 19:41): код продукта после неё не менялся.
+
+### Пункты
+
+- Пять пунктов — этап 4 плана в `STAGE`, обязательны; идут после `bind-default` и до `config-cli`. Каждый начинает и кончает `km_clean` и `keys_reset` (раздел «Общие» в списке, строка `workbench`, запрос поля снят: запрос живёт в данных панели и переживает переход между разделами), панель берёт `panel open settings --all` и судит её часть в центре по `query.layout`.
+- Раздел с запросом открывает `keys_open` — `panel command <panel> settings.cursor {section: keys, area: content, query}` (ядро; курсор — первая показанная строка), фокус на панели и значение поля в `ui.inspect`. Только `keys-list` идёт к разделу клавишами (`to_section`: `h`, `j`, `l`).
+- Строки читает `keys_rows`: видимые строки `virtual_list` списка `layout.panel.<id>.content`, у каждой `.label`, `.sub`, подписи `.key.<n>` и подпись `.trail`. Id строки цели с `args` содержит пробел и JSON (`layout.split {"axis":"row"}`), поэтому прежний `list_ids` через пробел не подходит.
+- `keys-list`: обход страницами `Ctrl-d` (`list.page_down`) до `virtual_list.count` — 64 строки за 6 нажатий `Ctrl-d`. Ожидание независимо от бандла: состав и порядок — массив `KEYS_ROWS` по `targets::TABLE` (61 запись, `OpenRest` — `navigator`, `projects`, `demo-list`, `demo-native` по порядку `plugins::registrations`); плашки — `keys_expect` по `keymap list`: привязки цели (действие и равные `args`) по слотам `global`, `navigation`, `input` в порядке таблицы, правило `K.kbd` (`key_badges`), без привязок — «Не назначено». Расхождений нет.
+- `keys-search`: `i` — квитанция `settings.find` от key, режим `input`, поле first responder; `layout.toggle` и `Cmd-j` набираются `keystroke` — список сужен (строка `layout.toggle.bottom` есть, `palette.open` нет, строк меньше 64); 13 `Delete` возвращают полный список. Нечёткий отбор сценарий не повторяет: судит наличие строки, отсутствие заведомо чужой и укороченный список. Название «Метки перехода» и группа «Оформление» — запросом `settings.cursor`, кириллицу `keystroke` не набирает.
+- `Esc` поля: режим `navigation`, фокус у панели, поле без ввода, запрос и суженный список прежние. У списков панели настроек `virtual_list.keyboard_focus` всегда `false` (чтения до `i`, в «Клавишах» и в зонах), клавиши им даёт маршрутизатор; «ввод вернулся списку» судится клавишей `j` — квитанция `list.down` от key, значение поля прежнее.
+- `keys-follows-file`: строка `layout.zoom` (запрос `layout.zoom`) — `Ctrl w z`; правка руками `"Space y" = "layout.zoom"` и затем `"Ctrl-w z" = false` с `"Space u"` после `keymap reload` — плашки по новой таблице; `keymap unbind` из CLI — «Не назначено»; без файла — снова `Ctrl w z`.
+- `keys-zones`: правая и левая зоны — narrow 370×606, вглубь; нижняя — short_bar 936×200, колонки (`face_want`). Цели — `layout.grow`, `layout.shrink`, `layout.narrower`; `x` — квитанция `settings.unbind` от key, строка «Не назначено», в `query.keymap` строк цели нет. Плашки в зонах не судятся: в узкой строке они обрезаются, а у края зоны части строки отдаются видимыми (передача задачи 21).
+- `unbind`: `x` на `layout.zoom` — «Не назначено», баннер «Привязка команды «…» снята.», `"Ctrl-w z" = false` в файле; затем `Ctrl-w z` и `j` — первая новая квитанция `list.down`, `layout.zoomed` пуст. `x` на `mode.navigation` — строка статуса «Аккорд выхода нельзя оставить без клавиши.», строка, таблица и файл прежние. CLI `panel command <panel> settings.unbind --all` на `layout.equal` — ответ с ревизией, таблица сразу после ответа без цели (правило «Ответ после применения»); на `mode.navigation` — код 1, `core_error` с `details.reason` `keymap_exit_chord` и тем же текстом (`dev-run2.log`: отказ лежит в `core_error`, а не в `error`).
+
+### Живой путь CLI через вид
+
+- Оконная половина задачи 18.1 (`window_ui::request_view_command`, ответ через `Keyed`) впервые исполнена через сокет: снятие отвечает после применения снимка, отказ вида доходит причиной модели плагина.
+
+### Прогоны
+
+- `dev-run1.log` — ошибка исполнения сценария (каталог префикса `keys_reset`); `dev-run2.log` — `keys-list`, `keys-follows-file`, `keys-zones` `pass`, `keys-search` (`keyboard_focus`) и `unbind` (путь `error.*`) — `fail` проверок сценария; `dev-run3.log` — оба `pass`.
+- Полный прогон `settings-run1.log`, `target/e2e/settings/20261205-200112-33124/result.json`: код 0, 40 пунктов `pass`.
+- Вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — каркас `settings.sh` 40 пунктов, все обязательны, пять новых названы.
+
+Рубеж: `make check-fast PKGS="shellio-e2e"` — код 0, 194 теста (`check-fast.log`). `Cargo.lock` не менялся: `make check-spikes` не нужен.

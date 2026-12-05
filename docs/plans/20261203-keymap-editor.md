@@ -635,14 +635,18 @@
 **Files:**
 - Modify: `scripts/e2e/settings.sh`
 
-- [ ] пункты `keys-list`, `keys-search`, `keys-follows-file`, `keys-zones`, `unbind`
-- [ ] прогон `settings.sh`: пункты задачи `pass`
-- [ ] рубеж `make check-fast PKGS="shellio-e2e"`
+- [x] пункты `keys-list`, `keys-search`, `keys-follows-file`, `keys-zones`, `unbind` — этап 4 в `STAGE` (обязательны), после `bind-default` и до `config-cli`; помощники `keys_rows`, `keys_expect`, `keys_walk`, `keys_open`, `keys_reset`
+- [x] прогон `settings.sh`: пункты задачи `pass` — копия с `WINDOW_MANAGERS=(NoSuchWindowManager)` под `with-latin-input.sh`: код 0, 40 пунктов `pass`
+- [x] рубеж `make check-fast PKGS="shellio-e2e"` — код 0, 194 теста
+- ⚠️ Название и группа в `keys-search` — запросом `settings.cursor` из CLI: `keystroke` кириллицу не набирает; имя действия и клавиша набираются после `i` ([журнал](journal/20261203-keymap-editor.md#task-22))
+- ⚠️ «Ввод вернулся списку» судится клавишей `j` после `Esc` (`list.down` от key, поле прежнее): у списков панели настроек `keyboard_focus` всегда `false`, клавиши им даёт маршрутизатор ([журнал](journal/20261203-keymap-editor.md#task-22))
+- ⚠️ Вне списка файлов: `crates/shellio-e2e/tests/codes.rs` — каркас `settings.sh` 40 пунктов, все обязательны ([журнал](journal/20261203-keymap-editor.md#task-22))
 
 ### Task 23: Рубеж поверхности «Раздел «Клавиши»»
 
 Передача: перенятый `fail` `conform-workbench-switcher` снят задачей 11 — пункт должен быть `pass`, его отказ — новое расхождение, а не перенятое.
 Передача задачи 19: `conform-settings-keys` на дымовом прогоне — 4 расхождения в ячейке по подписи и полю «Найти команду» (передача задачи 20, [журнал](journal/20261203-keymap-editor.md#task-19)).
+Передача задачи 22: пункты `keys-*` и `unbind` в `settings.sh` прошли полным прогоном (код 0, 40 `pass`); оконная половина `panel command … settings.unbind` живьём подтверждена, отказ аккорда выхода приходит `core_error` с `details.reason` `keymap_exit_chord`.
 Передача задачи 21: `conform-settings-keys-left` и `-bottom` — те же 4 расхождения поля и состав строки у края зоны (`row.12.sub` слева, `row.6.icon|sub|key` внизу): `ItemList::inspect_keyed` отдаёт части целиком за границей списка видимыми ([журнал](journal/20261203-keymap-editor.md#task-21)).
 
 - [ ] `make check`
@@ -711,8 +715,10 @@
 
 ### Task 30: Справка (этап 6): видимый срез
 
+Передача задачи 22: строка `help.keys` в таблице целей меняет состав раздела «Клавиши» — `KEYS_ROWS` в `scripts/e2e/settings.sh` (пункт `keys-list`) получает её на месте в порядке `targets::TABLE`.
+
 **Files:**
-- Modify: `crates/shellio-keymap/src/defaults.rs`, `apps/shellio/src/window_ui.rs`, `apps/shellio/src/palette_source.rs`, `prototype/js/core/overlays.js`, `prototype/js/plugins/settings.js`, `conformance/registry.toml`, `scripts/e2e/keyboard.sh`
+- Modify: `crates/shellio-keymap/src/defaults.rs`, `apps/shellio/src/window_ui.rs`, `apps/shellio/src/palette_source.rs`, `prototype/js/core/overlays.js`, `prototype/js/plugins/settings.js`, `conformance/registry.toml`, `scripts/e2e/keyboard.sh`, `scripts/e2e/settings.sh`
 - Create: `conformance/recipes/help-keys.json`
 
 - [ ] действие `help.keys` подключено: клавиша `?` по умолчанию в контексте `navigation`, строка палитры, строка редактора, CLI

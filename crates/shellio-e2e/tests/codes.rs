@@ -343,12 +343,12 @@ fn navigator_scenario_writes_result_json_without_a_bundle() -> Result<()> {
     Ok(())
 }
 
-/// Каркас восьмого сценария `settings.sh`: 21 пункт матрицы плана `settings-panel` и 14 пунктов
-/// записи `keymap.toml` плана `keymap-editor`, обязательны все.
+/// Каркас восьмого сценария `settings.sh`: 21 пункт матрицы плана `settings-panel`, 14 пунктов
+/// записи `keymap.toml` и 5 пунктов раздела «Клавиши» плана `keymap-editor`, обязательны все.
 #[test]
 fn settings_scenario_writes_result_json_without_a_bundle() -> Result<()> {
-    let text = scenario_without_a_bundle("settings.sh", "settings", 35)?;
-    assert_eq!(text.matches("\"required\": true").count(), 35, "{text}");
+    let text = scenario_without_a_bundle("settings.sh", "settings", 40)?;
+    assert_eq!(text.matches("\"required\": true").count(), 40, "{text}");
     assert!(
         text.contains(r#"{"item": "zones", "required": true"#),
         "{text}"
@@ -365,6 +365,11 @@ fn settings_scenario_writes_result_json_without_a_bundle() -> Result<()> {
         "bind-cli-menu",
         "bind-stale",
         "unbind-masked",
+        "keys-list",
+        "keys-search",
+        "keys-follows-file",
+        "keys-zones",
+        "unbind",
     ] {
         assert!(
             text.contains(&format!("\"item\": \"{item}\"")),

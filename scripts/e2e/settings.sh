@@ -30,6 +30,12 @@
 # layout get и config list. Состояние панели судят panel get (раздел, область, строка) и ui.inspect (видимые строки,
 # курсор, подписи, переключатели, радио-кнопки).
 #
+# За пунктами записи keymap.toml, тоже до config-cli, — пункты раздела «Клавиши» плана keymap-editor (этап 4):
+# keys-list, keys-search, keys-follows-file, keys-zones и unbind. Каждый начинает и кончает без keymap.toml, с
+# панелью в центре и разделом «Общие» без запроса поля. Раздел с запросом открывает settings.cursor из CLI; строки
+# списка, плашки, «Не назначено», поле и баннер судит ui.inspect, полный состав — обход страницами Ctrl-d против
+# таблицы целей KEYS_ROWS и плашек по query.keymap.
+#
 # Каталог прогона — target/e2e/settings/<время>-<pid>/: result.json (пункт, обязательность, статус, причина, путь
 # сырого вывода относительно каталога прогона), журнал сценария log и сырой вывод каждого пункта в подкаталоге с
 # его именем. Пробы предусловий пишут в preconditions/, уборка — в cleanup/.
@@ -99,6 +105,9 @@ K_G=5
 K_ZERO=29
 K_ONE=18
 K_BACKSLASH=42
+K_I=34
+K_D=2
+K_DELETE=51
 
 # Тексты интерфейса, которые судят пункты.
 NOTE_UNREADABLE="settings.toml не прочитан: "
@@ -134,6 +143,22 @@ SETTINGS_MIN_W=300
 SETTINGS_MIN_H=200
 # Ширина тела центра и низа, с которой разделы и содержимое стоят рядом (plugins/settings/src/model.rs).
 COLUMNS_FROM=620
+# Раздел «Клавиши» (план keymap-editor, этап 4): текст строки без привязок, отказ снятия аккорда выхода и строки
+# списка по порядку общей таблицы целей (apps/shellio/src/targets.rs, TABLE) с открытиями панелей по порядку
+# реестра (apps/shellio/src/plugins.rs): id строки — действие, с args — через пробел их компактный JSON.
+NOT_BOUND="Не назначено"
+EXIT_REFUSAL="Аккорд выхода нельзя оставить без клавиши."
+UNBOUND_NOTE="снята."
+KEYS_ROWS=(palette.open hints.open cmdline.open panel.filter history.back history.forward mode.toggle mode.input
+  mode.navigation panel.open.terminal panel.open.navigator panel.open.projects panel.open.demo-list
+  panel.open.demo-native panel.open.settings workbench.new workbench.switcher panel.focus.left panel.move.left
+  panel.focus.down panel.move.down panel.focus.up panel.move.up panel.focus.right panel.move.right
+  'layout.split {"axis":"row"}' 'layout.split {"axis":"stack"}' panel.move_part.next panel.move_part.prev panel.close
+  layout.only layout.equal layout.wider layout.narrower layout.grow layout.shrink layout.zoom tab.prev tab.next
+  list.down list.up list.top list.bottom list.page_down list.page_up list.collapse list.expand list.activate
+  layout.toggle.navigator layout.toggle.bottom layout.toggle.side layout.toggle.plate layout.toggle.right
+  ui.appearance.cycle ui.appearance.system ui.appearance.light ui.appearance.dark app.quit window.close
+  workspace.popover projects.manage project.add_form project.picker notifications.open)
 
 # Окно обычного режима (план P1.4, «Матрица приёмки»).
 WINDOW_W=1180
@@ -144,8 +169,8 @@ ITEMS=(persist-appearance hot-reload symlink-file bad-file bad-value unknown-key
   write-refused config-cli cross-attention open open-again open-section home-refusal general general-follows
   appearance filter restore zones bind-cli-menu bind-cli-leader bind-slot bind-conflict-cli bind-shared-exit
   bind-resurrect bind-own-prefix bind-foreign unbind-cli unbind-masked bind-keeps-file bind-unreadable bind-stale
-  bind-default)
-STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5 2 2 2 2 2 2 2 2 2 2 2 2 2 2)
+  bind-default keys-list keys-search keys-follows-file keys-zones unbind)
+STAGE=(2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4 4 4 4 4 5 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 4 4 4 4)
 # Этап, до которого сценарий доведён: пункты более поздних этапов не судятся.
 DONE_STAGE=5
 
@@ -3696,6 +3721,421 @@ item_bind_foreign() {
   conclude "$item" "keymap bind layout.equal Cmd-1 с --replace и без — keymap_foreign_binding с привязкой global Cmd-1 workspace.focus.index {index: 1}; ручная navigation «Space y» = workspace.focus.index {index: 2}: запись Space y с --replace и без — keymap_foreign_binding с этой привязкой; файл каждый раз прежний; Cmd-1 из другого воркспейса — квитанция workspace.focus.index от key без отказа, активен первый воркспейс tree; при пустом keymap.toml запись Space q прошла"
 }
 
+# --- раздел «Клавиши» (план keymap-editor, этап 4) ---
+
+# Видимые строки списка содержимого панели SP из чтения ui.inspect, по строке на строку списка: «id, название,
+# подпись, подписи плашек через пробел, текст справа» через табуляцию; «-» — части нет.
+KEYS_ROWS_PERL='use utf8; binmode STDOUT, ":encoding(UTF-8)"; my ($list) = @ARGV; local $/;
+  my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+  my %c = map { $_->{id} => $_ } @{ $v->{ok}{ui}{inspect}{components} // [] };
+  my $l = $c{$list} or exit 1;
+  my $label = sub { my $n = $c{$_[0]}; defined $n && defined $n->{label} && $n->{label} ne "" ? $n->{label} : "-" };
+  for my $r (@{ $l->{state}{virtual_list}{visible} // [] }) {
+    my $p = "$list.row.$r->{id}";
+    my @k;
+    for (my $n = 1; $c{"$p.key.$n"}; $n++) { push @k, $label->("$p.key.$n") }
+    print join("\t", $r->{id}, $label->("$p.label"), $label->("$p.sub"), @k ? join(" ", @k) : "-",
+      $label->("$p.trail")), "\n";
+  }'
+keys_rows() {
+  /usr/bin/perl -MJSON::PP -e "$KEYS_ROWS_PERL" "layout.panel.$SP.content" <"$1" 2>/dev/null
+}
+
+# Ожидаемые строки по чтению query.keymap: для каждой строки KEYS_ROWS — «id, подписи плашек, текст справа» через
+# табуляцию. Плашки — привязки цели (действие и равные args) по слотам global, navigation, input в порядке таблицы
+# по правилу K.kbd: Ctrl — своя плашка, ⌥⇧⌘ — знаки в плашке клавиши, буква при знаке прописная; без привязок —
+# «-» и «Не назначено».
+KEYS_EXPECT_PERL='use utf8; binmode STDOUT, ":encoding(UTF-8)"; local $/;
+  my $r = JSON::PP->new->utf8->decode(<STDIN>);
+  my $k = $r->{ok}{keymap} // $r->{ok}{keymap_edit}{keymap} // {};
+  my $j = JSON::PP->new->canonical;
+  my %name = (Esc => "esc", Enter => "⏎", Up => "↑", Down => "↓", Left => "←", Right => "→");
+  my $badges = sub { my @out;
+    for my $chord (split / /, $_[0]) {
+      my ($key, %held) = ($chord);
+      while ($key =~ /^(Ctrl|Alt|Shift|Cmd)-(.+)$/) { $held{$1} = 1; $key = $2 }
+      push @out, "Ctrl" if $held{Ctrl};
+      my $signs = join "", map { $held{$_->[0]} ? $_->[1] : "" } (["Alt", "⌥"], ["Shift", "⇧"], ["Cmd", "⌘"]);
+      push @out, $signs . ($name{$key} // ($signs ne "" && length($key) == 1 ? uc $key : $key));
+    }
+    @out };
+  my $none = $ENV{KEYS_NONE}; utf8::decode($none);
+  for my $id (split /\n/, $ENV{KEYS_IDS}) {
+    my ($action, $args) = split / /, $id, 2;
+    my @b;
+    for my $context (qw(global navigation input)) {
+      for my $x (@{ $k->{bindings} // [] }) {
+        next unless $x->{context} eq $context && $x->{action} eq $action;
+        my $got = defined $x->{args} ? $j->encode($x->{args}) : undef;
+        next unless defined $args ? defined $got && $got eq $args : !defined $got;
+        push @b, $badges->($x->{sequence});
+      }
+    }
+    print join("\t", $id, @b ? (join(" ", @b), "-") : ("-", $none)), "\n";
+  }'
+keys_expect() {
+  KEYS_IDS="$(printf '%s\n' "${KEYS_ROWS[@]}")" KEYS_NONE="$NOT_BOUND" \
+    /usr/bin/perl -MJSON::PP -e "$KEYS_EXPECT_PERL" <"$1"
+}
+
+# Поле строки id видимой части списка: keys_field <id> <номер поля keys_rows> <файл>; «нет» — строки нет.
+keys_field() {
+  keys_rows "$3" | awk -F'\t' -v id="$1" -v f="$2" '$1 == id { print $f; found = 1; exit } END { if (!found) print "нет" }'
+}
+keys_count() {
+  comp "$1" "layout.panel.$SP.content" state.virtual_list.count 2>/dev/null || echo нет
+}
+# Проверки ui.inspect раздела: строка с плашками или «Не назначено», курсор на строке с привязками, поле с текстом
+# или пустое, ввод в поле, список сужен (строка want есть, строки absent нет, строк меньше полного списка), список
+# полный.
+row_badges() {
+  [[ "$(keys_field "$1" 4 "$3")" == "$2" ]]
+}
+row_unbound() {
+  [[ "$(keys_field "$1" 5 "$2")" == "$NOT_BOUND" && "$(keys_field "$1" 4 "$2")" == - ]]
+}
+row_on() {
+  local trail
+  trail="$(keys_field "$1" 5 "$2")"
+  [[ "$(list_sel content "$2")" == "$1" && "$trail" != нет && "$trail" != "$NOT_BOUND" ]]
+}
+field_is() {
+  [[ "$(comp "$2" "layout.panel.$SP.query.field" state.text_field.value 2>/dev/null || echo нет)" == "$1" ]]
+}
+field_empty() {
+  field_is "" "$1"
+}
+field_focused() {
+  [[ "$(comp "$2" "layout.panel.$SP.query.field" first_responder 2>/dev/null || echo нет)" == "$1" ]]
+}
+narrowed() {
+  local count
+  count="$(keys_count "$3")"
+  [[ "$count" =~ ^[0-9]+$ ]] && ((count > 0 && count < ${#KEYS_ROWS[@]})) &&
+    [[ "$(keys_field "$1" 1 "$3")" == "$1" && "$(keys_field "$2" 1 "$3")" == нет ]]
+}
+full_list() {
+  [[ "$(keys_count "$1")" == "${#KEYS_ROWS[@]}" ]]
+}
+keys_text() {
+  printf 'строк %s, курсор %s, поле «%s», видимые: %s' "$(keys_count "$1")" "$(list_sel content "$1")" \
+    "$(comp "$1" "layout.panel.$SP.query.field" state.text_field.value 2>/dev/null || echo нет)" \
+    "$(keys_rows "$1" | cut -f 1,4,5 | tr '\t\n' '/;' | cut -c 1-400)"
+}
+# Баннер раздела: подпись одного из узлов баннера содержит текст.
+banner_has() {
+  /usr/bin/perl -MJSON::PP -e 'use utf8; my ($base, $want) = @ARGV; utf8::decode($want); local $/;
+    my $v = eval { JSON::PP->new->utf8->decode(<STDIN>) } or exit 1;
+    for (@{ $v->{ok}{ui}{inspect}{components} // [] }) {
+      exit 0 if index($_->{id}, $base) == 0 && $_->{visible} && index($_->{label} // "", $want) >= 0;
+    }
+    exit 1' "layout.panel.$SP.banner" "$1" <"$2" 2>/dev/null
+}
+
+# Панель настроек основного профиля в центре области a-main: PanelId — в SP. Отказ — ошибка исполнения.
+keys_panel() {
+  core_cmd "$profile" "$1/panel" panel open settings --all || fatal "условие пункта: panel open settings: $WHY"
+  SP="$(jv "$1/panel.stdout" ok.value.panel 2>/dev/null || echo нет)"
+  [[ "$SP" != нет ]] || fatal "условие пункта: panel open settings не назвал панель: $(oneline "$1/panel.stdout")"
+  wait_part "$1/panel-part" center 0 || fatal "условие пункта: $WHY"
+}
+
+# Раздел «Клавиши» в содержимом с запросом поля (settings.cursor из CLI), фокус на панели в Навигации:
+# keys_open <каталог> <имя> <запрос>. Курсор — первая показанная строка. Отказ — ошибка исполнения.
+keys_open() {
+  local dir="$1" name="$2" query="$3"
+  core_cmd "$profile" "$dir/$name" panel command "$SP" settings.cursor \
+    --args "{\"section\":\"keys\",\"area\":\"content\",\"query\":\"$query\"}" --all ||
+    fatal "условие пункта: settings.cursor: $WHY"
+  wait_data "$dir/$name.data" keys content - || fatal "условие пункта: $WHY ($(data_text "$dir/$name.data.stdout"))"
+  focus_panel "$dir" "$name-focus" "$SP"
+  wait_ui "$dir/$name.field" "раздел «Клавиши», поле «${query}»" field_is "$query" ||
+    fatal "условие пункта: $WHY ($(keys_text "$dir/$name.field.stdout"))"
+}
+
+# Запрос поля снят, раздел «Общие» в списке: keys_reset <каталог> <имя>. Отказ — ошибка исполнения.
+keys_reset() {
+  core_cmd "$profile" "$1/reset-$2" panel command "$SP" settings.cursor \
+    --args '{"section":"general","area":"list","row":"workbench"}' --all || fatal "$item: settings.cursor: $WHY"
+  wait_data "$1/reset-$2.data" general list workbench || fatal "$item: $WHY"
+}
+
+# Все строки списка по страницам Ctrl-d от первой строки: keys_walk <каталог>; строки без повторов по порядку —
+# в <каталог>/walk.rows, число строк списка — в KEYS_COUNT. Иначе WHY.
+KEYS_COUNT=""
+keys_walk() {
+  local dir="$1" n=0 got sel
+  : >"$dir/walk.all"
+  ui_read "$profile" "$dir/walk-0" inspect || {
+    WHY="ui.inspect не прочитан"
+    return 1
+  }
+  KEYS_COUNT="$(keys_count "$dir/walk-0.stdout")"
+  [[ "$KEYS_COUNT" =~ ^[0-9]+$ ]] || {
+    WHY="у списка нет числа строк: $KEYS_COUNT"
+    return 1
+  }
+  keys_rows "$dir/walk-0.stdout" >>"$dir/walk.all"
+  while :; do
+    awk -F'\t' '!seen[$1]++' "$dir/walk.all" >"$dir/walk.rows"
+    got="$(wc -l <"$dir/walk.rows" | tr -d ' ')"
+    ((got < KEYS_COUNT)) || return 0
+    ((n < 30)) || {
+      WHY="за 30 страниц собрано $got строк из $KEYS_COUNT"
+      return 1
+    }
+    sel="$(list_sel content "$dir/walk-$n.stdout")"
+    n=$((n + 1))
+    press "$dir" "walk-$n" list.page_down "$K_D" control || return 1
+    [[ "$OUTCOME" == ok ]] || {
+      WHY="Ctrl-d: отказ $OUTCOME"
+      return 1
+    }
+    wait_ui "$dir/walk-$n" "курсор ушёл со строки $sel" sel_moved "$sel" || {
+      WHY="Ctrl-d $n: $WHY, собрано $got строк из $KEYS_COUNT"
+      return 1
+    }
+    keys_rows "$dir/walk-$n.stdout" >>"$dir/walk.all"
+  done
+}
+sel_moved() {
+  [[ "$(list_sel content "$2")" != "$1" ]]
+}
+
+# Раздел «Клавиши» с клавиатуры: строки списка по порядку таблицы целей, плашки слотов и «Не назначено» по
+# query.keymap.
+item_keys_list() {
+  local item=keys-list dir="$run/keys-list" diff
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  keys_reset "$dir" start
+  to_section "$dir" keys || fatal "$item: $WHY"
+  wait_ui "$dir/opened" "раздел «Клавиши»: пустое поле, полный список" all_of field_empty full_list ||
+    failures+=("раздел «Клавиши»: $WHY ($(keys_text "$dir/opened.stdout"))")
+  km_cmd "$dir/keymap" list
+  [[ $CODE -eq 0 ]] || fatal "$item: query.keymap не прочитан: $(oneline "$dir/keymap.stdout")"
+  keys_expect "$dir/keymap.stdout" >"$dir/expected" || fatal "$item: ожидание по query.keymap не построено"
+  if keys_walk "$dir"; then
+    [[ "$KEYS_COUNT" == "${#KEYS_ROWS[@]}" ]] ||
+      failures+=("строк списка $KEYS_COUNT, в таблице целей ${#KEYS_ROWS[@]}")
+    cut -f 1 "$dir/expected" >"$dir/expected.ids"
+    cut -f 1 "$dir/walk.rows" >"$dir/walk.ids"
+    diff="$(diff "$dir/expected.ids" "$dir/walk.ids" | grep '^[<>]' | head -n 8 | tr '\n' ';' || true)"
+    [[ -z "$diff" ]] || failures+=("состав или порядок строк не как в таблице целей: $diff")
+    cut -f 1,4,5 "$dir/walk.rows" >"$dir/walk.keys"
+    diff="$(diff "$dir/expected" "$dir/walk.keys" | grep '^[<>]' | head -n 8 | tr '\n' ';' || true)"
+    [[ -z "$diff" ]] || failures+=("плашки или «${NOT_BOUND}» не как в query.keymap: $diff")
+  else
+    failures+=("список: $WHY")
+  fi
+  keys_reset "$dir" end
+  conclude "$item" "панель в центре, «Клавиши» с клавиатуры (h, j, l): строк $KEYS_COUNT — все строки таблицы целей по порядку (открытия панелей по порядку реестра, две строки layout.split), собраны страницами Ctrl-d; у каждой строки плашки по привязкам query.keymap слотов global, navigation, input по правилу K.kbd, у строк без привязок — «${NOT_BOUND}» без плашек"
+}
+
+# Отбор поля «Найти команду»: имя действия и клавиша — набором после i, название и группа — запросом
+# settings.cursor (кириллицу keystroke не набирает); Esc возвращает Навигацию списку с прежним запросом.
+item_keys_search() {
+  local item=keys-search dir="$run/keys-search" n spec query want absent
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  keys_open "$dir" open ""
+  wait_ui "$dir/full" "полный список" full_list || fatal "условие пункта: $WHY ($(keys_text "$dir/full.stdout"))"
+  if press "$dir" i settings.find "$K_I"; then
+    [[ "$OUTCOME" == ok ]] || failures+=("i: отказ $OUTCOME")
+    wait_mode "$dir/i.mode" input || failures+=("i: $WHY")
+    wait_ui "$dir/i.field" "ввод в поле" field_focused true || failures+=("i: $WHY")
+    type_text "$dir" layout.toggle || failures+=("набор layout.toggle: $(tail -n 1 "$dir/keys.log")")
+    wait_ui "$dir/action" "отбор по имени действия: layout.toggle.bottom есть, palette.open нет" \
+      all_of "field_is layout.toggle" "narrowed layout.toggle.bottom palette.open" ||
+      failures+=("имя действия: $WHY ($(keys_text "$dir/action.stdout"))")
+    for ((n = 1; n <= 13; n++)); do
+      send "$dir" "$K_DELETE"
+    done
+    wait_ui "$dir/cleared" "поле пусто, список полный" all_of field_empty full_list ||
+      failures+=("Delete: $WHY ($(keys_text "$dir/cleared.stdout"))")
+    type_text "$dir" Cmd-j || failures+=("набор Cmd-j: $(tail -n 1 "$dir/keys.log")")
+    wait_ui "$dir/key" "отбор по клавише: layout.toggle.bottom есть, palette.open нет" \
+      all_of "field_is Cmd-j" "narrowed layout.toggle.bottom palette.open" ||
+      failures+=("клавиша: $WHY ($(keys_text "$dir/key.stdout"))")
+    send "$dir" "$K_ESC"
+    wait_read "$dir/esc.mode" "фокус у панели $SP в режиме navigation" "ui mode get" focus_on "$SP" ||
+      failures+=("Esc: $WHY")
+    wait_ui "$dir/esc" "поле без ввода, прежний запрос и суженный список" all_of "field_focused false" \
+      "field_is Cmd-j" "narrowed layout.toggle.bottom palette.open" ||
+      failures+=("Esc: $WHY ($(keys_text "$dir/esc.stdout"))")
+    if press "$dir" esc-j list.down "$K_J"; then
+      [[ "$OUTCOME" == ok ]] || failures+=("j после Esc: отказ $OUTCOME")
+      wait_ui "$dir/esc-j.field" "поле прежнее после j" all_of "field_focused false" "field_is Cmd-j" ||
+        failures+=("j после Esc: $WHY ($(keys_text "$dir/esc-j.field.stdout"))")
+    else
+      failures+=("j после Esc: $WHY")
+    fi
+  else
+    failures+=("i: $WHY")
+  fi
+  for spec in "title|Метки перехода|hints.open|palette.open" "group|Оформление|ui.appearance.dark|palette.open"; do
+    IFS='|' read -r n query want absent <<<"$spec"
+    keys_open "$dir" "$n" "$query"
+    wait_ui "$dir/$n.rows" "отбор «${query}»: $want есть, $absent нет" narrowed "$want" "$absent" ||
+      failures+=("«${query}»: $WHY ($(keys_text "$dir/$n.rows.stdout"))")
+  done
+  keys_reset "$dir" end
+  conclude "$item" "i — settings.find от key, режим input, ввод в поле; «layout.toggle» (имя действия) и «Cmd-j» (клавиша) набором — список сужен: строка layout.toggle.bottom есть, palette.open нет, строк меньше ${#KEYS_ROWS[@]}; Delete до пустого поля — полный список; Esc — Навигация, фокус у панели, поле без ввода, запрос и суженный список прежние, j — list.down от key списку, поле прежнее; запросом settings.cursor «Метки перехода» (название) — hints.open, «Оформление» (группа) — ui.appearance.dark, palette.open нет"
+}
+
+# Правка keymap.toml руками, keymap reload и запись из CLI при открытом разделе: строка layout.zoom показывает новые
+# клавиши без перезапуска.
+item_keys_follows_file() {
+  local item=keys-follows-file dir="$run/keys-follows-file" want text
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  keys_open "$dir" open layout.zoom
+  wait_ui "$dir/before" "layout.zoom — Ctrl w z" row_badges layout.zoom "Ctrl w z" ||
+    fatal "условие пункта: $WHY ($(keys_text "$dir/before.stdout"))"
+  for text in $'[navigation]\n"Space y" = "layout.zoom"\n' $'[navigation]\n"Ctrl-w z" = false\n"Space u" = "layout.zoom"\n'; do
+    km_put "$dir/hand" "$text"
+    km_reload "$dir/hand-reload"
+    want="$(keys_expect "$dir/hand-reload.stdout" | awk -F'\t' '$1 == "layout.zoom" { print $2 }')"
+    [[ "$want" == *Space* ]] || failures+=("правка «$(printf '%s' "$text" | tr '\n' '|')»: query.keymap без Space-привязки layout.zoom: $(km_text "$dir/hand-reload.stdout" layout.zoom)")
+    wait_ui "$dir/hand-row" "layout.zoom — $want" row_badges layout.zoom "$want" ||
+      failures+=("правка «$(printf '%s' "$text" | tr '\n' '|')»: $WHY ($(keys_text "$dir/hand-row.stdout"))")
+  done
+  if km_ok "$dir/unbind" "keymap unbind" unbind layout.zoom; then
+    wait_ui "$dir/unbind-row" "layout.zoom — «${NOT_BOUND}»" row_unbound layout.zoom ||
+      failures+=("keymap unbind: $WHY ($(keys_text "$dir/unbind-row.stdout"))")
+  fi
+  km_clean "$dir/end"
+  wait_ui "$dir/end-row" "layout.zoom снова Ctrl w z" row_badges layout.zoom "Ctrl w z" ||
+    failures+=("без файла: $WHY ($(keys_text "$dir/end-row.stdout"))")
+  keys_reset "$dir" end
+  conclude "$item" "раздел открыт с запросом layout.zoom (Ctrl w z): правка руками «Space y» и затем «Ctrl-w z = false, Space u» с keymap reload — строка показывает плашки по новой таблице, keymap unbind из CLI — «${NOT_BOUND}», без файла — снова Ctrl w z; без перезапуска владельца"
+}
+
+# Раздел в правой, левой и нижней зонах: представление по зоне и ширине, x снимает привязку строки под курсором.
+item_keys_zones() {
+  local item=keys-zones dir="$run/keys-zones" spec zone target want seen=""
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  for spec in "right layout.grow" "left layout.shrink" "bottom layout.narrower"; do
+    zone="${spec%% *}"
+    target="${spec#* }"
+    core_cmd "$profile" "$dir/to-$zone" panel move "$SP" --zone "$zone" --workspace "$ws" || fatal "условие пункта: $WHY"
+    wait_part "$dir/$zone-part" "$zone" "$REV" || fatal "условие пункта: $WHY"
+    keys_open "$dir" "$zone-open" "$target"
+    want="$(face_want "$P_ZONE" "$P_SIZE" "$P_W")"
+    wait_ui "$dir/$zone-face" "представление $want, содержимое «Клавиш»" face_is "$want" content ||
+      failures+=("$zone: $WHY ($(face_text "$dir/$zone-face.stdout"))")
+    if ! wait_ui "$dir/$zone-row" "курсор на $target с привязкой" row_on "$target"; then
+      failures+=("$zone: $WHY ($(keys_text "$dir/$zone-row.stdout"))")
+    elif press "$dir" "$zone-x" settings.unbind "$K_X"; then
+      [[ "$OUTCOME" == ok ]] || failures+=("$zone: x — отказ $OUTCOME")
+      wait_ui "$dir/$zone-x.row" "$target — «${NOT_BOUND}»" row_unbound "$target" ||
+        failures+=("$zone: x: $WHY ($(keys_text "$dir/$zone-x.row.stdout"))")
+      km_cmd "$dir/$zone-x.km" list
+      km_is "$dir/$zone-x.km.stdout" "!of('$target')" ||
+        failures+=("$zone: x: $(km_text "$dir/$zone-x.km.stdout" "$target")")
+    else
+      failures+=("$zone: x: $WHY")
+    fi
+    seen="${seen:+$seen; }$zone $P_SIZE ${P_W}×${P_H} — $want, x снял $target"
+    km_clean "$dir/$zone-clean"
+  done
+  core_cmd "$profile" "$dir/to-center" panel move "$SP" --zone center --workspace "$ws" || fatal "$item: $WHY"
+  wait_part "$dir/center-back" center "$REV" || fatal "$item: $WHY"
+  keys_reset "$dir" end
+  conclude "$item" "по query.layout и ui.inspect: $seen; в каждой зоне раздел «Клавиши» в содержимом с представлением по зоне и ширине, x — settings.unbind от key, строка «${NOT_BOUND}», в query.keymap строк цели нет"
+}
+
+# x на строке с клавишами и на mode.navigation — клавишей и panel command settings.unbind из CLI.
+item_unbind() {
+  local item=unbind dir="$run/unbind" code
+  failures=()
+  log "== $item"
+  km_clean "$dir/start"
+  keys_panel "$dir"
+  keys_open "$dir" zoom layout.zoom
+  wait_ui "$dir/zoom-row" "курсор на layout.zoom с привязкой" row_on layout.zoom ||
+    fatal "условие пункта: $WHY ($(keys_text "$dir/zoom-row.stdout"))"
+  if press "$dir" x-zoom settings.unbind "$K_X"; then
+    [[ "$OUTCOME" == ok ]] || failures+=("x на layout.zoom: отказ $OUTCOME")
+    wait_ui "$dir/x-zoom.row" "layout.zoom — «${NOT_BOUND}», баннер о снятии" all_of "row_unbound layout.zoom" \
+      "banner_has $UNBOUND_NOTE" || failures+=("x на layout.zoom: $WHY ($(keys_text "$dir/x-zoom.row.stdout"))")
+    km_cmd "$dir/x-zoom.km" list
+    km_is "$dir/x-zoom.km.stdout" '!of("layout.zoom")' ||
+      failures+=("x на layout.zoom: $(km_text "$dir/x-zoom.km.stdout" layout.zoom)")
+    grep -qxF '"Ctrl-w z" = false' "$kfile" || failures+=("x на layout.zoom: в keymap.toml нет «\"Ctrl-w z\" = false»")
+    mark_receipts "$dir/dead.before"
+    send "$dir" "$K_W" control
+    send "$dir" "$K_Z"
+    send "$dir" "$K_J"
+    if receipt_is "$dir" dead list.down key; then
+      [[ "$(zone_zoomed "$dir/dead.layout")" == null ]] || failures+=("Ctrl-w z после снятия развернул панель")
+    else
+      failures+=("Ctrl-w z, затем j: $WHY")
+    fi
+  else
+    failures+=("x на layout.zoom: $WHY")
+  fi
+  keys_open "$dir" exit mode.navigation
+  wait_ui "$dir/exit-row" "курсор на mode.navigation с привязкой" row_on mode.navigation ||
+    fatal "условие пункта: $WHY ($(keys_text "$dir/exit-row.stdout"))"
+  km_save "$dir/exit"
+  if press "$dir" x-exit settings.unbind "$K_X"; then
+    wait_ui "$dir/x-exit.note" "«${EXIT_REFUSAL}» в строке статуса" note_is "$EXIT_REFUSAL" "" ||
+      failures+=("x на mode.navigation: $WHY ($(note_text "$dir/x-exit.note.stdout"))")
+    row_on mode.navigation "$dir/x-exit.note.stdout" ||
+      failures+=("x на mode.navigation: строка изменилась: $(keys_text "$dir/x-exit.note.stdout")")
+  else
+    failures+=("x на mode.navigation: $WHY")
+  fi
+  same_file "$KM_BEFORE" "x на mode.navigation"
+  km_cmd "$dir/x-exit.km" list
+  km_is "$dir/x-exit.km.stdout" '(rows("input", "Ctrl-\\"))[0] eq "mode.navigation"' ||
+    failures+=("x на mode.navigation: $(km_text "$dir/x-exit.km.stdout" mode.navigation)")
+  km_clean "$dir/mid"
+  keys_open "$dir" equal layout.equal
+  wait_ui "$dir/equal-row" "курсор на layout.equal с привязкой" row_on layout.equal ||
+    fatal "условие пункта: $WHY ($(keys_text "$dir/equal-row.stdout"))"
+  if core_cmd "$profile" "$dir/cli-equal" panel command "$SP" settings.unbind --all; then
+    wait_ui "$dir/cli-equal.row" "layout.equal — «${NOT_BOUND}»" row_unbound layout.equal ||
+      failures+=("CLI на layout.equal: $WHY ($(keys_text "$dir/cli-equal.row.stdout"))")
+    km_cmd "$dir/cli-equal.km" list
+    km_is "$dir/cli-equal.km.stdout" '!of("layout.equal")' ||
+      failures+=("CLI на layout.equal: сразу после ответа $(km_text "$dir/cli-equal.km.stdout" layout.equal)")
+  else
+    failures+=("CLI на layout.equal: $WHY")
+  fi
+  km_clean "$dir/mid2"
+  keys_open "$dir" exit2 mode.navigation
+  wait_ui "$dir/exit2-row" "курсор на mode.navigation с привязкой" row_on mode.navigation ||
+    fatal "условие пункта: $WHY ($(keys_text "$dir/exit2-row.stdout"))"
+  code=0
+  ctl "$profile" "$dir/cli-exit" --json --timeout "$CTL_TIMEOUT_MS" panel command "$SP" settings.unbind --all || code=$?
+  [[ $code -ne 0 && "$(jv "$dir/cli-exit.stdout" core_error.details.reason 2>/dev/null || echo нет)" == keymap_exit_chord &&
+    "$(jv "$dir/cli-exit.stdout" core_error.message 2>/dev/null || echo нет)" == "$EXIT_REFUSAL" ]] ||
+    failures+=("CLI на mode.navigation: код $code, ответ $(oneline "$dir/cli-exit.stdout")")
+  [[ ! -e "$kfile" ]] || failures+=("CLI на mode.navigation: keymap.toml создан: $(tr '\n' '|' <"$kfile")")
+  km_clean "$dir/end"
+  keys_reset "$dir" end
+  conclude "$item" "x на layout.zoom — settings.unbind от key, строка «${NOT_BOUND}», баннер «… ${UNBOUND_NOTE}», в query.keymap строк цели нет, в keymap.toml «\"Ctrl-w z\" = false»; Ctrl-w z затем j — первая квитанция list.down, панель не развёрнута; x на mode.navigation — «${EXIT_REFUSAL}» в строке статуса, строка, таблица и файл прежние; panel command settings.unbind из CLI на layout.equal — ответ с ревизией, строка «${NOT_BOUND}», таблица сразу после ответа без цели; на mode.navigation — отказ keymap_exit_chord с текстом, файла нет"
+}
+# Развёрнутая панель query.layout: zone_zoomed <prefix>; «?» — не прочитано.
+zone_zoomed() {
+  ctl "$profile" "$1" --json --timeout "$CTL_TIMEOUT_MS" layout get --all || {
+    echo "?"
+    return 0
+  }
+  jv "$1.stdout" ok.value.layout.zoomed 2>/dev/null || echo null
+}
+
 prepare
 preconditions
 setup_main
@@ -3733,6 +4173,11 @@ item_bind_keeps_file
 item_bind_unreadable
 item_bind_stale
 item_bind_default
+item_keys_list
+item_keys_search
+item_keys_follows_file
+item_keys_zones
+item_unbind
 item_config_cli
 if [[ -n "$owner_pid" ]]; then
   mkdir -p "$run/cleanup"
